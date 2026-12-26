@@ -10,16 +10,16 @@ import { alive, bornMark, killChild, runQuiet, stillRuns, WIN } from "./os";
 import { limit, testSwitch } from "./testswitch";
 
 /** The git program to run (tests: a recorder); default `git`. */
-export interface GitCtx { git?: string[]; /** options before the command, after APAD's own (a folder's guard, for calls that stay out of a repository inside it: gitsafe.mayRun) */ pre?: string[]; /** called when one of its calls was ended hard */ ended?: () => void }
+export interface GitCtx { git?: string[]; /** options before the command, after APAD's own (a folder's guard, for calls that stay out of a repository inside it: gitsafe.mayRun) */ pre?: string[]; /** the guard's answer in `pre`, where it was made for one call */ made?: string[]; /** called when one of its calls was ended hard */ ended?: () => void }
 export interface G { code: number; /* a local git that was ended (a signal, the time limit) has 128, git's own number for a failure: 1 is an answer of several commands */ out: string; err: string; why: string; /** stdout's bytes (local calls) */ raw?: Uint8Array }
-/** Every git call has an end. Local calls: LOCAL_MAX_MS. Network calls (ls-remote, fetch, push, clone; any transport,
+/** Every git call has an end. Local calls: LOCAL_MAX_MS, or the call's own `max`. Network calls (ls-remote, fetch, push, clone; any transport,
  *  a local folder too): no fixed time while git shows progress (`--progress`; any output counts), ended when it shows
  *  none for the stall limit (NET_STALL_S, the test switch APAD_TEST_NOTES_STALL_S), and at NET_MAX_MS in any case; http and
  *  ssh also end a dead connection themselves after that long (http.lowSpeedTime, ssh keep-alive), in their own words. */
 export const NET_STALL_S = 60, NET_MAX_MS = 30 * 60_000, LOCAL_MAX_MS = 120_000;
 const stallS = () => Number(testSwitch("APAD_TEST_NOTES_STALL_S")) || NET_STALL_S;
 function gitArgv(c: GitCtx, cwd: string, args: string[], o: { token?: string; env?: Record<string, string>; files?: boolean }, net: boolean) {
-  if (c.pre) mayRun(null, args, o.files);
+  if (c.pre) mayRun(c.made ?? null, args, o.files);
   const env = gitEnv(o.token);
   if (!env.GIT_SSH_COMMAND && !env.GIT_SSH) env.GIT_SSH_COMMAND = `ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=15 -o ServerAliveCountMax=${Math.ceil(NET_STALL_S / 15)}`;
   Object.assign(env, { SSH_ASKPASS_REQUIRE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_EDITOR: ":", ...literalPaths(args), ...(o.env ?? {}) });
@@ -29,13 +29,13 @@ function gitArgv(c: GitCtx, cwd: string, args: string[], o: { token?: string; en
 }
 const silentWhy = (cmd: string, code: number, s: number, signal?: string | null) => signal ? `git ${cmd} was ended by ${signal} after ${s} s`
   : `git ${cmd} ended with code ${code}${code > 255 || code < 0 ? ` (0x${(code >>> 0).toString(16)})` : ""} after ${s} s without saying why`;
-export function runGit(c: GitCtx, cwd: string, args: string[], o: { token?: string; input?: string | Buffer; env?: Record<string, string>; /** every name given is a file's */ files?: boolean } = {}): G {
-  const { argv, env } = gitArgv(c, cwd, args, o, false), t0 = Date.now();
+export function runGit(c: GitCtx, cwd: string, args: string[], o: { token?: string; input?: string | Buffer; env?: Record<string, string>; /** every name given is a file's */ files?: boolean; /** its own time limit */ max?: number } = {}): G {
+  const { argv, env } = gitArgv(c, cwd, args, o, false), t0 = Date.now(), max = o.max ?? LOCAL_MAX_MS;
   try {
-    const r = Bun.spawnSync(argv, { stdin: o.input === undefined ? "ignore" : Buffer.from(o.input), stdout: "pipe", stderr: "pipe", env, timeout: limit(LOCAL_MAX_MS), windowsHide: true } as any) as any;
+    const r = Bun.spawnSync(argv, { stdin: o.input === undefined ? "ignore" : Buffer.from(o.input), stdout: "pipe", stderr: "pipe", env, timeout: limit(max), windowsHide: true } as any) as any;
     const cut = r.exitCode === null || !!r.exitedDueToTimeout || !!r.signalCode, code = cut ? 128 : r.exitCode, err = r.stderr.toString(), s = Math.round((Date.now() - t0) / 1000);
     if (cut) c.ended?.();
-    const why = lastLine(err) || (r.exitedDueToTimeout || (r.exitCode === null && Date.now() - t0 >= LOCAL_MAX_MS) ? `git ${args[0]} did not finish within ${LOCAL_MAX_MS / 1000} s and was ended` : silentWhy(args[0], code, s, r.signalCode));
+    const why = lastLine(err) || (r.exitedDueToTimeout || (r.exitCode === null && Date.now() - t0 >= max) ? `git ${args[0]} did not finish within ${max / 1000} s and was ended` : silentWhy(args[0], code, s, r.signalCode));
     return { code, out: r.stdout.toString(), err, why, raw: r.stdout };
   } catch (e) { return { code: 127, out: "", err: (e as Error).message, why: (e as Error).message }; }
 }
@@ -74,7 +74,7 @@ const tryFs = (f: () => void) => { try { f(); } catch {} };
  *  already inside, renamed into place (refused while another's file is there). Taken over, when the owner no longer
  *  runs, and released: the file deleted by its own name, then the empty folder. `gitDir`: the repository it guards; `at`:
  *  the lock's place. An older APAD does not know it: git's own locks still hold there. */
-export function takeLock(gitDir: string, branch = "", at = join(gitDir, "apad-notes.lock")): Lock {
+export function takeLock(gitDir: string, at = join(gitDir, "apad-notes.lock")): Lock {
   const name = `${process.pid}-${randomBytes(8).toString("hex")}`, own = `${at}.${name}`;
   const gone = (n: string) => { tryFs(() => unlinkSync(join(at, n))); tryFs(() => rmdirSync(at)); };
   const runs = (d: string, n: string): boolean | null => { try { return stillRuns(Number(OWNER.exec(n)![1]), readFileSync(join(d, n), "utf8")); } catch { return null; } }; // null: let go meanwhile
@@ -85,7 +85,7 @@ export function takeLock(gitDir: string, branch = "", at = join(gitDir, "apad-no
     tryFs(() => { for (const n of readdirSync(dirname(at))) { const m = n.startsWith(`${basename(at)}.`) ? n.slice(basename(at).length + 1) : ""; if (OWNER.test(m) && m !== name && !alive(Number(OWNER.exec(m)![1]))) tryFs(() => rmSync(join(dirname(at), n), { recursive: true, force: true })); } }); // a taker that was cut off
     for (let t0 = Date.now(), tries = 1; ; tries++) {
       let why = "";
-      try { renameSync(own, at); held = true; freeLeft(gitDir, branch); return { release: () => gone(name) }; } catch (e) { why = (e as Error).message; }
+      try { renameSync(own, at); held = true; freeLeft(gitDir); return { release: () => gone(name) }; } catch (e) { why = (e as Error).message; }
       let there: string[] = []; tryFs(() => { there = readdirSync(at); });
       const o = there.find((n) => OWNER.test(n));
       if (o) { const r = runs(at, o); if (r) return "busy"; if (r === false) { gitEnded(gitDir); gone(o); } }
@@ -101,9 +101,10 @@ const ENDED = "apad-notes.ended";
 /** Noted in a repository: a git of APAD's was ended hard there, and may have left its own `*.lock` files. */
 export const gitEnded = (gitDir: string) => tryFs(() => writeFileSync(join(gitDir, ENDED), ""));
 /** Those files go when the lock is taken next, never while a git that could own one still runs (then the time after). */
-function freeLeft(gitDir: string, branch: string): void {
+function freeLeft(gitDir: string): void {
   if (!existsSync(join(gitDir, ENDED))) return;
-  const left = ["index", "HEAD", "config", "packed-refs", ...(branch ? [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`] : [])].map((f) => join(gitDir, `${f}.lock`)).filter((f) => existsSync(f));
+  const refs: string[] = []; tryFs(() => { for (const f of readdirSync(join(gitDir, "refs"), { recursive: true }) as string[]) if (f.endsWith(".lock")) refs.push(join(gitDir, "refs", f)); }); // of any branch: a clean-up packs them all
+  const left = [...["index", "HEAD", "config", "packed-refs"].map((f) => join(gitDir, `${f}.lock`)).filter((f) => existsSync(f)), ...refs];
   if (left.length && anotherGit(gitDir, left)) return;
   for (const f of left) tryFs(() => rmSync(f, { force: true }));
   tryFs(() => rmSync(join(gitDir, ENDED), { force: true }));

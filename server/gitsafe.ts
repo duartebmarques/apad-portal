@@ -246,7 +246,7 @@ function askSync<T>(g: Walk<T>, env: Record<string, string>): T { let r = g.next
  *  options starts git elsewhere or a program (its documentation); `needs`: what it must carry, and why; `enters`: it can
  *  start git in a repository inside the folder, whose settings are then read first. Anything else is refused (formWhy): a new
  *  form belongs here with a row in the selftest's `nestedRepos`. */
-type Form = { opts: RegExp | "any"; needs?: [RegExp, string]; enters?: true };
+type Form = { opts: RegExp | "any"; needs?: [RegExp, string]; enters?: true; /** it is git's housekeeping: only with an answer made for this very call, which NO_OVERRIDE can refuse */ keeps?: true };
 const QUIET: [RegExp, string] = [/^(-q|--quiet)$/, "-q (without it git looks into the repositories inside the folder, or prints what it was not tried for)"], ANY: Form = { opts: "any" };
 const FORMS: Record<string, Form> = {
   ...Object.fromEntries(["cat-file", "check-attr", "check-ignore", "checkout-index", "commit-tree", "config", "for-each-ref", "hash-object", "ls-tree", "merge-base", "merge-tree", "rev-list", "rev-parse", "symbolic-ref", "update-index", "update-ref", "write-tree"].map((c) => [c, ANY])),
@@ -258,6 +258,7 @@ const FORMS: Record<string, Form> = {
   switch: { opts: /^(-[qc]|--(quiet|detach))$/, needs: QUIET }, checkout: { opts: /^(-q|--(quiet|detach))$/, needs: QUIET }, reset: { opts: /^(-q|--(quiet|keep|hard))$/, needs: QUIET }, merge: { opts: /^(-q|--(quiet|ff-only|no-edit))$/, needs: QUIET },
   fetch: { opts: /^(-q|--(quiet|progress|no-tags|no-recurse-submodules|no-write-fetch-head))$/ }, push: { opts: /^(-q|--(quiet|progress)|--force-with-lease=[^:\s]+:[0-9a-f]{40,64})$/ } /* forced only onto one named branch while it still is that very commit (D132) */,
   add: { opts: /^(-[Af]|--pathspec-(from-file=-|file-nul))$/, enters: true }, commit: { opts: /^(-q|-a|-m|-am|-qm|-qam|--(quiet|no-verify))$/, enters: true }, submodule: { opts: /^$/, enters: true }, stash: { opts: /^(-q|--quiet)$/, enters: true },
+  gc: { opts: /^--(quiet|no-prune)$/, needs: [/^--no-prune$/, "--no-prune (without it git deletes what it holds for unused)"], keeps: true } /* the private notes' own folder (server/notes.ts) */,
 };
 /** The further words of these commands that were tried (`remote update` would fetch, `submodule update` runs a command). */
 const WORDS: Record<string, RegExp> = { remote: /^(get-url|set-url|add)?$/, worktree: /^add$/, submodule: /^status$/, stash: /^push$/ };
@@ -281,7 +282,7 @@ export type For = string[] | "outside" | "status";
 /** Does this git call never start git in a repository inside the folder? `status` and `diff` only with the option: a setting
  *  (`submodule.<name>.ignore`) outranks `-c diff.ignoreSubmodules`. */
 export function staysOut(cmd: For | undefined): boolean {
-  if (cmd === "outside") return true; if (!Array.isArray(cmd) || formWhy(cmd) || FORMS[cmd[0]].enters) return false;
+  if (cmd === "outside") return true; if (!Array.isArray(cmd) || formWhy(cmd) || FORMS[cmd[0]].enters || FORMS[cmd[0]].keeps) return false;
   const [c, ...rest] = cmd, end = rest.indexOf("--"), o = end < 0 ? rest : rest.slice(0, end);
   return !/^(status|diff)$/.test(c) || o.some((x) => x.startsWith("--ignore-submodules=")) || (c === "diff" && o.includes("--cached"));
 }
@@ -304,8 +305,8 @@ export function inFolder(git: string, args: string[], dir: string, cmd: string[]
  *  Windows). It starts only git calls that stay out of the repositories inside (config, rev-parse, symbolic-ref,
  *  for-each-ref), which inherit the overrides; no project's alias replaces one from the command line. */
 export function gateCall(args: string[], dir: string, what: "install" | "refresh" | "status" | "remove"): string[] { return ["git", ...args, "-c", `alias.apad-gate=!exec sh "$GATE" ${what}`, "-C", dir, "apad-gate"]; }
-/** Could this call do git's housekeeping? None of FORMS does (SAFE_BASE); a program that runs git itself could. */
-const housekeeps = (cmd: For | undefined) => cmd === undefined || cmd === "status";
+/** Could this call do git's housekeeping? Of FORMS only the one that is it (SAFE_BASE); a program that runs git itself could. */
+const housekeeps = (cmd: For | undefined) => cmd === undefined || cmd === "status" || (Array.isArray(cmd) && !!FORMS[cmd[0]]?.keeps);
 const MAX_INNER = 200; // repositories inside one folder that are looked at; more than that is refused
 const NO_LIST = "its list of files (.git/index) could not be read";
 /** The repositories (gitlinks) among `<mode> … <TAB><name>` records of `ls-files --stage -z` or `ls-tree -z`; a string = why

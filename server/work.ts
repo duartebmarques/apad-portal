@@ -141,8 +141,8 @@ interface Git { commits: { id: string; at: number; title: string }[]; removed: {
 interface Landed { files: string[] | null; on: string; looked: Git }
 /** `sum`: the first 12 digits of the SHA-256 of its bytes; `time`: when it was changed */
 type Read<T> = { mark: string; got: T | null; why: string; sum?: string; time?: number };
-/** Another device's copies of this project's records (server/place.ts): its folder, the device, and the runs it said were open. */
-interface Copy { id: string; at: string; device: string; runs: Map<string, number>; /** the device in words */ on: string; /** another clone on this computer */ here: boolean }
+/** Another device's copies of this project's records (server/place.ts): its folder, the device, and the runs it said were open, and had stopped. */
+interface Copy { id: string; at: string; device: string; runs: Map<string, number>; stopped: Map<string, number>; /** the device in words */ on: string; /** another clone on this computer */ here: boolean }
 /** The record of a task. `far`: the runs that only copies name, and the ids of these; `why` can stand beside `got`: a copy that could not be read. */
 type ReadRec = Read<Rec> & { far?: Map<string, string[]> };
 /** What is known of a project, its texts hidden already by the secrets of `values`. */
@@ -244,7 +244,7 @@ export class Work {
     const at = (state: NonNullable<Path["now"]>["state"], since: number | null, on = v) => ({ station: on?.r.station ?? null, state, since });
     const due = it.rec?.due ?? null, next = nextOf(all, due);
     const byFile = !step && last === null && it.at === null && it.fileAt !== null;
-    const now = asks ? at("waiting", asks.at, asks.v) : where.state === "waiting" ? at("waiting", null) : where.state === "working" ? at("waiting", it.now.since) : where.state === "done" ? { ...at("done", last ?? it.at ?? (byFile ? it.fileAt : null)), ...(byFile && { byFile: true as const }) } : !v ? null : v.result === "running" ? { ...at("running", v.at), ...(v.on && { on: v.on }), ...(v.quiet && { quiet: true as const, ...(v.sign && { sign: v.sign }) }) } : v.result === null ? { ...at("unknown", v.ended), ...(v.on && { on: v.on }) } : where.state === "off" || v.result === "stopped" ? at("stopped", v.ended) : { ...at("waiting", v.ended), ...(next && { next }) };
+    const now = asks ? at("waiting", asks.at, asks.v) : where.state === "waiting" ? at("waiting", null) : where.state === "working" ? at("waiting", it.now.since) : where.state === "done" ? { ...at("done", last ?? it.at ?? (byFile ? it.fileAt : null)), ...(byFile && { byFile: true as const }) } : !v ? null : v.result === "running" ? { ...at("running", v.at), ...(v.on && { on: v.on }), ...(v.quiet && { quiet: true as const, ...(v.sign && { sign: v.sign }) }) } : v.result === null ? { ...at("unknown", v.ended), ...(v.on && { on: v.on }) } : where.state === "off" || v.result === "stopped" ? { ...at("stopped", v.ended), ...(v.result === "stopped" && v.on && { on: v.on }) } : { ...at("waiting", v.ended), ...(next && { next }) };
     const up = !step && it.t?.part && it.t.part !== it.name ? k.tasks.find((x) => x.name === it!.t!.part) : null, brief = (x: Item) => ({ id: x.id, title: x.title });
     const parts = step ? [] : [...(it.t?.steps ?? []).map((x) => { const p = partOf(it!, x.n, k.hide); return { id: `${it!.id}#${x.n}`, title: sentence(cut(x.title)) || `Step ${x.n}`, ...(it!.asks?.v.r.step === x.n ? { state: "waiting" as const, text: it!.asks.text, session: it!.asks.session.id } : { state: p.state, text: p.text, session: null }), ...(it!.sum && { sum: it!.sum }) }; }),
       ...k.tasks.filter((x) => x !== it && x.t?.part === it!.name).slice(0, PARTS_MAX).map((x) => { const { group: _, ...s } = shownAs(x); return { ...brief(x), ...s, ...(x.sum && { sum: x.sum }) }; })];
@@ -433,8 +433,8 @@ function shownAs(it: Item): Where & { session: string | null; below?: Need[]; be
 interface Pipe { at: string; live: string; copies: Copy[]; names: Set<string>; note: string; /** copies too many to show */ over: number }
 /** Where a run is from that only copies name (`ids`), and its newest sign there. */
 function awayOf(run: string, copies: Copy[], ids: string[] = []): Away | null {
-  if (!ids.length) return null; const of = copies.filter((c) => ids.includes(c.id)).map((c) => ({ c, sign: c.runs.get(run) ?? null })).sort((a, b) => (b.sign ?? 0) - (a.sign ?? 0) || (a.c.id < b.c.id ? -1 : 1))[0];
-  return of ? { on: of.c.on, here: of.c.here, sign: of.sign } : null;
+  if (!ids.length) return null; const of = copies.filter((c) => ids.includes(c.id)).map((c) => ({ c, sign: c.runs.get(run) ?? c.stopped.get(run) ?? null })).sort((a, b) => (b.sign ?? 0) - (a.sign ?? 0) || (a.c.id < b.c.id ? -1 : 1))[0];
+  return of ? { on: of.c.on, here: of.c.here, sign: of.sign, stopped: !of.c.runs.has(run) && of.c.stopped.has(run) } : null;
 }
 /** The folder of the records, in the git folder that all worktrees share, the copies of other devices' in the private notes, and the names of the tasks that have one, newest first.
  *  `live`: the folder of the runs that have not ended, "" = none; it is never listed, only asked for the runs of a record. */

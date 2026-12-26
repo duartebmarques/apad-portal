@@ -820,10 +820,11 @@
     return [safeNote(`<b class="safe-h">Keep my work safe?</b> ${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account, m.back)}</p>` : `${safeText(parts)}${had && m && account ? ` <p>${!m.back && parts.includes("backup") ? `New work in projects whose private copy is in ${esc(account)} already goes there too. ` : ""}${leftIn(m.back)}</p>` : ""}`}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account, !all) }, ...(back ? [{ ...back, quiet: true }] : []),
       { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts, account)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined];
   }
+  let safeRead = ""; // the result whose button was pressed, while the server is told: what it says meanwhile still holds that one, and does not bring it back
   /** what the start page says of the last yes: topnote's arguments, or null */
   function safeResult() {
-    const r = info.safety && info.safety.result; if (!r) return null;
-    const seen = async () => { info.safety = { ...info.safety, result: null }; setInfo(info); try { await api("/api/safety", { method: "POST", body: JSON.stringify({ answer: "seen" }) }); } catch {} }, ok = { label: "OK", quiet: true, run: seen };
+    const r = info.safety && info.safety.result; if (!r || JSON.stringify(r) === safeRead) return null;
+    const seen = async () => { safeRead = JSON.stringify(r); setInfo(info); let now; try { now = (await api("/api/safety", { method: "POST", body: JSON.stringify({ answer: "seen" }) })).safety; } catch {} safeRead = ""; setInfo({ ...info, safety: now || { ...info.safety, result: null } }); }, ok = { label: "OK", quiet: true, run: seen };
     const n = r.copied || 0, copies = n ? `${n === 1 ? "1 project has" : `${n} projects have`} a private copy on GitHub` : "", rest = ["notes", "pages", "gate"].filter((p) => (r.on || []).includes(p)).map((p) => ({ notes: "private notes", pages: "published pages", gate: "safety checks" }[p]));
     const list = rest.length > 1 ? `${rest.slice(0, -1).join(", ")} and ${rest[rest.length - 1]}` : rest[0] || "", good = [copies, list && `${list} are on`, !n && (r.on || []).includes("backup") && "private copies are on"].filter(Boolean).join("; ");
     if (r.kind === "signin") return ["Almost done: sign in to GitHub once and APAD starts.", [{ label: "Sign in to GitHub…", run: goGitHub }, { label: "Later", quiet: true, run: seen }], "warn"];
@@ -1431,7 +1432,7 @@
     w.busy = true; const t = w.path.at(-1); let err = "", gone = false;
     try {
       const a = await api("/api/work?path=" + encodeURIComponent(w.p.path) + (t ? "&task=" + encodeURIComponent(t.id) : ""));
-      if (!t) w.board = a.work; else if (a.task) t.one = a.task; else throw new Error("APAD's answer does not hold this task."); if (t) t.back = false;
+      w.from = a.from || null; if (!t) w.board = a.work; else if (a.task) t.one = a.task; else throw new Error("APAD's answer does not hold this task."); if (t) t.back = false;
       (t || w).at = Date.now();
     } catch (e) { if (e.message === "unauthorized") { if (work === w) $("work").close(); return; } err = e.message; gone = e.status === 403; if (e.status === 404 && t && t.back && work === w && w.path.at(-1) === t) { w.busy = w.again = false; leaveTask(); w.path = []; w.plans = false; $("work-body").replaceChildren(); drawWork(); $("work-back").focus(); workTrail(); askWork(); return; } }
     w.busy = false; if (work !== w) return;
@@ -1450,7 +1451,16 @@
     if (days > 0 && now() - c.at > 12 * 3600e3) return days === 1 ? `${ses ? "since " : noted}yesterday` : ses ? `for ${days} days` : `${noted}${days} days ago`; // last night's is still "3 h ago"
     const ago = agoText(c.at); return ses && ago !== "just now" ? `for ${ago.replace(/ ago$/, "")}` : noted + ago;
   }
-  const workAges = () => { for (const e of $("work-body").querySelectorAll(".work-at")) { const t = workWhen(e._card); if (e.textContent !== t) e.textContent = t; } };
+  /** what goes on with the time alone, in place: how long ago on the board's cards; on a task's page all that it tells of times */
+  const workAges = () => { workFrom(); if (work.path.length) { if (work.view && !work.path.at(-1).how) taskTold(); return; } for (const e of $("work-body").querySelectorAll(".work-at")) { const t = workWhen(e._card); if (e.textContent !== t) e.textContent = t; } };
+  /** the one line for when steps of other devices may be missing here (`from`, D101 j); "" = nothing says so */
+  function workBehind(f) {
+    if (!f) return ""; if (f.stopped) return "This project does not sync on this computer: steps from your other devices may be missing.";
+    const names = (l) => nNames(l.map((d) => d.name || "another device")), on = f.devices.filter((d) => !d.stopped), off = f.devices.filter((d) => d.stopped);
+    const said = [f.asOf && on.length && `Not heard from ${on.length > 1 ? "your other devices" : names(on)} since ${artWhen(f.asOf)}`, off.length && `${f.asOf && on.length ? "this" : "This"} project does not sync on ${names(off)}`].filter(Boolean).join(", and ");
+    return said && `${said}: newer steps may be missing.`;
+  }
+  function workFrom() { const w = work, t = w.path.at(-1), e = $("work-from"), say = (t ? !t.how && t.one : w.board) ? workBehind(w.from) : ""; e.hidden = !say; if (e.textContent !== say) e.textContent = say; }
   /** `say`: the card's sentence too; a heading that says the same already needs none. `first`: its place among what waits for
    *  the user, from 0; each of those has its button, the first one the page's most visible */
   function workCard(c, say, first) {
@@ -1516,7 +1526,7 @@
     const w = work, t = w.path.at(-1), b = w.board, has = t ? t.how || t.one : b, body = $("work-body"), from = w.path.at(-2);
     $("work-loading").hidden = !!has || !!w.err; $("work-err").hidden = !w.err; $("work-err-text").textContent = w.err && w.gone ? "This project is not here any more: its folder was moved, renamed or deleted, or it is in none of the projects folders in Settings." : w.err ? `${t ? "This task" : "The work of this project"} could not be read. ${w.err}` : ""; $("work-leave").hidden = !w.err || !w.gone; $("work-err").classList.toggle("over", !!has); $("work-settings").hidden = !w.gone;
     $("work-offline").hidden = !has || !!(t && t.how); $("work-offline").textContent = has ? `APAD is not answering. This is how it stood at ${workClock((t || w).at)}. Trying again by itself.` : "";
-    $("work-back").setAttribute("aria-label", from ? `Back to ${from.title}` : t ? `Back to ${w.plans ? "the list of plans" : "the board"}` : w.plans ? "Back to the board" : "Back");
+    workFrom(); $("work-back").setAttribute("aria-label", from ? `Back to ${from.title}` : t ? `Back to ${w.plans ? "the list of plans" : "the board"}` : w.plans ? "Back to the board" : "Back");
     if (t) { if (t.how) drawHow(t); else drawTask(t); return; }
     const sign = JSON.stringify([b, w.plans, [...w.more]]); if (w.drawn === sign) { workAges(); return; } w.drawn = sign;
     const had = body.contains(document.activeElement) && document.activeElement.dataset.wk, top = $("work-scroll").scrollTop; body.replaceChildren();
@@ -3213,6 +3223,8 @@
     }
   }
   $("notes-retry").onclick = () => loadNotes();
+  /** what the Work page's line follows, of each project */
+  const nBehind = () => (notes ? JSON.stringify(notes.projects.map((p) => [p.project, p.group, p.asOf, p.stoppedOn])) : "");
   const nFound = () => { const was = nLost; nLost = false; $("notes-err").hidden = true; return was; };
   function nSet(s) {
     nSeq++;
@@ -3346,19 +3358,25 @@
     const url = (notes.repo && notes.repo.url) || (notes.cause === "public" && notes.account ? `https://github.com/${encodeURIComponent(notes.account)}/${N_REPO}` : ""); if (!/^https:\/\//.test(url)) return null; // a yes that waits has no repository of its own yet
     const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = text; a.className = `notes-a ${cls || ""}`.trim(); return nKey(a, "github");
   }
+  /** what waits to be sent, and since when; "" = nothing does. `some`: the words for so many projects */
+  function nWaits(some = (n) => nCount(n, "project")) {
+    const l = notes.projects.filter((p) => p.group === "in" && p.waits).map((p) => p.waits).sort(); return l.length ? `${some(l.length)} ${l.length === 1 ? "has" : "have"} changes waiting to be sent, ${l.length === 1 ? "" : "the oldest "}since ${artWhen(l[0])}.` : "";
+  }
+  /** the newest sync that worked: a project's own can be newer than the last one of all */
+  const nLastSync = () => [notes.last, ...notes.projects.flatMap((p) => (p.group === "in" ? [p.sent, p.received] : []))].filter(Boolean).sort().at(-1);
   const nIs = (n) => (n === 1 ? "is" : "are");
   /** How the notes stood at the last sync, in one line that is true for every project: another device may have sent more since. */
   function nLine() {
-    const all = notes.projects, inn = all.filter((p) => p.group === "in"), waits = inn.filter((p) => p.state === "waiting").length, same = inn.length - waits, out = all.length - inn.length, fix = inn.reduce((n, p) => n + nLeftOut(p), 0), other = inn.some((p) => p.left.some((g) => !g.fix));
+    const all = notes.projects, inn = all.filter((p) => p.group === "in"), sends = inn.filter((p) => p.waits).length, waits = inn.filter((p) => p.state === "waiting" && !p.waits).length, same = inn.length - waits - sends, out = all.length - inn.length, fix = inn.reduce((n, p) => n + nLeftOut(p), 0), other = inn.some((p) => p.left.some((g) => !g.fix));
     if (!all.length) return ""; // the box below says it
     const left = [fix ? `${nCount(fix, "file")} ${nIs(fix)} not sent.` : "", other ? `Some ${fix ? "other " : ""}files or folders are left out.` : "", waits || fix || other ? "The list of projects says why." : ""];
-    if (!waits && !out) return [`At the last sync, all notes ${fix || other ? "that sync " : ""}were the same here and on GitHub.`, ...left].filter(Boolean).join(" ");
+    if (!waits && !sends && !out) return [`At the last sync, all notes ${fix || other ? "that sync " : ""}were the same here and on GitHub.`, ...left].filter(Boolean).join(" ");
     let named = false; const some = (n) => { const t = named ? `${n}` : nCount(n, "project"); named = true; return t; }; // "project" is said once
-    return [same ? `At the last sync, ${some(same)} ${same === 1 ? "was" : "were"} in sync.` : "", waits ? `${some(waits)} ${nIs(waits)} still waiting to sync.` : "", out ? `${nCount(out, "project")} ${nIs(out)} not syncing on this computer.` : "", ...left].filter(Boolean).join(" ");
+    return [same ? `At the last sync, ${some(same)} ${same === 1 ? "was" : "were"} in sync.` : "", nWaits(some), waits ? `${some(waits)} ${nIs(waits)} still waiting to sync.` : "", out ? `${nCount(out, "project")} ${nIs(out)} not syncing on this computer.` : "", ...left].filter(Boolean).join(" ");
   }
   function nHead() {
-    const t = notes.trouble, runs = notes.running || nUi.busy === "sync", line = nHalted() ? "" : runs ? "Syncing…" : t ? "" : nLine();
-    return nEl("div", "notes-top", nTop(nEl("p", "", line, nEl("small", "", notes.last ? `Last sync: ${artWhen(notes.last)}` : "Not synced yet"))),
+    const t = notes.trouble, runs = notes.running || nUi.busy === "sync", line = nHalted() ? "" : runs ? "Syncing…" : t ? nWaits() : nLine(), last = nLastSync();
+    return nEl("div", "notes-top", nTop(nEl("p", "", line, nEl("small", "", last ? `Last sync: ${artWhen(last)}` : "Not synced yet"))),
       t || runs ? null : nBtn("Sync now", { k: "sync", cls: "notes-small", post: true }, () => nPost("sync", {}, "sync", () => { nSay(notes.trouble ? notes.trouble.text : notes.running ? "Syncing." : "Synced."); nDraw("sync"); })));
   }
   let nEveryRow = null;
@@ -4252,7 +4270,7 @@
       else if (m.type === "config") setInfo(m.info);
       else if (m.type === "restarting") { restartUnderWay(m); sock.close(); } // closing it is the answer: this page knows
       else if (m.type === "playbook") setPlaybook(m.playbook);
-      else if (m.type === "notes") nSet(m.notes);
+      else if (m.type === "notes") { const was = nBehind(); nSet(m.notes); if (nBehind() !== was) askWork(); } // the Work page says how old it is
       else if (m.type === "project-update") setRule(m.project); // D124: one project's rules state changed
       else if (m.type === "projects") { clearTimeout(projTimer); projTimer = setTimeout(() => api("/api/projects").then(setProjects).catch(() => {}), 200); }
     };

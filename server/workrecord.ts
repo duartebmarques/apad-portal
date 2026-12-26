@@ -129,13 +129,21 @@ export async function parseRecord(file: string, name: string, now: number, pause
 
 /** One time the task was at a station. `quiet`: it runs, without a sign for 15 minutes; `ended`: when it ended or was last heard of; null = not known. */
 export interface Visit { r: Run; at: number; result: Result | "running" | null; minutes: number | null; waited: number | null; ended: number | null; quiet: boolean; /** it runs: its last sign */ sign: number | null; /** a step of another device, and one without an end of another clone here: which, in words */ on?: string }
-/** A run of another device: which device, and the last sign its copy names, null = it does not say that the run is open. `here`: another clone on this computer. */
-export interface Away { on: string; sign: number | null; here?: boolean }
+/** A run of another device: which device, and the last sign its copy names, null = it does not say that the run is open. `stopped`: that device
+ *  found that nobody works on it any more. `here`: another clone on this computer. */
+export interface Away { on: string; sign: number | null; stopped?: boolean; here?: boolean }
+/** Does the run of this live file go on, on this very computer? "stopped" = nobody works on it any more; "never" = it made no call, perhaps it was refused; null = it
+ *  cannot be known. `at`: when it began. The page here, and what the other devices are told of it (server/place.ts), both ask this. */
+export function lives(l: Omit<Live, "left">, r: { sid: string | null; script: boolean; at: number }, alive: Alive[], sure: boolean, now: number, space = pidSpace()): "running" | "stopped" | "never" | null {
+  if (r.script) return !l.pid || (typeof l.space === "string" && l.space !== space) ? null : !stillRuns(l.pid, l.born || undefined) ? "stopped" : l.born ? "running" : null; // without its mark the number can be any program's
+  if (!l.agent && now - r.at > FIRST_CALL) return "never"; const of = alive.filter((a) => a.sid === r.sid);
+  return of.some((a) => a.startedAt !== null && a.startedAt <= r.at + 1000) ? "running" : r.sid && (sure || of.length) ? "stopped" : null;
+}
 const ends = new WeakMap<Left, { of: Run; run: Run }>();
 /** A run with the end that only its live file knows; the same object each time, because its reason is looked through once. */
 function endedAs(r: Run, l: Left): Run { let k = ends.get(l); if (k?.of !== r) ends.set(l, k = { of: r, run: { ...r, end: l.at, sign: Math.max(r.sign, l.at), result: l.result, why: l.why } }); return k!.run; }
 /** What a record says at `now`. `alive`: the sessions that live; `sure`: every session of this computer is in it. `away`: the runs of other
- *  devices; that one of these is not found here says nothing, so it runs while its last sign is fresh and is not known after that, never stopped. */
+ *  devices; that one of these is not found here says nothing: it has stopped where its device says so, else it runs while its last sign is fresh and is not known after that. */
 export function look(runs: Run[], live: (run: string) => Live | null, alive_: Alive[], sure: boolean, now: number, away: (run: string) => Away | null = () => null): Visit[] {
   const of = new Map(runs.flatMap((r) => { const a = away(r.run); return a ? [[r, a] as const] : []; })), far = new Map([...of].filter(([r]) => r.end === null)), on = (r: Run) => { const a = of.get(r); return a && (r.end === null || !a.here) ? { on: a.on } : {}; };
   let last: Visit | null = null; const asked = new Set(runs.filter((r) => r.end === null && !far.has(r)).slice(-OPEN_MAX)); // of older ones without an end nothing is known
@@ -144,11 +152,9 @@ export function look(runs: Run[], live: (run: string) => Live | null, alive_: Al
     const l = asked.has(noted) ? live(noted.run) : null, r = l?.left && l.left.at <= now + SKEW ? endedAs(noted, l.left) : noted;
     let result: Visit["result"] = r.result, ended = r.end, sign: number | null = r.end;
     if (r.end === null) {
-      const f = far.get(noted), said = f && f.sign !== null && f.sign <= now + SKEW ? Math.min(f.sign, now) : null, heard = f ? Math.max(r.sign, said ?? 0) : l ? Math.max(r.sign, l.at <= now + SKEW ? Math.min(l.at, now) : 0) : null, at = r.start ?? r.first, of = l ? alive_.filter((a) => a.sid === r.sid) : [];
-      const lives = f ? (said !== null && now - heard! <= QUIET ? true : null) : !asked.has(noted) ? null : !l ? false : r.script ? (!l.pid || (typeof l.space === "string" && l.space !== here) ? null : !stillRuns(l.pid, l.born || undefined) ? false : l.born ? true : null) : // without its mark the number can be any program's
-        of.some((a) => a.startedAt !== null && a.startedAt <= at + 1000) || (r.sid && (sure || of.length) ? false : null);
-      const never = !!l && !r.script && !l.agent && now - at > FIRST_CALL; // its call may have been refused after the line was written
-      result = never || lives === null ? null : lives ? "running" : "stopped"; sign = never ? null : heard; ended = result === "running" ? null : sign;
+      const f = far.get(noted), said = f && f.sign !== null && f.sign <= now + SKEW ? Math.min(f.sign, now) : null, heard = f ? Math.max(r.sign, said ?? 0) : l ? Math.max(r.sign, l.at <= now + SKEW ? Math.min(l.at, now) : 0) : null, at = r.start ?? r.first;
+      const is = f ? (f.stopped ? "stopped" : said !== null && now - heard! <= QUIET ? "running" : null) : !asked.has(noted) ? null : l ? lives(l, { sid: r.sid, script: r.script, at }, alive_, sure, now, here) : "stopped";
+      result = is === "never" ? null : is; sign = is === "never" ? null : heard; ended = result === "running" ? null : sign;
     }
     const at = r.start ?? r.first, worked = r.start === null || sign === null || sign < r.start || (r.end === null && result === null) ? null : Math.max(0, sign - r.start - r.silent);
     const v: Visit = { r, at, result, ended, quiet: result === "running" && sign !== null && now - sign > QUIET, sign: result === "running" ? sign : null, minutes: worked === null ? null : round(worked), ...on(noted), waited: !last ? null : last.result === "running" ? 0 : last.ended === null ? null : round(Math.max(0, at - last.ended)) };
@@ -199,7 +205,7 @@ export function sentenceOf(v: Visit, found: Visit[], why: string): string {
     const by = [...new Set(found.map((x) => (x.r.script ? SAY[x.r.station][1] : x.r.station === "review" ? "the Reviewer" : SAY[x.r.station][3])))];
     return `${who}${on} is fixing what ${by.join(" and ")} found${why ? `: ${why.replace(/[\s.]+$/, "")}` : ""}.${v.quiet ? " No sign of it for more than 15 minutes." : ""}`;
   }
-  if (v.result === "stopped") return `Stopped during ${during} (${who}).`;
+  if (v.result === "stopped") return `Stopped during ${during} (${who}${on && `,${on}`}).`;
   if (v.result === "pass") return `${found.length ? "The problem is fixed, to be checked again" : over} (${who}).`;
   if (v.result === null) {
     if (!v.on) return `How ${during} (${who}) ended is not recorded.`;
