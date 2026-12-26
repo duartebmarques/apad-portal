@@ -16,7 +16,7 @@ import type { Facts, Left, LeftKind, Outcome, Stopped, Trouble } from "./notes";
 import { lookAt, RECORD_WAIT, recordHeld } from "./notes";
 import { CURRENT, markOf, Quick, STEP, WAITS, type Ended } from "./notes-quick";
 import { type Said, type Why } from "./notes-start";
-import { itself, mainOf, placeOf, type Lives } from "./place";
+import { itself, mainOf, type Lives } from "./place";
 import { samePath } from "./paths";
 import { breath } from "./workrecord";
 import type { Folder, Job, Main, Setting } from "./notes-job";
@@ -235,7 +235,7 @@ export class NotesPortal {
   }
   /** The same for the Work page of a project or a worktree of it; null = nothing of it comes from other devices. */
   from(path: string): From | null {
-    if (!this.available || !this.s.on) return null; const main = placeOf(path)?.main, p = this.o.projects().find((x) => samePath(x.path, path)) ?? (main ? this.o.projects().find((x) => samePath(x.path, main)) : undefined), j = p && this.judged(p); if (!p || !j || j.state === "cannot") return null;
+    if (!this.available || !this.s.on) return null; const main = mainOf(path), p = this.o.projects().find((x) => samePath(x.path, path)) ?? (main ? this.o.projects().find((x) => samePath(x.path, main)) : undefined), j = p && this.judged(p); if (!p || !j || j.state === "cannot") return null;
     const r = this.s.results[p.path], h = this.heard(p.path, j.id, r?.id === j.id ? r : undefined), ids = [...new Set([...(h.news ?? []).map((n) => n.id), ...(h.stoppedOn ?? [])])]; if (!ids.length) return null;
     return { ...(h.asOf ? { asOf: h.asOf } : {}), ...(j.state === "out" ? { stopped: true as const } : {}), devices: ids.map((id) => ({ name: this.called(id), at: h.news?.find((n) => n.id === id)?.at ?? null, ...(h.stoppedOn?.includes(id) ? { stopped: true as const } : {}) })) };
   }

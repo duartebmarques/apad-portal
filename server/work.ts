@@ -1,5 +1,6 @@
 // D139 (b) to (d): what a project's work is, for the portal's Work page: what waits for the user, what is in progress, what
-// is planned and what was finished lately. Read only, from the project's own files (agent/tasks/*.md, agent/ideas/BACKLOG.md),
+// is planned and what was finished lately. Read only, from the project's own files (agent/tasks/*.md, agent/ideas/BACKLOG.md, or
+// the same in its private notes: `lookUp` in server/place.ts),
 // its main branch and the sessions the caller knows. The project may come from anybody: its files are data, read only when
 // they are regular files that no link leads out to; every text is one line, bounded, with what looks like a key hidden; the
 // page shows it as text, never as HTML. How far each task is comes from the record of its stages (server/workrecord.ts); a task
@@ -11,7 +12,8 @@ import { gitEnv } from "./integrate";
 import { readSmallFile, run } from "./os";
 import { key, plainText, real, samePath } from "./paths";
 import { deviceId } from "./notes-devices";
-import { commonDir, copiesOf, findGitDir, itself, parseOpen } from "./place";
+import { SECOND } from "./notes-start";
+import { commonDir, copiesOf, findGitDir, itself, lookUp, parseOpen } from "./place";
 import { mainBranch } from "./projects";
 import { hideName, hider, savedForms, type Mask } from "./hide";
 import { limit } from "./testswitch";
@@ -37,7 +39,7 @@ export interface Card {
   /** the session one tap opens; of a task that waits, the one opened from this page to answer it */
   session: string | null;
   /** a finished task: Claude Code's id of the session that belongs to it, whose conversation is still there (it may be open now) */ conv?: string;
-  /** an idea: its line in agent/ideas/BACKLOG.md, from 1 on; `sum` is then that of this line, without its line break */ line?: number;
+  /** an idea: its line in ideas/BACKLOG.md, from 1 on; `sum` is then that of this line, without its line break */ line?: number;
   /** an idea: whose wish it is */
   by: "user" | "claude" | null;
   /** how many steps of a task are recorded; null = not recorded */
@@ -78,7 +80,7 @@ export interface Who { open: Open[]; alive: Alive[]; sure: boolean; /** the sess
 /** A session of this project that is open now; `id` null = not started in this APAD; `sid`: Claude Code's id of it. */
 export interface Open { sid?: string | null; id: string | null; title: string; startedAt: number | null; turn: { s: TurnState; at: number; what?: TurnWhat | null } | null; /** the task of the page it was opened for */ task?: string | null }
 
-const TASKS = "agent/tasks", IDEAS = "agent/ideas/BACKLOG.md", FILE_MAX = 256 * 1024, TASKS_MAX = 200, NAMES_MAX = 2000, IDEAS_MAX = 200, LATELY = 10, GIT_RETRY = 60e3, WALK = 5000, PARTS_MAX = 100, NEEDS_MAX = 20, DAY = 24 * 3600e3;
+const TASKS = "agent/tasks", FILE_MAX = 256 * 1024, TASKS_MAX = 200, NAMES_MAX = 2000, IDEAS_MAX = 200, LATELY = 10, GIT_RETRY = 60e3, WALK = 5000, PARTS_MAX = 100, NEEDS_MAX = 20, DAY = 24 * 3600e3;
 const HEAD = 90, UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** The first word with a capital, unless it is a name of its own kind (`iPhone`, `v1.2`, `web/app.js`). */
 const sentence = (t: string) => (/^\p{Ll}+(?=[\s,:;]|$)/u.test(t) ? t[0].toUpperCase() + t.slice(1) : t);
@@ -159,10 +161,12 @@ export class Work {
     const secrets = this.secrets(), values = secrets.join("\0"); let kept = this.kept.get(key(dir));
     if (kept?.values !== values) this.kept.set(key(dir), kept = { values, saved: savedForms(secrets), hide: hider(savedForms(secrets)), landed: new Map(), files: new Map(), records: new Map(), opens: new Map(), live: new Map(), marks: new Map(), names: new Map(), git: null });
     const { hide, saved, names: shownNames } = kept, notes: Board["notes"] = [], live = new Set<string>(), runs = new Set<string>(), pause = breath(), now = Date.now(), tasks: Item[] = [], all = kept;
-    const file = <T>(rel: string, parse: (t: string) => T): Read<T> | null => { live.add(rel); return this.file(all, dir, rel, parse); };
+    // a folder below its checkout has its own agent/ while the state lies in the project; where it lies in the notes, they and the checkout count
+    const place = lookUp(dir), away = place?.kind === "absent", noted = place?.kind === "private", home = away || noted ? place!.top : dir, base = noted ? place!.main : dir, state = noted ? "agent/private/work" : "agent";
+    const file = <T>(rel: string, parse: (t: string) => T): Read<T> | null => { live.add(rel); return this.file(all, base, rel, parse); };
     const nameOf = (n: string) => { let s = shownNames.get(n); if (s === undefined) shownNames.set(n, s = hideName(n, hide, saved)); return s; };
-    const git = await this.git(kept, dir); if (git.failed) notes.push({ title: null, text: "The saved changes of this project could not be read just now." });
-    const own_ = deviceId(), pipe = recordsOf(dir, (at) => { live.add(OPEN + at); return this.open(all, at); }, (id) => ({ on: (id && hide(this.device(id))) || "another device", here: id === own_ })); if (pipe.note) notes.push({ title: null, text: pipe.note }); if (pipe.over) notes.push({ title: null, text: `The steps of ${count(pipe.over, "older copy", "older copies")} of this project are not shown.`, left: true });
+    const git = await this.git(kept, home); if (git.failed) notes.push({ title: null, text: "The saved changes of this project could not be read just now." });
+    const own_ = deviceId(), pipe = recordsOf(home, (at) => { live.add(OPEN + at); return this.open(all, at); }, (id) => ({ on: (id && hide(this.device(id))) || "another device", here: id === own_ })); if (pipe.note) notes.push({ title: null, text: pipe.note }); if (pipe.over) notes.push({ title: null, text: `The steps of ${count(pipe.over, "older copy", "older copies")} of this project are not shown.`, left: true });
     const add = async (name: string, t: Task | null, gone: Item["gone"], at: number | null, from?: Read<unknown>) => {
       const title = (rec: Rec | null) => sentence(cut(t?.title ?? "") || (rec ? cut(shown(rec, rec.title, hide)) : "") || cut(nameOf(name).replace(/[-_]+/g, " ").trim())), r = pipe.names.has(name) ? await this.record(all, pipe, name, now, pause) : null, rec = r?.got ?? null;
       const visits = rec ? look(rec.runs, (run) => { runs.add(run); return pipe.live ? liveOf(all, join(pipe.live, run), run) : null; }, who.alive, who.sure, now, r!.far && ((run) => awayOf(run, pipe.copies, r!.far!.get(run)))) : [], heads = rec?.heads ?? [];
@@ -170,30 +174,32 @@ export class Work {
       it.where = whereIs(it, hide, now); tasks.push(it); if (it.broken) notes.push({ title: it.title, text: `The record of its steps ${it.broken}` });
     };
 
-    const { names, note, over } = taskNames(dir); if (note) notes.push({ title: null, text: note });
+    const { names, seconds, note, over } = away ? NO_TASKS : taskNames(base, `${state}/tasks`, noted); if (note) notes.push({ title: null, text: note });
     if (over) notes.push({ title: null, text: `${count(over, "older task is", "older tasks are")} not shown.`, left: true });
     const known = new Set<string>(), titles = new Set<string>(), bare = (h: string) => plainText(cut(h.trim())).replace(/^task\s*:\s*/i, "");
     for (const name of names) {
-      await pause(); known.add(name); const r = file(`${TASKS}/${name}.md`, (t) => parseTask(t, hide)); if (!r) continue; // gone since the folder was listed
+      await pause(); known.add(name); const r = file(`${state}/tasks/${name}.md`, (t) => parseTask(t, hide)); if (!r) continue; // gone since the folder was listed
+      const more = seconds.get(name); if (more) notes.push({ title: sentence(r.got?.title ?? "") || sentence(cut(nameOf(name).replace(/[-_]+/g, " ").trim())), text: `Changed on two devices. Both versions are kept, and a session that starts here is told to join them.${more.some((n) => pipe.names.has(n)) ? " Steps recorded for the second version are not shown." : ""}`, left: true });
       if (r.got) { titles.add(bare(r.got.head)); await add(name, r.got, "", r.got.at, r); continue; }
       notes.push({ title: sentence(cut(nameOf(name).replace(/[-_]+/g, " ").trim())), text: `This task ${r.why}` }); // what is recorded of it still shows
       if (pipe.names.has(name)) { await add(name, null, "unread", null); if (!tasks.at(-1)!.visits.length) tasks.pop(); }
     }
-    for (const { name, at, task } of git.removed) if (!known.has(name) && !(task?.head && titles.has(bare(task.head)))) { known.add(name); await add(name, task, "removed", at); } // one that only got another file name is there already
+    for (const list of seconds.values()) for (const n of list) known.add(n); // no task of its own
+    for (const { name, at, task } of away ? [] : git.removed) if (!known.has(name) && !(noted && there(base, `${state}/tasks/${name}.md`)) && !(task?.head && titles.has(bare(task.head)))) { known.add(name); await add(name, task, "removed", at); } // one that only got another file name is there already
     for (const name of pipe.names) { // its file is only on another branch, or was removed long ago
       await pause(); if (known.has(name)) continue; known.add(name); await add(name, null, "elsewhere", null);
       const it = tasks.at(-1)!; if (!it.visits.length || titles.has(bare(it.rec!.title))) tasks.pop();
     }
-    await this.squashed(kept, dir, git, tasks.filter((it) => !it.added && it.rec?.heads.length && current(it.visits)?.result === "pass"), (it) => { it.added = true; it.where = whereIs(it, hide, now); });
+    await this.squashed(kept, home, git, tasks.filter((it) => !it.added && it.rec?.heads.length && current(it.visits)?.result === "pass"), (it) => { it.added = true; it.where = whereIs(it, hide, now); });
     standNow(tasks, who.open);
     for (const it of tasks) if (it.now.state === "done") it.conv = [...[...(it.rec?.old ?? []), ...(it.rec?.runs ?? [])].sort((x, y) => y.sign - x.sign).map((r) => r.sid), ...(who.by ?? []).filter((b) => b.task === it.id).map((b) => b.sid)].find((sid) => !!sid && UUID.test(sid) && this.talk(dir, sid)) ?? undefined; // a record can come from anybody
-    const ideas = file(IDEAS, (t) => parseBacklog(t, hide)); if (ideas && !ideas.got) notes.push({ title: "The list of plans", text: `It ${ideas.why}` });
+    const ideas = away ? null : file(`${state}/ideas/BACKLOG.md`, (t) => parseBacklog(t, hide)); if (ideas && !ideas.got) notes.push({ title: "The list of plans", text: `It ${ideas.why}` });
     for (const f of [kept.files, kept.marks]) for (const k of f.keys()) if (!live.has(k) && !pipe.names.has(k.slice(RECORD.length))) f.delete(k);
     for (const n of kept.live.keys()) if (!runs.has(n)) kept.live.delete(n);
     for (const n of kept.opens.keys()) if (!live.has(OPEN + dirname(n))) kept.opens.delete(n);
     for (const n of kept.records.keys()) if (!pipe.names.has(n)) kept.records.delete(n);
     for (const n of shownNames.keys()) if (!known.has(n)) shownNames.delete(n);
-    return { hide, notes, tasks, strip: tellUp(tasks), git, known, noted: names.length > 0 || ideas !== null, ideas: (ideas?.got ?? []).filter((i) => !i.task || !known.has(i.task)), marks: kept.marks };
+    return { hide, notes, tasks, strip: tellUp(tasks), git, known, noted: away || names.length > 0 || ideas !== null, away, ideas: (ideas?.got ?? []).filter((i) => !i.task || !known.has(i.task)), marks: kept.marks };
   }
 
   /** The board of a listed project. */
@@ -221,7 +227,8 @@ export class Work {
     if (sorted.length > IDEAS_MAX) b.notes.push({ title: null, text: `${count(sorted.length - IDEAS_MAX, "more plan is", "more plans are")} not shown.`, left: true });
     const newest = (x: Card, y: Card) => (y.at ?? 0) - (x.at ?? 0); b.done.sort(newest);
     for (const l of [b.waiting, b.progress]) l.sort((x, y) => Number(y.kind === "session") - Number(x.kind === "session") || newest(x, y)); // a session waits or works at this moment
-    return { ...b, ...firstLine(b) };
+    const first = firstLine(b), busy = b.waiting.length > 0 || b.progress.length > 0; if (k.away && busy) b.notes.push({ title: null, text: NOT_HERE, left: true });
+    return { ...b, ...first, ...(k.away && { empty: false, ...(!busy && { line: NOT_HERE }) }) };
   }
 
   /** One task's path; null = there is no such task, or its name is hidden and so not the only one of it. */
@@ -353,7 +360,7 @@ interface Item { name: string; id: string; title: string; t: Task | null; gone: 
   /** the same with what its sessions do now: `session` is the one that answers it, `since` when what that one does began */ now: Where & { session: Open | null; since: number | null };
   /** the session of a step that runs asks something */ asks: { v: Visit; session: Open; at: number; text: string } | null; /** the tasks that wait among those it is made of, however deep */ below: Item[] }
 interface Where { state: Card["state"]; group: "planned" | "progress" | "done"; text: string }
-interface Known { hide: Mask; notes: Board["notes"]; tasks: Item[]; /** those with a card under what waits */ strip: Set<Item>; git: Git; known: Set<string>; noted: boolean; ideas: Idea[]; marks: Map<string, string> }
+interface Known { hide: Mask; notes: Board["notes"]; tasks: Item[]; /** those with a card under what waits */ strip: Set<Item>; git: Git; known: Set<string>; noted: boolean; /** its state lies in private notes that are not here */ away: boolean; ideas: Idea[]; marks: Map<string, string> }
 /** What the sessions do changes where a task stands: one whose step runs waits while the session of that step asks (a session that runs
  *  steps of several tasks does not say for which one, and has its own card), and one that waits does not while the session opened to answer it works.
  *  A session opened from a task's page or card belongs to it as long as it is open: one card, the task's, that leads to it. */
@@ -458,13 +465,20 @@ function liveOf(kept: Kept, at: string, run: string): Live | null {
 /** Is `rel` in the project itself, no link or junction on the way? */
 const own = (dir: string, rel: string) => { const at = join(dir, ...rel.split("/")), r = real(at); return !!r && samePath(r, at); };
 
-/** The task files, newest first; `over`: how many more there are. */
-function taskNames(dir: string): { names: string[]; note: string; over: number } {
-  const at = join(dir, ...TASKS.split("/")); let all: string[]; try { lstatSync(at); } catch { return { names: [], note: "", over: 0 }; }
-  if (!own(dir, TASKS)) return { names: [], note: "The folder with this project's tasks is only a pointer to a folder kept somewhere else, so they are not shown.", over: 0 };
-  try { all = readdirSync(at).filter((n) => /^[^.].*\.md$/i.test(n) && !/^readme\.md$/i.test(n) && n.endsWith(".md")); } catch { return { names: [], note: "The folder with this project's tasks could not be read.", over: 0 }; }
+/** What the page says where the state lies in private notes that this computer does not have. */
+export const NOT_HERE = "This project's plan is kept in its maintainers' private notes, which are not on this computer.";
+const there = (dir: string, rel: string) => { try { lstatSync(join(dir, ...rel.split("/"))); return true; } catch { return false; } };
+/** `seconds`: of a task changed on two devices, the names of its other versions (server/notes-both.ts makes them). */
+interface Names { names: string[]; seconds: Map<string, string[]>; note: string; over: number }
+const NO_TASKS: Names = { names: [], seconds: new Map(), note: "", over: 0 };
+/** The task files in the folder `rel` of `dir`, newest first; `over`: how many more there are. `notes`: they are private notes. */
+function taskNames(dir: string, rel: string, notes: boolean): Names {
+  const at = join(dir, ...rel.split("/")), seconds: Names["seconds"] = new Map(); let all: string[]; if (!there(dir, rel)) return NO_TASKS;
+  if (!own(dir, rel)) return { ...NO_TASKS, note: "The folder with this project's tasks is only a pointer to a folder kept somewhere else, so they are not shown." };
+  try { all = readdirSync(at).filter((n) => /^[^.].*\.md$/i.test(n) && !/^readme\.md$/i.test(n) && n.endsWith(".md")); } catch { return { ...NO_TASKS, note: "The folder with this project's tasks could not be read." }; }
+  if (notes) { const is = new Set(all); all = all.filter((n) => { const name = n.slice(0, -3), first = name.replace(SECOND, ""); if (first === name || !is.has(`${first}.md`)) return true; seconds.set(first, [...(seconds.get(first) ?? []), name]); return false; }); }
   const seen = all.sort().slice(0, NAMES_MAX).map((n) => { let t = 0; try { t = lstatSync(join(at, n)).mtimeMs; } catch {} return { n: n.slice(0, -3), t }; }).sort((x, y) => y.t - x.t);
-  return { names: seen.slice(0, TASKS_MAX).map((x) => x.n), note: "", over: Math.max(0, all.length - TASKS_MAX) };
+  return { names: seen.slice(0, TASKS_MAX).map((x) => x.n), seconds, note: "", over: Math.max(0, all.length - TASKS_MAX) };
 }
 
 /** The last commits of the main branch, and the task files removed in its last WALK commits. Of these only the ones that
