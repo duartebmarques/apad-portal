@@ -338,6 +338,7 @@ dialog#menu { width: min(620px, calc(100vw - 24px)); max-height: 90vh; overflow:
 
 @media (max-width: 720px), (pointer: coarse) { #getstarted .fix, #getstarted > .act { min-height: 44px; } #getstarted > .act { min-width: 44px; top: 0; right: 0; } #getstarted > b { display: block; padding-right: 40px; } #getstarted ol { margin-top: 14px; } } /* a finger hits both, and neither lies on the other */
 #integ-list li.integ { margin: 8px 0; padding-bottom: 6px; list-style: none; }
+#integ-list .int-own { color: var(--dim); overflow-wrap: anywhere; }
 p.warn { color: var(--warn); }
 
 /* ---- D72 UX pass: rail header on one line, readable subtitles, the home panel ---- */

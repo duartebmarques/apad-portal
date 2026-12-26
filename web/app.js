@@ -2116,7 +2116,7 @@
     const sel = $("newproj-root"); sel.replaceChildren();
     for (const r of info.newProjectsRoots || []) { const o = document.createElement("option"); o.value = r; o.textContent = r; sel.append(o); }
     $("newproj-root-wrap").hidden = (info.newProjectsRoots || []).length < 2;
-    $("newproj-name").value = ""; $("newproj-create").disabled = true; newprojWhere();
+    integKept = false; $("newproj-name").value = ""; $("newproj-create").disabled = true; newprojWhere();
     $("newproj-error").textContent = info.playbook === false
       ? "The folder with the rules for Claude is missing. APAD menu → Health shows how to get it back."
       : !(info.newProjectsRoots || []).length ? "There is no folder for new projects in your settings (APAD menu → Settings → Where new projects go)." : "";
@@ -2131,8 +2131,8 @@
   }
   $("newproj-root").addEventListener("change", newprojWhere);
   $("newproj-cancel").onclick = () => $("newproj").close();
-  $("newproj-have").onclick = () => { $("newproj").close(); openInteg(""); $("integ-new").hidden = false; };
-  $("integ-new").onclick = () => { $("integ").close(); $("newproj").showModal(); $("newproj-name").focus(); }; // as it was left: what was typed stays
+  $("newproj-have").onclick = () => { $("newproj").close(); openInteg("", integKept); $("integ-new").hidden = false; };
+  $("integ-new").onclick = () => { integKept = true; $("integ").close(); $("newproj").showModal(); $("newproj-name").focus(); }; // as it was left: what was typed stays
   // QC-14: the rules, checked as you type (the server checks the same)
   const projNameError = (n) => !n ? "" : !/^[A-Za-z0-9]/.test(n) ? "must start with a letter or digit" : /[^A-Za-z0-9._-]/.test(n) ? "only letters, digits, '.', '_' and '-' (no spaces or slashes)"
     : n.length > 64 ? "at most 64 characters" : n.endsWith(".") ? "must not end with '.'" : n.endsWith(".git") ? "must not end with .git" : (lastProjects.projects || []).some((p) => p.name === n && p.root === ($("newproj-root").value || (info.newProjectsRoots || [])[0])) ? "a project with that name already exists" : "";
@@ -2156,24 +2156,23 @@
   });
 
   // ---- R15 Integrate a project: plain steps as a visible task, then the AI helper session in the project ----
-  let integAddRoot = false;
+  let integAddRoot = false, integBusy = false, integKept = false; // busy: an add is being asked for; kept: left for a new project
   const integSrc = () => ($("integ-src-github").checked ? "github" : "local");
   const integGoLabel = () => "Add project";
-  const integReady = () => { const none = !$(integSrc() === "github" ? "integ-link" : "integ-path").value.trim(); $("integ-go").disabled = none; $("integ-go").title = !none ? "" : integSrc() === "github" ? "Paste a link first" : "Choose a folder first"; }; // as Create: nothing to press before there is something to add
+  const integReady = () => { const none = !$(integSrc() === "github" ? "integ-link" : "integ-path").value.trim(); $("integ-go").disabled = none || integBusy; $("integ-go").title = !none ? "" : integSrc() === "github" ? "Paste a link first" : "Choose a folder first"; }; // as Create: nothing to press before there is something to add
   function integMode() {
     $("integ-local").hidden = integSrc() !== "local"; $("integ-github").hidden = integSrc() !== "github";
     integAddRoot = false; $("integ-ask").hidden = true; $("integ-go").textContent = integGoLabel(); $("integ-error").textContent = ""; integReady();
   }
   // first set-up only (D124): a project set up already keeps its rules files current by itself, from its own chip
-  function openInteg(path) {
+  function openInteg(path, kept) { // kept: as it was left, what was chosen stays
     const dl = $("integ-projects"); dl.replaceChildren();
     for (const p of lastProjects.projects || []) { const o = document.createElement("option"); o.value = p.path; o.label = p.name; dl.append(o); }
     const sel = $("integ-root"); sel.replaceChildren();
     for (const r of info.newProjectsRoots || []) { const o = document.createElement("option"); o.value = r; o.textContent = r; sel.append(o); }
     $("integ-root-wrap").hidden = (info.newProjectsRoots || []).length < 2;
-    $("integ-src-local").checked = true; $("integ-path").value = path || ""; $("integ-link").value = ""; $("integ-dest").textContent = ""; $("integ-untrusted").checked = false;
-    integMode(); $("integ-new").hidden = true;
-    integSetUp(null);
+    if (!kept) { $("integ-src-local").checked = true; $("integ-path").value = path || ""; $("integ-link").value = ""; $("integ-dest").textContent = ""; $("integ-untrusted").checked = false; integMode(); integSetUp(null); }
+    $("integ-new").hidden = true;
     if (info.playbook === false) $("integ-error").textContent = "The folder with the rules for Claude is missing. APAD menu → Health shows how to get it back.";
     if (!$("integ").open) $("integ").showModal();
     loadInteg();
@@ -2199,7 +2198,8 @@
     $("integ-error").textContent = "";
     const b = integSrc() === "github" ? { source: "github", link: $("integ-link").value.trim(), root: $("integ-root").value || undefined }
       : { source: "local", path: $("integ-path").value.trim(), untrusted: $("integ-untrusted").checked, addRoot: integAddRoot };
-    $("integ-go").disabled = true; // one request at a time: a double click asks once
+    if (integBusy) return;
+    integBusy = true; $("integ-go").disabled = true; // one request at a time: also while what is in the fields is changed
     try {
       fit.fit();
       const r = await api("/api/integrate", { method: "POST", body: JSON.stringify({ ...b, cols: term.cols, rows: term.rows }) });
@@ -2211,7 +2211,7 @@
         integAddRoot = true; $("integ-ask").hidden = false; $("integ-go").textContent = "Add the folder and the project";
         $("integ-ask").textContent = `${err.body.needsRoot.folder} is not in your project folders. APAD can add its folder ${err.body.needsRoot.parent} to your project folders, so this project (and the other folders in it) appear in the list.`;
       } else { $("integ-error").classList.remove("info"); $("integ-error").textContent = err.message; }
-    } finally { integReady(); }
+    } finally { integBusy = false; integReady(); }
   });
   // a folder set up with the playbook already: no second set-up; its rules files are kept current from its own line
   function integSetUp(path) {
@@ -2224,6 +2224,16 @@
     try { fit.fit(); const r = await api(path, { method: "POST", body: JSON.stringify({ ...body, cols: term.cols, rows: term.rows }) }); if (r.session) { $("integ").close(); attach(r.session); } loadInteg(); }
     catch (e) { if (e.message !== "unauthorized") $("integ-error").textContent = e.message; }
   }
+  // what the check found, in plain words with the button that does the rest; the tool's own line stays under Details
+  function checkSaid(x) {
+    const c = x.steps && x.steps.check, m = c && /(\d+)\/(\d+) checks/.exec(c.line || "");
+    if (!c) return "";
+    if (c.ok) return "The rules for Claude are set up.";
+    if (!m) return "APAD could not check how far the set-up is. Press Check again.";
+    if (x.setUp) return "Some of its rules files are not complete. APAD menu → Rules for Claude shows what needs you.";
+    const go = !x.helper ? "Start the set-up helper" : x.helper.running ? "Open the helper" : x.helper.canResume ? "Continue the helper" : "New helper session";
+    return `The set-up is not finished (${m[1]} of ${m[2]} checks pass). Press ${go}: a Claude session does the rest, together with you.`;
+  }
   async function loadInteg() {
     let r; try { r = await api("/api/integrations"); } catch { return; }
     api("/api/projects").then(setProjects).catch(() => {}); // a downloaded project is listed now
@@ -2232,8 +2242,8 @@
       const l = li("integ"), s = x.steps || {};
       const state = x.done ? "done" : x.helper && x.helper.running ? "helper running" : x.state === "failed" ? "stopped" : x.state === "preparing" ? "preparing…" : x.setUp ? "set up" : "ready for the helper";
       const lines = [s.clone && (s.clone.ok ? "downloaded" : s.clone.message), s.protect && s.protect.note, s.stamp && (s.stamp.ok ? `rules files added${s.stamp.committed ? " (a restore point was saved)" : ""}${s.stamp.note ? " — " + s.stamp.note : ""}` : s.stamp.note),
-        s.check && (s.check.line || s.check.why), x.state === "failed" && x.error].filter(Boolean);
-      l.innerHTML = `<b>${esc(x.name)}</b> <span class="tag">${esc(state)}</span>${x.untrusted ? ' <span class="tag" title="its own Claude settings, hooks and tools stay switched off">untrusted</span>' : ""}<br><small class="dim">${esc(x.workDir)}</small>` + lines.map((t) => `<br><small>${esc(t)}</small>`).join("");
+        checkSaid(x), x.state === "failed" && x.error].filter(Boolean);
+      l.innerHTML = `<b>${esc(x.name)}</b> <span class="tag">${esc(state)}</span>${x.untrusted ? ' <span class="tag" title="its own Claude settings, hooks and tools stay switched off">untrusted</span>' : ""}<br><small class="dim">${esc(x.workDir)}</small>` + lines.map((t) => `<br><small>${esc(t)}</small>`).join("") + (s.check && (s.check.line || s.check.why) ? `<details class="int-own"><summary>Details</summary><small>${esc(s.check.line || s.check.why)}</small></details>` : "");
       const row = document.createElement("div"); row.className = "row";
       const add = (label, run, primary) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (primary) b.className = "primary"; b.onclick = run; row.append(b); return b; };
       if (x.task && x.task.running) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add("Watch", () => { const t = lastSessions.find((q) => q.id === x.task.id); if (t) { $("integ").close(); attach(t); } }, true));
@@ -2635,7 +2645,9 @@
       if (x.message === "unauthorized" || gone()) return;
       if (x.body && x.body.changed && x.body.plan) rulesPlan(x.body.plan, "The rules files changed since this was shown, so nothing was written. Here is what would change now.");
       else rulesOneFail(plainFail(x), "Try again", () => { $("rules-go").click(); });
-    } finally { view.busy = false; if (rulesView === view) { $("rules-go").disabled = false; if ($("rules-go").textContent === "Updating…") $("rules-go").textContent = "Update rules"; } }
+    } finally { view.busy = false; if (rulesView === view) { $("rules-go").disabled = false; if ($("rules-go").textContent === "Updating…") $("rules-go").textContent = "Update rules";
+      // the pressed button rested or left: the focus stays in the dialog
+      if ($("rules").open && !$("rules").contains(document.activeElement)) $($("rules-go").hidden ? "rules-close" : "rules-go").focus(); } }
   };
   // Save my change: exactly the files shown, then whatever the project's state is after it (the update made, a choice, a wait)
   async function rulesSave(e) {
@@ -2753,14 +2765,14 @@
    *  refuses when it is another one by then, when the project is being updated or a session is in a turn. `out`: left out. */
   async function undoRun(es, out = []) {
     if (undoing) return;
-    const bad = out.map((e) => ({ name: e.name, text: "its folder is gone." })), ask = es.map((e) => ({ path: e.path, name: e.name, at: e.last.at })); let one = "", lost = false;
+    const bad = out.map((e) => ({ name: e.name, text: "its folder is gone." })), ask = es.map((e) => ({ path: e.path, name: e.name, at: e.last.at })), stayed = []; let one = null, lost = false;
     for (const [i, { path, name, at }] of ask.entries()) {
       if (lost) { bad.push({ name, text: "not asked, because APAD stopped answering." }); continue; }
       undoing = { path, i: i + 1, of: ask.length }; renderPbRules();
-      try { const r = await api("/api/project-update/undo", { method: "POST", body: JSON.stringify({ path, at }) }), u = (r.entry.last || {}).undone || { restored: [] }; setRule(r.entry); one = `${name}, ${filesN(u.restored.length)} put back`; }
-      catch (x) { if (x.message === "unauthorized") { undoing = null; return; } lost = !x.status; bad.push({ name, text: lost ? "APAD stopped answering. An Undo it had begun is finished when it starts again." : plainFail(x) }); }
+      try { const r = await api("/api/project-update/undo", { method: "POST", body: JSON.stringify({ path, at }) }), u = (r.entry.last || {}).undone || { restored: [] }; setRule(r.entry); one = { name, n: u.restored.length }; if ((u.left || []).length) stayed.push({ name, files: u.left.join(", ") }); }
+      catch (x) { if (x.message === "unauthorized") { undoing = null; return; } lost = !x.status; bad.push({ name, unknown: lost, part: x.status >= 500, text: lost ? "not known, because APAD stopped answering. Start APAD again; then this page shows whether it was undone." : plainFail(x) }); }
     }
-    undoing = null; undoSeen = false; undoSaid = { of: ask.length + out.length, one, bad };
+    undoing = null; undoSeen = false; undoSaid = { of: ask.length + out.length, one, bad, stayed };
     renderPbRules(); if (menuPage === "playbook" && $("menu").open && !document.querySelector("dialog#rules[open], dialog#ask[open]")) { $("pbm-undone").focus({ preventScroll: true }); $("pbm-undone").scrollIntoView({ block: "nearest" }); }
   }
   const undoOne = async (e) => { if (await undoAsk(e)) undoRun([e]); };
@@ -2771,11 +2783,18 @@
   function renderUndone() {
     const box = $("pbm-undone"), all = $("pbm-undo"), x = undoSaid, many = undoing && undoing.of > 1;
     all.hidden = undoWeek().filter(undoable).length < 2 && !many; all.disabled = !!undoing; all.textContent = many ? `Undoing ${undoing.i} of ${undoing.of}…` : "Undo all…";
-    box.hidden = !!undoing || !x; if (box.hidden) { box.replaceChildren(); return; }
+    box.hidden = !!undoing || !x; if (box.hidden) { box.replaceChildren(); delete box.dataset.said; return; }
     if ($("menu").open && menuPage === "playbook") undoSeen = true;
-    const good = x.of - x.bad.length; box.className = `art-note${!x.bad.length ? " notes-good" : good ? "" : " art-bad"}`;
-    const said = nEl("b", "", !good ? "Nothing was undone." : x.of === 1 ? `Undone: ${x.one}.` : x.bad.length ? `Undone in ${good} of ${x.of} projects. Not undone:` : `Undone in all ${x.of} projects.`);
-    box.replaceChildren(nEl("p", "", said), ...(x.bad.length ? [nEl("ul", "", ...x.bad.map((b) => nEl("li", "", nEl("b", "", b.name), `: ${b.text}`)))] : [])); // the others say it in their rows
+    const good = x.of - x.bad.length, unknown = x.bad.some((b) => b.unknown), list = (rows) => nEl("ul", "", ...rows.map(([name, text]) => nEl("li", "", nEl("b", "", name), `: ${text}`)));
+    // only what is known is said: "nothing" only where APAD refused each one or never asked
+    const head = !good ? (unknown ? (x.of === 1 ? "Not known whether it was undone." : "Not known whether anything was undone.") : x.bad.some((b) => b.part) ? "Not undone:" : "Nothing was undone.")
+      : x.of === 1 ? (x.one.n ? `Undone: ${x.one.name}, ${filesN(x.one.n)} put back.` : `No file of ${x.one.name} was put back.`)
+      : x.bad.length ? `Undone in ${good} of ${x.of} projects. ${unknown ? "Not undone, or not known" : "Not undone"}:` : `Undone in all ${x.of} projects.`;
+    const kids = [nEl("p", "", nEl("b", "", head)), ...(x.bad.length ? [list(x.bad.map((b) => [b.name, b.text]))] : []), // the others say it in their rows
+      ...(x.stayed.length ? [nEl("p", "", "Not put back, because you changed them since the update:"), list(x.stayed.map((s) => [s.name, s.files]))] : [])];
+    box.className = `art-note${!x.bad.length && !x.stayed.length ? " notes-good" : good ? "" : " art-bad"}`;
+    const said = kids.map((k) => k.textContent).join("\n"); if (box.dataset.said === said) return; // a new node is read out again
+    box.dataset.said = said; box.replaceChildren(...kids);
   }
   function ruleRow(e, c) {
     const l = li("pr-p"), last = lastSaid(e.last), why = c === "error" || c === "waiting" || c === "unsaved" ? rulesWhy(e) : c === "choice" ? `${plural(e.counts.choice, "line or file differs", "lines or files differ")} from APAD's rules. Keep yours, or take the new text?` : "", busy = undoing && undoing.path === e.path, key = (b, k) => { b.dataset.k = `${k}:${pkey(e.path)}`; return b; };
@@ -2869,7 +2888,9 @@
       const np = new Set(others.filter((o) => o.project).map((o) => o.project)).size, og = others.some((o) => !o.project);
       const who = [np ? `${np} project${np > 1 ? "s" : ""}` : "", og ? "your global Claude instructions" : ""].filter(Boolean).join(" and ");
       // D75d: which copy is used is the path in each project's own CLAUDE.md; this folder's playbook is not involved
-      line(`${who} use${np === 1 && !og ? "s" : ""} the rules of another APAD folder (${[...new Set(others.map((o) => o.target))].join(", ")}), not this folder's. That works as it is: that copy keeps itself up to date, and lessons from ${np === 1 && !og ? "it" : "them"} go there.`);
+      // named by the folder, never by its path (D76): the APAD folder the rules lie in; the whole path is the tooltip
+      const paths = [...new Set(others.map((o) => o.target))], name = (t) => { const d = t.split(/[\\/]+/).filter(Boolean); return (d.at(-1) === "agentic-pipeline-playbook" && d.at(-2)) || d.at(-1) || t; };
+      line(`${who} use${np === 1 && !og ? "s" : ""} the rules of another APAD folder (${[...new Set(paths.map(name))].join(", ")}), not this folder's. That works as it is: that copy keeps itself up to date, and lessons from ${np === 1 && !og ? "it" : "them"} go there.`).title = paths.join("\n");
       add(covExcept("only when projects use another APAD folder's playbook", btn("banner-act quiet", "Switch to this folder&#39;s rules…", "Shows each file that would change first; nothing is written until you confirm", () => openRepoint(true)))); };
     const calm = () => { parts = []; grp = null; upd(); other(); return parts; }; // made twice: the panel's until step 6 of the drawer, and the page's
     { const l = calm(); info.replaceChildren(...l); info.hidden = !l.length; }
@@ -3000,10 +3021,10 @@
   function renderPbTag() {
     // counted is only what waits for the person; what goes on by itself, and what they took back, is not
     const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", due = rulesNeed(), need = due.length, all = [...rulesBy.values()], n = (f) => all.filter(f).length, yours = n((e) => rulesCat(e) === "unsaved" || e.cause === "identity"), later = n((e) => rulesCat(e) === "waiting") , undone = n((e) => rulesCat(e) === "undone"), held = yours || later || undone;
-    const text = st === "missing" || st === "no-git" ? PB_TAG[st] : !rulesLoaded ? "checking…" : !all.length ? "no project uses them yet" : need ? `${need} need${need === 1 ? "s" : ""} you` : yours ? `${yours} waiting for you` : later ? `${later} to update later` : undone ? `${undone} undone by you` : "up to date";
+    const rules = !rulesLoaded ? "checking…" : !all.length ? "no project uses them yet" : need ? `${need} need${need === 1 ? "s" : ""} you` : yours ? `${yours} waiting for you` : later ? `${later} to update later` : undone ? `${undone} undone by you` : "up to date", text = st === "missing" || st === "no-git" ? PB_TAG[st] : rules;
     $("pb-state").textContent = text; $("pb-state").className = "tag " + (st === "missing" ? "pb-missing" : due.some((e) => rulesCat(e) === "choice") ? "pb-uncommitted" : need || held ? "" : st === "no-git" ? "pb-no-git" : "pb-clean");
     const old = !need && st !== "missing" && ((pb.stale || []).length || (pb.global || []).length); // an old address in a project's files: its notice stands on top of the page
-    $("nav-playbook").textContent = old ? "an old address to repair" : text; $("nav-playbook").className = st === "missing" ? "notes-bad" : rulesLoaded && need || old ? "notes-warn" : "";
+    $("nav-playbook").textContent = old ? "an old address to repair" : st === "no-git" ? rules : text; // the page changes files: only the playbook's lessons are read-only $("nav-playbook").className = st === "missing" ? "notes-bad" : rulesLoaded && need || old ? "notes-warn" : "";
   }
   function renderPbPage() {
     const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", n = (pb.changed || []).length;

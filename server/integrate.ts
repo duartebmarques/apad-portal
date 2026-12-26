@@ -323,7 +323,7 @@ export async function prepare(state: string, id: string, pb: string, o: { token?
   const c = await adoptionCheck(pb, r.workDir, checkArgs(r));
   r.steps.check = verdictStep(c);
   r.state = "ready"; delete r.error; saveRec(state, r);
-  say(`${c.line ?? c.why}\n\nReady.${setUp ? "" : " Start the integration helper from the Integrate dialog in the portal."}\n`);
+  say(`${c.line ?? c.why}\n\nReady.${setUp ? "" : " To go on, open \"Add a project\" and press \"Start the set-up helper\" there."}\n`);
   return r;
 }
 
