@@ -789,6 +789,10 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
     is("moved under another heading, a line added", "## Now\n- ship it\n- b\n\n## Done\n- a\n", "## Now\n- ship it\n- b\n- new\n\n## Done\n- a\n", "## Now\n- b\n\n## Done\n- a\n- ship it\n", null);
     is("a log's line a second time, another line", "Log:\n- tests passed\n- fix\n", "Log:\n- tests passed\n- fix\n- more\n", "Log:\n- tests passed\n- fix\n- tests passed\n", "Log:\n- tests passed\n- fix\n- more\n- tests passed\n");
     is("another order, a line added", "- a\n- b\n- c\n", "- a\n- b\n- c\n- d\n", "- c\n- a\n- b\n", null);
+    { const D = "Log:\n- 2026-12-01 a\n", d = (n: string, w: string) => `- 2026-12-${n} ${w}\n`;
+      is("a log's entries by their day", D, `${D}${d("02", "g")}  more\n${d("05", "g")}`, `${D}${d("03", "h")}`, `${D}${d("02", "g")}  more\n${d("03", "h")}${d("05", "g")}`); is("each side's own order kept", D, `${D}${d("05", "g")}${d("02", "g2")}`, `${D}${d("03", "h")}`, `${D}${d("03", "h")}${d("05", "g")}${d("02", "g2")}`);
+      is("the rest of an item before a new one in it", "- k\n", "- k\n  which fails\n", "- k\n  - retried once\n", "- k\n  which fails\n  - retried once\n"); is("both go on with one item", "- k\n", "- k\n  g\n", "- k\n  h\n", null); }
+    check("joining: a log stays in the order of its days, and an item whole", !wrong.length, wrong.join("\n")); wrong = [];
     check("joining: a line moved, put in another order or written a second time on one device is never dropped for what the other added", !wrong.length, wrong.join("\n")); wrong = [];
     is("the same line under two new headings", "## A\n- k\n", "## A\n- k\n\n## B\n- [ ] release\n", "## A\n- k\n\n## C\n- [ ] release\n", null); is("the same line under two headings", "## A\n- k\n\n## B\n- l\n", "## A\n- k\n- release\n\n## B\n- l\n", "## A\n- k\n\n## B\n- l\n- release\n", "## A\n- k\n- release\n\n## B\n- l\n- release\n");
     is("removed on one, the same words elsewhere on the other", "## A\n- review\n- k\n\n## B\n- z\n", "## A\n- k\n\n## B\n- z\n", "## A\n- review\n- k\n\n## B\n- z\n\n## C\n- review\n", null);

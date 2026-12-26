@@ -114,14 +114,22 @@ function placed(kept: Line[], side: Line[]): number[] | null {
   j = side.length - 1; for (let i = kept.length - 1; i >= 0; i--) { while (side[j].key !== kept[i].key) j--; if (at[i] !== j--) return null; }
   return at;
 }
+/** A log's new entries, each with the lines that belong to it; null = not every one begins with its day. */
+function dated(ls: Line[]): { day: string; ls: Line[] }[] | null {
+  const out: { day: string; ls: Line[] }[] = [];
+  for (const l of ls) { const day = /^[-*+]\s+(?:\[[ xX]\]\s+)?\**(\d{4}-\d\d-\d\d(?:[ T]\d\d:\d\d)?)/.exec(l.t)?.[1]; if (day) out.push({ day, ls: [l] }); else if (out.length && /^\s/.test(l.t)) out.at(-1)!.ls.push(l); else return null; }
+  return out;
+}
 /** The lines two sides added at one place: once where one side has all of the other's, null where they share only some.
- *  Else one behind the other by their text, never by who was first: every device makes the same of them. */
+ *  Else a log's entries by their day, all others one behind the other by their text, never by who was first: every device makes the same of them. */
 function added(a: Line[], b: Line[]): Line[] | null {
   const holds = (x: Line[], y: Line[]) => { let i = 0; for (const l of x) if (i < y.length && y[i].t === l.t && y[i].key === l.key) i++; return i === y.length; };
   if (a.length === b.length && holds(a, b)) return a.map((l, i) => ({ ...l, gap: Math.max(l.gap, b[i].gap) }));
   if (holds(a, b)) return a; if (holds(b, a)) return b;
   const has = new Set(a.map((l) => l.key)), text = (ls: Line[]) => ls.map((l) => l.t).join("\n"); if (b.some((l) => has.has(l.key))) return null;
-  return text(a) < text(b) ? [...a, ...b] : [...b, ...a];
+  const goesOn = (ls: Line[]) => !!ls.length && ls[0].list && !ls[0].gap && !ITEM.test(ls[0].t); if (goesOn(a) || goesOn(b)) return goesOn(a) && goesOn(b) ? null : goesOn(a) ? [...a, ...b] : [...b, ...a]; // the rest of the item above comes before anything new
+  const x = dated(a), y = dated(b); if (!x || !y) return text(a) < text(b) ? [...a, ...b] : [...b, ...a];
+  const out: Line[] = []; while (x.length && y.length) out.push(...(`${x[0].day}\n${text(x[0].ls)}` < `${y[0].day}\n${text(y[0].ls)}` ? x : y).shift()!.ls); for (const e of [...x, ...y]) out.push(...e.ls); return out;
 }
 /** What one side changed, else what the other has; `both`: when each changed it in its own way. */
 const either = <T>(from: T, a: T, b: T, both: T): T => a === b ? a : a === from ? b : b === from ? a : both;
