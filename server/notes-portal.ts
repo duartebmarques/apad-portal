@@ -47,7 +47,7 @@ export type ProjectState = { project: string; name: string; id: string; group: "
   /** each other device that sent something of it (id), and when it recorded the last of that; the newest first */ news?: { id: string; at: string }[];
   /** the other devices (ids) on which its user stopped it: nothing more comes from there. A device with an older APAD does not say so */ stoppedOn?: string[] };
 /** For the Work page: how old what it shows of other devices is, and which of them are stopped, by name. `asOf`, `at`, `stopped`: as in a project's state (asOf, news, stoppedOn). */
-export interface From { asOf?: string; devices: { name: string; at: string | null; stopped?: true }[] }
+export interface From { asOf?: string; /** its user stopped it on this computer */ stopped?: true; devices: { name: string; at: string | null; stopped?: true }[] }
 export interface NotesState { available: boolean; on: boolean; /** the yes is there, a sign-in to GitHub (or GitHub) is not */ want: boolean; /** what keeps that yes from going through, in words */ why: string | null; /** and its kind, where it is a trouble */ cause: Trouble["kind"] | null; /** when APAD tries that yes again by itself */ next: string | null; signin: "settings" | "cli" | "none"; account: string | null; repo: { name: string; url: string } | null; every: number; me: { id: string; name: string; system: string }; suggest: string;
   devices: { id: string; name: string; system: string; seen: string; me: boolean }[]; running: boolean; last: string | null; trouble: Trouble | null; projects: ProjectState[] }
 
@@ -213,7 +213,7 @@ export class NotesPortal {
     }
     return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, cause: this.available && this.s.want && !this.s.on ? this.wantWhy?.kind ?? null : null, next: this.available && this.s.want && !this.s.on && this.wantWhy && this.wantNext > Date.now() ? new Date(this.wantNext).toISOString() : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
       devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: this.busy, last: this.s.last,
-      trouble: this.trouble && this.s.on ? troubleWords(this.trouble, { repo: repo ?? NOTES_REPO, machine: this.machine }) : null, projects: list };
+      trouble: (this.trouble || this.quick.unheard) && this.s.on ? troubleWords(this.trouble ?? { kind: "offline", text: "" }, { repo: repo ?? NOTES_REPO, machine: this.machine }) : null, projects: list };
   }
   /** The account and repository to show: while on, those private notes were turned on for; while off, those turning on
    *  would use, so the ones of the sign-in as it is now. */
@@ -234,7 +234,7 @@ export class NotesPortal {
   from(path: string): From | null {
     if (!this.available || !this.s.on) return null; const main = placeOf(path)?.main, p = this.o.projects().find((x) => samePath(x.path, path)) ?? (main ? this.o.projects().find((x) => samePath(x.path, main)) : undefined), j = p && this.judged(p); if (!p || !j || j.state === "cannot") return null;
     const r = this.s.results[p.path], h = this.heard(p.path, j.id, r?.id === j.id ? r : undefined), ids = [...new Set([...(h.news ?? []).map((n) => n.id), ...(h.stoppedOn ?? [])])]; if (!ids.length) return null;
-    return { ...(h.asOf ? { asOf: h.asOf } : {}), devices: ids.map((id) => ({ name: this.called(id), at: h.news?.find((n) => n.id === id)?.at ?? null, ...(h.stoppedOn?.includes(id) ? { stopped: true as const } : {}) })) };
+    return { ...(h.asOf ? { asOf: h.asOf } : {}), ...(j.state === "out" ? { stopped: true as const } : {}), devices: ids.map((id) => ({ name: this.called(id), at: h.news?.find((n) => n.id === id)?.at ?? null, ...(h.stoppedOn?.includes(id) ? { stopped: true as const } : {}) })) };
   }
   private changed() { if (!this.available) return; const s = this.state(), t = JSON.stringify(s); if (t !== this.sentState) { this.sentState = t; this.o.push(s); } }
 

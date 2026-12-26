@@ -54,6 +54,8 @@ export class Quick {
    *  time still grows, because a round is dear. */
   silent(now: number, none = false) { if (none && !this.back) this.down.until = Math.max(this.down.until, now + Math.min(ASK * 2 ** this.mute++, SILENT, this.most())); else this.fail(this.down, now); }
   answered() { this.down = { fails: 0, until: 0 }; this.mute = 0; this.back = false; }
+  /** Two questions in a row had no answer at all: the network, not one lost question. */
+  get unheard(): boolean { return this.mute > 1; }
   /** What concerns this path alone failed · worked. */
   failed(path: string, now: number): number { return this.fail(this.at(path), now); }
   worked(path: string) { const s = this.at(path); s.fails = s.until = 0; }

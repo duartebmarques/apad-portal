@@ -31,6 +31,7 @@ Log:
 - 2026-12-26 step 2, the quick sync, built (D101 j) and reviewed. Pressing OK on a line of private notes no longer lets it come back for a moment: the page holds it back until the server has the answer. On Windows the check of a held file tells its holder to let go instead of guessing when it does.
 - Answer: changed, the line that came back is a race that main had too; the repair in the page mends it there.
 - Answer: changed, the size loop of the two-device check waits for the panel now; it waited for a text that never came.
+- 2026-12-26 step 2, the pages' words: Private notes says how many projects wait to be sent and since when, and one newest time; the Work page has one line when steps of other devices may be missing; times on an open task's page move on with the page's 30 s timer. For it the server also gives `trouble` offline after two questions without an answer, and `from.stopped`. Passed: the notes and work parts of uicheck; tried on the stage of two devices.
 
 Open, for the design:
 - decisions (docs/spec) and rules (agent/RULES.md) belong to the code and stay in the project
