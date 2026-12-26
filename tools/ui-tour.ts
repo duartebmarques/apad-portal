@@ -404,7 +404,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
     await p.ev(unfake); await p.ev(closeNote);
     await shoot(p, "update-waiting", "between the question and the result: APAD restarts, the page waits and comes back by itself", answer("Promise.resolve(new Response('{\"ok\":true}',{status:200,headers:{'content-type':'application/json'}}))"));
   }
-  await p.ev(closeAll); await p.ev(unfake); await p.ev(`location.reload(); 0`); await p.waitFor(`document.body && !document.body.classList.contains('locked') && ${menuButton}`, 10000); await hideGetStarted(p);
+  await p.ev(closeAll); await p.ev(unfake); await p.reload(`!document.body.classList.contains('locked') && ${menuButton}`, 10000); await hideGetStarted(p);
   await p.ev(`${refreshPanel}; 1`); await p.waitFor(`document.getElementById('updnote').hidden && document.getElementById('topnote').hidden`, 8000); await hideGetStarted(p);
   await p.ev(unfake);
   await shoot(p, "menu-health-log", "APAD menu → Health → Advanced → Show the log", async (pg) => { await menuAt("health", true)(pg); await pg.ev(`document.getElementById('menu-log').click(); 1`); await pg.waitFor(`!document.getElementById('log-box').hidden`, 8000); await pg.ev(`document.getElementById('log-box').scrollIntoView({block:'end'}); 1`); }, PAGES);
@@ -465,7 +465,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
       need(await q.ev(`new Set(${sessionRows}.map((x)=>x.offsetHeight)).size===1&&[...document.querySelectorAll('${inSessions(".s-state", ".s-nums")}')].every((x)=>x.scrollWidth<=x.clientWidth)`), "the sidebar's rows differ in height, or a state or the numbers are cut");
       need(rows === "garden-planner/sign-up page/23% context · $1.84, recipes//61% context · $12.30, garden-planner//8% context · $0.42, recipes/fix the tests/35% context · $3.07 pb-open,apad-menu", `the sidebar's rows are not project, name and numbers, or its Tools are others: ${rows}`);
     }, PANEL_SCROLL);
-    await p.ev(`location.reload(); 1`); await Bun.sleep(300); need(await p.waitFor(`document.body && !document.body.classList.contains('locked') && document.querySelector('${inProjects(".item")}')`, 15000), "the page did not come back"); }
+    need(await p.reload(`!document.body.classList.contains('locked') && document.querySelector('${inProjects(".item")}')`, 15000), "the page did not come back"); }
   await shoot(p, "project-dialog", "a project's dialog (a click on data-tools in the sidebar): its past conversations to continue or pick", (q) => proj(q), PROJECT_DIALOG);
   await shoot(p, "project-dialog-older", "the end of its list of past conversations: Show older brings the next ones", async (q) => { await proj(q); await q.waitFor(`!!document.querySelector('${EARLIER_MORE}')`, 8000); await q.ev(`document.querySelector('${EARLIER_MORE}').scrollIntoView({block:'end'}); 1`); });
   await shoot(p, "project-dialog-advanced", "a project's dialog with Advanced and Show details opened", (q) => proj(q, `(()=>{for(const d of document.querySelectorAll('${PROJECT_DIALOG} details'))d.open=true;return 1})()`), PROJECT_DIALOG);
@@ -584,7 +584,7 @@ async function fullTour() {
   await hideGetStarted(p);
   await p.waitFor(`/62/.test(document.getElementById('u-account').textContent)`, 8000);
   await shoot(p, "home-normal", "no session open; usage fresh (5h 34%, week 62%, Fable week 81%); 3 sessions (1 live; 2 closed by the user, of which data-tools can be resumed); a configured project folder that does not exist (sidebar warning)");
-  rmSync(join(tmp, "state1", "remote-control-notice-seen"), { force: true }); await p.ev(`location.reload(); 0`);
+  rmSync(join(tmp, "state1", "remote-control-notice-seen"), { force: true }); await p.reload();
   await p.waitFor(`/Remote Control/.test(document.getElementById('topnote').textContent)`, 10000); await hideGetStarted(p);
   await shoot(p, "home-remote-control-notice", "the one-time note after the update that made Remote Control the default (D95)");
   await p.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='OK').click(); 0`); await p.waitFor(`document.getElementById('topnote').hidden`, 5000);
@@ -734,7 +734,7 @@ async function fullTour() {
       const pbPage = async (pg: Page) => { await menuAt("playbook", true)(pg); }; // its maintainers' fold open // D124: the playbook's own upkeep is on the Playbook page
       await shoot(pL, "suggest-no-signin", "the suggestion dialog before any GitHub sign-in on this computer", async (pg) => { await pbPage(pg); await pg.ev(clickText("Suggest to the playbook's maintainers…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); }, "#suggest");
       await sL.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: TOUR_GH_TOKEN }) });
-      await sL.api("/api/playbook?fresh=1"); await pL.ev(`location.reload(); 1`); await Bun.sleep(2500); await hideGetStarted(pL);
+      await sL.api("/api/playbook?fresh=1"); await pL.reload(); await Bun.sleep(2500); await hideGetStarted(pL);
       await shoot(pL, "home-playbook-local-changes", "the start screen: GitHub has a newer version, the playbook has a local commit (this computer may not push) and unsaved work, and a project (shop-api) set up with an older playbook whose rules update waits", async (pg) => { await pg.ev(closeAll); });
       await shoot(pL, "home-playbook-sidebar", "the same state with the sidebar open (a phone: from ☰): shop-api's row says what it needs; the playbook's own upkeep is not here but on the Playbook page", railOpen);
       await shoot(pL, "menu-playbook-upkeep", "APAD menu → Playbook in that state: the projects' rules, then the playbook itself with its upkeep (bring in the newer version, suggest to its maintainers)", pbPage, PAGES);
@@ -746,7 +746,7 @@ async function fullTour() {
       // the unsaved work saved: Send can be pressed; sent (a stand-in fork); sent again = the open suggestion is updated
       G(pbL, "add", "-A"); G(pbL, "commit", "-qm", "docs: a second lesson");
       gh.onFork((_f, to) => { const d = join(hub, to.owner.login); mkdirSync(d, { recursive: true }); Bun.spawnSync(["git", "clone", "-q", "--bare", bare, join(d, `${to.name}.git`)]); });
-      await sL.api("/api/playbook?fresh=1"); await pL.ev(`location.reload(); 1`); await Bun.sleep(2500);
+      await sL.api("/api/playbook?fresh=1"); await pL.reload(); await Bun.sleep(2500);
       const openSug = async (pg: Page) => { await pbPage(pg); await pg.ev(clickText("Suggest to the playbook's maintainers…") + "||" + clickText("Update the suggestion…")); await pg.waitFor(`!/checking/.test(document.getElementById('suggest-msg').textContent)`, 15000); };
       await shoot(pL, "suggest-ready", "the suggestion dialog with two saved local commits: ready to send", openSug, "#suggest");
       await shoot(pL, "suggest-sent", "after Send: the suggestion is on GitHub (a stand-in), with its link (the phone shot sends again after the desktop one: updated)", async (pg, size) => { await openSug(pg, size); await pg.ev(`document.getElementById('suggest-go').click(); 1`); await pg.waitFor(`!document.getElementById('suggest-done').hidden`, 30000); }, "#suggest");
