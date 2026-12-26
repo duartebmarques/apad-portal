@@ -93,7 +93,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[]; pictu
       };
       const p: Page = {
         send, ev, key,
-        async shot(file) { await ev("document.fonts.ready.then(()=>1)"); const r = await send("Page.captureScreenshot", { format: "png" }); await Bun.write(file, Buffer.from(r.result.data, "base64")); },
+        async shot(file) { await ev("document.fonts.ready.then(()=>1)"); const c = send("Page.captureScreenshot", { format: "png" }), r = await Promise.race([c, Bun.sleep(3000).then(() => send("Page.bringToFront")).then(() => c)]); /* a page behind another is sometimes not drawn, and its picture then never comes */ await Bun.write(file, Buffer.from(r.result.data, "base64")); },
         // a throwing/syntax-error expression counts as false (ev() would return the error text, which is truthy)
         async waitFor(expr, ms = 10000) { const ok = await until(async () => (await ev(`(()=>{try{return !!(${expr})}catch(e){return false}})()`)) === true, ms, 100, expr); if (!ok) gaveUp.push(expr.replace(/\s+/g, " ").slice(0, 200)); return ok; },
         async viewport(w, h, dpr = 1, mobile = false) { await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: dpr, mobile }); },
