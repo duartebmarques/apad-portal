@@ -47,7 +47,7 @@ export async function safetyPageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const MEM = "what Claude remembers about them,", cardSays = String(await text(note)), over: string[] = [];
     for (const [w, h, mobile] of [[1280, 800, false], [390, 844, true], [360, 780, true]] as const) {
       await pg.viewport(w, h, mobile ? 2 : 1, mobile); await pg.waitFor(`innerWidth===${w}&&${notesPlaced}${mobile ? `&&${panelAway}` : ""}`); const m = String(await pg.ev(IN_REACH)); if (m) over.push(`${w}: ${m}`); await shot(pg, `safety-card-memory-${w}`); }
-    await pg.viewport(1280, 800); await pg.ev(`window.apad.withInfo({notesMemoryOut:true}); 1`); const cardOut = String(await text(note)); await pg.ev(`window.apad.withInfo({notesMemoryOut:false}); 1`);
+    await pg.viewport(1280, 800); const cardOut = String(await pg.ev(`(()=>{window.apad.withInfo({notesMemoryOut:true});const t=${note}.textContent;window.apad.withInfo({notesMemoryOut:false});return t})()`)); // in one go: the server may tell the page how it is at any moment
     check("keep my work safe: the card names Claude's memory among what goes, whole and with its buttons in reach at each size; where the user left it out it is not named", cardSays.split(MEM).length === 2 && !cardOut.includes("remembers") && /of all your projects, and a record of their tasks/.test(cardOut) && !over.length, J({ cardSays, cardOut, over }));
 
     // ---- No thanks, and a reload ----
