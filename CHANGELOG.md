@@ -2,32 +2,32 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD 1.4.0 (2026-12-26)
-A new side panel, a calmer look, and Claude's memory on all your devices.
+A new look: the side panel shows what needs you first, the menu moved, and three pages have new names.
 
 ### Added
-- **Side panel:** what needs you comes first, with Claude's question in full.
-- **Session menu**, behind the dots: rename, end or start a session.
-- **Start page:** what needs you, or where you were last.
-- **Claude's memory** of each project goes with your private notes. You are told 15 minutes before, and can leave it out. APAD holds back passwords it recognises, but it cannot recognise all.
-- **Usage:** your tightest limit at the bottom of the panel. Press it for all limits.
+- **Start page:** with no session open, it shows what needs you or where you were last.
+- **Claude's memory sync:** with *Private notes* on, what Claude remembers about each project is copied to your private GitHub repository and your other devices. You are told 15 minutes before and can choose *Leave it out*. APAD holds back passwords, but cannot recognise every one.
 
 ### Changed
-- **New look.** Green is the next step, amber waits for you, red did not work.
-- **Private notes** reach your other open devices within about a minute.
+- **Menu moved:** it is now at the bottom of the side panel. Pages you need less are under *More*.
+- **Git and Remote Control moved:** they are behind the dots at the top right.
+- **Phone buttons moved:** attaching files and the row of keys are behind the dots at the top.
 - **New names:** *Playbook* is now *Rules for Claude*, *Health* is *Check APAD*, *Artifacts* is *Published pages*.
-- **Rules for Claude** shows what each update did, with *Undo*.
-- **New project** can also add a folder or GitHub link you already have.
-- **On a phone**, attaching files and the row of keys are behind the dots at the top.
+- **Improved side panel:** what needs you is at the top, with Claude's question in full.
+- **Simpler session actions:** the dots beside a session rename or end it. You can continue an ended session later.
+- **Improved usage view:** the limit you are closest to is at the bottom of the side panel. Press it for all limits.
+- **Improved rules updates:** see what the last update changed in each project, and take it back with *Undo*.
+- **Improved New project:** it can also add a folder or GitHub link you already have.
+- **New look:** green is your next step, amber waits for you, red did not work.
 
 ### Fixed
-- An update reaches every open page, not only the one you started it from (from the next update on).
-- *Undo* takes back only the update you were shown.
-- An update that did not finish can be put right with *Restart APAD*, in its notice.
-- A published page that cannot be opened is named.
-- The start page works with the keyboard alone.
+- **Fixed page reload:** after an update, other open pages kept the old version. This works from the next update on.
+- **Fixed Undo:** it could take back a newer rules update than the one you were shown.
+- **Fixed unfinished updates:** the notice now has *Restart APAD*, which brings the previous version back.
+- **Also:** smaller fixes.
 
 ### After updating
-Reload other open APAD pages once. With private notes, update APAD on each device.
+Reload other open APAD pages once. If you use *Private notes*, update APAD on each device.
 
 ## APAD 1.3.0 (2026-12-26)
 A session now says "finished" only when Claude really is, and with private notes on, the Work page shows your tasks from all your devices.
