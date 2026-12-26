@@ -256,7 +256,7 @@ export class NotesPortal {
    *  failures. What Claude remembered in a folder that may be another project's too counts as looked through after a turn, as the files were when the session was told of them. */
   solved(path: string, turn = false) {
     const p = this.homeOf(path); if (!p || !this.available || !this.s.on || this.o.safe) return;
-    const files = this.unsure.get(p.path); if (turn && files) try { this.unsure.delete(p.path); settle(p.path, files.unsure, files.kept); } catch (e) { console.error(`apad: private notes: ${(e as Error).message}`); }
+    const files = this.unsure.get(p.path); if (turn && files) try { this.unsure.set(p.path, { unsure: {}, kept: files.kept }); settle(p.path, files.unsure, files.kept); } /* a version of `kept` may come with a later turn */ catch (e) { console.error(`apad: private notes: ${(e as Error).message}`); }
     this.quick.soon(p.path, this.now()); void this.look([p]).then(() => this.changed(), (e) => console.error(`apad: private notes: ${(e as Error).message}`));
   }
   /** The account and repository to show: while on, those private notes were turned on for; while off, those turning on

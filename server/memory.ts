@@ -154,7 +154,7 @@ export function bringMemory(o: { main: string; from: string; name: string; secre
       for (const [first, second] of seconds) if (!first.includes("/") && now) now = withSecond(Buffer.from(now), first, second)?.toString("utf8") ?? now;
       if (now !== here) put(mark, at(INDEX), now); n.index = more; n.seen[INDEX] = idOf(b);
     }
-    endAfter("memory-index"); delete n.doubt; delete n.settled; note(mark, n);
+    endAfter("memory-index"); delete n.doubt; n.settled = Object.fromEntries(Object.entries(n.settled ?? {}).filter(([f, id]) => n.held[f] === id)); /* a file with a password that did not change stays dealt with */ note(mark, n);
     return to;
   } catch (e) { console.error(`apad: Claude's memory of ${basename(o.main)} was not brought into its notes: ${(e as Error).message}`); return null; }
   finally { if (lock && typeof lock === "object" && "release" in lock) lock.release(); }
