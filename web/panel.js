@@ -122,7 +122,7 @@ window.apadPanel = (app) => {
     return l && l.querySelector("button");
   }
   function draw() {
-    const all = app.projects(), loaded = app.loaded(), at = page && all.find((p) => app.key(p.path) === app.key(page.path)); if (page && !at && loaded) away(); // its folder has gone
+    const all = app.projects(), loaded = app.loaded(), at = page && all.find((p) => app.key(p.path) === app.key(page.path)); if (page && !at && loaded) { away(); app.trail(); } // its folder has gone
     const had = document.activeElement, mine = scroll.contains(had), li = mine && had.closest("li[data-sid]"), lists = li ? [...li.closest(".p-g").parentNode.children] : [];
     const was = li && { g: li.closest(".p-g"), i: [...li.parentNode.children].indexOf(li), after: lists.slice(lists.indexOf(li.closest(".p-g")) + 1), before: lists.slice(0, lists.indexOf(li.closest(".p-g"))).reverse() };
     const names = new Map(); for (const p of all) names.set(p.name.toLowerCase(), (names.get(p.name.toLowerCase()) || 0) + 1); const twin = (p) => names.get(p.name.toLowerCase()) > 1;
