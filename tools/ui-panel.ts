@@ -118,6 +118,8 @@ export const usageDialog = byId("usage-box");
 export const askUsageAgain = byId("usage-again");
 export const usageWords = `${usageDialog}.innerText`;
 export const HAVE_ONE = "#newproj-have";
+/** The way back from there. */
+export const ANEW = "#integ-new";
 export const pressHaveOne = click(byId("newproj-have"));
 /** The card of a published page that cannot be opened. */
 export const pageError = byId("artview-card");
