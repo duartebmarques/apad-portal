@@ -98,3 +98,26 @@ export const openMenu = click(menuButton);
 export const MENU_ENTRIES = "#menu .m-go";
 export const menuEntry = (page: string) => `document.querySelector('${MENU_ENTRIES}[data-page="${page}"]')`;
 export const openMenuPage = (page: string) => click(menuEntry(page));
+
+// ---- the new homes (step 5): the page Rules for Claude, the dialog Usage, New project's other way in ----
+export const openRulesPage = openMenuPage("playbook");
+export const rulesHeadings = `[...document.querySelectorAll('#pbm-rules .pr-n')].map((h)=>h.textContent)`;
+/** A project on the page Rules for Claude: its row (undefined where only its name stands under a heading), and its words. */
+export const ruleOf = (name: string) => `[...document.querySelectorAll('#pbm-rules .pr-p')].find((l)=>l.querySelector('.pr-name').textContent===${J(name)})`;
+export const ruleSays = (name: string) => `(${ruleOf(name)}?.querySelector('.pr-last')?.textContent??'')`;
+export const undoRuleOf = (name: string) => click(`${ruleOf(name)}.querySelector('.pr-undo')`);
+export const seeRuleOf = (name: string) => click(`${ruleOf(name)}.querySelector('button.pr-see')`);
+export const undoAllButton = byId("pbm-undo");
+export const undoAllRules = click(undoAllButton);
+/** What the page answers after an Undo: a line for each project. "" while there is none. */
+export const undoneSays = `(document.getElementById('pbm-undone').hidden?'':document.getElementById('pbm-undone').innerText)`;
+export const rulesNotices = byId("pbm-notices");
+export const USAGE_BUTTON = "#u-all";
+export const openUsage = click(byId("u-all"));
+export const usageDialog = byId("usage-box");
+export const askUsageAgain = byId("usage-again");
+export const usageWords = `${usageDialog}.innerText`;
+export const HAVE_ONE = "#newproj-have";
+export const pressHaveOne = click(byId("newproj-have"));
+/** The card of a published page that cannot be opened. */
+export const pageError = byId("artview-card");

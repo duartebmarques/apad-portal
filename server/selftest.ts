@@ -745,7 +745,7 @@ for await (const line of console) {
     check("artifact hook: publish → links in additionalContext; no answer in 20 s → still-sending text; an error answer → nothing written; exit 0 always",
       hookAt?.matcher === "^mcp__(.+__(publish_version|publish_files|edit_version)|claude_ai_Claude_Docs__export)$" && hookAt.hooks?.[0]?.timeout === 30 && p1?.code === 0 && ctx?.hookEventName === "PostToolUse" && !!sha && /on this computer only/.test(ctx.additionalContext)
         && Bun.spawnSync(["git", "-C", join(dirname(state3), "notes", "artifacts"), "cat-file", "-e", `${sha}:artifacts/apad-shape-test-a--00000000/index.html`]).exitCode === 0
-        && slow.code === 0 && /^APAD is still making its copy of this artifact\. .*APAD menu → Artifacts/.test(slowCtx) && e1.code === 0 && e1.out === "" && e2.code === 0 && e2.out === "" && e3.exitCode === 0 && e3.stdout.length === 0 && !existsSync(join(lone, "s-1.artifacts")),
+        && slow.code === 0 && /^APAD is still making its copy of this artifact\. .*APAD menu → Published pages/.test(slowCtx) && e1.code === 0 && e1.out === "" && e2.code === 0 && e2.out === "" && e3.exitCode === 0 && e3.stdout.length === 0 && !existsSync(join(lone, "s-1.artifacts")),
       JSON.stringify({ hookAt, p1, screen: p1 ? undefined : vb.text.slice(-300), slow, e1, e2, lone: existsSync(join(lone, "s-1.artifacts")) ? require("node:fs").readdirSync(join(lone, "s-1.artifacts")) : [] }));
     rmSync(lone, { recursive: true, force: true });
     // the rendered view: a key for one folder of one commit, served with the sandbox headers only

@@ -12,7 +12,7 @@
 //  identity:   "Set name and e-mail…" ticks the box for every repository, a later form opens without it
 //  path:       a project with a git server: the sentence on the playbook's path before and after the update
 //  changed:    the plan changed after it was shown: 409, the plan shown again, nothing written
-//  switch:     "Update rules files by themselves" off on the Playbook page: Check all now writes nothing
+//  switch:     "Update rules files by themselves" off on the page Rules for Claude: Check all now writes nothing
 //  words:      the renamed labels, and the phone's start screen
 import "./help";
 import { NO_AGENTS } from "./suite";
@@ -22,7 +22,7 @@ import { join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
 import { pythonArgv } from "../server/os";
 import { startTestServer } from "./test-server";
-import { thePanel, projectRow, addProjectButton, projectDialog, closeProject, menuButton, openMenu, openMenuPage } from "./ui-panel";
+import { thePanel, projectRow, addProjectButton, projectDialog, closeProject, menuButton, openMenu, openMenuPage, openRulesPage, rulesHeadings, ruleOf, ruleSays, undoRuleOf, seeRuleOf, undoAllButton, undoAllRules, undoneSays, rulesNotices } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -217,7 +217,7 @@ setInterval(() => {}, 1000);
     check("the sidebar's Playbook tag says how many projects wait, not \"up to date\"", tagW, J({ tag: await p.ev(`document.getElementById('pb-state').textContent`) }));
     await fake2(`(w)=>{w.projects=[]}`); await p.ev(`(()=>{${openMenuPage("playbook")};return 1})()`);
     const none = await p.waitFor(`/^None of the projects in the list follows the playbook yet/.test(document.getElementById('pbm-rules').textContent) && !document.getElementById('pbm-check').classList.contains('primary')`, 15000);
-    check("the Playbook page with no project to keep current: says so and what the list's \"set up\" means, Check all now is not the main button", none, J({ t: await p.ev(`document.getElementById('pbm-rules').textContent`) }));
+    check("the page Rules for Claude with no project to keep current: says so and what the list's \"set up\" means, Check all now is not the main button", none, J({ t: await p.ev(`document.getElementById('pbm-rules').textContent`) }));
     await p.ev(`(()=>{${closeAll}return 1})()`); await real(); await p.waitFor(`/needs your choice/.test((${row("eps")}.querySelector('.rd-chip')||{}).textContent||'')`, 15000);
 
     // the switch off: nothing written by Check all now
@@ -231,12 +231,12 @@ setInterval(() => {}, 1000);
     await p.ev(`(()=>{document.getElementById('pbm-check').click();return 1})()`);
     const answered = await p.waitFor(`document.getElementById('pbm-check-msg').textContent==='Checked just now.' && /Need your choice: 1 project/.test(document.getElementById('pbm-rules').textContent) && /Update ready, automatic updating is off: 1 project/.test(document.getElementById('pbm-rules').textContent) && /automatic updating is off/i.test(${row("zeta")}.textContent)`, 60000);
     await shot(p, "rules-playbook-page");
-    check("Update rules files by themselves off (Playbook page): saved in the settings; Check all now brings the page's lines up to date and writes nothing; the row says automatic updating is off", lines && off && answered && g(zeta, "rev-parse", "HEAD") === hz && txt(join(zeta, "CLAUDE.md")) === z0 && (await entry(zeta))?.state === "can-update",
+    check("Update rules files by themselves off (Rules for Claude): saved in the settings; Check all now brings the page's lines up to date and writes nothing; the row says automatic updating is off", lines && off && answered && g(zeta, "rev-parse", "HEAD") === hz && txt(join(zeta, "CLAUDE.md")) === z0 && (await entry(zeta))?.state === "can-update",
       J({ lines, off, answered, msg: await p.ev(`document.getElementById('pbm-check-msg').textContent+' | '+document.getElementById('pbm-rules').textContent`), z: (await entry(zeta))?.state }));
     const fresh = await p.ev(`(()=>{${openMenuPage("health")};${openMenuPage("playbook")};return document.getElementById('pbm-check-msg').textContent===''})()`);
-    check("the Playbook page opened again does not show the answer of an earlier Check all now", fresh === true);
+    check("the page Rules for Claude opened again does not show the answer of an earlier Check all now", fresh === true);
     // a failed "Get the newer playbook" (staged: GitHub has a newer playbook, local work clashes) shows its reason and its
-    // follow-up on the Playbook page itself, not under the menu's backdrop
+    // follow-up on the page Rules for Claude itself, not under the menu's backdrop
     await p.ev(`(()=>{const f=window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const q=String(u).split('?')[0];
       if(q==='/api/playbook/combine')return new Response(JSON.stringify({error:'clash',why:'a clash in notes.md: nothing was changed'}),{status:409,headers:{'content-type':'application/json'}});
       const r=await f(u,o);if(q!=='/api/playbook')return r;const j=await r.clone().json();j.notAuto='not brought in by itself because of your 1 unsaved change here';j.state={...(j.state||{}),behind:1,dirty:1};return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};
@@ -246,7 +246,7 @@ setInterval(() => {}, 1000);
     await p.ev(`(()=>{[...document.querySelectorAll('#pbm-maint button')].find((b)=>b.textContent==='Get the newer playbook').click();return 1})()`);
     const said = await p.waitFor(`(()=>{const m=document.getElementById('pbm-msg');const b=m.querySelector('button');if(m.hidden||!/The newer playbook was not taken: a clash in notes\\.md/.test(m.textContent)||!b||b.textContent!=='Combine them in a session…')return false;const r=b.getBoundingClientRect();const h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!h&&(h===b||b.contains(h))})()`, 10000);
     await shot(p, "rules-combine-failed");
-    check("a failed \"Get the newer playbook\" shows its reason and \"Combine them in a session…\" on the Playbook page, on top and pressable (not under the menu's backdrop)", card2 && said, J({ card2, said, msg: await p.ev(`document.getElementById('pbm-msg').textContent`) }));
+    check("a failed \"Get the newer playbook\" shows its reason and \"Combine them in a session…\" on the page Rules for Claude, on top and pressable (not under the menu's backdrop)", card2 && said, J({ card2, said, msg: await p.ev(`document.getElementById('pbm-msg').textContent`) }));
     await p.ev(`(()=>{if(window.__realFetch)window.fetch=window.__realFetch;document.getElementById('menu').close();return 1})()`);
 
     // the words: renamed labels; the phone's start screen names the project
@@ -271,6 +271,27 @@ setInterval(() => {}, 1000);
     await shot(p, "rules-path-result");
     check("a project with a git server: the dialog and the result card say which files name this computer's playbook folder; the card counts \"lines that APAD keeps in CLAUDE.md\"", pathSaid && pathDone, J({ pathSaid, pathDone, text: await p.ev(dlgText) }));
     await call("POST", "/api/project-update/auto", { on: true });
+
+    // the page Rules for Claude: what the last update did in each project, its Undo, and Undo all, where one fails
+    const list = async () => ((await call("GET", "/api/project-update")).j?.projects ?? []).filter((e: any) => e.last && !e.last.undone && e.last.files.length).map((e: any) => e.name).sort() as string[], page = async () => { await p.ev(`(()=>{${closeAll}${openMenu};${openRulesPage};return 1})()`); };
+    const before = await list(), single = "lambda"; await page();
+    const told = await p.waitFor(`/^Updated .+: \\d+ files? added, /.test(${ruleSays(single)}) && !${undoAllButton}.hidden && ${J(before)}.every((n)=>[...document.querySelectorAll('#pbm-rules .pr-p')].some((l)=>l.querySelector('.pr-name').textContent===n&&l.querySelector('.pr-undo')))`, 10000); await shot(p, "rules-page");
+    await p.ev(`${seeRuleOf(single)}; 1`); const seen = await p.waitFor(`document.getElementById('rules').open && /Last update: /.test(document.getElementById('rules-result').textContent) && document.getElementById('menu').open`, 5000); await p.ev(`document.getElementById('rules').close(); 1`);
+    check("Rules for Claude: each project says what its last update did and has an Undo; its words open what changed, and the page is still there behind it", before.length >= 4 && before.includes(single) && told && seen, J({ before, told, seen, heads: await p.ev(rulesHeadings), says: await p.ev(ruleSays(single)) }));
+    await p.ev(`${undoRuleOf(single)}; 1`); const one = await p.waitFor(`document.getElementById('ask').open && document.getElementById('ask-title').textContent==='Undo the rules update of lambda?'`, 5000); await p.ev(`document.getElementById('ask-yes').click(); 1`);
+    const oneDone = await p.waitFor(`/^Undone in 1 project\\.\\s+lambda: \\d+ files? put back\\./.test(${undoneSays}) && /^Undone just now/.test(${ruleSays(single)}) && !${ruleOf(single)}.querySelector('.pr-undo') && !document.getElementById('rules').open && document.activeElement.id==='pbm-undone'`, 30000);
+    check("Rules for Claude: Undo of one project asks once, puts the files back and answers on the page", one && oneDone && (await entry(lambda))?.last?.undone !== undefined, J({ one, oneDone, says: await p.ev(undoneSays) }));
+    // the backup of delta's update is gone: that one cannot be undone
+    const rest = await list(), backups = join(S, "backups", "project-updates"); for (const d of readdirSync(backups).filter((x) => x.startsWith("delta-"))) rmSync(join(backups, d), { recursive: true, force: true });
+    await p.ev(`${undoAllRules}; 1`); const allAsked = await p.waitFor(`document.getElementById('ask').open && document.getElementById('ask-title').textContent===${J(`Undo the last rules update in ${rest.length} projects?`)} && ${J(rest)}.every((n)=>document.getElementById('ask-text').textContent.includes(n))`, 5000); await shot(p, "rules-undo-all-ask");
+    const untouched = (await list()).length === rest.length; await p.ev(`document.getElementById('ask-yes').click(); 1`);
+    const allDone = await p.waitFor(`${undoneSays}.includes(${J(`Undone in ${rest.length - 1} of ${rest.length} projects.`)})`, 90000), lines2 = String(await p.ev(undoneSays)).split("\n").map((x) => x.trim()).filter(Boolean); await shot(p, "rules-undone-all");
+    const named = lines2[1]?.startsWith("delta, not undone: The backup of that update is gone") && rest.filter((n) => n !== "delta").every((n) => lines2.some((l) => new RegExp(`^${n}: \\d+ files? put back`).test(l)));
+    check("Rules for Claude: Undo all asks once and names the projects, undoes them one after the other, and says for each what became of it; one that fails comes first, with why, and does not stop the others", rest.length >= 3 && rest.includes("delta") && allAsked && untouched && allDone && named && J(await list()) === J(["delta"]) && txt(join(beta, "CLAUDE.md")).includes("BETA WORDS") && g(beta, "status", "--porcelain") === "" && await p.ev(`${undoAllButton}.hidden`) === true, J({ rest, allAsked, untouched, allDone, lines2, left: await list() }));
+    // the playbook's notices stand on top of the page, and the menu says that something is there
+    await p.ev(`(()=>{const f=window.fetch;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/playbook')return r;const j=await r.clone().json();j.stale=['x','y'];j.other=[{project:'zeta',target:'/other/APAD'}];j.updated={to:'2026-12-20',at:Date.now()-7200e3};return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};window.dispatchEvent(new Event('focus'));return 1})()`);
+    const top = await p.waitFor(`(()=>{const n=${rulesNotices};return !n.hidden&&/2 project files point to an old playbook location\\.\\s*Review & repoint/.test(n.innerText)&&/Playbook updated to 2026-12-20/.test(n.innerText)&&/1 project uses the playbook copy in another APAD folder/.test(n.innerText)&&n.getBoundingClientRect().bottom<=document.querySelector('#playbook-sec .m-lead').getBoundingClientRect().top})()`, 15000);
+    check("Rules for Claude: what the playbook has to say (an old address, another folder's playbook, its own update) stands on top of the page", top, String(await p.ev(`${rulesNotices}.innerText`)));
   } finally {
     for (const p of pages) { try { await p.close(); } catch {} }
     try { await call("POST", "/api/stop"); } catch {}

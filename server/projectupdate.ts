@@ -419,7 +419,7 @@ function checkWhy(p: Proj, err: string): { cause: Cause; why: string } {
   }
   if (err.startsWith(UNREAD)) return { cause: "git-read", why: `${err}. Ask a session in ${p.name} to look at that, ${again}` };
   if (/git status fails/.test(err)) return { cause: "git-read", why: /dubious ownership/.test(err) ? `its folder belongs to another user of this computer, so git does not read it. Make your user the owner of the folder, ${again}` : `git could not read the project's state. Ask a session in ${p.name} to run a git status and mend what it reports, ${again}` };
-  if (/is missing next to this tool/.test(err)) return { cause: "playbook", why: `a file of the playbook itself is missing. Get the newer playbook on the Playbook page, or update APAD, ${again}` };
+  if (/is missing next to this tool/.test(err)) return { cause: "playbook", why: `a file of the playbook itself is missing. Get the newer playbook in APAD menu → Rules for Claude, or update APAD, ${again}` };
   if (err === NO_ANSWER) return { cause: "tool", why: `${NO_ANSWER}; the computer may be very busy. Press Check now to try again.` };
   return { cause: "tool", why: "the playbook's tool stopped with an error (the details are in APAD's log). Press Check now to try again; updating APAD brings a newer tool." };
 }
@@ -581,8 +581,8 @@ export class ProjectUpdates {
     if (!maybeSetUp(p.path)) return this.publish(base);
     const ch = playbookFor(p.path, this.o.pb());
     if (!ch.pb) return this.publish({ ...base, state: "other-playbook", playbook: ch.at, sentence: ch.kind === "too-old"
-      ? `This project uses the playbook of another APAD folder (${ch.at}), which is too old to update projects: update that APAD, or switch this project to this APAD's playbook (Playbook page).`
-      : `This project uses the playbook at ${ch.at}, whose tools APAD does not run: to have its rules files updated, switch it to this APAD's playbook (Playbook page).` });
+      ? `This project uses the playbook of another APAD folder (${ch.at}), which is too old to update projects: update that APAD, or switch this project to this APAD's playbook (APAD menu → Rules for Claude).`
+      : `This project uses the playbook at ${ch.at}, whose tools APAD does not run: to have its rules files updated, switch it to this APAD's playbook (APAD menu → Rules for Claude).` });
     let plan = await this.plan(p.path, ch.pb, !!o.force);
     if (o.force) this.failed.delete(p.path);
     let entry = this.judge(p, ch.pb, plan);

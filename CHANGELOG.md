@@ -4,10 +4,22 @@ What changed for people who use APAD, newest version first; earlier versions are
 ## APAD next
 A new, calmer look, and with private notes on, your devices keep up with each other by themselves.
 
+### Added
+- **Usage, in full words.** *Details* beside your limits at the bottom shows each limit, when it resets, how old the numbers are, and what the open session has used.
+
 ### Changed
 - **A new look, the same on every computer.** Quiet dark grounds in place of lines and frames, one clear typeface that comes with APAD, and drawn signs. One color means one thing: green is the next step, amber waits for you, red did not work.
 - **Notices and questions are all built the same way**: first what it is about, then the details, then the buttons. When APAD does not answer, one notice says so and what is old turns grey.
 - **Your devices keep up with each other.** With private notes on, a step recorded on one device is on your other devices within about a minute while APAD is open there; a device you are not using syncs as often as you chose.
+- **Rules for Claude** in the APAD menu (it was called *Playbook*) shows for each project what the last update of its rules did, with *Undo* for each one and *Undo all*. If one cannot be undone, the others still are, and the page says which and why.
+- **New project** also takes a folder or a GitHub link you already have.
+- **The APAD menu fits on the screen**, each page with a short line that says how it stands. *Artifacts* is now called *Published pages*, as in *Keep my work safe*.
+- **Private notes say it in one line:** how many projects are in sync, and when. A press on those that do not sync shows them.
+- **When an update did not finish**, the notice itself has the button *Restart APAD*, which puts the previous version back.
+
+### Fixed
+- **Health names one problem once.** A missing Claude Code no longer counts as a second problem in Settings.
+- **A published page that cannot be opened is named**, so you see which one is missing.
 
 ### After updating
 There is nothing to set up. If you use private notes on several devices, update APAD on each of them.

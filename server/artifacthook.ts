@@ -14,7 +14,7 @@ import { writeAtomic } from "./atomic";
 import { hookFault, hookTestFault } from "./hookfault";
 
 const WAIT_MS = Number(testSwitch("APAD_TEST_ARTIFACT_WAIT_MS")) || limit(20_000);
-const STILL = "APAD is still making its copy of this artifact. Once made it is listed in the APAD portal (APAD menu → Artifacts), with its link to your private GitHub repository.";
+const STILL = "APAD is still making its copy of this artifact. Once made it is listed in the APAD portal (APAD menu → Published pages), with its link to your private GitHub repository.";
 const LOST = "APAD made no copy of this artifact: it could not write to its folder on this computer (is the disk full?). Publish it again, and a copy is made.";
 const say = (text: string): never => {
   if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } }));

@@ -128,8 +128,9 @@ if (apadId && !gitLate) { // APAD's own commits (recording the playbook version)
 const fixCfg = pr.state === "ok" ? "helper" : "form:settings";
 if (cfg.errors.length) line(false, "config", `${cfgName}: ${cfg.errors.join("; ")}`, fixCfg);
 // a projects folder that is gone has a line and a button of its own; one APAD makes with the first new project is no fault
-const GONE = /: projects folder not found: (.+) — /, gone = cfg.warnings.flatMap((w) => GONE.exec(w)?.[1] ?? []), other = cfg.warnings.filter((w) => !GONE.test(w));
-if (!cfg.errors.length) line(other.length ? "warn" : true, "config", `${cfgName}${other.length ? ": " + other.join("; ") : " valid"}`, other.length ? fixCfg : undefined, other.every((w) => / does not exist yet — /.test(w)));
+const GONE = /: projects folder not found: (.+) — /, gone = cfg.warnings.flatMap((w) => GONE.exec(w)?.[1] ?? []), NO_CLAUDE = /: command `.*` not found — sessions cannot start/, // the line "claude" above says it, with its button: not a second fault
+  other = cfg.warnings.filter((w) => !GONE.test(w) && !(pr.state === "missing" && NO_CLAUDE.test(w)));
+if (!cfg.errors.length) line(other.length ? "warn" : true, "config", `${cfgName}${other.length ? ": " + other.join("; ") : other.length + gone.length < cfg.warnings.length ? " readable" : " valid"}`, other.length ? fixCfg : undefined, other.every((w) => / does not exist yet — /.test(w)));
 for (const f of gone) line("warn", "projects", `projects folder not found: ${f}`, `folder:${f}`);
 const roots = cfg.roots.map((r) => { try { const n = readdirSync(r).filter((x) => !x.startsWith(".")).length; return `${r.replace(process.env.HOME ?? "\0", "~")} (${n} project${n === 1 ? "" : "s"})`; } catch { return `${r} (missing)`; } });
 if (cfg.roots.length || !gone.length) line(cfg.roots.length ? true : "warn", "projects", roots.join(", ") || "no usable projects folder");
