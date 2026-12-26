@@ -1607,15 +1607,15 @@
   function taskWhere(one) {
     const n = one.now, st = n && Object.hasOwn(STATION, n.station) ? STATION[n.station] : null, text = String(one.text || ""), visits = Array.isArray(one.visits) ? one.visits : [], whole = (t) => wEl("span", "work-at", t), rounds = one.tries > 1 ? whole(`${TRY[one.tries] || `${one.tries}th`} round`) : "", since = n && orbitFor(n.since) && whole(`for ${orbitFor(n.since)}`), there = n && n.on && whole(`on ${n.on}`); // another device works on it
     const rest = text.replace(/\.$/, ""), dots = (...l) => l.filter(Boolean).flatMap((x, i) => (i ? [" · ", x] : [x])), who = (list) => [...new Set(list)].flatMap((r, i) => { const e = wEl("b", "work-role", r); e.style.color = apadOrbit.HUE[r] || ""; return i ? [" and ", e] : [e]; });
-    if (one.state === "waiting") return dots(wEl("b", "now", "Waits for you"), rest, since);
+    if (one.state === "waiting") return dots(wEl("b", "need", "Waits for you"), rest, since);
     if (one.state === "working") return dots(wEl("b", "now", rest), since);
-    if (n && n.quiet && one.state !== "off") return [wEl("b", "now", `It may have stopped: no sign for ${orbitFor(n.sign) || "more than 15 min"}.`)]; // never "for 3 h", as if it went on
+    if (n && n.quiet && one.state !== "off") return [wEl("b", "need", `It may have stopped: no sign for ${orbitFor(n.sign) || "more than 15 min"}.`)]; // never "for 3 h", as if it went on
     if (!n || !st || !st[1] || one.state === "off") return dots(n && n.state === "done" && one.state !== "off" ? wEl("b", "ok", rest || "Done") : rest, n && n.byFile && Number.isFinite(n.since) && whole(`its file was changed ${workSince(n.since)}`));
     const last = visits.filter((v) => v && v.station === n.station).at(-1), at = who([...visits.filter((v) => v && v.result === "running" && !v.quiet && Object.hasOwn(STATION, v.station) && STATION[v.station][1]), ...(last ? [last] : [{ station: n.station }])].map(apadOrbit.roleOf));
     if (n.state === "done") { const all = visits.map((v) => v && v.minutes); return dots(wEl("b", "ok", "Done"), Number.isFinite(n.since) && whole(workSince(n.since)), !one.cut && all.every((m) => Number.isFinite(m)) && whole(`${apadOrbit.spent(all.reduce((a, m) => a + m, 0))} in all`)); }
     if (n.state === "waiting") return dots(rest, `waiting${Object.hasOwn(STATION, n.next) ? ` for ${STATION[n.next][3]}` : ""}${Number.isFinite(n.since) ? ` for ${orbitFor(n.since)}` : ""}`, rounds); // between two steps
     if (n.state === "unknown") return dots(rest, rounds); // the work may still go on: only what the server says
-    if (n.state === "stopped") return dots(wEl("b", "now", `Stopped${Number.isFinite(n.since) ? ` ${workMoment(n.since)}` : ""} during ${st[3]}`), wEl("span", "", ...at), last && last.why, rounds);
+    if (n.state === "stopped") return dots(wEl("b", "need", `Stopped${Number.isFinite(n.since) ? ` ${workMoment(n.since)}` : ""} during ${st[3]}`), wEl("span", "", ...at), last && last.why, rounds);
     const fix = / is fixing what [^:]* found(?=[:.]|$)/.exec(rest), cut = fix ? fix.index + fix[0].length : rest.length; // the server says who fixes what: its reason stands beside it
     if (fix) return dots(wEl("span", "", wEl("b", "now", rest.slice(0, cut)), rest.slice(cut)), since, rounds);
     return dots(wEl("b", "now", st[2]), wEl("span", "", ...at), there, since, rounds);
@@ -1629,7 +1629,7 @@
     let v = w.view; const fresh = !v;
     if (fresh) {
       v = w.view = { pick: "", parts: "", map: null, el: {} }; const E = v.el;
-      E.title = wEl("h3", "work-line"); E.where = wEl("p", "work-where"); E.now = wEl("div", "work-now", E.where); E.small = wEl("div", "work-small", wEl("span", "now"), btn("work-open", "", "", () => { const to = workNeed({ title: t.title, below: t.one.below, belowCount: t.one.belowCount }); if (to.list) toParts(); else to.run(); }));E.act = wEl("div", "work-act"); E.key = wEl("p", "dim work-key"); E.more = wEl("p", "dim work-more"); E.kin = wEl("div", "work-kin"); E.notes = wEl("ul", "work-notes"); E.map = wEl("div", "work-map"); E.say = wEl("div", "work-say"); E.say.setAttribute("role", "status"); E.none = wEl("p", "dim", "The steps of this task are not recorded, so there is no way to draw."); E.none.classList.add("work-none"); E.parts = wEl("section", "work-parts"); E.steps = wEl("ol", "work-steps");
+      E.title = wEl("h3", "work-line"); E.where = wEl("p", "work-where"); E.now = wEl("div", "work-now", E.where); E.small = wEl("div", "work-small", wEl("span", "need"), btn("work-open", "", "", () => { const to = workNeed({ title: t.title, below: t.one.below, belowCount: t.one.belowCount }); if (to.list) toParts(); else to.run(); }));E.act = wEl("div", "work-act"); E.key = wEl("p", "dim work-key"); E.more = wEl("p", "dim work-more"); E.kin = wEl("div", "work-kin"); E.notes = wEl("ul", "work-notes"); E.map = wEl("div", "work-map"); E.say = wEl("div", "work-say"); E.say.setAttribute("role", "status"); E.none = wEl("p", "dim", "The steps of this task are not recorded, so there is no way to draw."); E.none.classList.add("work-none"); E.parts = wEl("section", "work-parts"); E.steps = wEl("ol", "work-steps");
       E.again = btn("work-all work-again", "", "", () => { pickStation(""); v.map.fly(); }); E.again.textContent = "Replay"; E.again.setAttribute("aria-label", "Replay the way of this task"); if (!matchMedia("(prefers-reduced-motion: reduce)").matches) E.now.append(E.again);
       E.session = btn("work-open primary", "", "", () => workSession(taskSession(t.one))); E.session.dataset.live = ""; E.session.dataset.wk = "session";
       E.answer = btn("work-open primary", "", ASKS, () => workAnswer({ id: t.id, title: t.title, sum: t.one.sum })); E.answer.textContent = ANSWER; E.answer.dataset.live = ""; E.answer.dataset.wk = "answer";
@@ -1702,13 +1702,13 @@
   /** all that goes on with the time: where it is, the station chosen, the steps */
   function taskTold() {
     const w = work, v = w && w.view, t = w && w.path.at(-1); if (v && t && t.how) { howTold(v); return; } if (!v || !t || !t.one) return;
-    setKids(v.el.where, [...taskWhere(t.one), ...taskSilent(t.one).map((x) => wEl("b", "now work-beside", `${apadOrbit.roleOf(x)} may have stopped: no sign for ${orbitFor(x.sign) || "more than 15 min"}.`))]); if (!v.map) return;
-    const k = v.pick, legs = v.map.legs(), seen = legs.filter((l) => l.visit), told = (l, head) => wEl("div", "", wEl("b", { pass: "ok", fail: "bad", running: "now", stopped: "now" }[l.visit.result] || "dim", `${head}${resultWord(l.visit)}`), ` · ${apadOrbit.spent(v.map.minutes(l.visit))}`, l.visit.why && ` · ${l.visit.why}`);
+    setKids(v.el.where, [...taskWhere(t.one), ...taskSilent(t.one).map((x) => wEl("b", "need work-beside", `${apadOrbit.roleOf(x)} may have stopped: no sign for ${orbitFor(x.sign) || "more than 15 min"}.`))]); if (!v.map) return;
+    const k = v.pick, legs = v.map.legs(), seen = legs.filter((l) => l.visit), told = (l, head) => wEl("div", "", wEl("b", resultLook(l.visit), `${head}${resultWord(l.visit)}`), ` · ${apadOrbit.spent(v.map.minutes(l.visit))}`, l.visit.why && ` · ${l.visit.why}`);
     let say = [], head = "";
     if (k) {
       const s = STATION[k], here = seen.filter((l) => l.to === k); head = [stationName(k), s[1]].filter(Boolean).join(" · ");
       if (k === "hub") say = seen.flatMap((l) => l.fixes.map((i) => wEl("div", "", `${apadOrbit.roleOf(seen[i].visit)} found a problem${seen[i].visit.why ? `: ${seen[i].visit.why.replace(/\.$/, "")}` : ""}. Sent to ${apadOrbit.roleOf(l.visit)}.`)));
-      else if (k === "you") say = t.one.state === "waiting" || t.one.state === "working" ? [wEl("div", "now", t.one.text)] : [];
+      else if (k === "you") say = t.one.state === "waiting" || t.one.state === "working" ? [wEl("div", t.one.state === "waiting" ? "need" : "now", t.one.text)] : [];
       else if (k === "idea") say = seen.length && Number.isFinite(seen[0].visit.at) ? [wEl("div", "", `Taken up ${new Date(seen[0].visit.at).toLocaleDateString([], { month: "short", day: "numeric" })}, ${workClock(seen[0].visit.at)}.`)] : [];
       else if (k === "done") say = legs.at(-1).to !== "done" ? [] : [wEl("div", "", t.one.text || "Done.")];
       else {
@@ -1719,7 +1719,7 @@
       const does = stationDoes(k); if (does) say.unshift(does);
       if ((k === "backend" || k === "frontend") && Array.isArray(t.one.parts) && t.one.parts.length) { const b = btn("work-all", "", "", toParts); b.textContent = `${plural(t.one.parts.length, "smaller task")}, below`; b.dataset.wk = "parts"; say.push(wEl("div", "", b)); } // both build them
     }
-    const lastAt = new Map(seen.map((l) => [l.to, l.visit.result])), red = [...lastAt.values()].includes("fail"), amber = v.map.ambers(), dashed = [amber.has("halt") && "stopped", amber.has("mute") && "no sign for a while"].filter(Boolean).join(", or "), key = ["The rocket is where the task is; bigger clouds mean a longer step.", "Green: done.", amber.has("now") && "Amber: now.", amber.has("you") && "Amber: it waits for you.", dashed && `Amber, dashed: ${dashed}.`, seen.some((l) => l.red) && "Red smoke: a problem on its way to whoever fixes it.", red && "Red station: a problem was found there.", v.map.unknown() && "A dashed line: its time is not recorded.", "Dotted ways are only for some tasks.", "Choose a station to see more."].filter(Boolean).join(" ");
+    const lastAt = new Map(seen.map((l) => [l.to, l.visit.result])), red = [...lastAt.values()].includes("fail"), rings = v.map.rings(), dashed = [rings.has("halt") && "stopped", rings.has("mute") && "no sign for a while"].filter(Boolean).join(", or "), key = ["The rocket is where the task is; bigger clouds mean a longer step.", "Green: done.", rings.has("now") && "Light ring: now.", rings.has("you") && "Amber: it waits for you.", dashed && `Amber, dashed: ${dashed}.`, seen.some((l) => l.red) && "Red smoke: a problem on its way to whoever fixes it.", red && "Red station: a problem was found there.", v.map.unknown() && "A dashed line: its time is not recorded.", "Dotted ways are only for some tasks.", "Choose a station to see more."].filter(Boolean).join(" ");
     if (v.el.key.textContent !== key) v.el.key.textContent = key;
     sayBox(v, head, say); taskSteps();
   }
@@ -1728,11 +1728,12 @@
     if (one.now && one.now.next === k) return "This comes next."; if (!by) return "This task has not been here.";
     return Array.isArray(one.due) && !one.due.includes(k) && ["design", "docs", "checks", "review", "use", "looks", "words", "release"].includes(k) ? "Skipped: this change does not need it." : "Passed by: no stop recorded here.";
   }
+  const resultLook = (x) => ({ pass: "ok", fail: "bad", running: work.view.map.silent(x) ? "need" : "now", stopped: "need" }[x.result] || "dim"); // amber only for what waits or stopped
   const resultWord = (x) => (work.view.map.silent(x) ? "no sign for a while" : x.on ? (x.result ? `${RESULT[x.result]}, on ${x.on}` : `ran ${x.on === "this computer" ? "in another copy of this project" : `on ${x.on}`}; ending not known here`) : RESULT[x.result] || "result not recorded");
   function taskSteps() {
     const v = work && work.view; if (!v || !v.map || !v.el.fold.open) return;
     setKids(v.el.steps, v.map.legs().filter((l) => l.visit).map((l) => { const x = l.visit, wait = Number.isFinite(x.waited) && x.waited >= 15 ? `began ${apadOrbit.spent(x.waited)} after the step before` : "";
-      return wEl("li", "", wEl("span", { pass: "ok", fail: "bad", running: "now", stopped: "now" }[x.result] || "dim", `${stationName(l.to)} · ${apadOrbit.roleOf(x)}: ${resultWord(x)}`), wEl("small", "", [apadOrbit.spent(v.map.minutes(x)), x.why, wait].filter(Boolean).join(" · "))); }));
+      return wEl("li", "", wEl("span", resultLook(x), `${stationName(l.to)} · ${apadOrbit.roleOf(x)}: ${resultWord(x)}`), wEl("small", "", [apadOrbit.spent(v.map.minutes(x)), x.why, wait].filter(Boolean).join(" · "))); }));
   }
   $("launch-work").onclick = () => openWork(launchProject);
   const workIn = () => work && (work.plans || work.path.length > 0);
