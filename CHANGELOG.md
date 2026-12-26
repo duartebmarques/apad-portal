@@ -5,22 +5,26 @@ What changed for people who use APAD, newest version first; earlier versions are
 A new, calmer look, and with private notes on, your devices keep up with each other by themselves.
 
 ### Added
-- **Usage, in full words.** *Details* beside your limits at the bottom shows each limit, when it resets, how old the numbers are, and what the open session has used.
+- **The side panel shows what needs you, first.** Claude's question stands there in full, then what stopped, new results, what Claude works on, and your projects, the latest first. *Show all* opens the longer lists.
+- **What you can do with a session is one press away**, on the dots beside it: rename it in place, open its project, start another one there, or end it. A session you end moves to the project's earlier conversations, where you can continue it.
+- **A page to come back to.** With no session open, APAD says what needs you or where you were last, with one button to go on there.
+- **On a phone**, the menu button counts the sessions that ask, a limit near its end stands at the top, and the phone's Back closes the menu and the panel step by step.
+- **Usage, in full words.** Your tightest limit stands at the bottom of the side panel; press it to see each limit, when it resets, how old the numbers are, and what the open session has used.
 
 ### Changed
 - **A new look, the same on every computer.** Quiet dark grounds in place of lines and frames, one clear typeface that comes with APAD, and drawn signs. One color means one thing: green is the next step, amber waits for you, red did not work.
-- **Notices and questions are all built the same way**: first what it is about, then the details, then the buttons. When APAD does not answer, one notice says so and what is old turns grey.
+- **Notices and questions are all built the same way**: first what it is about, then the details, then the buttons. When APAD does not answer, the page says since when, and what is old turns grey.
 - **Your devices keep up with each other.** With private notes on, a step recorded on one device is on your other devices within about a minute while APAD is open there; a device you are not using syncs as often as you chose.
 - **A new session starts from your latest notes.** With private notes on, Claude's first answer waits up to 5 seconds for the project's notes from your other devices. If they do not arrive in time, Claude knows how old its notes are.
 - **Rules for Claude** in the APAD menu (it was called *Playbook*) shows first the projects that need a choice, then for each project what the last update of its rules did, with *Undo*. *Undo all* takes back the updates of the last 7 days; if one cannot be undone, the others still are, and the page says which and why.
 - **New project** also leads to adding one you already have, a folder or a GitHub link, and back with the name you typed.
-- **The APAD menu fits on the screen**, each page with a short line that says how it stands. *Artifacts* is now called *Published pages*, as in *Keep my work safe*.
+- **The Menu at the bottom of the side panel** has the pages you need most, each with how it stands; *More* has the rest. *Health* is now called *Check APAD*. Remote Control, git, and who else works on the project are behind the dots at the top right. *Artifacts* is now called *Published pages*, as in *Keep my work safe*.
 - **Private notes say it in one line:** how many projects are in sync, and when. A press on what is not sent, waits or does not sync shows the project and why.
 - **When an update did not finish**, the notice itself has the button *Restart APAD*, which puts the previous version back.
 
 ### Fixed
 - **An Undo is for the update you were shown.** A project that was updated again meanwhile, or whose session is in the middle of a turn, is left alone and named.
-- **Health names one problem once.** A missing Claude Code no longer counts as a second problem in Settings.
+- **Check APAD names one problem once.** A missing Claude Code no longer counts as a second problem in Settings.
 - **A published page that cannot be opened is named**, so you see which one is missing, and can be opened on claude.ai where APAD knows its address.
 - **The start page can be used with the keyboard alone.** Tab no longer disappears into a terminal that is not shown while no session is open.
 - **"Browse…" beside a folder that is gone** opens at the nearest folder that is still there.

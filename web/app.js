@@ -2816,7 +2816,6 @@
     "no-git": "Read-only: this copy of the playbook came without its history, so its lessons can be read and followed, but new ones cannot be saved or shared from here. To change that, update APAD (APAD menu → Update), or copy a whole APAD folder that has the full playbook.", missing: "The playbook folder is missing. APAD menu → Check APAD shows how to get it back." };
   // one name per state, the same in the menu's list and on the page; one primary action that matches the text
   const PB_TAG = { "no-git": "read-only", clean: "up to date", uncommitted: "unsaved changes", unpushed: "not shared yet", behind: "newer exists", diverged: "needs combining", missing: "missing" };
-  const pbTag = (st, n) => (n && st === "clean" ? "lessons waiting" : PB_TAG[st] || (st === "…" || st === "?" ? "checking…" : st));
   // the menu's line says what matters to everyone (the projects' rules); the playbook's own
   // upkeep (unsaved, not shared, lessons waiting) is for its maintainers, on the page Rules for Claude under its fold (D124)
   function renderPbTag() {

@@ -33,7 +33,7 @@ const t0 = performance.now();
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push({ name, ok, detail }); if (verbose) console.error(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); };
 import { until } from "./wait";
-import { moreStopped, barSays, openSession as pageSession, pageSays, pressPage, closeSmallMenu, restHead, restSays, restButtons, pressRest, pressRestHave, PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject } from "./ui-panel";
+import { smallMenuOpen, moreStopped, openPageMenu, barSays, openSession as pageSession, pageSays, pressPage, closeSmallMenu, restHead, restSays, restButtons, pressRest, pressRestHave, PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject } from "./ui-panel";
 
 const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uicheck-"))); // real path (Windows: no 8.3 RUNNER~1 form)
 const root = join(tmp, "roots"), proj = join(root, "demo"), cfgDir = join(tmp, "claudecfg"), rec = join(tmp, "rec.txt"), ctl = join(tmp, "ctl.txt"), ctlOn = join(tmp, "ctl.on");
@@ -531,7 +531,7 @@ try {
     pushOther("second from the other device");
     const gs = (await (await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: gitProj, label: "git" }) })).json() as any).session;
     await p1.waitFor(`window.apad.attachId(${JSON.stringify(gs.id)})`, 5000);
-    const chipBehind = await p1.waitFor(`${barSays}==='Newer code is on its server'`, 15000);
+    const chipBehind = await p1.waitFor(`${pageSays("Git")}==='Newer code is on its server'`, 15000);
     await shot(p1, "session-git-behind");
     await p1.ev(`${pressPage("Git")}; 0`);
     const note = await p1.waitFor(`/1 newer commit/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Get newer code')`, 5000);
@@ -539,8 +539,8 @@ try {
     const asks = await p1.waitFor(`/Claude is working in this folder/.test(document.getElementById('topnote').textContent)`, 8000);
     await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/anyway/.test(b.textContent)).click(); 0`);
     const chipOk = await p1.waitFor(`${pageSays("Git")}==='Up to date with its server'&&!/server/.test(${barSays})`, 15000); await p1.ev(`${closeSmallMenu}; 1`);
-    check("git: the bar of a session in a project behind its server says so; its menu tells more, with Get newer code, which asks first while Claude works there, then fast-forwards (D96)",
-      chipBehind && note && asks && chipOk && readFileSync(join(gitProj, "notes.txt"), "utf8") === "second from the other device\n", JSON.stringify({ chipBehind, note, asks, chipOk, t: await p1.ev(`document.getElementById('topnote').textContent`) }));
+    check("git: the menu of a session in a project behind its server says so; a press tells more, with Get newer code, which asks first while Claude works there, then fast-forwards (D96)",
+      chipBehind && note && asks && chipOk && readFileSync(join(gitProj, "notes.txt"), "utf8") === "second from the other device\n", JSON.stringify({ chipBehind, note, asks, chipOk, bar: await p1.ev(barSays), menu: await p1.ev(`${closeSmallMenu};${openPageMenu};document.getElementById('p-menu').innerText`), t: await p1.ev(`document.getElementById('topnote').textContent`) }));
     await p1.ev(`document.querySelector('#topnote button')?.click(); 0`);
     await fetch(`${srv.base}/api/sessions/${gs.id}`, { method: "DELETE", headers: { authorization: `Bearer ${srv.token}` } });
     await p1.waitFor(`window.apad.attachId(${JSON.stringify(sess.id)})`, 5000);
@@ -549,11 +549,11 @@ try {
   // ---- D97: other sessions on the same project (this APAD; this computer, not started by this APAD) ----
   {
     const second = (await (await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: proj, label: "second one" }) })).json() as any).session;
-    const parHere = await p1.waitFor(`${pageSays("Others at work")}==='Another session works here'&&!/session/.test(${barSays})`, 8000);
+    const parHere = await p1.waitFor(`${pageSays("Others at work")}==='Another session works here'`, 8000);
     // a Claude Code session on this computer that this APAD did not start (Claude Code's own session list: this test's own process stands in)
     mkdirSync(join(cfgDir, "sessions"), { recursive: true });
     writeFileSync(join(cfgDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, cwd: proj, kind: "interactive", sessionId: "not-apad", startedAt: Date.now() - 3600e3, status: "busy" }));
-    const parBoth = await p1.waitFor(`${barSays}==='2 other sessions work here'`, 12000);
+    const parBoth = await p1.waitFor(`${pageSays("Others at work")}==='2 other sessions work here'`, 12000);
     await shot(p1, "session-parallel");
     await p1.ev(`${pressPage("Others at work")}; 0`);
     const note = await p1.waitFor(`/Another session in this APAD/.test(document.getElementById('topnote').textContent) && /did not start/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Open it')`, 5000);
@@ -563,12 +563,12 @@ try {
     const dlg = await p1.waitFor(`${projectDialogOpen} && !document.getElementById('launch-others').hidden && document.querySelectorAll('#launch-others .warn-line').length===3 && !!document.querySelector('#launch-others button')`, 8000);
     await shot(p1, "launch-parallel");
     await p1.ev(`${closeProject}; 0`);
-    check("parallel: a second session of this APAD in the project is in the menu of the bar alone; with a Claude Code session on this computer that APAD did not start → the bar says 2, its menu tells of both (Open it for the first); the project's dialog lists both sessions of this APAD and the other one before another starts (D97)",
+    check("parallel: a second session of this APAD in the project is in the menu of the bar alone; with a Claude Code session on this computer that APAD did not start → the menu says 2, a press tells of both (Open it for the first); the project's dialog lists both sessions of this APAD and the other one before another starts (D97)",
       parHere && parBoth && note && dlg, JSON.stringify({ parHere, parBoth, note, dlg, t: await p1.ev(barSays) }));
     rmSync(join(cfgDir, "sessions", `${process.pid}.json`), { force: true });
     await fetch(`${srv.base}/api/sessions/${second.id}`, { method: "DELETE", headers: { authorization: `Bearer ${srv.token}` } });
-    const gone = await p1.waitFor(`${pageSays("Others at work")}===''&&!/session/.test(${barSays})`, 12000);
-    check("parallel: when the others end, the bar has the session's title again (D97)", gone);
+    const gone = await p1.waitFor(`${pageSays("Others at work")}===''`, 12000);
+    check("parallel: when the others end, the menu no longer names any (D97)", gone);
   }
 
   // ---- QA-02: server restart → the open tab shows interrupted (+ Resume when resumable) ----
@@ -794,7 +794,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
 
   // ---- R10: APAD menu — health with fixes, task session, machine integration toggle, stop ----
   await p1.viewport(1280, 800); await Bun.sleep(300);
-  await p1.click(MENU_BUTTON);
+  await p1.ev(`${openMenu}; ${openMenuPage("health")}; 1`);
   // the test program is not a working Claude Code → the claude line carries a (re)install fix
   const healthOk = await p1.waitFor(`document.querySelectorAll('#health li, #health-ok li').length > 3 && [...document.querySelectorAll('#health li')].some(l => l.dataset.check === 'claude' && l.querySelector('button.fix'))`, process.platform === "win32" ? 45000 : 15000); // Windows Check APAD runs PowerShell checks (drive type, ACL)
   await shot(p1, "menu-health");
@@ -814,7 +814,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
   await p1.ev(`document.querySelector('#menu [data-task="doctor"]').click(); 0`);
   const confirmLine = await p1.ev(`document.getElementById('task-line').textContent`);
   await p1.click("#task-run");
-  const taskSeen = await p1.waitFor(`/Health check/.test(${pageSession}) && ${sessionRows}.some(l=>/Health check/.test(l.textContent))`, 5000);
+  const taskSeen = await p1.waitFor(`/Check APAD \\(full/.test(${pageSession}) && ${sessionRows}.some(l=>/Check APAD \\(full/.test(l.textContent))`, 5000);
   // the task ran to its verdict: doctor exits 1 here (the test program is not a working Claude Code) — read from the API, not the screen
   const doctorTask = async () => (((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions as any[]).find((x) => x.taskId === "doctor");
   const taskOut = await until(async () => (await doctorTask())?.exitCode === 1, process.platform === "win32" ? 40000 : 15000);
@@ -822,7 +822,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
   check("APAD menu: health list with Fix buttons (the install fix shows its exact command), task confirm shows the exact command, runs as a visible session", healthOk && formShown === true && /cli\.ts doctor$/.test(confirmLine ?? "") && taskSeen && taskOut, JSON.stringify({ healthOk, formShown, confirmLine, taskSeen, taskOut, task: taskOut ? undefined : await doctorTask().then((t) => t && [t.state, t.exitCode, t.endReason]), healthText }));
   // D76: the menu is one page per goal; no page shows a command line or a full path (only under "Show details");
   // a task's confirmation is a focused modal of its own; on a phone the list comes first, a page has Back
-  await p1.click(MENU_BUTTON);
+  await p1.ev(`${openMenu}; ${openMenuPage("health")}; 1`);
   await p1.waitFor(`document.getElementById('menu').open && !/Checking/.test(document.getElementById('health-sum').textContent)`, process.platform === "win32" ? 45000 : 15000);
   const menuPages = JSON.parse(String(await p1.ev(`(async()=>{const o={};for(const b of document.querySelectorAll('${MENU_ENTRIES}:not([hidden])')){b.click();await new Promise(r=>setTimeout(r,120));o[b.dataset.page]={text:document.querySelector('#menu .m-pages').innerText,shown:[...document.querySelectorAll('#menu .m-page')].filter(x=>!x.hidden).map(x=>x.dataset.page)};}return JSON.stringify(o)})()`)));
   const leaky = Object.entries(menuPages).filter(([, v]: any) => /cli\.ts|runtime[\\/]bun|(^|[\s(])(\/(home|tmp|Users|root)\/|[A-Z]:\\)/m.test(v.text)).map(([k]) => k);
@@ -842,7 +842,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
   check("APAD menu (D76, D77): one page per goal; no system choice or Claude Code bundling; no command line or full path on any page; a task asks in a focused modal (command only under Show details); phone: list first, then the page with Back",
     leaky.length === 0 && oneEach && modal && detailsHide === true && d77 === true && phoneList === true && phonePage === true, JSON.stringify({ leaky, oneEach, modal, d77, detailsHide, phoneList, phonePage, sample: leaky.length ? (menuPages as any)[leaky[0]].text.slice(0, 300) : "" }));
   // machine integration toggle → only the redirected home is touched
-  await p1.click(MENU_BUTTON);
+  await p1.ev(`${openMenu}; ${openMenuPage("health")}; 1`);
   await p1.waitFor(`document.getElementById('int-kind').textContent.length > 0`, 5000);
   await p1.ev(`(()=>{const c=document.getElementById('int-autostart'); c.checked=true; c.dispatchEvent(new Event('change'))})()`);
   const WINU = process.platform === "win32"; // Windows: a Startup-folder shortcut instead of a systemd user service
@@ -854,10 +854,10 @@ echo HELPER-STANDIN; exec cat > /dev/null
   check("APAD menu: start-with-this-computer toggle installs + removes a user service (redirected home, shimmed systemctl)", enabled && removed && (WINU || (/--user enable apad-/.test(sl) && /--user disable apad-/.test(sl))), sl.slice(-200));
   // the doctor task ended → task wording + "Check again" (QE-05/14)
   await p1.ev(`document.getElementById('menu').close(); 0`);
-  const taskBanner = await p1.waitFor(`/task (finished|failed): Health check/.test(document.getElementById('banner').textContent) && /Check again/.test(document.getElementById('banner').textContent) && !/session id/.test(document.getElementById('banner').textContent)`, 15000);
+  const taskBanner = await p1.waitFor(`/task (finished|failed): Check APAD \\(full/.test(document.getElementById('banner').textContent) && /Check again/.test(document.getElementById('banner').textContent) && !/session id/.test(document.getElementById('banner').textContent)`, 15000);
   check("task end: worded as a task with a Check again action, no Claude-session wording (QE-05/14)", taskBanner, String(await p1.ev(`document.getElementById('banner').textContent`)));
   await p1.ev(`document.getElementById('settings-form').replaceChildren(); 0`); // the rows waited for are those of this opening, not of an earlier one about to be drawn anew
-  await p1.click(MENU_BUTTON);
+  await p1.ev(`${openMenu}; ${openMenuPage("health")}; 1`);
   // Settings form: refused value shows the check-config reason; a valid one saves in place
   await p1.waitFor(`document.querySelectorAll('#settings-form .set-row').length >= 10`, 5000);
   // a switch is saved as it is changed, a text by its Save; the word that says so stands in the row
@@ -1046,7 +1046,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
         await p1.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${hidePanel};return 1})()`);
         await p1.viewport(w, h, dpr, mob); await Bun.sleep(400);
         const rail = size === "phone" ? await pointer(PANEL_BUTTON) : true; await Bun.sleep(400);
-        const menu = await pointer(MENU_BUTTON) && await p1.waitFor(`document.getElementById('menu').open`, 4000); await Bun.sleep(300);
+        const menu = await pointer(MENU_BUTTON) && await p1.waitFor(smallMenuOpen, 4000) && await pointer('#p-menu [role=menuitem]:last-child') && await p1.waitFor(`document.getElementById('menu').open`, 4000); await Bun.sleep(300);
         const go = await pointer(`${MENU_ENTRIES}[data-page=artifacts]`);
         const open = await p1.waitFor(`!document.getElementById('artifacts-sec').hidden && document.getElementById('artifacts-sec').getClientRects().length > 0 && document.querySelectorAll('#art-list .art-row').length === 2`, 5000);
         const short = size === "phone" ? await p1.ev(`JSON.stringify([...document.querySelectorAll('#art-list .art-row, #menu-back, #menu-close')].filter((e)=>e.getClientRects().length).map((e)=>e.getBoundingClientRect().height).filter((x)=>x<44))`) : "[]";

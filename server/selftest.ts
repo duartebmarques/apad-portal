@@ -1811,7 +1811,7 @@ async function r10() {
   const cc = (e: Record<string, string>) => Bun.spawnSync([process.execPath, join(APAD_DIR, "server", "config-cli.ts"), "show", "--config", ccf], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...e } });
   const ch = cc({ APAD_SESSION_KIND: "helper" }), cn = cc({ APAD_SESSION_KIND: "" });
   check("config-cli-refuses-config-for-helper: `config … --config` refused in the Settings helper's session, works elsewhere", ch.exitCode === 1 && /refused/.test(ch.stdout.toString()) && cn.exitCode === 0 && /port: 0/.test(cn.stdout.toString()), ch.stdout.toString() + cn.stdout.toString());
-  check("task session: visible PTY of kind task running the fixed command; unknown task 404", t1.status === 201 && t1.j.session.mode === "task" && t1.j.session.name === "Health check (full report)" && ran && t404.status === 404, tv.text);
+  check("task session: visible PTY of kind task running the fixed command; unknown task 404", t1.status === 201 && t1.j.session.mode === "task" && t1.j.session.name === "Check APAD (full report)" && ran && t404.status === 404, tv.text);
   if (!WINS) {
   const ia = await post("/api/integration", { feature: "menu", on: true });
   check("integration via the portal writes only into the (redirected) home", ia.status === 200 && ia.j.menu === true && existsSync(join(home, ".local", "share", "applications", `apad-${id}.desktop`)));
