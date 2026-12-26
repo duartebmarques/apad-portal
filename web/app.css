@@ -1061,7 +1061,7 @@ label:is(.choice, .inline) { display: flex; gap: 10px; align-items: flex-start; 
 #filter { border-radius: var(--r-s); }
 /* the foot */
 @media (max-width: 720px) { #usage { padding-left: 20px; } body.usage-open #usage { padding: 8px 0 8px 20px; } }
-.m-bar { background: var(--track); } .m-bar i, .meter:is(.warn, .bad) .m-bar i { background: var(--fg); } .u-upd { border-radius: var(--r-s); color: var(--fg2); font-weight: 400; } .u-upd:hover { background: var(--btn); color: var(--fg); } .u-upd.stale { color: var(--warn); }
+.m-bar { background: var(--track); } .m-bar i, .meter:is(.warn, .bad) .m-bar i { background: var(--fg); } :is(.u-old, body.offline) .meter .m-bar i { background: repeating-linear-gradient(135deg, var(--dim) 0 3px, transparent 3px 5px); } /* old numbers do not look like new ones */ .u-upd { border-radius: var(--r-s); color: var(--fg2); font-weight: 400; } .u-upd:hover { background: var(--btn); color: var(--fg); } .u-upd.stale { color: var(--warn); }
 @media (min-width: 721px) { .u-upd { padding: 2px 8px; min-height: 24px; } }
 #usage-help { background: var(--float); border-radius: 20px; padding: 14px 16px; box-shadow: var(--lift); }
 /* APAD does not answer: what stands beside the notice is old, and looks it */
