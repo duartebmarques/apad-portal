@@ -6,9 +6,10 @@ A new, calmer look, and with private notes on, your devices keep up with each ot
 
 ### Added
 - **The side panel shows what needs you, first.** Claude's question stands there in full, then errors, new results, what Claude works on, what stopped, and your projects, the latest first.
-- **What you can do with a session is one press away**, on the dots beside it: rename it, open its project, start another one there, or end it. A session you end moves to the project's earlier conversations, where you can continue it.
+- **What you can do with a session is one press away**, on the dots beside it: rename it, open its project, start another one there, or end it. A session you end moves to the project's earlier sessions, where you can continue it.
+- **Each project has a page of its own** in the side panel. It shows what is to do and what is done, and one press lets Claude start on a task, answer what waits for you, or go on with an earlier session. *Project settings* is at its foot.
 - **A page to come back to.** With no session open, APAD says what needs you or where you were last, with one button to go on.
-- **On a phone**, attaching files and the row of keys are behind the dots at the top. The menu button counts the sessions that ask, and Back closes the menu and the panel step by step.
+- **On a phone**, attaching files and the row of keys are behind the dots at the top. The menu button counts the sessions that ask, and Back closes the menu, a project's page and the panel step by step.
 - **Usage, in full words.** Your tightest limit stands at the bottom of the side panel, and when Claude can work again. Press it to see each limit and what the open session has used.
 - **What Claude remembers about a project is known on all your devices.** With private notes on, its memory goes with them. The start page tells you 15 minutes before anything is copied: *See them* lists the files, *Leave it out* keeps them here, and so does a switch on the page *Private notes*, at any time. What looks like a password or key stays on this computer, though APAD cannot recognise every one.
 

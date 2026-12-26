@@ -1,6 +1,7 @@
 // D141: the side panel (a drawer on a phone): what needs the person first, then what Claude does, then the projects, the
-// latest first; the bar above the page and the small menus. app.js gives the state and does what is pressed; this file only draws:
-//   apadPanel(app) → { draw(), foot(), lost(since, words), place(s), show(on), isLost(), depth(), back() }
+// latest first; a page for each project; the bar above the page and the small menus. app.js gives the state and does what is pressed;
+// this file only draws:
+//   apadPanel(app) → { draw(), foot(), lost(since, words), place(s), show(on), project(path), where(), again(w), isLost(), depth(), back() }
 // Every text here comes from sessions, conversations and folders and may be anything: it reaches the page as text only.
 // Nothing is made anew when nothing changed: a row keeps its element by its id, a text is set only where it differs, so
 // the focus, a press under way and a screen reader's place stay.
@@ -10,7 +11,7 @@ window.apadPanel = (app) => {
   const mk = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; };
   const button = (cls, ...kids) => { const b = mk("button", cls, ...kids); b.type = "button"; return b; };
   const drawn = (html) => { const t = document.createElement("template"); t.innerHTML = html; return t.content.firstChild; }; // our own signs, never a text from outside
-  const GO = `<svg class="p-go" viewBox="0 0 20 16" aria-hidden="true"><path d="m13.5 3 5 5-5 5"/></svg>`, DOTS = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>`;
+  const GO = `<svg class="p-go" viewBox="0 0 20 16" aria-hidden="true"><path d="m13.5 3 5 5-5 5"/></svg>`, FOLD = GO.replace("m13.5 3 5 5-5 5", "m8.5 5.5 5 5 5-5"), DOTS = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>`;
   const RING = `<svg class="p-ring" viewBox="0 0 26 26" aria-hidden="true"><circle class="bg" cx="13" cy="13" r="11"/><circle class="on" cx="13" cy="13" r="11" pathLength="100"/></svg>`;
   const narrow = matchMedia("(max-width: 720px)"), opener = $("panel-toggle");
   // ---- set only what differs ----
@@ -65,17 +66,18 @@ window.apadPanel = (app) => {
     let l = entries.get(s.id); if (l) return l;
     const when = mk("span", "p-when"), first = mk("span", "p-name"), line = mk("span", "p-one", when, first), tx = mk("span", "p-tx", line), t = mk("span", "p-tile"), main = button("p-main", t, tx), dots = button("p-dots", drawn(DOTS));
     t.setAttribute("aria-hidden", "true"); dots.setAttribute("aria-haspopup", "menu"); dots.setAttribute("aria-expanded", "false");
-    main.onclick = () => app.open(s.id); dots.onclick = () => menuAt(dots, `s ${s.id}`, () => app.acts(s.id), l);
+    main.onclick = () => app.open(s.id); dots.onclick = () => menuAt(dots, `s ${s.id}`, () => app.acts(s.id, !!page), l);
     l = mk("li", "", main, dots, mk("div", "p-answer")); l.dataset.sid = s.id; l._p = { when, first, line, tx, t, main, dots }; // .p-answer: the place where the choices of a question can be offered later
     entries.set(s.id, l); return l;
   }
-  function drawEntry(s, at, many) {
-    const l = entry(s), p = l._p, proj = app.project(s), title = s.title || (proj ? "New session" : ""), own = many || !proj, on = app.current() === s.id;
+  /** `bare`: on the project's own page its name and tile are not repeated */
+  function drawEntry(s, at, many, bare) {
+    const l = entry(s), p = l._p, proj = app.project(s), title = s.title || (proj ? "New session" : ""), own = bare || many || !proj, on = app.current() === s.id;
     // the first line is the project's name; where that does not tell it apart (several of one project, none in the list) its title, and for a
     // session that asks what it asks. A title may end after two lines; what Claude says never does
     const says = at.says || [], asked1 = own && (at.is === "asks" || !title) ? says[0] : "", lead = own ? asked1 || title || s.name : s.name;
-    const rest = [...(!own && !at.says && title ? [{ t: title, cls: " two" }] : []), ...says.slice(asked1 ? 1 : 0).map((t) => ({ t, cls: "" })), ...(at.then ? [{ t: at.then, cls: "" }] : []), ...(own && lead !== s.name ? [{ t: s.name, cls: " of" }] : [])];
-    cls(l, `p-now ${at.is}${on ? " on" : ""}${popped && popped.hold === l ? " hold" : ""}`); tile(p.t, s.name, proj);
+    const rest = [...(!own && !at.says && title ? [{ t: title, cls: " two" }] : []), ...says.slice(asked1 ? 1 : 0).map((t) => ({ t, cls: "" })), ...(at.then ? [{ t: at.then, cls: "" }] : []), ...(own && !bare && lead !== s.name ? [{ t: s.name, cls: " of" }] : [])];
+    cls(l, `p-now ${at.is}${bare ? " bare" : ""}${on ? " on" : ""}${popped && popped.hold === l ? " hold" : ""}`); tile(p.t, s.name, proj); hide(p.t, !!bare);
     cls(p.line, `p-one${own && !asked1 ? " two" : ""}`); cls(p.first, own ? "p-lead" : "p-name"); name(p.first, lead); text(p.when, at.time);
     while (p.tx.children.length - 1 > rest.length) p.tx.lastChild.remove();
     while (p.tx.children.length - 1 < rest.length) p.tx.append(mk("span", "p-say"));
@@ -95,14 +97,15 @@ window.apadPanel = (app) => {
     return g;
   }
 
+  const folderOf = (p) => `in ${String(p.path).split(/[\\/]+/).filter(Boolean).at(-2) || p.path}`; // tells two of one name apart
   // ---- a project: its name, when it was used last, and only where something is wrong a second line ----
   function row(p, twin) {
     let l = rows.get(p.path);
     if (!l) {
       const t = mk("span", "p-tile"), n = mk("span", "nm"), sub = mk("small"), r = mk("span", "p-r"), b = button("p-row", t, mk("span", "p-tx", n, sub), r, drawn(GO));
-      t.setAttribute("aria-hidden", "true"); l = mk("li", "", b); l._p = { t, n, sub, r, b }; b.onclick = () => app.openProject(p.path); rows.set(p.path, l);
+      t.setAttribute("aria-hidden", "true"); l = mk("li", "", b); l._p = { t, n, sub, r, b }; b.onclick = () => project(p.path); rows.set(p.path, l);
     }
-    const { t, n, sub, r, b } = l._p, care = app.care(p), parts = String(p.path).split(/[\\/]+/).filter(Boolean), where = twin ? `in ${parts.at(-2) || p.path}` : "", when = p.last ? stamp(p.last) : "";
+    const { t, n, sub, r, b } = l._p, care = app.care(p), where = twin ? folderOf(p) : "", when = p.last ? stamp(p.last) : "";
     tile(t, p.name, p); name(n, p.name); text(r, when); cls(sub, care ? "care" : ""); text(sub, care || where); hide(sub, !(care || where));
     attr(b, "aria-label", [p.name, where, care, when && `last used ${when}`].filter(Boolean).join(", ")); attr(l, "data-project", p.name);
     return l;
@@ -119,38 +122,120 @@ window.apadPanel = (app) => {
     return l && l.querySelector("button");
   }
   function draw() {
-    const had = document.activeElement, mine = scroll.contains(had), li = mine && had.closest("li[data-sid]"), lists = [...list.children];
+    const all = app.projects(), loaded = app.loaded(), at = page && all.find((p) => app.key(p.path) === app.key(page.path)); if (page && !at && loaded) away(); // its folder has gone
+    const had = document.activeElement, mine = scroll.contains(had), li = mine && had.closest("li[data-sid]"), lists = li ? [...li.closest(".p-g").parentNode.children] : [];
     const was = li && { g: li.closest(".p-g"), i: [...li.parentNode.children].indexOf(li), after: lists.slice(lists.indexOf(li.closest(".p-g")) + 1), before: lists.slice(0, lists.indexOf(li.closest(".p-g"))).reverse() };
-    const all = app.projects(), loaded = app.loaded(), names = new Map(); for (const p of all) names.set(p.name.toLowerCase(), (names.get(p.name.toLowerCase()) || 0) + 1);
-    const rowOf = (p) => row(p, names.get(p.name.toLowerCase()) > 1), ses = app.sessions().map((s) => ({ s, at: placeOf(s) })), here = new Set(ses.map((x) => app.key(x.s.path))), out = [];
-    for (const x of ses) x.at.time = x.at.lasts ? lasts(x.at.at) : stamp(x.at.at);
+    const names = new Map(); for (const p of all) names.set(p.name.toLowerCase(), (names.get(p.name.toLowerCase()) || 0) + 1); const twin = (p) => names.get(p.name.toLowerCase()) > 1;
+    const ses = app.sessions().map((s) => ({ s, at: placeOf(s) })); for (const x of ses) x.at.time = x.at.lasts ? lasts(x.at.at) : stamp(x.at.at);
     say(ses);
     for (const id of [...entries.keys()]) if (!ses.some((x) => x.s.id === id)) entries.delete(id);
     for (const path of [...rows.keys()]) if (!all.some((p) => p.path === path)) rows.delete(path);
-    // the top: the search takes the place of the name and of New project; it is offered from nine projects on
+    // the top: the way back on a project's page; the search takes the place of the name and of New project, and is offered from nine projects on
     if (finding !== null && all.length < 9 && !finding) finding = null;
-    hide($("panel-home"), finding !== null); hide($("panel-find"), finding === null); hide($("find-open"), all.length < 9); cls($("new-project"), loaded && !all.length ? "p-add none" : "p-add");
+    hide($("panel-up"), !page); hide($("panel-home"), !!page || finding !== null); hide($("panel-find"), !!page || finding === null); hide($("find-open"), all.length < 9); cls($("new-project"), loaded && !all.length ? "p-add none" : "p-add");
+    hide(list, !!page); hide($("proj"), !page || page.past); hide($("talks"), !page || !page.past); hide($("proj-settings"), !page || page.past); if (panel.classList.contains("paged") !== !!page) panel.classList.toggle("paged", !!page); asksElsewhere(ses);
+    const out = page ? (at ? drawProject(at, ses.filter((x) => app.project(x.s) && app.key(x.s.path) === app.key(at.path)), twin(at)) : []) : drawHome(all, loaded, ses, twin);
+    if (page) text(calm, ""); hide(calm, !calm.textContent); order(list, page ? [] : out); order($("proj-now"), page ? out : []); for (const [k, g] of groups) if (!out.includes(g)) groups.delete(k);
+    if (mine && document.activeElement !== had && had.isConnected) had.focus({ preventScroll: true }); // it moved under another heading
+    if (mine && (!had.isConnected || !had.getClientRects().length) && document.activeElement !== had) { const next = was && beside(was); if (next) next.focus(); else first().focus({ preventScroll: true }); } // its entry is gone
+    below(); foot();
+  }
+  /** the sessions under their headings: those of all projects, or (`bare`) of the one whose page this is */
+  function headings(ses, bare) {
+    const out = [];
+    for (const is of Object.keys(HEAD)) {
+      const mine = ses.filter((x) => x.at.is === is).sort((a, b) => (SORT[is] || ((c, d) => d.at - c.at))(a.at, b.at) || a.s.id.localeCompare(b.s.id)); if (!mine.length) continue;
+      const put = (key, head, l, more) => out.push(group(key, head, is, l.map((x) => drawEntry(x.s, x.at, ses.filter((y) => app.key(y.s.path) === app.key(x.s.path)).length > 1, bare)), more)), fold = `${bare ? "one " : ""}${is}`;
+      if (is === "held") for (const u of [...new Set(mine.map((x) => x.at.until))].sort((a, b) => a - b)) put(`held ${u}`, `Paused until ${until(u)}`, mine.filter((x) => x.at.until === u));
+      else if (mine.length >= FOLDS[is]) { const on = whole.has(fold); put(is, HEAD[is], on ? mine : mine.filter((x, i) => i < 3 || x.s.id === app.current()), [on ? "Show fewer" : `Show all ${mine.length}`, on, () => { if (!whole.delete(fold)) whole.add(fold); draw(); }]); }
+      else put(is, is === "new" && mine.length > 1 ? "New results" : HEAD[is], mine);
+    }
+    return out;
+  }
+  function drawHome(all, loaded, ses, twin) {
+    const out = [], rowOf = (p) => row(p, twin(p)), here = new Set(ses.map((x) => app.key(x.s.path)));
     if (finding !== null) {
       const q = finding.toLowerCase().trim(), hits = all.filter((p) => p.name.toLowerCase().includes(q) || (!!q && !!p.git && (p.git.branch || "").toLowerCase().includes(q))).sort(latest);
       if (hits.length) out.push(group("find", q ? `${hits.length} ${hits.length === 1 ? "project" : "projects"} found` : "All projects", "", hits.map(rowOf)));
-      text(calm, hits.length ? "" : `No project has “${finding.trim()}” in its name.`); cls(calm, "p-calm");
-    } else {
-      for (const is of Object.keys(HEAD)) {
-        const mine = ses.filter((x) => x.at.is === is).sort((a, b) => (SORT[is] || ((c, d) => d.at - c.at))(a.at, b.at) || a.s.id.localeCompare(b.s.id)); if (!mine.length) continue;
-        const put = (key, head, l, more) => out.push(group(key, head, is, l.map((x) => drawEntry(x.s, x.at, ses.filter((y) => app.key(y.s.path) === app.key(x.s.path)).length > 1)), more));
-        if (is === "held") for (const u of [...new Set(mine.map((x) => x.at.until))].sort((a, b) => a - b)) put(`held ${u}`, `Paused until ${until(u)}`, mine.filter((x) => x.at.until === u));
-        else if (mine.length >= FOLDS[is]) { const on = whole.has(is); put(is, HEAD[is], on ? mine : mine.filter((x, i) => i < 3 || x.s.id === app.current()), [on ? "Show fewer" : `Show all ${mine.length}`, on, () => { if (!whole.delete(is)) whole.add(is); draw(); }]); }
-        else put(is, is === "new" && mine.length > 1 ? "New results" : HEAD[is], mine);
-      }
-      const rest = all.filter((p) => !here.has(app.key(p.path)) || app.care(p)).sort(latest); // what needs care has its row also beside its sessions: it is solved from there
-      if (rest.length) out.push(group("projects", ses.length ? "Other projects" : "Projects", "", rest.map(rowOf)));
-      text(calm, loaded && !all.length ? "No projects yet." : ""); cls(calm, "p-calm phone");
+      text(calm, hits.length ? "" : `No project has “${finding.trim()}” in its name.`); cls(calm, "p-calm"); return out;
     }
-    hide(calm, !calm.textContent); order(list, out); for (const [k, g] of groups) if (!out.includes(g)) groups.delete(k);
-    if (mine && document.activeElement !== had && had.isConnected) had.focus({ preventScroll: true }); // it moved under another heading
-    if (mine && !had.isConnected) { const next = was && beside(was); if (next) next.focus(); else $("new-project").focus({ preventScroll: true }); } // its entry is gone
-    below(); foot();
+    out.push(...headings(ses, false));
+    const rest = all.filter((p) => !here.has(app.key(p.path)) || app.care(p)).sort(latest); // what needs care has its row also beside its sessions: it is solved from there
+    if (rest.length) out.push(group("projects", ses.length ? "Other projects" : "Projects", "", rest.map(rowOf)));
+    text(calm, loaded && !all.length ? "No projects yet." : ""); cls(calm, "p-calm phone"); return out;
   }
+
+  // ---- a project's page: its sessions, or where one was last; what is to do and done; its earlier sessions, the first of them here and
+  // all on a page of their own. app.js asks the server for it (`work`, `talks`) and says what a press does ----
+  const lines = new Map(), LISTED = 5, EARLIER = 3; let page = null, busy = ""; // page: { path, past: its earlier sessions are shown, tab, open: the to-do opened, top: how far its page was scrolled }
+  /** what is pressed starts Claude: it says so until the session is there, and nothing else starts meanwhile */
+  async function begin(key, run) { if (busy) return; busy = key; draw(); try { await run(); } finally { busy = ""; draw(); } }
+  /** a line of a list: an earlier session, something done. `x`: { key, title, says: its day, name: the spoken one, run, starts } */
+  function lineOf(x) {
+    let l = lines.get(x.key); if (!l) { const n = mk("span", "nm"), r = mk("span", "p-r"), b = button("p-row", n, r, drawn(GO)); l = mk("li", "", b); l._p = { n, r, b }; lines.set(x.key, l); }
+    const { n, r, b } = l._p; name(n, x.title); text(r, busy === x.key ? "Opening…" : x.says); attr(b, "aria-label", x.name); b.onclick = () => (x.starts ? begin(x.key, x.run) : x.run()); return l;
+  }
+  /** something to do: a press opens it in place, with what it is about and the one thing to do about it */
+  function todo(x) {
+    let l = lines.get(x.key); const on = page.open === x.key;
+    if (!l) { const n = mk("span", "nm"), b = button("p-row", n, drawn(FOLD)), t = mk("p"), go = button("p-big"), how = mk("div", "p-how", t, go); how.id = `p-how-${++made}`; b.setAttribute("aria-controls", how.id); l = mk("li", "", b, how); l._p = { n, b, t, go, how }; lines.set(x.key, l); }
+    const { n, b, t, go, how } = l._p; name(n, x.title); cls(l, on ? "open" : ""); attr(b, "aria-expanded", String(on)); hide(how, !on); text(t, x.says); cls(t, x.waits ? "need" : ""); text(go, busy === x.key ? "Opening…" : x.does); attr(go, "aria-label", busy === x.key ? null : `${x.does}: ${x.title}`);
+    b.onclick = () => { page.open = on ? "" : x.key; draw(); if (!on) l.scrollIntoView({ block: "nearest" }); }; go.onclick = () => (x.starts ? begin(x.key, x.run) : x.run()); return l;
+  }
+  /** one of the two lists: the first five, then the way to all of the project's work */
+  function listed(box, l, make, none, more, p) {
+    if (!box._p) { const ul = mk("ul"), say = mk("p", "p-note"), all = button("p-more p-all", mk("span"), drawn(GO)); box.append(ul, say, all); box._p = { ul, say, all }; }
+    const { ul, say, all } = box._p; order(ul, l.slice(0, LISTED).map(make)); text(say, none); hide(say, !none); hide(all, l.length <= LISTED && !more); text(all.firstChild, l.length > LISTED ? `Show all ${l.length}` : "See all work"); all.onclick = () => app.openWork(p.path);
+  }
+  /** a day in words, where the sentence has room for it */
+  function dayWords(t) { const n = Math.round((dayOf(now()) - dayOf(t)) / DAY); return n <= 0 ? `today, ${app.clock(t)}` : n === 1 ? "yesterday" : n < 6 ? new Date(t).toLocaleDateString(undefined, { weekday: "long" }) : stamp(t); }
+  function drawProject(p, ses, twin) {
+    const w = app.work(p), T = app.talks(p), care = app.care(p), own = ses.length > 0, top = own ? null : T.list[0], has = !own && (T.known ? !!top : (p.conversations === null ? !!p.last : p.conversations > 0)), rest = top ? T.list.slice(1) : T.list, lead = $("proj-lead"), last = $("proj-last"), go = $("proj-continue"), fresh = $("proj-new");
+    text($("proj-up").querySelector(".nm"), page.past ? p.name : "All projects"); tile($("proj").querySelector(".p-tile"), p.name, p); name($("proj-name"), p.name); text($("proj-where"), twin ? folderOf(p) : ""); hide($("proj-where"), !twin);
+    { const e = $("proj-settings").querySelector("small"); text(e, care); hide(e, !care); }
+    // where one was last, and the way on; with a session of it in the list that stands there instead
+    const when = (top && top.at) || p.last; text(lead, has ? `Last session${when ? `, ${dayWords(when)}` : ""}` : p.last ? "There is no session to go on with. Start one and tell Claude what you want to do." : "No session yet. Start one and tell Claude what you want to make."); hide(lead, own);
+    name(last, top ? top.title : "\u00a0"); hide(last, !has || (T.failed && !top)); // its place is kept until the name is there
+    hide(go, !has); text(go, busy === "go on" ? "Opening…" : "Continue"); go.onclick = () => begin("go on", () => app.goOn(p, top ? top.id : null)); cls(fresh, `p-big${has || own ? "" : " go"}`); text(fresh, busy === "new" ? "Opening…" : "New session"); fresh.onclick = () => begin("new", () => app.startIn(p));
+    // to do and done, where the project keeps such notes
+    const on = !!w && !!w.noted, tab = page.tab; hide($("proj-tabs"), !on); hide($("proj-todo"), !on || tab !== "todo"); hide($("proj-done"), !on || tab !== "done"); const wait = $("proj-wait"), says = !w ? "Reading what is to do here…" : w.failed ? "What is to do here could not be read. APAD tries again by itself." : ""; text(wait, says); cls(wait, `p-note${w ? "" : " late"}`); hide(wait, !says);
+    if (on) {
+      for (const [k, l] of [["todo", w.todo], ["done", w.done]]) { const b = $(`proj-tab-${k}`); text(b.querySelector("span"), String(l.length)); attr(b, "aria-selected", String(tab === k)); attr(b, "tabindex", tab === k ? "0" : "-1"); }
+      if (page.open && !w.todo.slice(0, LISTED).some((x) => x.key === page.open)) page.open = "";
+      listed($("proj-todo"), w.todo, todo, w.todo.length ? "" : w.unread ? "Not everything that is noted here could be read." : "Nothing is noted here.", w.more, p); listed($("proj-done"), w.done.map((x) => { const says = !x.at ? "" : x.day && dayOf(x.at) >= dayOf(now()) ? "today" : stamp(x.at); return { ...x, says, name: `${x.title}, done${says && ` ${says}`}. ${x.leads}` }; }), lineOf, w.done.length ? "" : "Nothing is finished yet.", w.more, p);
+    }
+    // its earlier sessions
+    const row1 = (c) => lineOf({ key: `talk ${c.id}`, title: c.title, says: stamp(c.at), name: `${c.title}, ${stamp(c.at)}. Go on with this session`, starts: true, run: () => app.goOn(p, c.id) }), past = $("proj-past"), left = !T.next ? rest.length : p.conversations === null ? null : Math.max(rest.length, p.conversations - T.shown - (top ? 1 : 0));
+    hide(past, !rest.length); text($("proj-past-h").querySelector("span"), left === null ? "" : String(left)); hide($("proj-all"), rest.length <= EARLIER && !T.next); $("proj-all").onclick = () => earlier(true);
+    const box = $("talks"), more = box.querySelector(".p-more") || button("p-more"), note = box.querySelector(".p-note"), say = T.failed ? "The earlier sessions could not be read. APAD tries again by itself." : ""; if (!more.isConnected) note.before(more);
+    order(past.querySelector("ul"), page.past ? [] : rest.slice(0, EARLIER).map(row1)); order(box.querySelector("ul"), page.past ? rest.map(row1) : []); text($("proj-past-say"), say); hide($("proj-past-say"), !say); text(note, say); hide(note, !say);
+    hide(more, !T.next); text(more, "Show older"); more.onclick = async () => { const n = rest.length; await app.older(); if (page && page.past) { const l = box.querySelectorAll("li"); if (document.activeElement === document.body || document.activeElement === more) { const to = l[n] || (more.hidden && l[l.length - 1]); if (to) to.querySelector("button").focus({ preventScroll: true }); } } };
+    for (const [k, l] of lines) if (!l.isConnected) lines.delete(k);
+    return page.past ? [] : headings(ses, true);
+  }
+  for (const k of ["todo", "done"]) $(`proj-tab-${k}`).onclick = () => { page.tab = k; draw(); };
+  $("proj-tabs").addEventListener("keydown", (e) => { const to = { ArrowRight: 1, ArrowLeft: 1, Home: 0, End: 2 }[e.key]; if (to === undefined || lostSince) return; e.preventDefault(); page.tab = to === 0 ? "todo" : to === 2 ? "done" : page.tab === "todo" ? "done" : "todo"; draw(); $(`proj-tab-${page.tab}`).focus(); });
+  $("proj-settings").onclick = () => app.settings(page.path);
+  /** who asks elsewhere, above the page: one session is a press away, several are in the list */
+  function asksElsewhere(ses) {
+    const l = page && !lostSince ? ses.filter((x) => x.at.is === "asks" && !(app.project(x.s) && app.key(x.s.path) === app.key(page.path))) : [], n = [...new Set(l.map((x) => x.s.name))], b = $("proj-asks"); hide(b, !l.length); if (!l.length) return;
+    name(b.querySelector(".nm"), n.length > 1 ? `${n.length} projects need your answer` : `${n[0]} needs your answer`); b.onclick = () => { if (l.length === 1) app.open(l[0].s.id); else home(); };
+  }
+  /** the first thing that can be pressed, wherever one is in the panel */
+  const first = () => [...panel.querySelectorAll("button")].find((b) => b.getClientRects().length) || opener;
+  /** a project's page; on a phone the drawer opens with it */
+  function project(path) {
+    shut(false); if (!page) scrolled = scroll.scrollTop; finding = null; page = { path, past: false, tab: "todo", open: "", top: 0 }; app.enter(path); draw(); scroll.scrollTop = 0; if (narrow.matches) show(true); $("proj-up").focus({ preventScroll: true }); below();
+  }
+  let scrolled = 0; const away = () => { page = null; app.enter(null); };
+  /** back to the list, to where one was in it */
+  function home(focus = true) {
+    if (!page) return; shut(false); const path = page.path; away(); draw(); scroll.scrollTop = scrolled; below(); app.trail(); if (!focus) return;
+    const l = rows.get(path), s = app.sessions().find((x) => app.project(x) && app.key(x.path) === app.key(path)), e = l && l.isConnected ? l : s && entries.get(s.id); (e && e.isConnected ? e.querySelector("button") : first()).focus({ preventScroll: true });
+  }
+  function earlier(on) { shut(false); if (on) page.top = scroll.scrollTop; page.past = on; draw(); scroll.scrollTop = on ? 0 : page.top; below(); app.trail(); (on ? $("proj-up") : $("proj-all").hidden ? first() : $("proj-all")).focus({ preventScroll: true }); }
+  const up = () => { if (page.past) earlier(false); else home(); };
+  $("proj-up").onclick = up;
   /** a new question is read out once, and nothing else */
   function say(ses) {
     const asks = ses.filter((x) => x.at.is === "asks"), ids = new Map(asks.map((x) => [x.s.id, x.at.at])), fresh = asked && asks.filter((x) => asked.get(x.s.id) !== x.at.at && x.s.id !== app.current()); asked = ids;
@@ -183,7 +268,7 @@ window.apadPanel = (app) => {
   /** `back`: the focus returns to what opened it, or, where that is gone, to the first button of the panel */
   function shut(back = true) {
     if (!popped) return; const { opener, hold } = popped, mine = box.contains(document.activeElement); popped = null; hide(box, true); hide(under, true); box.replaceChildren(); panel.classList.remove("behind"); hold.classList.remove("hold"); attr(opener, "aria-expanded", "false");
-    if (back && mine) (opener.isConnected && !opener.hidden ? opener : panel.querySelector("#panel-top button:not([hidden])")).focus({ preventScroll: true }); app.trail();
+    if (back && mine) (opener.isConnected && !opener.hidden ? opener : first()).focus({ preventScroll: true }); app.trail();
   }
   function menuDraw() {
     const m = popped; cls(box, m.items.some((x) => x.sub !== undefined) && !popped.form ? "big" : ""); attr(box, "role", popped.form ? "dialog" : "menu"); attr(box, "aria-label", m.label);
@@ -273,15 +358,19 @@ window.apadPanel = (app) => {
   const behind = ["bar", "main", "keys"].map($);
   const open = () => document.body.classList.contains("panel-open");
   narrow.addEventListener("change", () => bar());
-  const settle = () => { const over = narrow.matches && open(); for (const e of behind) if (e.inert !== over) e.inert = over; attr(opener, "aria-expanded", String(open())); app.trail(); };
-  function show(on, focus = false) { shut(false); if (open() !== on) document.body.classList.toggle("panel-open", on); settle(); if (focus && narrow.matches) (on ? panel.querySelector("button:not([hidden])") : opener).focus({ preventScroll: true }); }
-  opener.onclick = () => show(!open(), true); $("panel-shut").onclick = () => show(false, true); narrow.addEventListener("change", settle);
+  const settle = () => {
+    if (page) app.enter(narrow.matches && !open() ? null : page.path); // out of sight nothing is asked for it const over = narrow.matches && open(); for (const e of behind) if (e.inert !== over) e.inert = over; attr(opener, "aria-expanded", String(open())); app.trail(); };
+  function show(on, focus = false) { shut(false); if (open() !== on) document.body.classList.toggle("panel-open", on); settle(); if (focus && narrow.matches) (on ? first() : opener).focus({ preventScroll: true }); }
+  opener.onclick = () => { if (!open()) home(false); show(!open(), true); }; // the button leads to the list: what needs the person first $("panel-shut").onclick = () => show(false, true); narrow.addEventListener("change", settle);
   new MutationObserver(settle).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   // Escape acts only while the focus is in here: in the terminal it is Claude's
-  panel.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (finding !== null) { e.preventDefault(); if (!lostSince) find(false); } else if (narrow.matches && open()) { e.preventDefault(); show(false, true); } });
+  panel.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (page) { e.preventDefault(); if (!lostSince) up(); } else if (finding !== null) { e.preventDefault(); if (!lostSince) find(false); } else if (narrow.matches && open()) { e.preventDefault(); show(false, true); } });
 
   // the browser's Back on a phone: what lies over the page here, and the way out of the uppermost (app.js keeps the one trail)
-  const depth = () => (narrow.matches ? Number(open()) + Number(!!popped) : 0), back = () => { if (popped) shut(); else show(false, true); };
+  const depth = () => (narrow.matches ? (open() ? 1 + Number(!!page) + Number(!!page && page.past) : 0) + Number(!!popped) : 0), back = () => { if (popped) shut(); else if (page) up(); else show(false, true); };
+  /** on a phone: where one is in the panel, and back there once the page that lay over it is there again */
+  const where = () => (narrow.matches && open() && page ? { path: page.path, past: page.past } : null), again = (w) => { if (!narrow.matches || !app.projects().some((p) => p.path === w.path)) return; project(w.path); if (w.past) earlier(true); };
 
-  return { draw, foot, bar, lost, place: placeOf, needs, show, isLost: () => !!lostSince, depth, back };
+  return { draw, foot, bar, lost, place: placeOf, needs, show, project, where, again, isLost: () => !!lostSince, depth, back };
+};
 };

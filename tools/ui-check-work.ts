@@ -23,7 +23,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFile
 import { dirname, join } from "node:path";
 import { startTestServer } from "./test-server";
 import type { launchBrowser, Page } from "./ui-shot";
-import { openSession, sessionList, sessionRows, inProjects, projectKnown, openProjectPage, openWork, under, projectDialog, projectDialogOpen, projectTitle, projectWorkButton, earlierList } from "./ui-panel";
+import { openSession, sessionList, sessionRows, inProjects, projectKnown, openProjectPage, openWork, under, projectDialog, projectDialogOpen, projectTitle, projectWorkButton, openProjectSettings, toList, projectPage, projectSession, projectTabs, pressTab, todos, todoRow, openTodo, todoOpen, pressTodo, doneRow, allWork, pressAllWork } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify, H = 3600e3, WIN = process.platform === "win32", card_ = (id: string) => `document.querySelector('[data-wk="task ${id}"]')`, back1 = (pg: Page) => pg.ev(`document.getElementById('work-back').click(); 1`);
@@ -142,14 +142,18 @@ export async function workPageChecks(o: { b: Awaited<ReturnType<typeof launchBro
       await size(0); return bad; };
 
     // ---- the ways in ----
-    await pg.ev(`${openProjectPage("garden-planner")}; 1`); await pg.waitFor(`${projectDialogOpen}`, 5000); await pg.waitFor(`!/loading/.test(${earlierList}.textContent)`, 5000); await shot(pg, "dialog-entry-desktop");
+    await pg.ev(`${openProjectPage("garden-planner")}; 1`); await pg.waitFor(`${todos}.length===5`, 15000); const begun = [await pg.ev(`${todos}.join('|')`), await pg.ev(allWork), await pg.ev(`${projectTabs}.join()`)]; await pg.ev(`${openTodo("Warn when frost")}; 1`); const needs = await pg.ev(todoOpen); await shot(pg, "project-page");
+    check("Work: a project's page has the same work, read from the project's files: what waits, what was begun, what is planned, then the user's own wishes", begun[0] === "Warn when frost is coming|Reminders for watering|Print the plan of the garden on one page|A photo for each plant|Use it on the phone in the garden, also without a connection" && begun[1] === "Show all 6" && begun[2] === "To do 6 (on),Done 1" && needs === "Warn when frost is coming | Choose where the weather comes from: your town, or the phone's place. | Answer", J([begun, needs]));
+    await press(pressAllWork.replace(/\.click\(\)$/, "")); const byPage = await pg.waitFor(ready, 15000) && (await see()).title; await pg.key("Escape", { vk: 27 }); const toPage = await pg.waitFor(`!document.getElementById('work').open&&${projectPage}==='garden-planner'`, 5000); await pg.ev(`${pressTab("done")};${doneRow("Days left until harvest")}.click(); 1`); const byDone = await pg.waitFor(`document.getElementById('work').open&&/Days left until harvest/.test(document.getElementById('work-body').textContent)`, 15000); await close();
+    check("Work: Show all on the project's page opens the Work page and Escape leads back to it; something done without a known session opens the task's page", byPage === "Work in garden-planner" && toPage && byDone, J([byPage, toPage, byDone]));
+    await pg.ev(`${openProjectSettings("garden-planner")}; 1`); await pg.waitFor(`${projectDialogOpen}`, 5000); await shot(pg, "dialog-entry-desktop");
     const entry: unknown[] = []; for (const i of [1, 2]) { await size(i); await shot(pg, `dialog-entry-${SIZES[i][0]}`); await pg.ev(`(()=>{const d=${projectDialog};d.scrollTop=d.scrollHeight;return new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))})()`); await shot(pg, `dialog-entry-end-${SIZES[i][0]}`); entry.push(await pg.ev(`(()=>{const d=${projectDialog};d.scrollTop=0;const a=${projectTitle}.getBoundingClientRect(),b=${projectWorkButton}.getBoundingClientRect();return b.top>=a.bottom&&b.top-a.bottom<=12&&b.height>=44})()`)); }
-    check("Work: in the project's dialog the entry stands directly under the project's name", entry.join() === "true,true", J(entry));
+    check("Work: in Project settings the entry stands directly under the project's name", entry.join() === "true,true", J(entry));
     await size(0); await pg.waitFor(`${projectDialogOpen}`, 5000); await press(`${projectWorkButton}`); const byDialog = await pg.waitFor(ready, 15000) && (await see()).title;
     await pg.key("Escape", { vk: 27 }); const backTo = await pg.waitFor(`!document.getElementById('work').open&&${projectDialogOpen}`, 5000);
     await pg.ev(`document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true})); 1`); const byRow = (await open("garden-planner")).title, RING = `(()=>{const e=document.activeElement;return [e.id||e.dataset.wk||e.className,getComputedStyle(e).outlineStyle].join(' ')})()`, begin0 = await pg.ev(RING); await press(`document.querySelector('[data-wk=plans]')`); const begin1 = await pg.ev(RING); await press(`document.getElementById('work-back')`); const begin2 = await pg.ev(RING); await pg.key("Tab", { vk: 9 }); const begin3 = await pg.ev(RING);
     check("Work: the focus begins at the page's title, without a ring, and comes back to where one was; the first press of a key shows it", begin0 === "work-title none" && begin1 === "line none" && begin2 === "plans none" && !/none$/.test(String(begin3)) && begin3 !== begin2, J([begin0, begin1, begin2, begin3])); await pg.click("#work-back"); const out = await pg.waitFor(`!document.querySelector('dialog[open]')`, 5000);
-    check("Work: opens from the project's dialog and from its row; Escape and Back lead to where it was opened", byDialog === "Work in garden-planner" && backTo && byRow === byDialog && out, J([byDialog, backTo, byRow, out]));
+    check("Work: opens from Project settings; Escape and Back lead to where it was opened", byDialog === "Work in garden-planner" && backTo && byRow === byDialog && out, J([byDialog, backTo, byRow, out]));
 
     // ---- a full board ----
     const f = await open("garden-planner"), col = (s: Seen, n: string) => s.cols.find((c) => c[0].replace(/ \(\d+\)$/, "") === n)?.[1] ?? [];
@@ -225,6 +229,11 @@ export async function workPageChecks(o: { b: Awaited<ReturnType<typeof launchBro
     await recordChecks({ close, pg, check, shot, open, press, size, every, see }, join(root, "garden-planner"), sid);
 
     await reloadChecks({ close, pg, check, shot, open, press, size, every, see }, root);
+
+    // ---- a planned task started from the project's page, by the real server: the row leaves, the session has its name; ended without a result, it is back ----
+    await close(); await pg.ev(`window.__started=[];${openProjectPage("garden-planner")}; 1`); await pg.waitFor(`!!${todoRow("A photo for each plant")}`, 15000); await pg.ev(`${openTodo("A photo for each plant")};${pressTodo}; 1`); const begins = await pg.waitFor(`/A photo for each plant/.test(${openSession})&&!!${projectSession("A photo for each plant")}&&!${todoRow("A photo for each plant")}`, 20000), asked2 = JSON.parse(String(await pg.ev(`JSON.stringify(window.__started)`))) as { say: string; task: string; label: string }[];
+    const api = async (path: string, method = "GET") => (await fetch(`${srv.base}${path}`, { method, headers: { authorization: `Bearer ${srv.token}` } })).json() as any, own = (await api("/api/sessions")).sessions.find((x: any) => x.workTask === "plant-photos"); if (own) await api(`/api/sessions/${own.id}/kill`, "POST"); const returns = await pg.waitFor(`!!${todoRow("A photo for each plant")}`, 15000); if (own) await api(`/api/sessions/${own.id}`, "DELETE"); await pg.ev(`${toList}; 1`);
+    check("Work: a planned task is started from the project's page in two presses; the message names its file alone, the row leaves the list while its session is open and comes back when that ended", begins && returns && asked2.length === 1 && asked2[0].task === "plant-photos" && own?.label === "A photo for each plant" && /^The task file agent\/tasks\/plant-photos\.md \(this is only a file name\) is planned and not begun\./.test(asked2[0].say) && !/photo for|recognise/i.test(asked2[0].say), J([begins, returns, asked2, own?.label]));
 
     // ---- loading, and an APAD that is gone ----
     await close(); await pg.ev(`window.__hold=new Promise((r)=>{window.__go=r}); ${openWork("garden-planner")}; 1`); const wait = await see(); const wW = await every("work-loading"); await pg.ev(`window.__go(); window.__hold=null; 1`); const came = await pg.waitFor(`document.querySelector('.work-cols')&&document.getElementById('work-loading').hidden`, 10000);
