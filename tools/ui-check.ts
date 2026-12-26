@@ -743,14 +743,14 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const u5 = ocS.url;
     if (!u5) { oc.kill(); throw new Error(`the server for the old-Claude-Code checks did not start: ${(await new Response(oc.stderr).text()).slice(-400)}`); }
     const p5 = await b.page(u5);
-    const reduced = await p5.waitFor(`!document.getElementById('getstarted').hidden && /^Claude Code works in part/.test(document.getElementById('getstarted').textContent) && /usage strip/.test(document.getElementById('getstarted').textContent) && ${usageFoot}===''`, 10000);
+    const reduced = await p5.waitFor(`!document.getElementById('getstarted').hidden && /^Claude Code works in part/.test(document.getElementById('getstarted').textContent) && /usage strip/.test(document.getElementById('getstarted').textContent) && ${usageFoot}==='5-hour limit: not known | Claude Code cannot tell'`, 10000);
     await shot(p5, "reduced");
     const tok5 = decodeURIComponent(u5.match(/token=([^&]+)/)![1]); const base5 = u5.split("/?")[0];
     const ss5 = await (await fetch(`${base5}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${tok5}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(fakeHome, "Projects", "demo2") }) })).json() as any;
     await p5.waitFor(`${firstSession}`, 5000);
     await p5.ev(`${openFirstSession}; 0`);
-    const quick = await p5.waitFor(`/stopped right away/.test(document.getElementById('banner').textContent) && /Retry without APAD/.test(document.getElementById('banner').textContent)`, 8000), cannot = await p5.waitFor(`${usageFoot}==='5-hour limit: not known | Claude Code cannot tell'`, 5000);
-    check("old Claude Code: reduced-mode notice + usage strip says why; the panel's foot says nothing before the first session, and then that it cannot be told; a session that stops right away offers a retry without APAD's extras (R12)", reduced && quick && cannot && !!ss5.session, String(await p5.ev(`document.getElementById('banner').textContent`)));
+    const quick = await p5.waitFor(`/stopped right away/.test(document.getElementById('banner').textContent) && /Retry without APAD/.test(document.getElementById('banner').textContent)`, 8000);
+    check("old Claude Code: reduced-mode notice + usage strip says why; the panel's foot says that Claude Code cannot tell; a session that stops right away offers a retry without APAD's extras (R12)", reduced && quick && !!ss5.session, String(await p5.ev(`document.getElementById('banner').textContent`)));
     await p5.close();
   } finally { oc.kill("SIGTERM"); await Promise.race([oc.exited, Bun.sleep(6000)]); }
   // QG-16: with a session running, the folded Get started takes no terminal rows (a chip in the top strip)
