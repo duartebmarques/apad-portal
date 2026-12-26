@@ -124,9 +124,12 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     await p.ev(`document.getElementById('menu').close(),1`); await stage("2026-01-12 ddddddd"); await p.ev(`window.__old=document.querySelector('#updnote button');1`); await press(p, "#updnote button", TO);
     const anew = await p.waitFor(`document.querySelector('#updnote button') && document.querySelector('#updnote button')!==window.__old`, 10000);
     // pressed twice at once: one request, and no "not started" over the one that is on its way
-    await p.ev(`(()=>{const f=window.fetch;window.__n=0;window.fetch=(u,o)=>{if(String(u).includes('/api/update/apply'))window.__n++;return f(u,o)};const b=document.querySelector('#updnote button');b.click();b.click();return 1})()`);
+    // Windows can give the new server the process number the old one left: this page is told one number by every server
+    await p.ev(`(()=>{const f=window.fetch;window.__n=0;window.__before=1;window.fetch=(u,o)=>{if(String(u).includes('/api/update/apply'))window.__n++;return f(u,o).then((r)=>String(u).includes('/api/alive')&&r.ok?new Response('{"pid":7}'):r)};const b=document.querySelector('#updnote button');b.click();b.click();return 1})()`);
     const going = await p.waitFor(noteIs("/Updating APAD/"), 10000), sent = await p.ev("window.__n");
     check("update page: the button of a refused update asks for the copy that is ready now, also when the same version was made ready again, and a double press sends one request", anew && going && sent === 1, JSON.stringify({ anew, going, sent }));
+    const reloaded = await p.waitFor(`!window.__before && !!document.getElementById('apad-menu')`, 60000);
+    check("update page: a new server that answers with the number the old one had is still told as the new one: the page that asked is loaded again", reloaded, await text(p, "updnote"));
     const done = await p.waitFor(noteIs("/APAD is now version 2026-01-12 ddddddd/"), 60000), d1 = await seen(p), other = await q.waitFor(noteIs("/APAD is now version/"), 30000); await shot(p, "update-done");
     check("update page: another version made ready while the question is open is not put in: refused in a sentence that names it, and one button puts it in without asking again", asked && refused && still && done, JSON.stringify({ asked, refused, still, done, refusal }));
     const fresh = await p.ev(`[...document.childNodes].some((n)=>n.nodeType===8&&'${MARK}'.includes(n.data))`);
