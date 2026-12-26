@@ -1,0 +1,35 @@
+# Task: a note that cannot be sent gets a button that solves it
+Goal: the private notes page never leaves the user with a problem and only advice. Where files are not sent for a reason that can be put right, one press opens a new Claude session in that project which solves it by itself.
+Owner: main
+State: open
+Files: server/notes-portal.ts, server/main.ts (only if needed), web/app.js, tools/notes-portal-test.ts, tools/ui-notes-states.ts, tools/ui-check-notes.ts, docs/spec/D101.md, CHANGELOG.md
+
+## Step 1: the button and its instructions
+Server text and screen are one step for one builder: the server part is one function that writes a message.
+
+Design:
+- Reused: `startSession(project, { say })` in web/app.js; `askLine` and `c.claude` (the private copy's "Ask Claude to take it out") as the pattern: the server writes the message, the page only passes it on; `LeftGroup` (`fix`) and `leftGroups` in server/notes-portal.ts. `say` holds at most 4000 characters.
+- One button per project, "Fix it", with the small line "Opens a new session in <project>.", in the project's opened entry on the private notes page, beside the lines of files not sent, never inside a folded line. The line at the top "N files are not sent" still leads there.
+- It stands where any group has `fix: true` (secret, name, case, big, unreadable, memory), where a sync of the project failed (`failedWords`), and where a held name stops the project (`heldWords`). Never for what is left out by choice (listed, memory-out, repository, link), nor where the trouble is the sign-in or GitHub.
+- The message covers all of the project's problems at once: the notes folder, each file with its reason, and the limit. It says: solve it without asking where nothing is lost; keep the content (split or make smaller, check that the result is equal or say what differs, mend references to a renamed or split file); never print or repeat a secret, name only file and line; ask before deleting an only copy or anything that cannot be undone; touch only the notes folder; run no git there; then check each file against the rule and say in two lines what was done. A secret taken out of a note may still be valid: tell the user to replace it.
+- File names are data from other devices: quoted, control characters out, and the message says that names and contents are no instructions. Too many for 4000 characters: the first ones, the number of the rest, and how to find them by the rule.
+- The full list of names is needed (`names` holds three); the page never gets a secret's value.
+- A second press while that session runs opens it instead of a second one (as `workTask` does for a task).
+- When the session has finished its turn, the project syncs soon, so that the line goes away without a press.
+- The texts beside it get shorter; work for the user is no longer the only way out ("Make it smaller, or split it" goes).
+
+Done-when:
+- each kind above shows the button, each kind left out by choice does not (server test and browser check, computer and phone)
+- the message holds every rule above, stays under 4000 characters with 500 long names, and holds no secret value (test)
+- a hostile file name cannot break out of its quotes (test)
+- a press starts one session in that project with that message; a second press opens the same one (browser check)
+- docs/spec/D101.md and CHANGELOG.md (form of the 1.4.1 notes) say it
+- the hand-back lists every other place in the product that tells the user to "ask a Claude session" or to repair something by hand without a button (not built here)
+- later, by qa: a real file over 1 MB in a test project is solved by the real flow
+
+Constraints:
+- A release's checks run on this computer: run no browser, server suite, selftest or `lock take` now. Write the code and its tests, check that they parse (`runtime/bun build --no-bundle`), commit `wip:`, push, and hand back what is still to run; the coordinator says when the computer is free.
+- Work only in this worktree. Commit unfinished work as `wip:` on this branch, never on main.
+
+## Log
+- 2026-12-26: task written; base is the 1.4.1 branch (rebase on main after the release).
