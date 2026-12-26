@@ -21,6 +21,10 @@ A new, calmer look, and with private notes on, your devices keep up with each ot
 - **Health names one problem once.** A missing Claude Code no longer counts as a second problem in Settings.
 - **A published page that cannot be opened is named**, so you see which one is missing.
 
+### Fixed
+- **The start page can be used with the keyboard alone.** Tab no longer disappears into a terminal that is not shown while no session is open.
+- **"Browse…" beside a folder that is gone** opens at the nearest folder that is still there.
+
 ### After updating
 There is nothing to set up. If you use private notes on several devices, update APAD on each of them.
 
