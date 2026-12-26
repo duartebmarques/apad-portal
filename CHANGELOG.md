@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD next
+## APAD 1.4.0 (2026-12-26)
 A new, calmer look, and with private notes on, your devices keep up with each other by themselves.
 
 ### Added
