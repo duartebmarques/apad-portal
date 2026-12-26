@@ -41,6 +41,13 @@ Log:
 - 2026-12-26 step 5, the look-up, APAD's half (D101 l, D139 h), on `feat/state-lookup-apad`; the playbook's half is its 35597bf, marker `agent-work: 1`. `lookUp` in `server/place.ts` and the playbook's samples; the Work page reads tasks and plans where they lie, says when they are not on this computer, shows a second version of a task in the first; the notes of a listed worktree are its main checkout's. `playbook bump` and a release refuse a playbook version whose hosted checks are not green (D103). Without the marker 807 of 810 answers over the samples are the same as before; the 3 others are a folder whose `.git` names another project: it no longer sees that one's copies of the record. Not run: Windows, the whole selftest.
 - Open for step 8: the first message of a session opened from a task's card names `agent/tasks/<name>.md` (web/app.js); with the state in the notes it has to name the file there.
 - 2026-12-26 step 5, after its review: a task changed on two devices is one card made of both versions, with `versions` on the card and the task's answer (D139 h); a second list of plans is said; stopped notes of an unlisted main checkout lead to the listed worktree; the refusal of a playbook without green checks names a way past for that one commit (D103). Each new check fails on the code before. Not changed: a folder listed below its checkout after the move (it would need the playbook's rule too), and the first message of a session opened from a card (step 8). Linux only.
+- Answer: changed, the start looks for changed pairs in all notes, and a worktree gets the notes only where the main checkout knows it (step 3).
+- Answer: changed, a stage with two devices shows what a session is told; its offline switch that holds requests stays an idea.
+- Answer: kept, because a project whose notes were never used waits about one sync at a start, and that is the price for having the first note at once (step 3).
+- Answer: changed, joining counts lines under each heading, keeps a log in the order of its days, and leaves two files where in doubt (step 4).
+- Answer: changed, the marker is neutral (`agent-work: 1`) and the tool is called `state-folder` (step 5).
+- Answer: changed, an answer that showed another project's record is no answer to keep (step 5).
+- Answer: kept, because no black-box pass can see step 5: without the marker nothing differs; it comes with step 8.
 
 Open, for the design:
 - decisions (docs/spec) and rules (agent/RULES.md) belong to the code and stay in the project
