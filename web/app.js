@@ -3166,10 +3166,10 @@
   // back on the control that had it (`data-k`) ----
   let nLast = null; // what the menu's line was told while the page itself is not loaded
   let notes = null, nSeq = 0, nLost = false; // nLost: the page could not be loaded, so nothing of an earlier state is shown
-  // open: the open row · list, devices: the folded parts that are open · left: the lines of files not sent that were opened or folded by hand (true, false)
-  // calm: the project whose Fix it found nothing left to solve
+  // open: which project's row is unfolded · list, devices: whether those parts are unfolded · left: lines of files not sent, that the user unfolded or folded (true, false)
+  // calm: { k: the project whose Fix it found nothing left to solve, sent: when it was last sent before that }
   // every, remembers: what was just chosen, until the server answers
-  // err: { k, text } beside the control it came from · busy: the control at work · clash: { id, name, free } the name asked for is that other device's, `free` is one no device has
+  // err: { k, text, calm } beside the control it came from (`calm`: nothing failed, so no red box) · busy: the control at work · clash: { id, name, free } the name asked for is that other device's, `free` is one no device has
   const N_CLOSED = () => ({ open: null, q: "", err: null, clash: null, name: null, rename: null, list: false, devices: false, left: new Map(), calm: null, every: null, remembers: null });
   const nUi = { ...N_CLOSED(), busy: null };
   const nReset = () => { Object.assign(nUi, N_CLOSED()); $("notes-say").textContent = ""; nDraw(); };
@@ -3183,7 +3183,7 @@
     return b; };
   const nRow = (...kids) => nEl("div", "row", ...kids);
   const nBox = (cls, ...kids) => nEl("div", `art-note ${cls}`.trim(), ...kids);
-  const nErr = (k) => (nUi.err && nUi.err.k === k ? nBox("art-bad notes-problem", nEl("p", "", nUi.err.text)) : null);
+  const nErr = (k) => (nUi.err && nUi.err.k === k ? (nUi.err.calm ? nEl("p", "notes-calm", nUi.err.text) : nBox("art-bad notes-problem", nEl("p", "", nUi.err.text))) : null);
   const nSay = (t) => { $("notes-say").textContent = t; };
   const nCount = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
   const nSystem = (s) => ({ linux: "Linux", windows: "Windows", mac: "macOS" }[s] || "another system");
@@ -3390,12 +3390,12 @@
   const nLeft = (p, groups) => (groups.length ? nEl("div", "notes-left", ...groups.map((g) => { const k = `left:${p.project}:${g.kind}`; if (!g.names.length) return nEl("p", "notes-line", g.text);
     return nFold(k, g.text, g.fix ? "notes-fix" : "", nUi.left.get(k) ?? g.count <= 3, (open) => { nUi.left.set(k, open); }, nEl("p", "", nNames(g.names, g.count))); })) : null);
   /** Why nothing of a project syncs; git's or the system's own words last */
-  const nStuck = (p) => (p.stuck ? [nEl("p", "", `${p.stuck.why}${p.stuck.message && p.fix && !sessionOf(p.project, p.fix) ? " Fix it is for when this stays." : ""}`), p.stuck.message ? nEl("p", "dim", `The message was: ${p.stuck.message}`) : null] : []);
+  const nStuck = (p) => (p.stuck ? [nEl("p", "", `${p.stuck.why}${p.stuck.message && p.fix && !sessionOf(p.project, p.fix) ? " If it keeps failing, press Fix it." : ""}`), p.stuck.message ? nEl("p", "dim", `Error: ${p.stuck.message.replace(/^(error|fatal): */i, "")}`) : null] : []);
   /** A button with what it does below it */
   const nAct = (b, text, cls = "") => nEl("div", `notes-act ${cls}`.trim(), b, nEl("span", "dim", text));
   const nFixers = () => lastSessions.filter((s) => s.running && s.workTask).map((s) => `${s.path} ${s.workTask}`).sort().join("\n");
   /** One button for all that keeps this project's notes from being sent: a new session with the server's words, or the one that is at it already */
-  const nFix = (p) => { const k = `fix:${p.project}`, is = p.fix && sessionOf(p.project, p.fix); if (!p.fix) return [nUi.calm === p.project ? nEl("p", "notes-calm", N_CALM) : null];
+  const nFix = (p) => { const k = `fix:${p.project}`, is = p.fix && sessionOf(p.project, p.fix); if (!p.fix) return [nUi.calm && nUi.calm.k === p.project ? nEl("p", "notes-calm", nCalm(p)) : null];
     if (is) return [nAct(nBtn("Open the session", { k, main: true, label: `Open the session: ${p.name}` }, () => { $("menu").close(); attach(is); }), "A session for this is open already.")];
     return [nErr(k), nAct(nBtn("Fix it", { k, main: true, post: true, wait: "One moment…", label: `Fix it: ${p.name}` }, async () => {
       nUi.busy = k; nUi.err = nUi.calm = null; nDraw(); let r = null, bad = null;
@@ -3403,10 +3403,12 @@
       if (bad && bad.status === 409) await loadNotes(); // solved meanwhile, or something else is wrong now: the page shows how it is
       nUi.busy = null; if (r) { nDraw(k); $("menu").close(); return startSession({ path: p.project }, { say: r.say, task: r.task, label: "Fix private notes" }); }
       if (bad.message === "unauthorized") return nDraw();
-      const now = bad.status === 409 && notes.projects.find((x) => x.project === p.project), n = now ? nLeftOut(now) : 0;
-      if (now && !now.fix) { nUi.calm = p.project; nSay(N_CALM); return nDraw(`row:${p.project}`); }
-      nUi.err = { k, text: now ? `No session was started. Still to solve: ${[now.stuck ? now.text : "", n ? `${nCount(n, "file")} ${nIs(n)} not sent` : ""].filter(Boolean).join(", ")}. Press Fix it again.` : artWhy(bad) }; nSay(nUi.err.text); nDraw(k); }), "Claude solves it in a new session.")]; };
-  const N_CALM = "Nothing is left to solve here.";
+      const now = bad.status === 409 && notes.projects.find((x) => x.project === p.project);
+      if (now && !now.fix) { nUi.calm = { k: p.project, sent: p.sent }; if (now.group === "in") nSay(nCalm(now)); return nDraw(`row:${p.project}`); }
+      nUi.err = { k, calm: !!now, text: now ? `${nLeftOut(now) ? "The list of files has changed" : "The problem has changed"}. Check it, then press Fix it.` : artWhy(bad) }; nSay(nUi.err.text); nDraw(k); }), "Claude solves it in a new session: it changes files where needed, and asks before deleting an only copy.")]; };
+  /** Fix it found nothing to put right. "Sent" is only said once a sync has sent the project since: until then the mended files are still only here */
+  const nCalm = (p) => (p.stuck ? `Fix it cannot solve this. ${notes.trouble ? `${notes.trouble.text} ` : ""}What to do stands at the top of this page.`
+    : p.state === "synced" && p.sent !== nUi.calm.sent ? `All files are sent${p.left.length ? ", except what is left out" : ""}.` : "Nothing is left to fix. The next sync sends what has changed.");
   /** A folded part that a redraw leaves as the user has it. */
   function nFold(k, title, cls, open, keep, ...kids) {
     const d = nEl("details", cls, nKey(nEl("summary", "", title), k), ...kids); d.open = open; d.ontoggle = () => { if (d.isConnected) keep(d.open); }; d.firstChild.onclick = () => keep(!d.open); return d; // at the press: `toggle` comes later, and a redraw before it would fold it up again
@@ -3426,7 +3428,7 @@
     const inRow = p.text ? "" : p.sent ? "sent" : p.received ? "received" : ""; // the time the row says already
     const act = (sync, at, said) => nPost("project", { project: k, sync }, at, () => { nUi.open = null; nSay(said); nDraw(`row:${k}`); });
     l.append(nEl("div", "notes-det", ...(out ? [nErr(`again:${k}`), nRow(nBtn("Sync again", { k: `again:${k}`, post: true, wait: "Starting…", label: `Sync again: ${p.name}` }, () => act(true, `again:${k}`, `${p.name} syncs again.`)))]
-      : [inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`), ...nStuck(p), nLeft(p, p.left.filter((g) => g.fix)), ...nFix(p), nLeft(p, p.left.filter((g) => !g.fix)), nErr(`stop:${k}`),
+      : [...nStuck(p), nLeft(p, p.left.filter((g) => g.fix)), ...nFix(p), nEl("div", "notes-when", inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`)), nLeft(p, p.left.filter((g) => !g.fix)), nErr(`stop:${k}`),
         nAct(nBtn("Stop syncing", { k: `stop:${k}`, post: true, wait: "Stopping…", label: `Stop syncing ${p.name}` }, () => act(false, `stop:${k}`, `${p.name} is stopped. Nothing more of it is sent or received.`)), `Stops sending and receiving this project's notes and the record of its tasks on ${nMe()}. Nothing here is deleted.`, "notes-stop")])));
     return l;
   }

@@ -87,9 +87,9 @@ const quoted = (names: string[]) => { const l = names.slice(0, 3).map((n) => `"$
 const elsewhere = (of: Left[]) => (of.length ? ` Another device has added, changed or deleted something there (${quoted(of.map((l) => l.path))}). Nothing is lost: that is on GitHub, and what you have here stays as it is.` : KEPT);
 /** A sync that failed, as it is kept: an earlier version shows these words as they are. The page gets `failedWhy` and the message alone (`messageOf`). */
 const WAS = "The message was: ", failedWords = (message: string) => `The last sync of this project did not work. Nothing is lost, and the next sync tries again. ${WAS}${message}`, messageOf = (why: string) => why.split(WAS).slice(1).join(WAS) || why;
-const failedWhy = (alone: boolean) => `The last sync of this project did not work. Nothing is lost, and ${alone ? "APAD tries again by itself" : "the next sync tries again"}.`;
+const failedWhy = (alone: boolean) => alone ? "APAD tries again by itself." : "The next sync tries again.";
 /** Another device's version of something this machine has and does not send: the engine then moves nothing of the project. */
-const heldWords = (names: string[]) => { const one = names.length === 1; return `Nothing of this project syncs for now, in either direction. Another device has added, changed or deleted ${quoted(names)}, and what you have here under ${one ? "that name" : "those names"} is left out, or holds something that is, so APAD does not overwrite it. Nothing is lost.`; };
+const heldWords = (names: string[]) => { const one = names.length === 1; return `This project is not syncing. Another device changed or deleted ${quoted(names)}, and your ${one ? "copy here is" : "copies here are"} not sent. Nothing is lost.`; };
 /** The kinds that can be put right; the others are left out by choice, or are no notes. */
 const FIXED = new Set<LeftKind>(["secret", "name", "case", "big", "unreadable"]);
 export const leftGroups = (left: Left[]): LeftGroup[] => LEFT.flatMap(([kind, one, several]) => {
