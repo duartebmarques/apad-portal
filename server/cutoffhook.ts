@@ -4,7 +4,7 @@
 // folder) and, once per threshold (85 %, 95 %) per window (5-hour, weekly) per session, tells Claude to record its
 // resume point before the cutoff (server/cutoff.ts); it also hands over the server's note about the project's mockups in
 // Penpot, once (D135, server/penpotnote.ts). Silent otherwise; it never blocks: exit 0 on every path.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { cutoffNote } from "./cutoff";
 import { hookFault, hookTestFault } from "./hookfault";
@@ -13,7 +13,7 @@ import { markTurn } from "./turnmark";
 
 const EVENTS = ["PostToolUse", "UserPromptSubmit"];
 const say = (event: string, text: string): never => {
-  if (text && EVENTS.includes(event)) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } }));
+  if (text && EVENTS.includes(event)) writeSync(1 /* at once: what is still on its way when the program ends is lost on Windows */, JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } }));
   process.exit(0);
 };
 
