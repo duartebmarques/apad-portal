@@ -14,7 +14,7 @@ import { hasEnded, killTree, writeAtomic } from "./os";
 import { NOTES_REPO, signIn } from "./github";
 import type { Facts, Left, LeftKind, Outcome, Stopped, Trouble } from "./notes";
 import { keepOut, lookAt, RECORD_WAIT, recordHeld } from "./notes";
-import { bringMemory, leftBehind, namesOnly, sameFolder, wouldBring } from "./memory";
+import { bringMemory, leftBehind, namesOnly, sameFolder, settle, wouldBring } from "./memory";
 import { where } from "./layout";
 import { knownSecrets } from "./config";
 import { redact } from "./redact";
@@ -49,6 +49,7 @@ const results = (r: any): Record<string, Last> => Object.fromEntries(Object.entr
 const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, recordTold: false, recordFrom: 0, memory: "", memoryFrom: 0, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {}, offSaid: null });
 export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; /** the record of its tasks goes with them */ record?: true; bytes: number;
   sent: string | null; received: string | null; left: LeftGroup[]; others: string[];
+  /** nothing of it syncs, though it should: why, in whole sentences, and git's or the system's own message where there is one; `text` is then the short word for it */ stuck?: { why: string; message?: string };
   /** something keeps notes from being sent that a new session can put right (`POST /api/notes/fix` gives its first message): the task that session is told by */ fix?: string;
   /** since when something recorded here waits to be on GitHub; not there: nothing does, or for less than a minute (WAITS) */ waits?: string;
   /** when what is here of other devices was last the same as on GitHub; not there: it is so now (within CURRENT), or never was yet */ asOf?: string;
@@ -84,8 +85,9 @@ const KEPT = " Nothing is lost: notes sent from there before stay on GitHub.";
 const quoted = (names: string[]) => { const l = names.slice(0, 3).map((n) => `"${n.replace(/\/$/, "")}"`), all = names.length > 3 ? [...l, `${names.length - 3} more`] : l; return all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`; };
 /** Instead of KEPT where another device changed what this machine leaves out. The engine does not say which it was: an addition, a change or a deletion. */
 const elsewhere = (of: Left[]) => (of.length ? ` Another device has added, changed or deleted something there (${quoted(of.map((l) => l.path))}). Nothing is lost: that is on GitHub, and what you have here stays as it is.` : KEPT);
-/** A sync that failed: the plain words first, git's or the system's own message last. */
-const WAS = "The message was: ", failedWords = (message: string) => `The last sync of this project did not work. Nothing is lost, and the next sync tries again. ${WAS}${message}`;
+/** A sync that failed, as it is kept: an earlier version shows these words as they are. The page gets `failedWhy` and the message alone (`messageOf`). */
+const WAS = "The message was: ", failedWords = (message: string) => `The last sync of this project did not work. Nothing is lost, and the next sync tries again. ${WAS}${message}`, messageOf = (why: string) => why.split(WAS).slice(1).join(WAS) || why;
+const failedWhy = (alone: boolean) => `The last sync of this project did not work. Nothing is lost, and ${alone ? "APAD tries again by itself" : "the next sync tries again"}.`;
 /** Another device's version of something this machine has and does not send: the engine then moves nothing of the project. */
 const heldWords = (names: string[]) => { const one = names.length === 1; return `Nothing of this project syncs for now, in either direction. Another device has added, changed or deleted ${quoted(names)}, and what you have here under ${one ? "that name" : "those names"} is left out, or holds something that is, so APAD does not overwrite it. Nothing is lost.`; };
 /** The kinds that can be put right; the others are left out by choice, or are no notes. */
@@ -188,7 +190,7 @@ export class NotesPortal {
   private signin: NotesState["signin"] = "none"; private host = ""; private seenAccount: string | null = null;
   private trouble: Trouble | null = null; private clock = { started: 0, ended: 0, sessionEnded: 0 }; private tokenThen = "";
   private lookedAt = 0; private looking: Promise<void> | null = null; private round_: Promise<void> | null = null; private again = false;
-  private worker: Worker | null = null; private works = new Map<Worker, string>(); private stopping = false; private over = false; /** stops per project folder */ private stops = new Map<string, number>(); /** the folders the page's stop or start is at work in */ private answering = new Set<string>(); private sentState = ""; private timers: any[] = [];
+  private worker: Worker | null = null; private works = new Map<Worker, string>(); private stopping = false; private over = false; /** stops per project folder */ private stops = new Map<string, number>(); /** the folders the page's stop or start is at work in */ private answering = new Set<string>(); private sentState = ""; /** what a session was asked to look through of Claude's older memory, per project folder (server/memory.ts) */ private unsure = new Map<string, Record<string, string>>(); private timers: any[] = [];
   constructor(private o: PortalOpts) { this.available = o.available ?? true; this.s = this.load(); this.tokenThen = o.token(); this.clock.started = this.now(); }
 
   // ---------------- what is kept ----------------
@@ -219,20 +221,20 @@ export class NotesPortal {
     if (this.available) for (const p of this.o.projects()) {
       const j = this.judged(p); if (!j) continue;
       const f = this.facts[p.path], r = this.s.results[p.path]?.id === j.id ? this.s.results[p.path] : undefined;
-      const waits = j.yes ? this.waits(p.path, r) : null, behind = this.remembers && j.yes ? leftBehind(p.path) : null; let text = j.text, state: ProjectState["state"] = j.state;
+      const waits = j.yes ? this.waits(p.path, r) : null, behind = this.remembers && j.yes ? leftBehind(p.path) : null; let text = j.text, state: ProjectState["state"] = j.state, stuck: ProjectState["stuck"];
       if (j.yes) {
         if (!r) { state = "waiting"; text = "waiting to be sent"; }
-        else if (r.held.length) { state = "waiting"; text = heldWords(r.held); }
+        else if (r.held.length) { state = "waiting"; text = "not syncing for now"; stuck = { why: heldWords(r.held) }; }
         else if (r.state === "held") { state = "waiting"; text = "a note changed while it synced, so nothing was overwritten or sent; the next sync tries again"; }
         else if (r.state === "busy") { state = "waiting"; text = "another APAD works in this folder right now; the next sync tries again"; }
-        else if (r.why) { state = "waiting"; text = r.why; }
+        else if (r.why) { state = "waiting"; text = "the last sync did not work"; stuck = { why: failedWhy(this.s.every > 0), message: redact(messageOf(r.why), [this.o.token()]) }; }
         else if (r.state === "stopped") { state = "waiting"; text = "the last sync did nothing in its notes folder; the next one tries again"; }
         else if (r.unsent || !sameRepo(f.repo, this.s.repo)) { state = "waiting"; text = "waiting to be sent"; }
         else if (waits) { state = "waiting"; text = "waiting to be sent"; }
         else if (r.back) text = `All notes were gone from the folder. ${r.back} came back from the last sync; nothing was deleted on your other devices.`;
       }
       list.push({ project: p.path, name: p.name, id: j.id, group: j.yes ? "in" : "out", state, text, notes: f.notes, ...(f.record && { record: true as const }), bytes: f.bytes,
-        sent: r?.sent ?? null, received: r?.received ?? null, left: [...leftGroups(f.left), ...(behind ? memoryGroup(behind) : [])], others: (this.main.others[j.id] ?? []).filter((d) => d !== id), ...(j.yes && this.wrong(p, behind) ? { fix: NOTES_FIX } : {}), ...(waits ? { waits } : {}), ...this.heard(p.path, j.id, r) });
+        sent: r?.sent ?? null, received: r?.received ?? null, left: [...leftGroups(f.left), ...(behind ? memoryGroup(behind) : [])], others: (this.main.others[j.id] ?? []).filter((d) => d !== id), ...(stuck ? { stuck } : {}), ...(j.yes && this.wrong(p, behind) ? { fix: NOTES_FIX } : {}), ...(waits ? { waits } : {}), ...this.heard(p.path, j.id, r) });
     }
     return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, cause: this.available && this.s.want && !this.s.on ? this.wantWhy?.kind ?? null : null, next: this.available && this.s.want && !this.s.on && this.wantWhy && this.wantNext > Date.now() ? new Date(this.wantNext).toISOString() : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
       devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: this.busy, last: this.s.last, memory: !this.memoryOut(),
@@ -242,17 +244,19 @@ export class NotesPortal {
    *  left out by choice is not in it, nor a failure while the sign-in or GitHub is the trouble. */
   private wrong(p: Listed, m = this.remembers ? leftBehind(p.path) : null): NotesWrong | null {
     const f = this.facts[p.path], j = this.judged(p); if (!f || !j?.yes) return null; const r = this.s.results[p.path]?.id === j.id ? this.s.results[p.path] : undefined, hide = (t: string) => redact(t, [this.o.token()]);
-    const files = f.left.filter((l) => FIXED.has(l.kind)).map((l) => ({ kind: l.kind as FixKind, path: hide(l.path), ...(l.line ? { line: l.line } : {}) })), held = (r?.held ?? []).map(hide), failed = r?.why && !held.length && !this.trouble && !this.quick.unheard ? hide(r.why.split(WAS).slice(1).join(WAS) || r.why) : "", memory = m && (m.held.length || m.doubt) ? { folder: m.from, files: m.held.map(hide), doubt: m.doubt } : undefined;
+    const files = f.left.filter((l) => FIXED.has(l.kind)).map((l) => ({ kind: l.kind as FixKind, path: hide(l.path), ...(l.line ? { line: l.line } : {}) })), held = (r?.held ?? []).map(hide), failed = r?.why && !held.length && !this.trouble && !this.quick.unheard ? hide(messageOf(r.why)) : "", memory = m && (m.held.length || m.doubt) ? { folder: m.from, files: m.held.map(hide), doubt: m.doubt } : undefined;
     return files.length || held.length || failed || memory ? { files, held, failed, ...(memory && { memory }) } : null;
   }
   /** The first message of that session, of the folder as it is now. */
   private async fixing(b: any): Promise<Reply> {
     const p = this.o.resolve(b.project); if (!p) return no(403, "This folder is not one of the projects in your projects folders (APAD menu → Settings).");
-    await this.look([p]); const w = this.wrong(p); this.changed(); return w ? { status: 200, body: { say: fixNotes(w), task: NOTES_FIX } } : no(409, "There is nothing left to put right in this project.");
+    await this.look([p]); const m = this.remembers ? leftBehind(p.path) : null, w = this.wrong(p, m); if (w && m?.doubt) this.unsure.set(p.path, m.unsure); this.changed(); return w ? { status: 200, body: { say: fixNotes(w), task: NOTES_FIX } } : no(409, "There is nothing left to put right in this project.");
   }
-  /** A session that puts a project's notes right ended its turn: the page says what is left, and the project syncs with the next step, also after failures. */
-  solved(path: string) {
+  /** A session that puts a project's notes right ended its turn (`turn`), or itself: the page says what is left, and the project syncs with the next step, also after
+   *  failures. What Claude remembered in a folder that may be another project's too counts as looked through after a turn, as the files were when the session was told of them. */
+  solved(path: string, turn = false) {
     const p = this.homeOf(path); if (!p || !this.available || !this.s.on || this.o.safe) return;
+    const files = this.unsure.get(p.path); if (turn && files) try { this.unsure.delete(p.path); settle(p.path, files); } catch (e) { console.error(`apad: private notes: ${(e as Error).message}`); }
     this.quick.soon(p.path, this.now()); void this.look([p]).then(() => this.changed(), (e) => console.error(`apad: private notes: ${(e as Error).message}`));
   }
   /** The account and repository to show: while on, those private notes were turned on for; while off, those turning on
