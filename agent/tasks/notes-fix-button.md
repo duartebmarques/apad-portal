@@ -33,3 +33,4 @@ Constraints:
 
 ## Log
 - 2026-12-26: task written; base is the 1.4.1 branch (rebase on main after the release).
+- 2026-12-26: step 1 written, not run: button, `POST /api/notes/fix`, `fixNotes` in server/say.ts, sync after the session's turn, tests, D101, changelog. Only checked: every changed file parses, and the message's own checks pass alone. Uses no library or outside API. Left: the suites, the browser check with its screenshots, the self-test, qa's real run.

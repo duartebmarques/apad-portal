@@ -4,6 +4,9 @@ What changed for people who use APAD, newest version first; earlier versions are
 ## APAD 1.4.1 (2026-12-26)
 The side panel shows what is open first, then all your projects, then past sessions.
 
+### Added
+- **Fix it:** when a private note cannot be sent, for example because it is too large, press *Fix it* under *Private notes*. A new session in that project solves it and asks you before anything could be lost.
+
 ### Changed
 - **Past sessions moved:** sessions that ended are now under *History*, below your projects. Press it when you need one again.
 - **Simpler start page:** its button opens the project you used last, instead of continuing the old conversation. A new session uses less of your plan.

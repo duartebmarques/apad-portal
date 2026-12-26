@@ -12,12 +12,13 @@
 //           yes that waits; turn on for another account with the name clash, stop and sync again, devices, how
 //           often, each trouble's buttons; the focus after each; what is folded open stays open; names that hold HTML stay text.
 import "./help";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
 import { LONG, otherAccount, project, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { notesFixture, type Dev } from "./notes-fixture";
 import { transcriptDirName } from "../server/projects";
+import { NOTES_FIX, SAY_MAX } from "../server/say";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
 import { showPanel, hidePanel, panelInView, panelAway, inProjects, menuButton, openMenu, openMenuPage, IN_REACH, notesPlaced, EVENTS_INIT, connected } from "./ui-panel";
@@ -27,7 +28,7 @@ const J = JSON.stringify;
 /** the card of "Keep my work safe" for the notes alone, word for word */
 const CARD = (account: string) => `Turn on private notes?|Claude's working notes of all your projects, what Claude remembers about them, and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on. Steps recorded before your yes go along too, with their times and your devices' names. APAD keeps them in one private online folder (a "repository") named apad-private-notes, in your GitHub account ${account}. Only you and people you add can open it. APAD cannot spot every password in a note. You can switch it off later; what was sent stays until you delete it on GitHub.`;
 export const OTHER = "With your yes, this goes to bea: the private notes of your projects, what Claude remembers about them that is in those notes, and the record of their tasks. What is in ann is then no longer updated.";
-const REPOS = "544 folders are projects of their own, so they are not part of these notes and are not sent. They stay on this computer; there is nothing to do.", SECRETS = "2 files look like they hold a password or key, so they are not sent; they stay on this computer. Take the password or key out of the note and it is sent.";
+const REPOS = "544 folders are projects of their own, so they are not part of these notes and are not sent. They stay on this computer; there is nothing to do.", SECRETS = "2 files look like they hold a password or key, so they are not sent; they stay on this computer.";
 
 // the page's event socket, so a check can push a new state as the server does
 const INIT = EVENTS_INIT;
@@ -118,6 +119,20 @@ export async function notesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     const lost = has.filter(([n, r]) => !r.test(said[n] ?? "")).map(([n]) => `${n}: ${(said[n] ?? "").replace(/\s+/g, " ").slice(0, 300)}`);
     check("private notes page: each state says what it is and what to do", lost.length === 0, lost.join("\n"));
     await pg.viewport(1280, 800, 1, false); await pg.waitFor(`innerWidth === 1280`);
+
+    // ---- one button solves what keeps notes from being sent ----
+    { const at: string[] = [], FIX = "fix:/sample/website", seen = (k: string) => pg.ev(`(()=>{const e=${key(k)};return !!e&&e.checkVisibility()&&!e.closest('.notes-left')&&e.textContent==='Fix it'&&/^Opens a new session in /.test(e.nextElementSibling.textContent)})()`), opened = async (st: NotesState, name: string) => { await open(st); await press("list"); await press(`row:/sample/${name}`); await pg.waitFor(key(`stop:/sample/${name}`)); };
+      for (const [size, w, h, mobile] of [["desktop", 1280, 800, false], ["phone", 390, 844, true], ["phone360", 360, 780, true]] as const) {
+        await pg.viewport(w, h, mobile ? 2 : 1, mobile); await pg.waitFor(`innerWidth === ${w}`); const web = STATES.left.projects[0], kind = (k: string, fix: boolean) => ({ ...STATES.on, projects: [{ ...web, fix: fix ? NOTES_FIX : undefined, left: [{ kind: k, count: 1, fix, text: `1 file (${k}).`, names: ["a.md"] }] }] });
+        for (const k of ["secret", "name", "case", "big", "unreadable", "memory"]) { await opened(kind(k, true), "website"); if (await seen(FIX) !== true) at.push(`${size} ${k}: no button`); }
+        for (const k of ["listed", "memory-out", "repository", "link"]) { await opened(kind(k, false), "website"); if (await pg.ev(`!!${key(FIX)}`)) at.push(`${size} ${k}: a button`); }
+        for (const [n, st, name] of [["left", STATES.left, "website"], ["held", STATES.held, "website"], ["failed", STATES.held, "apad"], ["long", { ...STATES.on, projects: [{ ...web, name: LONG, project: `/sample/${LONG}` }] }, LONG]] as [string, NotesState, string][]) {
+          await opened(st, name); if (await seen(`fix:/sample/${name}`) !== true) at.push(`${size} ${n}: no button`); const m = String(await pg.ev(MEASURE)); if (m) at.push(`${size} ${n}: ${m}`); await pg.ev(`${key(`fix:/sample/${name}`)}.scrollIntoView({block:'center'});1`); await shot(pg, `notes-fix-${n}-${size}`); }
+      }
+      await pg.viewport(1280, 800, 1, false); await pg.waitFor(`innerWidth === 1280`);
+      await open(STATES.left, { on: { fix: { status: 409, body: { error: "There is nothing left to put right in this project." } } } }); await press("list"); await press("row:/sample/website"); await press(FIX); const no = await pg.waitFor(`/There is nothing left to put right in this project\\./.test(document.getElementById('notes-body').innerText)`), stays = await pg.ev(`document.getElementById('menu').open`), asked = await posts("fix");
+      await shot(pg, "notes-fix-refused-desktop");
+      check("private notes page: a project with files that cannot be sent, a name another device has too or a failed sync has one button, Fix it, in its opened entry and in no folded line, at computer and phone sizes; what is left out by choice has none; a refusal stands beside it", !at.length && no && stays === true && J(asked) === J([{ project: "/sample/website" }]), J({ at, no, stays, asked })); }
 
     // ---- a state, not a list of things to do ----
     const line = () => pg.ev(`[...document.querySelectorAll('.notes-stands p')].filter((e)=>!e.querySelector('small')).map((e)=>e.textContent.replace(/in sync, [^]+/,'in sync, WHEN')).join('|')`).then(String), menu = () => pg.ev(`document.getElementById('nav-notes').textContent`).then(String), hue = () => pg.ev(`document.getElementById('nav-notes').className.replace('notes-','')`).then(String), sum = () => pg.ev(`(${key("list")}||{textContent:''}).textContent`).then(String);
@@ -360,6 +375,17 @@ export async function notesDevicesChecks(o: { b: Awaited<ReturnType<typeof launc
         const at = (k: string) => `[...document.querySelectorAll('#notes-body [data-k]')].find((e)=>e.dataset.k===${J(k)})`, sw = at("remembers"), again = async () => String((await (await fetch(`${desk.s.base}/api/info`, { headers: { authorization: `Bearer ${desk.s.token}` } })).json() as any).notesMemoryOut);
         await pg.ev(`(()=>{${openMenu};${openMenuPage("notes")};return 1})()`); const isOut = await pg.waitFor(`!!${sw}&&!${sw}.checked`, 8000), info0 = await again(); await pg.ev(`${sw}.click();1`); const isIn = await until(() => kept().memory === "ok") && await pg.waitFor(`${sw}.checked&&/goes with your private notes/.test(document.getElementById('notes-say').textContent)`, 5000), info1 = await again(); await pg.ev(`${sw}.click();1`); const outAgain = await until(() => kept().memory === "out");
         check("private notes, two devices: the switch Claude's memory shows the answer given on the start page and changes it", isOut && isIn && outAgain && info0 === "true" && info1 === "false", J({ isOut, isIn, outAgain, info0, info1 })); } }
+    { // a file over 1 MB: one press opens one session in that project, with what to do; when it is done the page says so by itself
+      for (const p of pages.splice(0)) await p.close(); await desk.stop(); F.put(F.notesOf(web), { "drafts/ground.html": "x".repeat(1_100_000) }); await desk.start({ APAD_TEST_TURNS: "on" }); await F.synced(desk); // the stand-in stays only where it gets the hook of a session's start
+      const pg = await b.page(`${desk.s.base}/?token=${encodeURIComponent(desk.s.token)}`, INIT); pages.push(pg); await pg.waitFor(`${menuButton} && !document.body.classList.contains('locked') && ${connected}`);
+      const at = (k: string) => `[...document.querySelectorAll('#notes-body [data-k]')].find((e)=>e.dataset.k===${J(k)})`, go = async (k: string) => { if (!(await pg.waitFor(at(k)))) throw new Error(`no ${k}: ${String(await pg.ev(`document.getElementById('notes-body').innerText`)).slice(0, 700)}`); await pg.ev(`${at(k)}.click();1`); };
+      const notesPage = async () => { await pg.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${openMenu};return 1})()`); await pg.waitFor(`!document.getElementById('nav-notes-go').hidden`); await pg.ev(`(()=>{document.getElementById('nav-notes-go').click();return 1})()`); await pg.waitFor(at("list")); if (!(await pg.ev(`${at("list")}.parentElement.open`))) await go("list"); if ((await pg.ev(`${at(`row:${web}`)}.getAttribute('aria-expanded')`)) !== "true") await go(`row:${web}`); };
+      const sessions = async () => ((await (await fetch(`${desk.s.base}/api/sessions`, { headers: { authorization: `Bearer ${desk.s.token}` } })).json()) as any).sessions.filter((s: any) => s.workTask === NOTES_FIX) as any[], shut = () => pg.waitFor(`!document.getElementById('menu').open`, 20000), argvAt = join(base, "Desk", "session.json");
+      await pg.viewport(1280, 800, 1, false); await notesPage(); await go(`fix:${web}`); const s1 = await shut() && await until(async () => (await sessions()).some((s) => s.running)), l1 = await sessions(); await until(() => F.read(argvAt).includes("drafts/ground.html")); const say = String((JSON.parse(F.read(argvAt) || "[]") as string[])[0]), t1 = await pg.waitFor(`document.body.innerText.includes('Fix private notes')`);
+      await pg.viewport(390, 844, 2, true); await pg.waitFor(`innerWidth===390`); await notesPage(); await go(`fix:${web}`); const s2 = await shut(), l2 = await sessions(); await shot(pg, "notes-fix-session-phone");
+      check("private notes, two devices: Fix it starts one session in that project with the server's message; pressed again while that runs, also at phone size, it opens the same one", s1 && s2 && t1 && l1.length === 1 && l1[0].path === web && l1[0].label === "Fix private notes" && say.includes("'drafts/ground.html'") && say.length <= SAY_MAX && /^APAD keeps this project's private notes/.test(say) && l2.length === 1 && l2[0].id === l1[0].id, J({ s1, s2, t1, l1, l2, say: say.slice(0, 600) }));
+      rmSync(join(F.notesOf(web), "drafts/ground.html")); F.put(F.notesOf(web), { "drafts/ground-1.html": "one\n" }); await notesPage(); F.put(join(desk.state, "usage"), { [`${l1[0].id}.done`]: `${Date.now()}\n` }); // as the session's hook marks the end of its turn
+      const gone = await pg.waitFor(`!${at(`fix:${web}`)}&&!/not sent/.test(document.getElementById('notes-body').innerText)`, 20000); check("private notes, two devices: when that session has ended its turn, the line and the button are gone without a press", gone === true, String(await pg.ev(`document.getElementById('notes-body').innerText`)).slice(0, 700)); }
   } catch (e) { check("private notes, two devices: ran to the end", false, (e as Error).stack ?? String(e)); }
   finally { for (const p of pages) try { await p.close(); } catch {} await F.close(); }
   check("private notes, two devices: at every step each device is called by its name, nothing is wider than its screen or over another control, and no text names a command", bad.length === 0, bad.join("\n").slice(0, 3000));
@@ -369,7 +395,7 @@ export async function notesDevicesChecks(o: { b: Awaited<ReturnType<typeof launc
 if (import.meta.main) {
   const { launchBrowser } = await import("./ui-shot");
   const { quietNetSelf } = await import("../server/os"); await quietNetSelf();
-  const { mkdtempSync, rmSync, realpathSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { resolve } = await import("node:path");
+  const { mkdtempSync, realpathSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { resolve } = await import("node:path");
   process.env.APAD_TEST = "1";
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uinotes-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null;
   const b = await launchBrowser(join(tmp, "browser")); let bad = 0;

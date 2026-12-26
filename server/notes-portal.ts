@@ -22,6 +22,7 @@ import { localValues, Scanner } from "../tools/leak-check";
 import { CURRENT, markOf, Quick, STEP, WAITS, type Ended } from "./notes-quick";
 import { NOTHING, type Said, type Why } from "./notes-start";
 import { itself, mainOf, type Lives } from "./place";
+import { fixNotes, NOTES_FIX, type FixKind, type NotesWrong } from "./say";
 import { real, samePath } from "./paths";
 import { breath } from "./workrecord";
 import type { Folder, Job, Main, Setting } from "./notes-job";
@@ -48,6 +49,7 @@ const results = (r: any): Record<string, Last> => Object.fromEntries(Object.entr
 const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, recordTold: false, recordFrom: 0, memory: "", memoryFrom: 0, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {}, offSaid: null });
 export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; /** the record of its tasks goes with them */ record?: true; bytes: number;
   sent: string | null; received: string | null; left: LeftGroup[]; others: string[];
+  /** something keeps notes from being sent that a new session can put right (`POST /api/notes/fix` gives its first message): the task that session is told by */ fix?: string;
   /** since when something recorded here waits to be on GitHub; not there: nothing does, or for less than a minute (WAITS) */ waits?: string;
   /** when what is here of other devices was last the same as on GitHub; not there: it is so now (within CURRENT), or never was yet */ asOf?: string;
   /** each other device that sent something of it (id), and when it recorded the last of that; the newest first */ news?: { id: string; at: string }[];
@@ -59,15 +61,15 @@ export interface NotesState { available: boolean; on: boolean; /** the yes is th
 
 const ownerOf = (repo: string) => repo.split("/")[0];
 const sameRepo = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
-/** The files of a project that are not sent, one entry per reason: a project can have hundreds. `fix` = notes the user can
+/** The files of a project that are not sent, one entry per reason: a project can have hundreds. `fix` = notes a session can
  *  put right; a repository or a link is no note, and what the notes' own list leaves out is the user's choice. `names` = the first three (of a secret with its line, never the value). */
 export interface LeftGroup { kind: LeftKind | "memory"; count: number; fix: boolean; text: string; names: string[] }
-const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown; each says what happened, that nothing is lost, and what to do. @ = KEPT, or what another device did
-  ["secret", "1 file looks like it holds a password or key, so it is not sent; it stays on this computer. Take the password or key out of the note and it is sent.", "# files look like they hold a password or key, so they are not sent; they stay on this computer. Take the password or key out of the note and it is sent."],
-  ["name", "1 file has a name that does not work on Windows, so it is not sent; it stays on this computer. Rename it and it is sent.", "# files have names that do not work on Windows, so they are not sent; they stay on this computer. Rename them and they are sent."],
-  ["case", "1 file's name differs from another's only in capital letters, so it is not sent; it stays on this computer. Rename one of the two and both are sent.", "# files have names that differ from others only in capital letters, so they are not sent; they stay on this computer. Rename them and they are sent."],
-  ["big", "1 file is larger than 1 MB, so it is not sent; it stays on this computer. Make it smaller, or split it, and it is sent.", "# files are larger than 1 MB, so they are not sent; they stay on this computer. Make them smaller, or split them, and they are sent."],
-  ["unreadable", "1 file could not be read, so it is not sent; it stays on this computer. APAD tries again at every sync. If this stays, ask a Claude session in this project to look at it.", "# files could not be read, so they are not sent; they stay on this computer. APAD tries again at every sync. If this stays, ask a Claude session in this project to look at them."],
+const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown; each says what happened and that nothing is lost, and of what the user left out how to have it back: the rest has a button (`fix`). @ = KEPT, or what another device did
+  ["secret", "1 file looks like it holds a password or key, so it is not sent; it stays on this computer.", "# files look like they hold a password or key, so they are not sent; they stay on this computer."],
+  ["name", "1 file has a name that does not work on Windows, so it is not sent; it stays on this computer.", "# files have names that do not work on Windows, so they are not sent; they stay on this computer."],
+  ["case", "1 file's name differs from another's only in capital letters, so it is not sent; it stays on this computer.", "# files have names that differ from others only in capital letters, so they are not sent; they stay on this computer."],
+  ["big", "1 file is larger than 1 MB, so it is not sent; it stays on this computer.", "# files are larger than 1 MB, so they are not sent; they stay on this computer."],
+  ["unreadable", "1 file could not be read, so it is not sent; it stays on this computer. APAD tries again at every sync.", "# files could not be read, so they are not sent; they stay on this computer. APAD tries again at every sync."],
   ["listed", "1 file is left out because this project's notes are set to: it, or its folder, is on the list in the notes' .gitignore file. What you change or delete there is not sent.@ To sync it again, also to delete it everywhere, ask a Claude session in this project to take it off that list.", "# files are left out because this project's notes are set to: they, or their folders, are on the list in the notes' .gitignore file. What you change or delete there is not sent.@ To sync them again, also to delete them everywhere, ask a Claude session in this project to take them off that list."],
   ["memory-out", "1 file of Claude's memory is not sent: you chose to leave it out. Nothing is lost: what was added, changed or deleted here stays on this computer, and what is on GitHub already stays there.", "# files of Claude's memory are not sent: you chose to leave it out. Nothing is lost: what was added, changed or deleted here stays on this computer, and what is on GitHub already stays there."],
   ["repository", "1 folder is a project of its own, so it is not part of these notes and is not sent. It stays on this computer; there is nothing to do.", "# folders are projects of their own, so they are not part of these notes and are not sent. They stay on this computer; there is nothing to do."],
@@ -75,20 +77,22 @@ const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown
 ];
 /** Files of Claude's own memory that were not copied into the notes (server/memory.ts). */
 const memoryGroup = ({ held: names, doubt }: ReturnType<typeof leftBehind>): LeftGroup[] => [...(names.length ? [{ kind: "memory" as const, count: names.length, fix: true, names: names.slice(0, 3),
-  text: `${names.length === 1 ? "1 file of Claude's memory looks like it holds" : `${names.length} files of Claude's memory look like they hold`} a password or key, so ${names.length === 1 ? "that was" : "those were"} not copied into these notes. Nothing is lost: ${names.length === 1 ? "it stays" : "they stay"} in Claude Code's own folder on this computer. To have the rest in the notes, tell a Claude session in this project what it should remember, without the password or key.` }] : []),
-  ...(doubt ? [{ kind: "memory" as const, count: 1, fix: true, names: [], text: "What Claude remembered about this project before was not copied into these notes: Claude Code's folder for it may also hold what belongs to another project, and APAD could not make sure. Nothing is lost: it stays in that folder on this computer. To have it in the notes, tell a Claude session in this project what it should remember." }] : [])];
+  text: `${names.length === 1 ? "1 file of Claude's memory looks like it holds" : `${names.length} files of Claude's memory look like they hold`} a password or key, so ${names.length === 1 ? "that was" : "those were"} not copied into these notes. Nothing is lost: ${names.length === 1 ? "it stays" : "they stay"} in Claude Code's own folder on this computer.` }] : []),
+  ...(doubt ? [{ kind: "memory" as const, count: 1, fix: true, names: [], text: "What Claude remembered about this project before was not copied into these notes: Claude Code's folder for it may also hold what belongs to another project, and APAD could not make sure. Nothing is lost: it stays in that folder on this computer." }] : [])];
 const KEPT = " Nothing is lost: notes sent from there before stay on GitHub.";
 /** Names in a sentence, quoted: at most three, and how many more. */
 const quoted = (names: string[]) => { const l = names.slice(0, 3).map((n) => `"${n.replace(/\/$/, "")}"`), all = names.length > 3 ? [...l, `${names.length - 3} more`] : l; return all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`; };
 /** Instead of KEPT where another device changed what this machine leaves out. The engine does not say which it was: an addition, a change or a deletion. */
 const elsewhere = (of: Left[]) => (of.length ? ` Another device has added, changed or deleted something there (${quoted(of.map((l) => l.path))}). Nothing is lost: that is on GitHub, and what you have here stays as it is.` : KEPT);
 /** A sync that failed: the plain words first, git's or the system's own message last. */
-const failedWords = (message: string) => `The last sync of this project did not work. Nothing is lost, and the next sync tries again. If this stays, ask a Claude session in this project to look at it. The message was: ${message}`;
+const WAS = "The message was: ", failedWords = (message: string) => `The last sync of this project did not work. Nothing is lost, and the next sync tries again. ${WAS}${message}`;
 /** Another device's version of something this machine has and does not send: the engine then moves nothing of the project. */
-const heldWords = (names: string[]) => { const one = names.length === 1; return `Nothing of this project syncs for now, in either direction. Another device has added, changed or deleted ${quoted(names)}, and what you have here under ${one ? "that name" : "those names"} is left out, or holds something that is, so APAD does not overwrite it. Nothing is lost. Rename ${one ? "it" : "them"} here, or move ${one ? "it" : "them"} out of the notes, and the next sync goes on.`; };
+const heldWords = (names: string[]) => { const one = names.length === 1; return `Nothing of this project syncs for now, in either direction. Another device has added, changed or deleted ${quoted(names)}, and what you have here under ${one ? "that name" : "those names"} is left out, or holds something that is, so APAD does not overwrite it. Nothing is lost.`; };
+/** The kinds that can be put right; the others are left out by choice, or are no notes. */
+const FIXED = new Set<LeftKind>(["secret", "name", "case", "big", "unreadable"]);
 export const leftGroups = (left: Left[]): LeftGroup[] => LEFT.flatMap(([kind, one, several]) => {
   const of = left.filter((l) => l.kind === kind); if (!of.length) return [];
-  return [{ kind, count: of.length, fix: !["listed", "memory-out", "repository", "link"].includes(kind), text: (of.length === 1 ? one : several.replace("#", String(of.length))).replace("@", () => elsewhere(of.filter((l) => l.elsewhere))), names: of.slice(0, 3).map((l) => l.path.replace(/\/$/, "") + (kind === "secret" && l.line ? `, line ${l.line}` : "")) }];
+  return [{ kind, count: of.length, fix: FIXED.has(kind), text: (of.length === 1 ? one : several.replace("#", String(of.length))).replace("@", () => elsewhere(of.filter((l) => l.elsewhere))), names: of.slice(0, 3).map((l) => l.path.replace(/\/$/, "") + (kind === "secret" && l.line ? `, line ${l.line}` : "")) }];
 });
 export function troubleWords(t: Trouble, o: { repo: string; machine: string }): Trouble {
   const text = { account: `APAD is signed in to GitHub as ${t.text}, but private notes are on for ${ownerOf(o.repo)}, so nothing is sent or received.`,
@@ -215,7 +219,7 @@ export class NotesPortal {
     if (this.available) for (const p of this.o.projects()) {
       const j = this.judged(p); if (!j) continue;
       const f = this.facts[p.path], r = this.s.results[p.path]?.id === j.id ? this.s.results[p.path] : undefined;
-      const waits = j.yes ? this.waits(p.path, r) : null; let text = j.text, state: ProjectState["state"] = j.state;
+      const waits = j.yes ? this.waits(p.path, r) : null, behind = this.remembers && j.yes ? leftBehind(p.path) : null; let text = j.text, state: ProjectState["state"] = j.state;
       if (j.yes) {
         if (!r) { state = "waiting"; text = "waiting to be sent"; }
         else if (r.held.length) { state = "waiting"; text = heldWords(r.held); }
@@ -228,11 +232,28 @@ export class NotesPortal {
         else if (r.back) text = `All notes were gone from the folder. ${r.back} came back from the last sync; nothing was deleted on your other devices.`;
       }
       list.push({ project: p.path, name: p.name, id: j.id, group: j.yes ? "in" : "out", state, text, notes: f.notes, ...(f.record && { record: true as const }), bytes: f.bytes,
-        sent: r?.sent ?? null, received: r?.received ?? null, left: [...leftGroups(f.left), ...(this.remembers && j.yes ? memoryGroup(leftBehind(p.path)) : [])], others: (this.main.others[j.id] ?? []).filter((d) => d !== id), ...(waits ? { waits } : {}), ...this.heard(p.path, j.id, r) });
+        sent: r?.sent ?? null, received: r?.received ?? null, left: [...leftGroups(f.left), ...(behind ? memoryGroup(behind) : [])], others: (this.main.others[j.id] ?? []).filter((d) => d !== id), ...(j.yes && this.wrong(p, behind) ? { fix: NOTES_FIX } : {}), ...(waits ? { waits } : {}), ...this.heard(p.path, j.id, r) });
     }
     return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, cause: this.available && this.s.want && !this.s.on ? this.wantWhy?.kind ?? null : null, next: this.available && this.s.want && !this.s.on && this.wantWhy && this.wantNext > Date.now() ? new Date(this.wantNext).toISOString() : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
       devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: this.busy, last: this.s.last, memory: !this.memoryOut(),
       trouble: (this.trouble || this.quick.unheard) && this.s.on ? troubleWords(this.trouble ?? { kind: "offline", text: "" }, { repo: repo ?? NOTES_REPO, machine: this.machine }) : null, projects: list };
+  }
+  /** What a session can put right in a project's notes: files not sent, a name another device has too, a sync that failed; null = nothing. What was
+   *  left out by choice is not in it, nor a failure while the sign-in or GitHub is the trouble. */
+  private wrong(p: Listed, m = this.remembers ? leftBehind(p.path) : null): NotesWrong | null {
+    const f = this.facts[p.path], j = this.judged(p); if (!f || !j?.yes) return null; const r = this.s.results[p.path]?.id === j.id ? this.s.results[p.path] : undefined, hide = (t: string) => redact(t, [this.o.token()]);
+    const files = f.left.filter((l) => FIXED.has(l.kind)).map((l) => ({ kind: l.kind as FixKind, path: hide(l.path), ...(l.line ? { line: l.line } : {}) })), held = (r?.held ?? []).map(hide), failed = r?.why && !held.length && !this.trouble && !this.quick.unheard ? hide(r.why.split(WAS).slice(1).join(WAS) || r.why) : "", memory = m && (m.held.length || m.doubt) ? { folder: m.from, files: m.held.map(hide), doubt: m.doubt } : undefined;
+    return files.length || held.length || failed || memory ? { files, held, failed, ...(memory && { memory }) } : null;
+  }
+  /** The first message of that session, of the folder as it is now. */
+  private async fixing(b: any): Promise<Reply> {
+    const p = this.o.resolve(b.project); if (!p) return no(403, "This folder is not one of the projects in your projects folders (APAD menu → Settings).");
+    await this.look([p]); const w = this.wrong(p); this.changed(); return w ? { status: 200, body: { say: fixNotes(w), task: NOTES_FIX } } : no(409, "There is nothing left to put right in this project.");
+  }
+  /** A session that puts a project's notes right ended its turn: the page says what is left, and the project syncs with the next step, also after failures. */
+  solved(path: string) {
+    const p = this.homeOf(path); if (!p || !this.available || !this.s.on || this.o.safe) return;
+    this.quick.soon(p.path, this.now()); void this.look([p]).then(() => this.changed(), (e) => console.error(`apad: private notes: ${(e as Error).message}`));
   }
   /** The account and repository to show: while on, those private notes were turned on for; while off, those turning on
    *  would use, so the ones of the sign-in as it is now. */
@@ -439,11 +460,12 @@ export class NotesPortal {
     }
     const turn = this.turn; if (!this.lookedAt) await this.look(); // a turning off during this look counts
     if (route === "on") return typeof b.on !== "boolean" ? no(400, "Say whether private notes are on or off.") : this.turnOn(b, turn);
-    if (!["device", "every", "project", "sync"].includes(route)) return no(404, "not found");
+    if (!["device", "every", "project", "sync", "fix"].includes(route)) return no(404, "not found");
     if (!this.s.on) return no(409, "Private notes are off.");
     if (route === "device") return this.device(b);
     if (route === "every") { if (!EVERY.includes(b.minutes)) return no(400, "Choose never, 5 minutes, 15 minutes or 1 hour."); this.s.every = b.minutes; this.save(); return this.ok(); }
     if (route === "project") return this.answer(b);
+    if (route === "fix") return this.fixing(b);
     if (this.s.recordFrom || this.s.memoryFrom) { this.s.recordFrom = this.s.memoryFrom = 0; this.save(); } // the user asks for it now
     await Promise.race([this.round(), Bun.sleep(limit(20_000))]); return this.ok(); // a longer one goes on; its end is sent to the page
   }

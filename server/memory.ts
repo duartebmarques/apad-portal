@@ -81,11 +81,11 @@ function filesIn(from: string): Map<string, Buffer> {
   try { walk(""); } catch (e) { if ((e as any).code !== "ENOENT") throw e; } return new Map([...out].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 /** What the notes page says of the old folder: the files that were not brought along, or not whole, as long as they are there as they were; and whether anything there
- *  was not taken because the folder may be another project's too. */
-export function leftBehind(main: string): { held: string[]; doubt: boolean } {
-  const n = noted(main); if (!n) return { held: [], doubt: false };
+ *  was not taken because the folder may be another project's too. `from`: that folder. */
+export function leftBehind(main: string): { from: string; held: string[]; doubt: boolean } {
+  const n = noted(main); if (!n) return { from: "", held: [], doubt: false };
   let doubt = false; if (n.doubt) try { doubt = [...filesIn(n.from)].some(([f, b]) => n.seen[f] !== idOf(b)); } catch {}
-  return { held: Object.keys(n.held).filter((f) => { const b = bytesOf(join(n.from, f)); return !!b && idOf(b) === n.held[f]; }), doubt };
+  return { from: n.from, held: Object.keys(n.held).filter((f) => { const b = bytesOf(join(n.from, f)); return !!b && idOf(b) === n.held[f]; }), doubt };
 }
 
 type Secret = (text: string) => boolean;

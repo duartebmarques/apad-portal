@@ -1402,8 +1402,9 @@
   function workSession(id) { if (workGone()) return; const s = lastSessions.find((x) => x.id === id); if (!s) { askWork(); return; } workLeave(); attach(s); }
   /** a new session in this project; `say`: its first message, `c`: the task it is for. One that was opened for this very task is
    *  shown instead: told by the task's id, two tasks can have the same title */
+  const sessionOf = (path, task) => lastSessions.find((s) => s.running && s.path === path && s.workTask === task);
   function workStart(say, c) {
-    if (workGone()) return; const p = work.p, is = c && lastSessions.find((s) => s.running && s.path === p.path && s.workTask === c.id); workLeave();
+    if (workGone()) return; const p = work.p, is = c && sessionOf(p.path, c.id); workLeave();
     if (is) attach(is); else startSession(p, { ...(say && { say }), ...(c && { task: c.id, label: [...c.title].slice(0, 40).join("").trim() }) });
   }
   // a task waits and no session has it: a new one asks its question. The message names the file and never repeats its text: a
@@ -3384,6 +3385,13 @@
   const nLeftLine = (p) => { const n = nLeftOut(p); return [n ? nEl("span", "notes-warn", `${nCount(n, "file")} ${nIs(n)} not sent`) : null, ...p.left.map((g) => (!g.fix && N_LEFT[g.kind] ? N_LEFT[g.kind](g.count) : null))]; };
   const nLeft = (p) => (p.left.length ? nEl("div", "notes-left", ...p.left.map((g) => { const k = `left:${p.project}:${g.kind}`;
     return nFold(k, g.text, g.fix ? "notes-fix" : "", nUi.left.has(k), (open) => { if (open) nUi.left.add(k); else nUi.left.delete(k); }, nEl("p", "", nNames(g.names, g.count))); })) : null);
+  /** One button for all that keeps this project's notes from being sent: a new session with the server's words, or the one that is at it already */
+  const nFix = (p) => { const k = `fix:${p.project}`; if (!p.fix) return [nErr(k)]; return [nErr(k), nRow(nBtn("Fix it", { k, main: true, post: true, wait: "One moment…", label: `Fix it: ${p.name}` }, async () => {
+    const is = sessionOf(p.project, p.fix); if (is) { $("menu").close(); return attach(is); }
+    nUi.busy = k; nUi.err = null; nDraw(); let r = null;
+    try { r = await api("/api/notes/fix", { method: "POST", body: JSON.stringify({ project: p.project }) }); } catch (e) { if (e.message !== "unauthorized") { nUi.err = { k, text: artWhy(e) }; nSay(nUi.err.text); } }
+    nUi.busy = null; nDraw(k); if (!r) return;
+    $("menu").close(); await startSession({ path: p.project }, { say: r.say, task: r.task, label: "Fix private notes" }); }), nEl("span", "dim", `Opens a new session in ${p.name}.`))]; };
   /** A folded part that a redraw leaves as the user has it. */
   function nFold(k, title, cls, open, keep, ...kids) {
     const d = nEl("details", cls, nKey(nEl("summary", "", title), k), ...kids); d.open = open; d.ontoggle = () => { if (d.isConnected) keep(d.open); }; d.firstChild.onclick = () => keep(!d.open); return d; // at the press: `toggle` comes later, and a redraw before it would fold it up again
@@ -3403,7 +3411,7 @@
     const inRow = p.text ? "" : p.sent ? "sent" : p.received ? "received" : ""; // the time the row says already
     const act = (sync, at, said) => nPost("project", { project: k, sync }, at, () => { nUi.open = null; nSay(said); nDraw(`row:${k}`); });
     l.append(nEl("div", "notes-det", ...(out ? [nErr(`again:${k}`), nRow(nBtn("Sync again", { k: `again:${k}`, post: true, wait: "Starting…", label: `Sync again: ${p.name}` }, () => act(true, `again:${k}`, `${p.name} syncs again.`)))]
-      : [inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`), nLeft(p), nErr(`stop:${k}`),
+      : [inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`), nLeft(p), ...nFix(p), nErr(`stop:${k}`),
         nRow(nBtn("Stop syncing", { k: `stop:${k}`, post: true, wait: "Stopping…", label: `Stop syncing ${p.name}` }, () => act(false, `stop:${k}`, `${p.name} is stopped. Nothing more of it is sent or received.`)), nEl("span", "dim", `Stops sending and receiving this project's notes and the record of its tasks on ${nMe()}. Nothing here is deleted.`))])));
     return l;
   }
