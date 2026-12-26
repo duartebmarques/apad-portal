@@ -648,7 +648,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const start = (name: string, w5: object, w7: object) => { const st = join(tmp, name); mkdirSync(st, { recursive: true });
       writeFileSync(join(st, "usage-account.json"), JSON.stringify({ at, from: "native", fiveHour: { pct: 34, resetsAt: at + 3.25 * 3600e3, ...w5 }, sevenDay: { pct: 62, resetsAt: at + 5.4 * 86400e3, ...w7 }, models: [{ name: "Fable", pct: 81, resetsAt: at + 1.1 * 86400e3 }], modelsAt: at }));
       return startTestServer({ config: cfgH, state: st, args: ["--port", "0"], env: { ...process.env, ...homeEnv, APAD_NO_FETCH: "1", APAD_NATIVE_USAGE: "off" } }); };
-    const says = async (pg: Page) => { await pg.ev(`${openUsage}; 1`); await pg.waitFor(`/34% used/.test(${usageWords})`, 10000); const t = String(await pg.ev(`${usageWords}.replace(/\\s+/g,' ')`)), wide = await pg.ev(`document.documentElement.scrollWidth>innerWidth||[...document.querySelectorAll('#usage-box *, #home *')].some((e)=>e.getClientRects().length&&e.getBoundingClientRect().right>innerWidth+1)`); await pg.ev(`${usageDialog}.close(); 1`); return { t, wide }; };
+    const says = async (pg: Page) => { await pg.waitFor(`/ used/.test(${usageFoot})`, 10000); await pg.ev(`${openUsage}; 1`); await pg.waitFor(`/34% used/.test(${usageWords})`, 10000); const t = String(await pg.ev(`${usageWords}.replace(/\\s+/g,' ')`)), wide = await pg.ev(`document.documentElement.scrollWidth>innerWidth||[...document.querySelectorAll('#usage-box *, #home *')].some((e)=>e.getClientRects().length&&e.getBoundingClientRect().right>innerWidth+1)`); await pg.ev(`${usageDialog}.close(); 1`); return { t, wide }; };
     const one = await start("state-first", into("1h 45m of 5h"), into("day 2 of 7"));
     try {
       const p = await b.page(one.url);
@@ -945,7 +945,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     mark({ s: "ask", what: "question", text: ["Shall the Zebrafish <b>go</b>?"], choices: [["Zebrafish"]] }); const aq = await says("Needs your answer", "(1) APAD") && await p1.waitFor(`/Shall the Zebrafish <b>go<\\/b>\\?/.test(${row})`, 5000);
     const p5 = await b.page(`${srv.base}/?token=${encodeURIComponent(srv.token)}`), other = (e: string) => p5.waitFor(e, 5000); // a second page of the same APAD
     mark({ s: "done", text: ["Shall the Zebrafish go on?"] }); const d = await says("New result", "(1) APAD"); await shot(p1, "turn-done"); const d5 = await other(`document.title === '(1) APAD'`);
-    const words = await p1.ev(`!document.querySelector('#panel b:not(#panel-low b)') && /Shall the Zebrafish go on\\?/.test(${row})`), told = JSON.parse(String(await p1.ev(`JSON.stringify(window.__told)`))) as string[];
+    const words = await p1.ev(`!document.querySelector('#panel-list b') && /Shall the Zebrafish go on\\?/.test(${row})`), told = JSON.parse(String(await p1.ev(`JSON.stringify(window.__told)`))) as string[];
     await p1.ev(`(()=>{window.__focus=true;${sessionById(live.id)}.querySelector('.p-main').click();return 0})()`);
     const seen = await p1.waitFor(`${heading}==='Also open' && document.title === 'APAD'`, 5000);
     const seen5 = await other(`document.title === 'APAD' && ${heading}==='Also open'`); await p5.close();
