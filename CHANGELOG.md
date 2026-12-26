@@ -2,12 +2,14 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-What is new in APAD can be read at any time, and the Work page is easier to skim.
+What is new in APAD can be read at any time, and with private notes on, the Work page shows what ran on all your devices.
 
 ### Added
+- **The way of a task from all your devices.** With private notes on, the steps recorded on one device show on the others after their next sync, as one way. A step that ran or runs elsewhere says so, for example *on Laptop*; when there is no fresh sign of it, the page says that its end is not known here.
 - **What is new, always at hand**: APAD menu → Update shows the news of your version and of the earlier ones, also without a connection.
 
 ### Changed
+- **Private notes also carry the record of steps** of each project (titles, which steps ran, how each ended, and one line on why); the record also covers projects that have no notes, so they now appear in the list under *Private notes*. If private notes were on already, the start page tells you once, and nothing of the record is copied until 15 minutes after that, or until you press *Sync now*. Steps recorded before your yes go along too, with their times and your devices' names. Stopping a project, or turning private notes off, stops sending and receiving its notes and its record together; there is no switch for the record alone. What was already sent stays on GitHub until you delete it there.
 - **Planned work has short titles.** A long plan shows its first words; *See the whole list* has the rest.
 - **The Update page says where you stand**: the newest version, a newer one, or an update that needs something from you, with one button for the next step. Going back to the previous version has one name everywhere.
 - **A session is "finished" only when Claude really is.** While helpers that Claude started still work, it says *working*, and the done sound waits too: Claude goes on by itself when they are done.
@@ -20,7 +22,7 @@ What is new in APAD can be read at any time, and the Work page is easier to skim
 - **A task's path shows its last checks too**, also when they ran on a branch of their own, and a station no longer stays red once all is well. This holds for new runs.
 
 ### After updating
-Nothing to do.
+If you use private notes on several devices, update APAD on each of them.
 
 ## APAD 1.2.0 (2026-12-25)
 See at a glance what Claude is doing in each project and what waits for you, and keep your work safe with a single yes.

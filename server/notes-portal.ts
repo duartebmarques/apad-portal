@@ -13,9 +13,9 @@ import { dirname, join } from "node:path";
 import { hasEnded, killTree, writeAtomic } from "./os";
 import { NOTES_REPO, signIn } from "./github";
 import type { Facts, Left, LeftKind, Outcome, Trouble } from "./notes";
-import { lookAt } from "./notes";
+import { lookAt, RECORD_WAIT, recordHeld } from "./notes";
 import type { Folder, Job, Main, Setting } from "./notes-job";
-import { clashWords, deviceId, freeName, nameIssue, suggestName, thisSystem, type Device } from "./notes-devices";
+import { clashWords, deviceId, freeName, nameIssue, readDevices, shownName, suggestName, thisSystem, type Device } from "./notes-devices";
 import { SAFE_WHY, type May } from "./safety";
 import { limit, testSwitch } from "./testswitch";
 
@@ -25,7 +25,7 @@ export const EVERY = [0, 5, 15, 60];
 interface Answer { answer: "yes" | "no"; at: string; repo: string; addresses: string[] }
 /** The last sync of a project's folder. */
 interface Last { id: string; state: Outcome["state"]; unsent: boolean; sent: string | null; received: string | null; held: string[]; back: number; why: string }
-export interface Store { v: 1; on: boolean; want: boolean; declined: boolean; every: number; name: string; account: string | null; repo: string | null; last: string | null; projects: Record<string, Answer>; results: Record<string, Last> }
+export interface Store { v: 1; on: boolean; want: boolean; declined: boolean; /** the user was told that the record of stages goes with the notes: none is copied before */ recordTold: boolean; /** ms: told by a line on the page, the first copy goes then at the earliest; 0 = at once */ recordFrom: number; every: number; name: string; account: string | null; repo: string | null; last: string | null; projects: Record<string, Answer>; results: Record<string, Last> }
 const NONE = (id: string): Last => ({ id, state: "waiting", unsent: false, sent: null, received: null, held: [], back: 0, why: "" });
 /** The kept results with every field there: an earlier version wrote fewer, or others: a choice between two versions
  *  that was still open is dropped, and the next round keeps both. */
@@ -34,8 +34,8 @@ const results = (r: any): Record<string, Last> => Object.fromEntries(Object.entr
   const { choose, choices, undo, open, ...kept } = l, x: Last = { ...NONE(l.id), ...kept, ...(l.state === "choose" ? { state: "waiting", unsent: true } : {}) }; if (!Array.isArray(x.held)) x.held = [];
   return [[path, x]];
 }));
-const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {} });
-export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; bytes: number;
+const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, recordTold: false, recordFrom: 0, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {} });
+export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; /** the record of its tasks goes with them */ record?: true; bytes: number;
   sent: string | null; received: string | null; left: LeftGroup[]; others: string[] };
 export interface NotesState { available: boolean; on: boolean; /** the yes is there, a sign-in to GitHub (or GitHub) is not */ want: boolean; /** what keeps that yes from going through, in words */ why: string | null; /** and its kind, where it is a trouble */ cause: Trouble["kind"] | null; /** when APAD tries that yes again by itself */ next: string | null; signin: "settings" | "cli" | "none"; account: string | null; repo: { name: string; url: string } | null; every: number; me: { id: string; name: string; system: string }; suggest: string;
   devices: { id: string; name: string; system: string; seen: string; me: boolean }[]; running: boolean; last: string | null; trouble: Trouble | null; projects: ProjectState[] }
@@ -83,7 +83,7 @@ export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "projects"
   if (!f) return null;
   // the id: the folder's own, also after its address changed; else that of the project registered with this address (it had another one once); else the address's
   const reg = f.address && !f.attached ? Object.keys(m.projects).filter((x) => m.projects[x].includes(f.address)).sort()[0] : "", id = f.attached || (f.id && m.projects[f.id] ? f.id : reg) || f.id;
-  if (!f.has && !f.attached && !(id && id in m.others)) return null;
+  if (!f.has && !f.attached && !(f.record && f.address) && !(id && id in m.others)) return null;
   const out = (state: "out" | "cannot", text = "") => ({ state, id, yes: false, text });
   if (f.link) return out("cannot", "only on this computer: its notes folder is not an ordinary folder; with a real folder in its place, its notes sync");
   if (f.foreign) return out("cannot", "not sent: its notes folder has a history or settings that APAD did not make, so APAD leaves it alone; a Claude session in this project can say what they are");
@@ -159,7 +159,7 @@ export class NotesPortal {
   private load(): Store {
     let j: any; try { j = JSON.parse(readFileSync(this.file, "utf8")); } catch { return EMPTY(); } // nothing kept, or not readable: off, no answer
     if (j?.v !== 1 || !j.projects || typeof j.projects !== "object") return EMPTY();
-    const s: Store = { ...EMPTY(), ...j, results: results(j.results), every: EVERY.includes(j.every) ? j.every : 15, want: j.want === true, declined: j.declined === true };
+    const s: Store = { ...EMPTY(), ...j, results: results(j.results), every: EVERY.includes(j.every) ? j.every : 15, want: j.want === true, declined: j.declined === true, recordTold: j.recordTold === true, recordFrom: Number(j.recordFrom) || 0 };
     // on is for one repository, the one kept. An earlier version moved `repo` along with the GitHub sign-in: when it kept
     // yeses and none names `repo`, nobody turned private notes on for that account, so they are off until the user does
     const yes = Object.values(s.projects).filter((a) => a?.answer === "yes");
@@ -170,6 +170,10 @@ export class NotesPortal {
   // ---------------- the state ----------------
   private get machine() { const n = this.me()?.name || this.s.name || this.suggest(); return n ? `this computer (${n})` : "this computer"; }
   private me = (): Device | undefined => this.main.devices.find((d) => d.id === deviceId());
+  /** A device by its id, as the Work page names it; "" = not in the list. */
+  called(id: string): string {
+    if (id === deviceId()) return "this computer"; const l = this.main.devices.length ? this.main.devices : readDevices(join(this.o.store, "main")), d = l.find((x) => x.id === id) ?? l.find((x) => x.was.includes(id)); return d ? shownName(l, d) : "";
+  }
   /** A name for this machine that no other device has. */
   private suggest() { return freeName(this.main.devices, deviceId(), suggestName([this.me()?.name, this.s.name, this.o.deviceName(), ...Object.values(this.facts).map((f) => f.here), this.host])); }
   private judged(p: Listed) { return judge(p, this.facts[p.path], this.s, this.main); }
@@ -189,7 +193,7 @@ export class NotesPortal {
         else if (r.unsent || !sameRepo(f.repo, this.s.repo)) { state = "waiting"; text = "waiting to be sent"; }
         else if (r.back) text = `All notes were gone from the folder. ${r.back} came back from the last sync; nothing was deleted on your other devices.`;
       }
-      list.push({ project: p.path, name: p.name, id: j.id, group: j.yes ? "in" : "out", state, text, notes: f.notes, bytes: f.bytes,
+      list.push({ project: p.path, name: p.name, id: j.id, group: j.yes ? "in" : "out", state, text, notes: f.notes, ...(f.record && { record: true as const }), bytes: f.bytes,
         sent: r?.sent ?? null, received: r?.received ?? null, left: leftGroups(f.left), others: (this.main.others[j.id] ?? []).filter((d) => d !== id) });
     }
     return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, cause: this.available && this.s.want && !this.s.on ? this.wantWhy?.kind ?? null : null, next: this.available && this.s.want && !this.s.on && this.wantWhy && this.wantNext > Date.now() ? new Date(this.wantNext).toISOString() : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
@@ -258,7 +262,7 @@ export class NotesPortal {
       /** the guard, before GitHub is asked for anything: another account stops the round. Not known whose the sign-in is: the engine finds out, and says why it cannot */
       const other = async () => { const m = await this.o.may(), now = m.now ?? m.login ?? ""; if (!now || (m.login && sameRepo(m.login, ownerOf(this.s.repo!)))) return m.why === SAFE_WHY; this.trouble = { kind: "account", text: now }; return true; };
       if (await other()) return;
-      const yes = () => this.o.projects().flatMap((p) => { const j = this.judged(p); return j?.yes ? [{ p, id: j.id }] : []; });
+      const yes = () => this.o.projects().flatMap((p) => { const j = this.judged(p), f = this.facts[p.path], early = f?.record && !f.has && !f.attached && recordHeld(this.s.recordFrom) && !(j && j.id in this.main.others); return j?.yes && !early ? [{ p, id: j.id }] : []; }); // `early`: only a record to send, and its time has not come
       const open = await this.o.exclusive(() => w.ask({ do: "open", authors: this.main.authors, name: this.s.name, was: this.heres(), owner: ownerOf(this.s.repo!), projects: yes().map(({ p, id }) => { const f = this.facts[p.path]; return { id, address: f.address, fixed: !!f.attached || id !== f.id }; }) }));
       if (!live() || open.ended || open.failed) { if (open.failed) this.trouble = { kind: "git", text: open.failed }; return; }
       this.take(open); main = !open.main; let local = false;
@@ -314,6 +318,12 @@ export class NotesPortal {
     if (!b || typeof b !== "object") return no(400, "APAD could not read this request.");
     if (route === "on" && b.on === false) return this.turnOff(); // at once: nothing is waited for first
     if (this.o.safe && !(route === "project" && b.sync === false)) return no(409, `${SAFE_WHY}. Put your settings right first (APAD menu → Settings).`);
+    if (route === "told") { // a page showed what the notes carry: that is enough. `card`: the user said yes to that very text, so nothing waits
+      if (!this.s.on && !this.s.want) return no(409, "Private notes are off."); if (this.s.recordTold) return this.ok();
+      Object.assign(this.s, { recordTold: true, recordFrom: b.card === true ? 0 : Date.now() + RECORD_WAIT }); try { this.save(); } catch (e) { this.s.recordTold = false; throw e; }
+      if (b.card === true) void this.round(); else void this.look().then(() => this.changed()); // a project with only a record is in the list now, to be stopped there
+      return this.ok();
+    }
     const turn = this.turn; if (!this.lookedAt) await this.look(); // a turning off during this look counts
     if (route === "on") return typeof b.on !== "boolean" ? no(400, "Say whether private notes are on or off.") : this.turnOn(b, turn);
     if (!["device", "every", "project", "sync"].includes(route)) return no(404, "not found");
@@ -321,6 +331,7 @@ export class NotesPortal {
     if (route === "device") return this.device(b);
     if (route === "every") { if (!EVERY.includes(b.minutes)) return no(400, "Choose never, 5 minutes, 15 minutes or 1 hour."); this.s.every = b.minutes; this.save(); return this.ok(); }
     if (route === "project") return this.answer(b);
+    if (this.s.recordFrom) { this.s.recordFrom = 0; this.save(); } // the user asks for it now
     await Promise.race([this.round(), Bun.sleep(limit(20_000))]); return this.ok(); // a longer one goes on; its end is sent to the page
   }
   private named(b: any): string | Reply { return typeof b.name !== "string" ? no(400, "Give this computer a name.") : nameIssue(b.name) ? no(400, nameIssue(b.name)!) : b.name.trim(); }
@@ -358,6 +369,8 @@ export class NotesPortal {
   }
   /** The account private notes were turned on for; "" = never. */
   holder(): string { return this.s.repo ? ownerOf(this.s.repo) : ""; }
+  /** On, or its yes waits, and the user was not told yet that the record of stages goes with the notes. */
+  untold(): boolean { return this.available && !this.o.safe && (this.s.on || this.s.want) && !this.s.recordTold; }
   /** "No thanks", where nothing was ever answered. */
   decline() { if (this.asked().answered) return; this.s.declined = true; try { this.save(); } catch (e) { this.s.declined = false; throw e; } }
   /** `earlier`: they were on before. `settled`: on, and no round is at work. */

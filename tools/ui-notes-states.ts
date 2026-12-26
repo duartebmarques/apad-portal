@@ -25,6 +25,8 @@ export const STATES = {
   offagain: { ...base, on: false },
   on: base,
   empty: { ...base, projects: [], devices: [DESK] },
+  // a project without a note: only the record of its tasks goes
+  record: { ...base, projects: [project("website", { notes: 0, bytes: 0, record: true }), ...SYNCED] },
   waiting: { ...base, projects: [waits("website", { others: [POCKET.id], sent: null, received: null }), ...SYNCED, ...OUT] },
   account: otherAccount("bea"),
   offline: { ...trouble("offline", "GitHub cannot be reached."), projects: [waits("apad", { notes: 6 }), ...SYNCED.slice(1)] },

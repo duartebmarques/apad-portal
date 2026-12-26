@@ -6,7 +6,7 @@ import { limit } from "./testswitch";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { alive, dirKey, readSmallFile, startable, stillRuns } from "./os";
-import { commonDir, findGitDir } from "./projects";
+import { commonDir, findGitDir } from "./place";
 import { inside, real } from "./paths";
 import type { Alive } from "./workrecord";
 

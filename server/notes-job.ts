@@ -67,7 +67,7 @@ async function run(s: Setting, j: Job): Promise<unknown> {
         if (j.local) return { later: true }; // without GitHub it is not known whether the project has another id there
         const a = await attach(c2, { id: j.id, repo: j.repo }); if (!a.ok) return a.stopped ? { stopped: true } : { why: a.why };
       }
-      const files = walkSig(M), { lines, ...r } = await sync(c2, j), facts = factsAfter(f, files, r);
+      let files = { sig: "", has: false }; const { lines, ...r } = await sync(c2, { ...j, laid: () => { files = walkSig(M); } }), facts = factsAfter(f, files, r);
       return facts && guards.holds(j.path, had[0]) && guards.holds(M, had[1]) ? { ...r, facts } : r; }
     case "attach": return attach(at(j.path), j);
     case "stop": return stopFolder(at(j.path));

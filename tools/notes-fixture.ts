@@ -1,4 +1,4 @@
-// The private notes' two devices for a test (tools/notes-portal-test.ts, tools/ui-check-notes.ts): real servers of this
+// The private notes' two devices for a test (tools/notes-portal-test.ts, tools/ui-check-notes.ts, tools/two-devices.ts): real servers of this
 // checkout, each with a machine id, settings, projects folder and personal folder of its own, against the stand-in
 // GitHub (tools/github-standin.ts) and local bare repositories; no network. Invented names only.
 import { testGit } from "./suite";
@@ -10,7 +10,7 @@ import { startTestServer, type TestServer } from "./test-server";
 import { CAP_MS, until } from "./wait";
 
 const J = JSON.stringify;
-export interface Dev { name: string; root: string; store: string; machine: string; cfg: string; state: string; s: TestServer; call: (route: string, body?: unknown) => Promise<{ status: number; j: any }>; start: (extra?: Record<string, string>, args?: string[]) => Promise<void>; stop: () => Promise<void> }
+export interface Dev { name: string; root: string; store: string; machine: string; cfg: string; state: string; s: TestServer; call: (route: string, body?: unknown) => Promise<{ status: number; j: any }>; start: (extra?: Record<string, string>, args?: string[], onLog?: (t: string) => void) => Promise<void>; stop: () => Promise<void> }
 
 export function notesFixture(base: string) {
   const gh = githubStandIn(), GB = join(base, "github"), TOKEN = `${"gh" + "p_"}fake${randomBytes(16).toString("hex")}`;
@@ -37,7 +37,7 @@ export function notesFixture(base: string) {
     const d: Dev = { name, root, machine, cfg, state, store: join(personal, "notes"), s: null as any,
       call: async (route, body) => { const r = await fetch(`${d.s.base}/api/notes${route ? `/${route}` : ""}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: `Bearer ${d.s.token}`, origin: d.s.base, "content-type": "application/json" }, ...(body === undefined ? {} : { body: J(body) }), signal: AbortSignal.timeout(CAP_MS) }), t = await r.text(); answers.push(t); return { status: r.status, j: JSON.parse(t) }; },
       // git's trace as it is set now, not as it was when the device was made: gitTrace() (tools/git-trace.ts) sees the servers started after it
-      start: async (extra = {}, args = []) => { const trace = Object.fromEntries(["GIT_TRACE2_EVENT", "GIT_TRACE2_REDACT"].map((k) => [k, process.env[k]])); d.s = await startTestServer({ config: cfg, state, args, env: { ...env, ...trace, ...extra }, onProc: (p) => procs.push(p) }); },
+      start: async (extra = {}, args = [], onLog) => { const trace = Object.fromEntries(["GIT_TRACE2_EVENT", "GIT_TRACE2_REDACT"].map((k) => [k, process.env[k]])); d.s = await startTestServer({ config: cfg, state, args, env: { ...env, ...trace, ...extra }, onProc: (p) => procs.push(p), onLog }); },
       stop: async () => { d.s.proc.kill("SIGTERM"); await d.s.proc.exited; } };
     return d;
   }

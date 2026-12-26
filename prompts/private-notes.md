@@ -6,7 +6,7 @@ This session runs under APAD, the program that started it, and the user has priv
 - Write a note when there is something a later session needs, not for every answer. Short Markdown files with plain names; change the note that is there instead of adding another one. In `log.md`, add lines only at its end.
 - The notes must never get into the project's own git. Before you write the first one, make the file `agent/private/.gitignore` with the single line `*`, if there is no such file. Never add, commit or push anything from that folder, and never run git inside it.
 - Two files like `plan.md` and `plan (from Desk).md` are one note that was changed on two devices: read both, put everything that still holds into `plan.md`, then delete the other file.
-- APAD brings the notes to the user's other devices by itself (APAD menu → Private notes). You do nothing for that, and you leave the files in the folder whose names begin with a dot as they are.
+- APAD brings the notes to the user's other devices by itself (APAD menu → Private notes). You do nothing for that, and you leave the files in the folder whose names begin with a dot, and the folder `work/record/`, as they are.
 - Never write a password, key or token into a note.
 - Rules the project or the user gives about notes come first.
 - Tell the user about a note only when it matters for what they asked, and never suggest a command for it.
