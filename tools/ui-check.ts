@@ -142,7 +142,7 @@ try {
   const fixed = readFileSync(join(oldProj, "CLAUDE.md"), "utf8").includes(fakePb);
   const noticeGone = await p1.waitFor(`document.getElementById('pb-notice').hidden`, 6000);
   check("playbook: rail state (plain copy = not a git repo) + stale notice → preview (nothing changed yet) → repoint fixes + notice clears", pbShown && preview && untouched && fixed && noticeGone, JSON.stringify({ pbShown, preview, untouched, fixed, noticeGone }));
-  const infoLine = await p1.waitFor(`!document.getElementById('pb-info').hidden && /1 project uses the playbook copy in another APAD folder/.test(document.getElementById('pb-info').textContent) && document.getElementById('pb-notice').hidden`, 6000);
+  const infoLine = await p1.waitFor(`!document.getElementById('pb-info').hidden && /1 project uses the rules of another APAD folder/.test(document.getElementById('pb-info').textContent) && document.getElementById('pb-notice').hidden`, 6000);
   const otherKept = readFileSync(join(otherProj, "CLAUDE.md"), "utf8").includes(pb2);
   await p1.click("#pb-info button");
   const adoptPrev = await p1.waitFor(`document.getElementById('repoint-list').innerText.includes('will change: otherptr/CLAUDE.md') && /another APAD folder/.test(document.getElementById('repoint-why').textContent) && !document.getElementById('repoint-go').disabled`, 6000);
