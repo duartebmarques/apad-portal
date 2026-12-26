@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD next
+## APAD 1.4.1 (2026-12-26)
 The side panel shows what is open first, then all your projects, then past sessions.
 
 ### Changed
