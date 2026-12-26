@@ -14,7 +14,7 @@ import { hasEnded, killTree, writeAtomic } from "./os";
 import { NOTES_REPO, signIn } from "./github";
 import type { Facts, Left, LeftKind, Outcome, Stopped, Trouble } from "./notes";
 import { keepOut, lookAt, RECORD_WAIT, recordHeld } from "./notes";
-import { bringMemory, leftBehind, namesOnly, sameFolder, settle, wouldBring } from "./memory";
+import { bringMemory, leftBehind, linesHeld, namesOnly, sameFolder, settle, wouldBring } from "./memory";
 import { where } from "./layout";
 import { knownSecrets } from "./config";
 import { redact } from "./redact";
@@ -190,7 +190,7 @@ export class NotesPortal {
   private signin: NotesState["signin"] = "none"; private host = ""; private seenAccount: string | null = null;
   private trouble: Trouble | null = null; private clock = { started: 0, ended: 0, sessionEnded: 0 }; private tokenThen = "";
   private lookedAt = 0; private looking: Promise<void> | null = null; private round_: Promise<void> | null = null; private again = false;
-  private worker: Worker | null = null; private works = new Map<Worker, string>(); private stopping = false; private over = false; /** stops per project folder */ private stops = new Map<string, number>(); /** the folders the page's stop or start is at work in */ private answering = new Set<string>(); private sentState = ""; /** what a session was asked to look through of Claude's older memory, per project folder (server/memory.ts) */ private unsure = new Map<string, Record<string, string>>(); private timers: any[] = [];
+  private worker: Worker | null = null; private works = new Map<Worker, string>(); private stopping = false; private over = false; /** stops per project folder */ private stops = new Map<string, number>(); /** the folders the page's stop or start is at work in */ private answering = new Set<string>(); private sentState = ""; /** what a session was asked to look through of Claude's older memory, per project folder (server/memory.ts) */ private unsure = new Map<string, Pick<ReturnType<typeof leftBehind>, "unsure" | "kept">>(); private timers: any[] = [];
   constructor(private o: PortalOpts) { this.available = o.available ?? true; this.s = this.load(); this.tokenThen = o.token(); this.clock.started = this.now(); }
 
   // ---------------- what is kept ----------------
@@ -244,19 +244,19 @@ export class NotesPortal {
    *  left out by choice is not in it, nor a failure while the sign-in or GitHub is the trouble. */
   private wrong(p: Listed, m = this.remembers ? leftBehind(p.path) : null): NotesWrong | null {
     const f = this.facts[p.path], j = this.judged(p); if (!f || !j?.yes) return null; const r = this.s.results[p.path]?.id === j.id ? this.s.results[p.path] : undefined, hide = (t: string) => redact(t, [this.o.token()]);
-    const files = f.left.filter((l) => FIXED.has(l.kind)).map((l) => ({ kind: l.kind as FixKind, path: hide(l.path), ...(l.line ? { line: l.line } : {}) })), held = (r?.held ?? []).map(hide), failed = r?.why && !held.length && !this.trouble && !this.quick.unheard ? hide(messageOf(r.why)) : "", memory = m && (m.held.length || m.doubt) ? { folder: m.from, files: m.held.map(hide), doubt: m.doubt } : undefined;
+    const files = f.left.filter((l) => FIXED.has(l.kind)).map((l) => ({ kind: l.kind as FixKind, path: hide(l.path), ...(l.line ? { line: l.line } : {}), ...(l.lines ? { lines: l.lines } : {}) })), held = (r?.held ?? []).map(hide), failed = r?.why && !held.length && !this.trouble && !this.quick.unheard ? hide(messageOf(r.why)) : "", memory = m && (m.held.length || m.doubt) ? { folder: m.from, files: m.held.map(hide), doubt: m.doubt } : undefined;
     return files.length || held.length || failed || memory ? { files, held, failed, ...(memory && { memory }) } : null;
   }
   /** The first message of that session, of the folder as it is now. */
   private async fixing(b: any): Promise<Reply> {
     const p = this.o.resolve(b.project); if (!p) return no(403, "This folder is not one of the projects in your projects folders (APAD menu → Settings).");
-    await this.look([p]); const m = this.remembers ? leftBehind(p.path) : null, w = this.wrong(p, m); if (w && m?.doubt) this.unsure.set(p.path, m.unsure); this.changed(); return w ? { status: 200, body: { say: fixNotes(w), task: NOTES_FIX } } : no(409, "There is nothing left to put right in this project.");
+    await this.look([p]); const m = this.remembers ? leftBehind(p.path) : null, w = this.wrong(p, m); if (w && m && (m.doubt || m.held.length)) this.unsure.set(p.path, m); if (w?.memory && m) w.memory.lines = linesHeld(m.from, m.held, this.judges(p, m.from).secret); this.changed(); return w ? { status: 200, body: { say: fixNotes(w), task: NOTES_FIX } } : no(409, "There is nothing left to put right in this project.");
   }
   /** A session that puts a project's notes right ended its turn (`turn`), or itself: the page says what is left, and the project syncs with the next step, also after
    *  failures. What Claude remembered in a folder that may be another project's too counts as looked through after a turn, as the files were when the session was told of them. */
   solved(path: string, turn = false) {
     const p = this.homeOf(path); if (!p || !this.available || !this.s.on || this.o.safe) return;
-    const files = this.unsure.get(p.path); if (turn && files) try { this.unsure.delete(p.path); settle(p.path, files); } catch (e) { console.error(`apad: private notes: ${(e as Error).message}`); }
+    const files = this.unsure.get(p.path); if (turn && files) try { this.unsure.delete(p.path); settle(p.path, files.unsure, files.kept); } catch (e) { console.error(`apad: private notes: ${(e as Error).message}`); }
     this.quick.soon(p.path, this.now()); void this.look([p]).then(() => this.changed(), (e) => console.error(`apad: private notes: ${(e as Error).message}`));
   }
   /** The account and repository to show: while on, those private notes were turned on for; while off, those turning on

@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Config } from "./config";
-import { memoryHolds, secretLines } from "./memory-secrets";
+import { memoryHolds, memoryLines, secretLines } from "./memory-secrets";
 import { endAfter, joinText, secondName, withSecond } from "./notes-both";
 import { deviceId } from "./notes-devices";
 import { takeLock } from "./notegit";
@@ -86,15 +86,22 @@ function filesIn(from: string): Map<string, Buffer> {
 }
 /** What the notes page says of the old folder: the files that were not brought along, or not whole, as long as they are there as they were; and whether anything there
  *  was not taken because the folder may be another project's too (`unsure`: those files, by name, with their version's id). `from`: that folder. */
-export function leftBehind(main: string): { from: string; held: string[]; doubt: boolean; unsure: Record<string, string> } {
-  const n = noted(main); if (!n) return { from: "", held: [], doubt: false, unsure: {} };
+export function leftBehind(main: string): { from: string; held: string[]; /** those files with their version's id */ kept: Record<string, string>; doubt: boolean; unsure: Record<string, string> } {
+  const n = noted(main); if (!n) return { from: "", held: [], kept: {}, doubt: false, unsure: {} };
   let unsure: Record<string, string> = {}; if (n.doubt) try { unsure = Object.fromEntries([...filesIn(n.from)].map(([f, b]) => [f, idOf(b)]).filter(([f, id]) => n.seen[f] !== id && n.settled?.[f] !== id)); } catch {}
-  return { from: n.from, held: Object.keys(n.held).filter((f) => { const b = bytesOf(join(n.from, f)); return !!b && idOf(b) === n.held[f]; }), doubt: Object.keys(unsure).length > 0, unsure };
+  const kept = Object.fromEntries(Object.entries(n.held).filter(([f, id]) => { const b = n.settled?.[f] === id ? null : bytesOf(join(n.from, f)); return !!b && idOf(b) === id; }));
+  return { from: n.from, held: Object.keys(kept), kept, doubt: Object.keys(unsure).length > 0, unsure };
 }
-/** A session has looked through these files (`unsure` as it was told of them): nothing more is said of them until one changes. */
-export function settle(main: string, files: Record<string, string>) {
-  const mark = markOf(main), n = noted(main); if (mark && n?.doubt) note(mark, { ...n, settled: { ...n.settled, ...files } });
+/** A session has looked through these files (`unsure` as it was told of them): nothing more is said of them until one changes. Of `kept`, files with a password, which stay
+ *  as they are there, only once the notes hold a version of that name. */
+export function settle(main: string, files: Record<string, string>, kept: Record<string, string> = {}) {
+  const mark = markOf(main), n = noted(main); if (!mark || !n) return; const done = Object.fromEntries(Object.entries(kept).filter(([f]) => bytesOf(join(main, "agent", "private", "memory", f))));
+  if (n.doubt || Object.keys(done).length) note(mark, { ...n, settled: { ...n.settled, ...(n.doubt ? files : {}), ...done } });
 }
+/** For each of these files of the old folder the lines that hold a password or key (from 1). */
+export const linesHeld = (from: string, files: string[], secret: Secret): number[][] => files.map((f) => {
+  const b = bytesOf(join(from, f)); if (!b) return []; const at = new Set(memoryLines(b)); b.toString("utf8").split(/\r?\n/).forEach((l, i) => { if (!at.has(i + 1) && secret(l)) at.add(i + 1); }); return [...at].sort((x, y) => x - y);
+});
 
 type Secret = (text: string) => boolean;
 const looksBad = (secret: Secret) => (b: Buffer) => memoryHolds(b) > 0 || secret(b.toString("utf8"));

@@ -114,10 +114,22 @@ export function secretLines(text: string): Set<number> {
   }
   return out;
 }
+/** Lines (from 1) where a secret was found, in order, a private key with all of its lines: only its first one is known by its form. */
+export function wholeKeys(lines: string[], found: Iterable<number>): number[] {
+  const out = new Set(found); for (const n of [...out]) {
+    if (!/-----BEGIN [^-]*PRIVATE KEY/.test(lines[n - 1] ?? "") || /-----END /.test(lines[n - 1])) continue;
+    const end = lines.findIndex((l, i) => i >= n && /-----END /.test(l)); let last = end + 1; if (end < 0) for (last = n; lines[last]?.trim(); ) last++;
+    for (let i = n + 1; i <= last; i++) out.add(i);
+  }
+  return [...out].sort((a, b) => a - b);
+}
 /** The line (from 1) where a file of Claude's memory looks as if it held a password or key; 0 = nowhere. `values`: the secrets this APAD knows. A file that is no
  *  UTF-8 text cannot be judged: line 1. */
-export function memoryHolds(b: Uint8Array, values: string[] = []): number {
-  let t: string; try { t = new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { return 1; } if (t.includes("\0")) return 1;
-  const l = [...secretLines(t)].sort((x, y) => x - y)[0]; if (l !== undefined) return l + 1;
-  const lines = t.split(/\r\n|\n|\r/), at = lines.findIndex((x) => redact(x, values) !== x || holdsKey(x, "memory.yml") || SECRET_SHAPES.some((s) => x.search(s.re) >= 0)); return at >= 0 ? at + 1 : redact(t, values) !== t || holdsKey(t, "memory.yml") ? 1 : 0;
+export const memoryHolds = (b: Uint8Array, values: string[] = []): number => memoryLines(b, values)[0] ?? 0;
+/** All those lines. */
+export function memoryLines(b: Uint8Array, values: string[] = []): number[] {
+  let t: string; try { t = new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { return [1]; } if (t.includes("\0")) return [1];
+  const lines = t.split(/\r\n|\n|\r/), at = new Set([...secretLines(t)].map((i) => i + 1));
+  lines.forEach((x, i) => { if (!at.has(i + 1) && (redact(x, values) !== x || holdsKey(x, "memory.yml") || SECRET_SHAPES.some((s) => x.search(s.re) >= 0))) at.add(i + 1); });
+  return at.size ? wholeKeys(lines, at) : redact(t, values) !== t || holdsKey(t, "memory.yml") ? [1] : [];
 }
