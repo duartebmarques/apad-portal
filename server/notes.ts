@@ -24,6 +24,8 @@ import { Guards, netRisk, parseZ, REFUSE, type Held } from "./gitsafe";
 import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
 import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
 import { authorName, endAfter, indexLines, lastBy, treeFrom, treeWith, type Author, type Clash } from "./notes-both";
+import { knownSecrets } from "./config";
+import { where } from "./layout";
 import { COPY, hasRecord, layRecord, placeOf, writerOf } from "./place";
 import { alive, renameRetry, writeAtomic } from "./os";
 import { nameProblem, real, samePath } from "./paths";
@@ -750,7 +752,7 @@ async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | u
 export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: string; laid?: () => void } = {}): Promise<Result> {
   c = kept(c); const r = starting(c), { say, done } = r;
   return inFolder(c, r, o.repo, async (m, M, branch, full) => {
-    if (!c.mount && recordTold(c).open) { const sc = new Scanner(c.apad, localValues(c.apad), []); layRecord(projectDir(c), (l) => { const n = sc.findings.length; sc.line(l, 1, "work/record"); return sc.findings.length > n; }); } o.laid?.();
+    if (!c.mount && recordTold(c).open) { const sc = new Scanner(c.apad, localValues(c.apad), []); layRecord(projectDir(c), (l) => { const n = sc.findings.length; sc.line(l, 1, "work/record"); return sc.findings.length > n; }, Date.now(), [...sc.values, ...knownSecrets(where(c.apad).state, where(c.apad).config), c.token ?? ""]); } o.laid?.();
     // 1. still private? (else nothing is sent; no answer = this computer only) 2. what GitHub has now
     let a: Auth | null = null, why = "", R = "", url = "", at: Refs | undefined;
     const not = (w: string, kind?: Trouble["kind"]) => { why = w; a = null; if (kind) r.out.trouble = { kind, text: w }; };

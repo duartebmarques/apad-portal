@@ -13,7 +13,7 @@ import { key, plainText, real, samePath } from "./paths";
 import { deviceId } from "./notes-devices";
 import { commonDir, copiesOf, findGitDir, itself, parseOpen } from "./place";
 import { mainBranch } from "./projects";
-import { holdsKey, maskShown, redact } from "./redact";
+import { hideName, hider, savedForms, type Mask } from "./hide";
 import { limit } from "./testswitch";
 import type { TurnState, TurnWhat } from "./turnmark";
 import { ASKS, bareTitle, breath, COLOUR, current, cut, FIXES, headingOf, joinRecords, LINES_MAX, look, nextOf, parseLive, parseRecord, RECORD_MAX, returns, sentenceOf, type Alive, type Away, type Live, type Rec, type Station, type Visit } from "./workrecord";
@@ -76,22 +76,7 @@ export interface Who { open: Open[]; alive: Alive[]; sure: boolean }
 export interface Open { sid?: string | null; id: string | null; title: string; startedAt: number | null; turn: { s: TurnState; at: number; what?: TurnWhat | null } | null; /** the task of the page it was opened for */ task?: string | null }
 
 const TASKS = "agent/tasks", IDEAS = "agent/ideas/BACKLOG.md", FILE_MAX = 256 * 1024, TASKS_MAX = 200, NAMES_MAX = 2000, IDEAS_MAX = 200, LATELY = 10, GIT_RETRY = 60e3, WALK = 5000, PARTS_MAX = 100, NEEDS_MAX = 20, DAY = 24 * 3600e3;
-const HIDDEN = "(hidden: it looks like a password or key)";
-
-// What looks like a key is hidden in the text as the file or git has it. Only then is the text cut, split or changed: a key in
-// two halves, with other signs in it, or without the name that stood before it is not recognised.
-type Mask = (t: string) => string;
-/** The saved secrets, each also as plainText leaves it. */
-export const savedForms = (values: string[]) => [...new Set([...values, ...values.map(plainText)])].filter((v) => v.length >= 4); // shorter: redact takes it for no secret
-/** One whole text of the project on one line, with what looks like a key hidden. */
-export const hider = (all: string[]): Mask => (t) => { const one = maskShown(redact(plainText(t.replace(COLOUR, "")), all), all); return holdsKey(one) ? HIDDEN : one; };
 const HEAD = 90;
-/** A file's name: as any text, but words and numbers joined by `-` or `_` are no random run, however long, unless one of the
- *  `saved` secrets is in it. */
-function hideName(n: string, hide: Mask, saved: string[]): string {
-  const p = plainText(n), m = hide(p), low = p.toLowerCase(); if (m === p || saved.some((v) => p.includes(v))) return m;
-  return p.split(/[-_]+/).every((w) => /^(\p{Lu}?\p{Ll}*|\p{Lu}+)\d{0,5}\p{Ll}{0,2}$/u.test(w)) && !holdsKey(p) && hide(low) === low && m === "…" ? p : m;
-}
 /** The first word with a capital, unless it is a name of its own kind (`iPhone`, `v1.2`, `web/app.js`). */
 const sentence = (t: string) => (/^\p{Ll}+(?=[\s,:;]|$)/u.test(t) ? t[0].toUpperCase() + t.slice(1) : t);
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

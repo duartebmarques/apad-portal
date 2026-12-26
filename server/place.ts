@@ -6,10 +6,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { sender } from "./hide";
 import { deviceId } from "./notes-devices";
 import { readSmallFile, replaceFile } from "./os";
 import { key, nameProblem, real, samePath } from "./paths";
-import { cut, RECORD_MAX, titleOf } from "./workrecord";
+import { cut, headingOf, RECORD_MAX, titleOf } from "./workrecord";
 
 /** The git folder of a checkout: `.git` itself, or where a worktree's or submodule's `.git` file leads; null = none. */
 export function findGitDir(p: string): string | null {
@@ -69,9 +70,10 @@ function openRuns(live: string, tasks: Set<string>, now: number): Record<string,
 }
 // written in the notes' own `.git` first: a write that is cut off leaves nothing among the notes
 /** Lay copies of the project's record into its notes folder, each up to its last whole line, with the task's title behind it, and only when it differs.
- *  `holds`: does this text look as if it held a key? Such a line goes without its words. A file that another program holds open
- *  waits for the next time. Runs without a task stay here. Called with the notes folder's lock held. */
-export function layRecord(project: string, holds: (line: string) => boolean, now = Date.now()): void {
+ *  `holds`: does this line hold what the leak guard finds? `secrets`: the saved ones. A text that the Work page would hide, and
+ *  one that `holds`, never goes (server/hide.ts). A file that another program holds open waits for the next time. Runs without a
+ *  task stay here, and so does the whole record of a task whose short name looks like a key. Called with the notes folder's lock held. */
+export function layRecord(project: string, holds: (line: string) => boolean, now = Date.now(), secrets: string[] = []): void {
   if (!hasRecord(project)) return; const at = placeOf(project)!, { main, common } = at, from = join(common, "pipeline"), low = new Set<string>();
   const names = filesOf(from).filter((n) => FILE.test(n) && !nameProblem(n)).sort().filter((n) => !low.has(n.toLowerCase()) && !!low.add(n.toLowerCase())); if (!names.length) return; // names every system can hold
   const mount = join(main, "agent", "private"); if (!itself(mount) || !itself(join(mount, ".git"))) return;
@@ -80,11 +82,13 @@ export function layRecord(project: string, holds: (line: string) => boolean, now
   const tmp = join(mount, ".git", "apad-record.tmp"), put = (n: string, bytes: Uint8Array) => { try { writeFileSync(tmp, bytes); replaceFile(tmp, join(to, n)); } catch { try { rmSync(tmp, { force: true }); } catch {} } };
   const there = (n: string) => { const r = own(join(to, n), 2 * RECORD_MAX); return r && Buffer.from(r.bytes); };
   const open = openRuns(join(from, "live"), new Set(names.map((n) => FILE.exec(n)![1])), now); // before the record: a run that ends meanwhile then has its end there
+  const may = sender(secrets), judged = new Map<string, boolean>(), sends = (t: string) => { let v = judged.get(t); if (v === undefined) judged.set(t, (v = may.text(t))); return v; };
   for (const n of names) {
+    const task = FILE.exec(n)![1]; if (!may.name(task)) continue;
     const r = own(join(from, n), RECORD_MAX); if (!r) continue;
     const whole = Buffer.from(r.bytes.subarray(0, r.bytes.lastIndexOf(10) + 1)), was = there(n); if (!whole.length) continue;
-    const title = titleLine(main, FILE.exec(n)![1], whole, was, holds, now); if (was?.equals(Buffer.concat([whole, title]))) continue;
-    const fit = Buffer.concat([Buffer.from(whole.toString("latin1").split("\n").map((l) => (l && holds(Buffer.from(l, "latin1").toString("utf8")) ? bare(l, holds) : l)).filter((l, i, all) => l || i === all.length - 1).join("\n"), "latin1"), title]);
+    const title = titleLine(main, task, whole, was, holds, sends, now); if (title && was?.equals(Buffer.concat([whole, title]))) continue;
+    const fit = Buffer.concat([Buffer.from(whole.toString("utf8").split("\n").map((l) => l && screened(l, holds, sends, !title)).filter((l, i, all) => l || i === all.length - 1).join("\n")), title ?? Buffer.alloc(0)]);
     if (!was?.equals(fit)) put(n, fit);
   }
   const said = Buffer.from(`${JSON.stringify({ v: 1, device: deviceId(), runs: open })}\n`); if (!there("open.json")?.equals(said)) put("open.json", said);
@@ -93,17 +97,29 @@ const TASK_MAX = 256 * 1024, lines = (b: Buffer) => b.toString("utf8").split("\n
 const saysTitle = (l = ""): { t: string; title: string } | null => { if (l.includes('"title"')) try { const e = JSON.parse(l); if (e.e === "title" && typeof e.title === "string") return e; } catch {} return null; };
 /** The line behind a copy that says the task's title as this device's Work page shows it, where the record itself does not say it: that of the
  *  task file; once that file is gone, the one said last. Its time is when it was said first, so that no sync writes it anew.
- *  Looked through for keys whole, before it is cut. Empty = there is none, or it stays here. */
-function titleLine(main: string, task: string, whole: Buffer, was: Buffer | null, holds: (l: string) => boolean, now: number): Buffer {
+ *  Judged whole, before it is cut, and as the heading the page reads. Empty = there is none to add; null = it may not be said, and
+ *  then no earlier title of this record goes either: the task's short name stands. */
+function titleLine(main: string, task: string, whole: Buffer, was: Buffer | null, holds: (l: string) => boolean, sends: (t: string) => boolean, now: number): Buffer | null {
   const none = Buffer.alloc(0), dir = join(main, "agent", "tasks"), before = saysTitle(was ? lines(was)[0] : ""), file = itself(dir) ? own(join(dir, `${task}.md`), TASK_MAX) : null;
-  const full = !file ? before?.title ?? "" : file.text.includes("\0") ? "" : titleOf(file.text), title = cut(full); if (!title || holds(full)) return none;
+  const read = file && !file.text.includes("\0") ? file.text : null, full = !file ? before?.title ?? "" : read === null ? "" : titleOf(read), title = cut(full); if (!title) return none;
+  if (holds(full) || !sends(full) || (read !== null && !sends(headingOf(read)))) return null;
   let noted: string | undefined; for (const l of lines(whole)) if ((noted = saysTitle(l)?.title) !== undefined) break; if (noted === title) return none;
   const t = before?.title === title && Date.parse(before.t) <= now ? before.t : `${new Date(now).toISOString().slice(0, 19)}Z`, line = JSON.stringify({ v: 1, t, e: "title", task, title }), out = Buffer.from(`${line}\n`);
   return holds(line) || whole.length + out.length > RECORD_MAX ? none : out;
 }
-/** A line without what somebody wrote in it; "" = nothing of it can go. */
-function bare(line: string, holds: (l: string) => boolean): string {
-  try { const { why, title, ...e } = JSON.parse(line), l = JSON.stringify(e); return e.e === "title" || holds(l) ? "" : l; } catch { return ""; }
+/** The ids a line holds, by their form: a commit's would look like a key. */
+const IDS: Record<string, RegExp> = { head: /^[0-9a-f]{40,64}$/, run: /^[0-9a-f]{12}$/, sid: /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, t: /^[0-9TZ:-]{20}$/, from: /^[0-9TZ:-]{20}$/, to: /^[0-9TZ:-]{20}$/ };
+/** A line of the record as it may go: every text in it is judged. A reason goes without its words; a line with another text that
+ *  may not go stays here, as does one that cannot be read. `untitled`: no title goes. "" = nothing of it goes. */
+function screened(line: string, holds: (l: string) => boolean, sends: (t: string) => boolean, untitled: boolean): string {
+  let e: any; try { e = JSON.parse(line); } catch {} if (!e || typeof e !== "object" || Array.isArray(e) || (untitled && e.e === "title")) return "";
+  let changed = false;
+  for (const [k, v] of Object.entries(e)) {
+    const all = Array.isArray(v) ? v : [v]; if (all.every((x) => typeof x === "number" || typeof x === "boolean" || x === null || (typeof x === "string" && (!x || !!IDS[k]?.test(x) || sends(x))))) continue;
+    if (k !== "why") return ""; delete e.why; changed = true;
+  }
+  const out = changed ? JSON.stringify(e) : line; if (!holds(out)) return out;
+  const { why, title, ...rest } = e, l = JSON.stringify(rest); return e.e === "title" || holds(l) ? "" : l;
 }
 
 /** The copies of other devices, and of other clones on this one, in the notes of `dir`'s main checkout; the newest first. Nothing there, as in a project without private notes: none. */

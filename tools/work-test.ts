@@ -10,6 +10,7 @@ import { bornMark, pidSpace, quietNetSelf, WIN } from "../server/os";
 import { living, sessionsAlive } from "../server/parallel";
 import { turnFile } from "../server/turnmark";
 import { headOf, parseBacklog, parseTask, stateOf, Work, type Board, type Card, type Path, type Who } from "../server/work";
+import { RECORD_KEY } from "../server/hide";
 import { deviceId } from "../server/notes-devices";
 import { COPY, layRecord } from "../server/place";
 import { joinRecords, look, parseRecord } from "../server/workrecord";
@@ -384,6 +385,17 @@ try {
     // ---- what it must not do ----
     const h = dev("held back"), OUT = join(base, "record-outside"), keyed = [...run(1, "qa", "08:00:00", "08:10:00", "fail", `it shows ${FAKE}`), { v: 1, t: "2100-01-01T08:11:00Z", e: "title", title: FAKE }]; record(h, "k", keyed); record(h, "it-too", run(2, "qa", "08:00:00", "08:10:00", "pass")); lay(h, "desk", "09:00:00", (l) => l.includes(FAKE)); const kept_ = readFileSync(join(rec(h), writers(h)[0], "t-k.jsonl"), "utf8");
     check("a reason or a title that looks like a key stays here; the step itself goes", !kept_.includes(FAKE) && kept_.trim().split("\n").length === 2 && JSON.parse(kept_.trim().split("\n")[1]).result === "fail", kept_);
+    { // what the Work page or bin/record take for a password or key never goes: not as a title, not as a reason, not as another text of a line
+      const P = ["hunter2", "Secret9"].join(""), o = dev("never sent"), title = (t: string) => ({ v: 1, t: "2100-01-01T07:00:00Z", e: "title", title: t }), copy = (n: string) => { try { return readFileSync(join(rec(o), writers(o)[0], `t-${n}.jsonl`), "utf8"); } catch { return ""; } };
+      const forms: [string, string, string][] = [["password", `Rotate password: ${P}`, P], ["setting", `set DB_PASSWORD=${P}`, P], ["api-key", `api_key: ${P}`, P], ["address", `fetch ftp://ann:${P}@host.test/a`, P], ["token", `use ${GH} here`, GH], ["saved", `it says ${SAVED}`, SAVED], ["noted-only", `commit ${"0a1b2c3d".repeat(4)} broke`, "0a1b2c3d0a1b"]];
+      for (const [n, text] of forms) { put(o, `agent/tasks/${n}.md`, `# Task: ${text}\nState: open\n`); record(o, n, [title("an earlier name"), ...run(1, "qa", "08:00:00", "08:10:00", "fail", text), { ...E("08:11:00", "start", 3, "ux"), stage: text }]); }
+      on("desk", () => layRecord(o, quiet, at("09:00:00"), [SAVED]));
+      const off = forms.filter(([n, , secret]) => { const t = copy(n), l = t.trim().split("\n").map((x) => JSON.parse(x || "{}")); return t.includes(secret) || t.includes('"title"') || t.includes('"why"') || l.length !== 2 || l[1].result !== "fail"; }).map(([n]) => [n, copy(n)]);
+      check("a password, an api key, an address with a password, a token, a saved secret and what bin/record leaves out: as title or reason it stays here, no earlier title stands in for it, the step goes", !off.length, off);
+      put(o, "agent/tasks/plain.md", task("the password page")); record(o, "plain", run(1, "qa", "08:00:00", "08:10:00", "fail", "the password field is empty")); record(o, `key-${GH}`, run(2, "qa", "08:00:00", "08:10:00", "pass")); on("desk", () => layRecord(o, quiet, at("09:01:00"), [SAVED]));
+      check("a plain sentence about a password goes whole; a task whose short name is a key keeps its record here", copy("plain").includes("the password page") && copy("plain").includes("the password field is empty") && !J(readdirSync(join(rec(o), writers(o)[0]))).includes(GH), [copy("plain"), readdirSync(join(rec(o), writers(o)[0]))]);
+      const py = readFileSync(join(import.meta.dir, "..", "agentic-pipeline-playbook", "bin", "record"), "utf8"), block = /^KEY = \(([\s\S]*?)\)\r?\n\r?\n/m.exec(py)?.[1] ?? "", theirs = [...block.matchAll(/r"(.*)"\r?$/gm)].map((m) => m[1]).join("");
+      check("the rule of bin/record stands here as it is written there", theirs.length > 300 && theirs === RECORD_KEY, [theirs, RECORD_KEY]); }
     const l = dev("linked away"); record(l, "x", run(1, "qa", "08:00:00", "08:10:00", "pass")); mkdirSync(OUT); symlinkSync(OUT, join(mount(l), "work"), "junction"); lay(l, "desk", "09:00:00"); check("nothing is laid through a link", !readdirSync(OUT).length);
     { const o = dev("foreign text"), away = join(base, "away.txt"); writeFileSync(away, "a text of another folder\n"); record(o, "x", run(1, "qa", "08:00:00", "08:10:00", "pass")); let made = true; try { symlinkSync(away, pipe(o, "t-away.jsonl"), "file"); } catch { made = false; } lay(o, "desk", "09:00:00"); // Windows without the right to make one
       check("a record that is a link to another file is not laid", (made || WIN) && J(readdirSync(join(rec(o), writers(o)[0])).sort()) === J(["open.json", "t-x.jsonl"]), [made, writers(o)]); }
