@@ -732,7 +732,7 @@
   // ---- D138: one yes for all that keeps the user's work safe; its page in the menu changes each part ----
   const SAFE_UI = [ // in the order the page shows them: [part, name, one line of help, what the card says after the name, the same where the title names the part]
     ["backup", "Private copies of projects", "For projects that are only on this computer.", " that are only on this computer, kept current.", "A copy of each project that is only on this computer, kept current."],
-    ["notes", "Private notes", "Claude's working notes and the record of tasks, the same on each computer where you turn this on.", ": Claude's working notes of all your projects, and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on.", "Claude's working notes of all your projects, and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on."],
+    ["notes", "Private notes", "Claude's working notes and the record of tasks, the same on each computer where you turn this on.", ": Claude's working notes of all your projects, and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on. Steps recorded before your yes go along too, with their times and your devices' names.", "Claude's working notes of all your projects, and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on. Steps recorded before your yes go along too, with their times and your devices' names."],
     ["pages", "Published pages", "A copy of each page Claude publishes in an APAD session.", " (Artifacts): a copy of each page Claude publishes in an APAD session, earlier ones too.", "A copy of each page (Artifact) Claude publishes in an APAD session, earlier ones too."],
     ["gate", "Safety checks", "Passwords and keys stay out of your projects' history, and changes are tested before they count as finished, where a project has a test.", ": passwords and keys stay out of your projects' history, and changes are tested before they count as finished, where a project has a test.", ""],
   ];
@@ -3382,7 +3382,7 @@
   function nProject(p) {
     const k = p.project, open = nUi.open === k, out = p.group === "out", l = nEl("li", "");
     const when = p.sent ? `sent ${artWhen(p.sent)}` : p.received ? `received ${artWhen(p.received)}` : "";
-    const meta = nMeta(!p.notes && p.record ? "the record of its tasks" : nCount(p.notes, "note"), p.text ? nEl("span", p.state === "waiting" ? "notes-warn" : "", p.text) : out ? `not sent from ${nMe()}` : when, ...(out ? [] : nLeftLine(p)));
+    const meta = nMeta(!p.notes && p.record ? "the record of its tasks" : `${nCount(p.notes, "note")}${out && p.record ? " and the record of its tasks" : ""}`, p.text ? nEl("span", p.state === "waiting" ? "notes-warn" : "", p.text) : out ? `not sent from ${nMe()}` : when, ...(out ? [] : nLeftLine(p)));
     if (p.state === "cannot") { const n = nEl("div", "notes-n", p.name); l.append(n, meta); return l; } // only a reason: nothing to open
     const chev = nEl("span", "notes-chev", open ? "▾" : "▸"); chev.setAttribute("aria-hidden", "true");
     const b = nBtn("", { k: `row:${k}`, cls: "notes-row" }, () => { nUi.open = open ? null : k; nDraw(`row:${k}`); });
@@ -3392,7 +3392,7 @@
     const act = (sync, at, said) => nPost("project", { project: k, sync }, at, () => { nUi.open = null; nSay(said); nDraw(`row:${k}`); });
     l.append(nEl("div", "notes-det", ...(out ? [nErr(`again:${k}`), nRow(nBtn("Sync again", { k: `again:${k}`, post: true, wait: "Starting…", label: `Sync again: ${p.name}` }, () => act(true, `again:${k}`, `${p.name} syncs again.`)))]
       : [inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`), nLeft(p), nErr(`stop:${k}`),
-        nRow(nBtn("Stop syncing", { k: `stop:${k}`, post: true, wait: "Stopping…", label: `Stop syncing ${p.name}` }, () => act(false, `stop:${k}`, `${p.name} is stopped. Nothing more of it is sent.`)), nEl("span", "dim", `Stops sending this project's notes and the record of its tasks from ${nMe()}. Nothing here is deleted.`))])));
+        nRow(nBtn("Stop syncing", { k: `stop:${k}`, post: true, wait: "Stopping…", label: `Stop syncing ${p.name}` }, () => act(false, `stop:${k}`, `${p.name} is stopped. Nothing more of it is sent or received.`)), nEl("span", "dim", `Stops sending and receiving this project's notes and the record of its tasks on ${nMe()}. Nothing here is deleted.`))])));
     return l;
   }
   function nProjects() {

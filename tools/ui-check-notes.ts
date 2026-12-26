@@ -22,7 +22,7 @@ import { until } from "./wait";
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
 /** the card of "Keep my work safe" for the notes alone, word for word */
-const CARD = (account: string) => `Turn on private notes?|Claude's working notes of all your projects, and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on. APAD keeps them in one private online folder (a "repository") named apad-private-notes, in your GitHub account ${account}. Only you and people you add can open it. You can switch it off later; what was sent stays until you delete it on GitHub.`;
+const CARD = (account: string) => `Turn on private notes?|Claude's working notes of all your projects, and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on. Steps recorded before your yes go along too, with their times and your devices' names. APAD keeps them in one private online folder (a "repository") named apad-private-notes, in your GitHub account ${account}. Only you and people you add can open it. You can switch it off later; what was sent stays until you delete it on GitHub.`;
 export const OTHER = "With your yes, this goes to bea: the private notes of your projects and the record of their tasks. What is in ann is then no longer updated.";
 const REPOS = "544 folders are projects of their own, so they are not part of these notes and are not sent. They stay on this computer; there is nothing to do.", SECRETS = "2 files look like they hold a password or key, so they are not sent; they stay on this computer. Take the password or key out of the note and it is sent.";
 
@@ -159,7 +159,10 @@ export async function notesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     // ---- an opened row says each time once; the captions say what the buttons would do ----
     await open(STATES.on); await press("list"); await press("row:/sample/apad"); await pg.waitFor(key("stop:/sample/apad")); const det = String(await pg.ev(`${key("row:/sample/apad")}.closest('li').innerText`)).replace(/\s+/g, " ");
     await open(STATES.waiting); await press("list"); await press("row:/sample/website"); await pg.waitFor(key("stop:/sample/website")); const wait_ = String(await pg.ev(`${key("row:/sample/website")}.closest('li').innerText`)).replace(/\s+/g, " ");
-    check("private notes page: an opened project says when it was sent once, and what Stop syncing would do", (det.match(/sent /gi) ?? []).length === 1 && /Received: /.test(det) && det.endsWith("Stop syncing Stops sending this project's notes and the record of its tasks from this computer (Desk). Nothing here is deleted.") && /Sent: nothing yet Received: nothing yet/.test(wait_), J({ det, wait_ }));
+    check("private notes page: an opened project says when it was sent once, and what Stop syncing would do", (det.match(/sent /gi) ?? []).length === 1 && /Received: /.test(det) && det.endsWith("Stop syncing Stops sending and receiving this project's notes and the record of its tasks on this computer (Desk). Nothing here is deleted.") && /Sent: nothing yet Received: nothing yet/.test(wait_), J({ det, wait_ }));
+
+    await open({ ...STATES.on, projects: [project("website", { group: "out", state: "out", notes: 1, record: true }), STATES.on.projects[1]] }); await press("list"); const offRow = String(await pg.ev(`${key("row:/sample/website")}.textContent`));
+    check("private notes page: a stopped project's row names its notes and the record of its tasks", offRow.includes("1 note and the record of its tasks · not sent from this computer (Desk)"), offRow); await shot(pg, "notes-stopped-row");
 
     // ---- stop one project, start it again ----
     const outApad = { ...STATES.on, projects: [project("apad", { group: "out", state: "out" }), STATES.on.projects[1]] };

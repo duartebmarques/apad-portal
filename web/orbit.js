@@ -182,6 +182,7 @@ window.apadOrbit = (() => {
     /** the minutes of a visit; one that runs goes on counting */
     function minutes(v) {
       if (!v) return null; if (!works(v)) return known(v.minutes) ? v.minutes : null;
+      if (v.on && Number.isFinite(v.at)) return Math.max(0, (now() - v.at) / 60e3); // elsewhere, `minutes` ends at the last sign that came here: since it began
       const from = task.now.station === v.station && Number.isFinite(task.now.since) ? task.now.since : v.at; // both are the server's clock
       return known(v.minutes) ? v.minutes + (now() - came) / 60e3 : Number.isFinite(from) ? Math.max(0, (now() - from) / 60e3) : null;
     }
