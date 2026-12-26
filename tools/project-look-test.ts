@@ -6,7 +6,7 @@ import { checker, NO_AGENTS } from "./suite";
 import { renameOver } from "../server/atomic";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { quietNetSelf, WIN } from "../server/os";
 import { Colours, HUES, ProjectLooks } from "../server/projectlook";
 import { Projects, titleIn, transcriptDirName, transcriptPath } from "../server/projects";
@@ -41,7 +41,7 @@ try {
   });
   await part("looks", async () => {
     const home = join(base, "home1"), root = join(base, "r1"), a = join(root, "a b"), b = join(root, "a-b"), never = join(root, "never"), young = join(root, "young"); for (const d of [a, b, never, young]) mkdirSync(d, { recursive: true });
-    const old = talk(home, a, a, "", uuid(), 1_700_000_000), newest = talk(home, a, a, `${J({ type: "x", pad: "y".repeat(20_000) })}\n`, uuid(), 1_700_000_500), deep = talk(home, a, a, `${J({ type: "x", pad: "y".repeat(80_000) })}\n`, uuid(), 1_700_009_000), theirs = talk(home, b, b, "", uuid(), 1_700_001_000), y = talk(home, young, null);
+    const old = talk(home, a, a, "", uuid(), 1_700_000_000), newest = talk(home, a, `${a}${sep}` /* the same folder, spelled otherwise, as Windows does */, `${J({ type: "x", pad: "y".repeat(20_000) })}\n`, uuid(), 1_700_000_500), deep = talk(home, a, a, `${J({ type: "x", pad: "y".repeat(80_000) })}\n`, uuid(), 1_700_009_000), theirs = talk(home, b, b, "", uuid(), 1_700_001_000), y = talk(home, young, null);
     const dir = join(home, "projects", transcriptDirName(a)); writeFileSync(join(dir, "notes.jsonl"), J({ cwd: a })); mkdirSync(join(dir, `${uuid()}.jsonl`)); if (!WIN) symlinkSync(old.f, join(dir, `${uuid()}.jsonl`));
     // the last uses as sessions.used() gives them: by key(), here from a second spelling of each folder, so that plain text misses on every system
     let told = 0; const looks = new ProjectLooks(() => home), seen = (p: string) => { const k = looks.of(p); return k && `${k.ids.size} ${k.last}`; }; looks.onChange = () => { told++; }; let ready = (p: string) => until(() => looks.of(p) !== null);
