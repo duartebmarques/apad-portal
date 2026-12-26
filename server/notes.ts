@@ -118,10 +118,8 @@ const recordTold = (c: Ctx): { told: boolean; open: boolean } => { const p = jso
 export const RECORD_WAIT = 15 * 60e3, recordHeld = (from: unknown) => { const left = (Number(from) || 0) - Date.now(); return left > 0 && left <= RECORD_WAIT; };
 /** (m) Claude's own memory */
 const UNDER_MEMORY = /^memory\//i;
-/** Did the user, in this APAD folder, leave it out? Then nothing under `memory/` is sent from here, whoever wrote it; what comes from other devices is received. */
+/** Did the user, in this APAD folder, leave it out? Then what changes under `memory/` is held here, whoever wrote it; what the last commit has goes where the notes go, what comes from other devices is received. */
 const memoryOut = (c: Ctx) => !c.mount && json(read(join(storeOf(c), "portal.json")))?.memory === "out", MEMORY_OUT_WHY = "Claude's memory, left out by you; what is on GitHub already stays there";
-/** The last commit a folder had with a notes repository it has left since. */
-const leftAt = (repo: string) => `refs/apad/left/${createHash("sha256").update(repo.toLowerCase()).digest("hex").slice(0, 16)}`;
 /** This device as it records: the name the user gave it (its entry among the devices), else as before there were any. */
 const me = (c: Ctx): { name: string; email: string; named: boolean } => { const id = deviceId(), d = readDevices(join(storeOf(c), "main")).find((x) => x.id === id); return { name: d?.name ?? deviceName(mountOf(c)), email: deviceEmail(id), named: !!d }; };
 /** The name of this device's own files in a mount: its `.here` (never synced), else the computer's name. */
@@ -421,7 +419,6 @@ export async function attach(c: Ctx, o: { id: string; repo: string; start?: bool
     if (!was) { if (!ours(m, M) || g("rev-parse", "--verify", "--quiet", "HEAD").code === 0) return stop(NOT_OURS); g("symbolic-ref", "HEAD", `refs/heads/p/${o.id}`); }
     const [ow, nm] = o.repo.split("/"), url = remoteUrl(ow, nm), set = (k: string, v: string) => { const x = g("config", k, v); return x.code === 0 ? null : stop(`The notes folder could not be set up (${x.why}).`); };
     for (const [k, v] of mountSettings(o.id)) { const bad = set(k, v); if (bad) return bad; }
-    if (had && had.toLowerCase() !== o.repo.toLowerCase() && g("rev-parse", "--verify", "--quiet", `refs/remotes/origin/p/${o.id}`).code === 0) g("update-ref", leftAt(had), "HEAD"); // for a way back
     if (had && had.toLowerCase() !== o.repo.toLowerCase()) g("update-ref", "-d", `refs/remotes/origin/p/${o.id}`); // what the other repository had says nothing about this one
     if (g("remote", "get-url", "origin").code === 0) g("remote", "set-url", "origin", url); else g("remote", "add", "origin", url);
     const ig = join(M, ".gitignore"), at = stat(ig); if (!at || (at.isFile() && read(ig).trim() === ALL)) writeFileSync(ig, IGNORE);
@@ -826,31 +823,11 @@ export function tidyNotes(c: Ctx, M: string): void {
   });
 }
 const otherName = (c: Ctx, a: Author) => authorName(readDevices(join(storeOf(c), "main")), a);
-/** The last commit, where it may not go to GitHub as it is: made anew on what the repository has of this folder already, with the notes as they are and `memory/` as it is
- *  there. (1) `noMemory`: a commit that is not there yet, or the whole history for another account, holds some of Claude's memory. (2) The folder comes back to a repository it
- *  had before (1) began it anew: only its last commit from then tells what changed on either side. The commit that is replaced is kept (refs/apad/before/). "" = it may go as it is. */
-function laidAnew(m: GitCtx, M: string, head: string, R: string, repo: string, noMemory: boolean, env: Record<string, string>): { head: string } | { why: string } | "" {
-  const g = (...x: string[]) => runGit(m, M, x); let bad = ""; const base = (x: string) => { if (!x || !R) return ""; const b = g("merge-base", x, R); if (b.code > 1) bad = b.why; return b.out.trim(); }, own = base(head), was = base(g("rev-parse", "--verify", "--quiet", leftAt(repo)).out.trim()); if (bad) return { why: bad };
-  const back = !!was && was !== own && (!own || g("merge-base", "--is-ancestor", own, was).code === 0), on = back ? was : own;
-  if (!back && (!noMemory || own === head)) return "";
-  const memory = (x: string) => { const l = x ? changesOf(m, M, "", x) : []; return typeof l === "string" ? l : new Map(l.filter((e) => UNDER_MEMORY.test(e.path)).map((e) => [e.path, e.id])); }, [here, there] = [memory(head), memory(on)]; if (typeof here === "string") return { why: here }; if (typeof there === "string") return { why: there };
-  if (!back && here.size === there.size && [...here].every(([f, id]) => there.get(f) === id)) { const l = g("rev-list", "--objects", head, ...(own ? [`^${own}`] : [])); if (l.code !== 0) return { why: l.why }; if (!/^[0-9a-f]+ memory(\/|$)/im.test(l.out)) return ""; } // also in a commit between the two
-  const t = treeFrom(m, M, head, [...new Map([...[...here.keys()].map((f) => [f, ""] as [string, string]), ...there])]); if ("why" in t) return t;
-  const ct = runGit(m, M, ["commit-tree", t.tree, ...(on ? ["-p", on] : []), "-m", `notes: ${env.GIT_AUTHOR_NAME} ${new Date().toISOString().slice(0, 16)}Z`], { env }), made = ct.out.trim(); if (!made) return { why: ct.why };
-  // what a file here goes back to: nothing, where its name is not there; and where the version there is not the one here, that is not known: then both are kept once it goes again
-  const passed = passedOf(M); for (const f of passed.keys()) if (UNDER_MEMORY.test(f) && !there.has(f)) passed.delete(f);
-  if (back) for (const [f, id] of there) { let now = ""; try { now = objectId("blob", readFileSync(join(M, ...f.split("/"))), id.length === 64 ? "sha256" : "sha1"); } catch {} if (now !== id) passed.set(f, ""); }
-  try { keepPassed(M, passed); } catch (e) { return { why: (e as Error).message }; }
-  for (const x of [["update-ref", `refs/apad/before/${head.slice(0, 12)}`, head], ["update-ref", "HEAD", made, head]]) { const u = g(...x); if (u.code !== 0) return { why: u.why }; }
-  return { head: made };
-}
 /** Record this folder, bring in R (GitHub's commit) and send. why set = record only; send false = all but the sending. */
 async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth | null; url: string; full: string; R: string; /** as reach left it, a moment ago; none = asked here */ at?: Refs; send: boolean; why: string }, r: ReturnType<typeof starting>): Promise<Result> {
   const { say, done, out } = r, { R } = n, g = (...x: string[]) => runGit(m, M, x), split = (s: string) => s.split("\0").filter(Boolean);
   const fail = (text: string, why: string, more: Partial<Outcome> = {}) => { say(text); return done(false, { state: "waiting", trouble: { kind: "git", text: why }, ...more }); };
-  let refs = n.at ?? refsOf(m, M, branch); const noMemory = memoryOut(c);
-  if (!n.why && refs.head && refs.head !== R) { const d = me(c), l = laidAnew(m, M, refs.head, R, n.full, noMemory, author(d.name, d.email)); if (l && "why" in l) return fail(`notes: git could not record the notes (${l.why}); nothing was sent`, l.why); if (l) refs = refsOf(m, M, branch); }
-  const headOld = refs.head; out.here = headOld; out.other = R;
+  const refs = n.at ?? refsOf(m, M, branch), headOld = refs.head; out.here = headOld; out.other = R;
   // GitHub has the last commit, or is not asked: the files are read first. Where git's index holds that commit's tree, and
   // that is told by the tree's id, the list is the one the steps below would come to, and with every file as it is
   // there nothing is left to record
@@ -992,7 +969,6 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   // 5. push
   const sending = !!Mg && Mg !== R;
   if (sending) {
-    if (!noMemory && memoryOut(c)) { say("notes: Claude's memory was left out while this ran, so nothing was sent; sync again"); return done(false, { state: "waiting" }); }
     if (marksOf(c, m, M).off) { say(STOPPED.replace("nothing was done", "nothing was sent")); return done(false); } // taken back while this ran
     const pu = await runGitNet(m, M, ["push", "-q", n.url, `${Mg}:refs/heads/${branch}`], { token: n.a!.token });
     if (pu.code !== 0) { // another device was faster: no trouble, the next round takes its notes in first
