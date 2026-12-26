@@ -32,6 +32,13 @@ export function placeOf(dir: string): { main: string; common: string } | null {
   const main = real(basename(common) === ".git" ? dirname(common) : dir); return main ? { main, common } : null;
 }
 
+/** The main checkout of a worktree, for its private notes; null = `dir` is none, or that repository does not know it: a `.git` file
+ *  that came with somebody's folder may name any place. */
+export function mainOf(dir: string): string | null {
+  const git = findGitDir(dir), at = placeOf(dir), here = real(dir); if (!git || !at || !here || samePath(at.main, here)) return null;
+  try { const back = real(resolve(git, readFileSync(join(git, "gitdir"), "utf8").trim())); return back && samePath(back, join(here, ".git")) ? at.main : null; } catch { return null; }
+}
+
 const FILE = /^t-(.+)\.jsonl$/, SIGN = 5 * 60e3, KEEP = 14 * 24 * 3600e3, OPEN_MAX = 200;
 const RECORD = ["agent", "private", "work", "record"];
 /** A file of the notes that is a copy of a record, not a note somebody wrote; its first group: whose. */

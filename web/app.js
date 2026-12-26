@@ -3024,7 +3024,7 @@
     const rules = !rulesLoaded ? "checking…" : !all.length ? "no project uses them yet" : need ? `${need} need${need === 1 ? "s" : ""} you` : yours ? `${yours} waiting for you` : later ? `${later} to update later` : undone ? `${undone} undone by you` : "up to date", text = st === "missing" || st === "no-git" ? PB_TAG[st] : rules;
     $("pb-state").textContent = text; $("pb-state").className = "tag " + (st === "missing" ? "pb-missing" : due.some((e) => rulesCat(e) === "choice") ? "pb-uncommitted" : need || held ? "" : st === "no-git" ? "pb-no-git" : "pb-clean");
     const old = !need && st !== "missing" && ((pb.stale || []).length || (pb.global || []).length); // an old address in a project's files: its notice stands on top of the page
-    $("nav-playbook").textContent = old ? "an old address to repair" : st === "no-git" ? rules : text; // the page changes files: only the playbook's lessons are read-only $("nav-playbook").className = st === "missing" ? "notes-bad" : rulesLoaded && need || old ? "notes-warn" : "";
+    $("nav-playbook").textContent = old ? "an old address to repair" : st === "no-git" ? rules : text; $("nav-playbook").className = st === "missing" ? "notes-bad" : rulesLoaded && need || old ? "notes-warn" : ""; // the page changes files: only the playbook's lessons are read-only
   }
   function renderPbPage() {
     const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", n = (pb.changed || []).length;

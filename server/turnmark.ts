@@ -30,9 +30,9 @@ const STATES = ["work", "ask", "done", "idle"], WHATS = ["permission", "question
 /** Claude Code shows a warning that holds the session's start when its settings name a hook event it does not know, so the
  *  hooks are given only from the version on that knows all of them (`Interrupt` is the newest). Below it: no state shown. */
 export const TURN_MIN = [2, 1, 335];
-export function turnsKnown(version: string | null | undefined): boolean {
+export function turnsKnown(version: string | null | undefined, least = TURN_MIN): boolean {
   const v = version?.match(/(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number); if (!v) return false;
-  const i = v.findIndex((n, k) => n !== TURN_MIN[k]); return i < 0 || v[i] > TURN_MIN[i];
+  const i = v.findIndex((n, k) => n !== least[k]); return i < 0 || v[i] > least[i];
 }
 /** The events turnhook.ts is run for (the others have a hook of APAD's already), with their matcher. */
 export const TURN_EVENTS: [string, string?][] = [["PermissionRequest", "*"], ["Notification", "permission_prompt|elicitation_dialog|elicitation_url_dialog|elicitation_complete|elicitation_response"], ["PostToolUseFailure", "*"], ["SubagentStop"], ["Interrupt"], ["StopFailure"]];

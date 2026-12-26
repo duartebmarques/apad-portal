@@ -8,14 +8,15 @@
 // in the one the yes was for?), and the engine compares it once more with the very sign-in it uses (`owner`); in safe mode nothing goes. `declined`: the user said No, or switched them off. A project the user stopped is kept here (a "no", by the project's id) and in its notes
 // folder (its own git config, so a stop in one APAD folder also stops the others of this computer); only the user's "Sync
 // again" takes that mark away. Each project is looked at again right before its turn; a stop ends the work on it at once.
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { hasEnded, killTree, writeAtomic } from "./os";
 import { NOTES_REPO, signIn } from "./github";
 import type { Facts, Left, LeftKind, Outcome, Stopped, Trouble } from "./notes";
 import { lookAt, RECORD_WAIT, recordHeld } from "./notes";
 import { CURRENT, markOf, Quick, STEP, WAITS, type Ended } from "./notes-quick";
-import { placeOf, type Lives } from "./place";
+import { type Said, type Why } from "./notes-start";
+import { itself, mainOf, placeOf, type Lives } from "./place";
 import { samePath } from "./paths";
 import { breath } from "./workrecord";
 import type { Folder, Job, Main, Setting } from "./notes-job";
@@ -148,6 +149,8 @@ class Worker {
   async kill() { this.dead = true; if (!this.p) return; if (!hasEnded(this.p)) { try { killTree(this.p.pid, true); } catch {} try { this.p.kill("SIGKILL"); } catch {} } await this.p.exited; }
 }
 
+/** A session that lives, for the hook at its start: its file, the project its notes are of, when it started (by the computer's clock, and by the portal's), and what was said last. */
+interface Begun { file: string; path: string; from: number; since: number; done: boolean; /** a round was begun for it */ tried: boolean; said: string }
 export interface PortalOpts {
   apad: string; /** the personal folder's notes/ */ store: string; token: () => string; gh?: string[] | null; git?: string[]; /** where the account the server compared is noted (server/ghaccount.ts) */ state?: string;
   projects: () => Listed[]; resolve: (p: unknown) => { path: string; name: string } | null; deviceName: () => string;
@@ -236,14 +239,24 @@ export class NotesPortal {
     const r = this.s.results[p.path], h = this.heard(p.path, j.id, r?.id === j.id ? r : undefined), ids = [...new Set([...(h.news ?? []).map((n) => n.id), ...(h.stoppedOn ?? [])])]; if (!ids.length) return null;
     return { ...(h.asOf ? { asOf: h.asOf } : {}), ...(j.state === "out" ? { stopped: true as const } : {}), devices: ids.map((id) => ({ name: this.called(id), at: h.news?.find((n) => n.id === id)?.at ?? null, ...(h.stoppedOn?.includes(id) ? { stopped: true as const } : {}) })) };
   }
-  private changed() { if (!this.available) return; const s = this.state(), t = JSON.stringify(s); if (t !== this.sentState) { this.sentState = t; this.o.push(s); } }
+  private changed() { if (!this.available) return; for (const b of this.begins.values()) this.say(b); const s = this.state(), t = JSON.stringify(s); if (t !== this.sentState) { this.sentState = t; this.o.push(s); } }
 
   /** Is a session in this folder told where to keep notes? Only while on, and not where `agent/private` is something else
    *  (notes the project's own git keeps, a repository of the user's) or the project's own rules would take it in. */
-  told(path: string): boolean { // looked at now: the last look may be old, or none was made since the start
-    if (!this.available || !this.s.on) return false;
-    try { const f = lookAt({ apad: this.o.apad, store: this.o.store, project: path, git: this.o.git }, join(this.o.store, "look.git"), undefined, true); return !f.tracked && !f.foreign && !f.taken; } catch { return false; }
+  told(path: string): boolean { return this.at(path).told; }
+  /** The same, and (k) whether the session's start waits for its notes: `home`, where they sync; `aside` = the main
+   *  checkout's notes folder, for a session in a worktree of it. */
+  at(path: string): { told: boolean; home?: boolean; aside?: string } { // looked at now: the last look may be old, or none was made since the start
+    const none = { told: false }; if (!this.available || !this.s.on) return none;
+    try {
+      const look = (project: string) => lookAt({ apad: this.o.apad, store: this.o.store, project, git: this.o.git }, join(this.o.store, "look.git"), undefined, true), ok = (f: Facts) => !f.tracked && !f.foreign && !f.taken;
+      const f = look(path); if (!ok(f)) return none; const p = this.homeOf(path); if (!p) return { told: true };
+      const main = !samePath(p.path, path), g = main ? look(p.path) : f, j = judge(p, { ...g, has: true }, this.s, this.main), folder = join(p.path, "agent", "private");
+      return !ok(g) || g.link || !j || j.state === "out" ? { told: true } : { told: true, ...(j.yes && { home: true }), ...(main && itself(folder) && !/^[\\/]{2}/.test(folder) ? { aside: folder } : {}) }; // Claude Code takes no network share
+    } catch { return none; }
   }
+  /** The project whose notes count for a session in `path`: that of the main checkout, where it is a listed one. */
+  private homeOf(path: string): Listed | undefined { const all = this.o.projects(), main = mainOf(path); return (main ? all.find((x) => samePath(x.path, main)) : undefined) ?? all.find((x) => samePath(x.path, path)); }
 
   // ---------------- the work ----------------
   private setting = (): Setting => ({ apad: this.o.apad, store: this.o.store, token: this.o.token(), ...(this.o.state ? { state: this.o.state } : {}), ...(this.o.gh !== undefined ? { gh: this.o.gh } : {}), ...(this.o.git ? { git: this.o.git } : {}) });
@@ -300,12 +313,12 @@ export class NotesPortal {
       const other = async () => { const m = await this.o.may(); return this.another(m) || m.why === SAFE_WHY; };
       if (await other()) return;
       const yes = () => mine().flatMap((p) => { const j = this.judged(p), f = this.facts[p.path], early = f?.record && !f.has && !f.attached && recordHeld(this.s.recordFrom) && !(j && j.id in this.main.others); return j?.yes && !early ? [{ p, id: j.id }] : []; }); // `early`: only a record to send, and its time has not come
-      const stopped = this.stopped(), hold = !!only && this.quick.rests("", this.now()); if (only) this.mainAt = this.now();
+      const stopped = this.stopped(), hold = !!only && this.quick.rests("", this.now()); const asks = this.now(); if (only) this.mainAt = asks;
       const open = await this.o.exclusive(() => w.ask({ do: "open", stopped, hold, authors: this.main.authors, name: this.s.name, was: this.heres(), owner: ownerOf(this.s.repo!), projects: yes().map(({ p, id }) => { const f = this.facts[p.path]; return { id, address: f.address, fixed: !!f.attached || id !== f.id }; }) }));
       if (!live() || open.ended || open.failed) { if (open.failed) this.trouble = { kind: "git", text: open.failed }; return; }
       this.take(open); main = !open.main; let local = false, same = false;
       if (!open.ok) { this.trouble = open.trouble; if (open.trouble.kind === "account") this.o.heard?.(set.token, open.trouble.text); if (open.trouble.kind === "signin") await this.o.anew?.(); if (open.trouble.kind !== "offline") return; this.quick.silent(this.now(), open.trouble.none); local = true; } // offline: still recorded here
-      else { this.trouble = null; if (open.tips) this.quick.answered(); if (open.sent) { this.quick.worked(""); this.saidOff(stopped); } else if (!hold) this.quick.failed("", this.now()); }
+      else { this.trouble = null; if (open.tips) { this.readAt = asks; this.quick.answered(); } if (open.sent) { this.quick.worked(""); this.saidOff(stopped); } else if (!hold) this.quick.failed("", this.now()); }
       for (const { p, id } of yes()) {
         if (!live()) return;
         if (!this.judged(p)?.yes) continue; // stopped since
@@ -318,7 +331,7 @@ export class NotesPortal {
         }
         // no answer in the middle of a round that GitHub answered: asked once more, it is either this project's own failure (its notes are not taken), and the others go on, or GitHub's silence
         const t = (r.trouble ?? null) as Trouble | null, again = t?.kind === "offline" && !local ? await inFolder(p.path, { do: "tips", repo: this.s.repo!, owner: ownerOf(this.s.repo!) }) : null, lone = !!again && !again.silent;
-        this.quick.ended(p.path, local || (t?.kind === "offline" && !lone) ? null : endedAs(r, lost), this.now()); if (r.state === "synced") { this.sameAt.set(p.path, this.now()); same = true; }
+        this.quick.ended(p.path, local || (t?.kind === "offline" && !lone) ? null : endedAs(r, lost), this.now()); this.askedFor.set(p.path, asks); if (r.state === "synced") { this.sameAt.set(p.path, this.now()); this.agreed.set(p.path, asks); same = true; }
         if (r.ended) { if (!live()) return; continue; } // a stop ended it: on with the others
         if (r.failed || r.why) { this.result(p.path, id, { why: failedWords(r.why ?? r.failed) }); continue; }
         if (r.moved || r.stopped || r.later) continue; // changed, stopped by another APAD: the look below says so; later = not set up without GitHub
@@ -517,14 +530,14 @@ export class NotesPortal {
     if (this.stepping || !this.mayStep) return; const use = this.o.use?.(); if (!use || (!use.page && !use.paths.length)) return; this.stepping = true;
     try {
       const list = this.o.projects().flatMap((p) => { if (!use.page && !use.paths.some((x) => samePath(x, p.path))) return []; const j = this.judged(p), f = this.facts[p.path]; return j ? (j.yes ? [{ p, path: p.path, id: j.id }] : []) : f && !f.address ? [] : [{ p, path: p.path, id: f?.id ?? "" }]; });
-      const pause = breath(), go = async (only: Listed[]) => { for (const { path } of only) this.quick.begun(path, this.mark(path)); await this.round(only); return this.mayStep; };
+      const pause = breath(), go = async (only: Listed[]) => { if (!this.mayStep) return false; /* a session's start began a round meanwhile: what changed waits for the next step */ for (const { path } of only) this.quick.begun(path, this.mark(path)); await this.round(only); return this.mayStep; };
       if (this.quick.looks(this.now())) for (const { path } of list) { this.quick.saw(path, this.mark(path), this.now()); await pause(); }
       if (this.quick.asks(this.now())) {
-        const m = await this.o.may(), repo = this.s.repo!; if (!this.mayStep || this.another(m)) return;
+        const m = await this.o.may(), repo = this.s.repo!, asks = this.now(); if (!this.mayStep || this.another(m)) return;
         const r = m.login !== undefined && sameRepo(m.login, ownerOf(repo)) ? await this.once({ do: "tips", repo, owner: ownerOf(repo) }) : null; if (!this.mayStep) return;
         this.quick.heard(list, r?.none ? "none" : r?.tips ?? null, this.now(), !!this.trouble);
         if (r?.tips) {
-          for (const { path, id } of list) if (this.quick.same(path, r.tips[id])) this.sameAt.set(path, this.now());
+          for (const { path, id } of list) if (this.quick.same(path, r.tips[id])) { this.sameAt.set(path, this.now()); this.agreed.set(path, asks); }
           if (this.trouble) return void (await this.round()); // GitHub is back: all that waited goes. The round is a try too: it fails, and the next comes later
           if (r.main && r.main !== this.main.tip && r.main !== this.mainFor) { this.mainFor = r.main; if (!list.some((x) => this.quick.due(x.path, this.now())) && !(await go([]))) return; }
         }
@@ -538,7 +551,40 @@ export class NotesPortal {
     if (this.s.on) void this.o.may().then((m) => { if (!this.s.on || this.o.safe) return; if (m.now) { this.trouble = { kind: "account", text: m.now }; this.changed(); return; } this.quick.answered(); if (this.trouble && ["signin", "right", "account"].includes(this.trouble.kind)) void this.round(); }); // another account's: said at once
     else if (this.s.want) { this.wantNext = 0; if (this.wanting) this.wantMore = true; void this.begin(); } else void this.look().then(() => this.changed());
   }
-  sessionEnded() { this.clock.sessionEnded ||= this.now(); }
+  sessionEnded(id = "") { this.clock.sessionEnded ||= this.now(); const s = this.begins.get(id); if (s) { this.begins.delete(id); try { rmSync(s.file, { force: true }); } catch {} } }
+  // ---- a session waits for its state (k) ----
+  private begins = new Map<string, Begun>(); /** ms: when the round asked GitHub that had this project's last turn */ private askedFor = new Map<string, number>(); /** the same of the last question that found it the same here and there */ private agreed = new Map<string, number>(); /** ms: when the round asked that last read `main` */ private readAt = -Infinity;
+  /** A session started: its project is synced now, and its hook is told how that went (server/notes-start.ts). Until the session ends the
+   *  file follows what is known, for a /clear. A round at work may have asked GitHub before this start: then one more follows it, for the
+   *  projects of all the starts that wait. */
+  async starts(id: string, path: string, file: string): Promise<void> {
+    const p = this.homeOf(path); if (!p) return; const since = this.now(), s: Begun = { file, path: p.path, from: Date.now(), since, done: false, tried: false, said: "" }; this.begins.set(id, s); this.say(s);
+    try {
+      let own = false; while (this.maySync && !s.tried && !this.answered(s) && this.begins.get(id) === s) {
+        if (this.round_) { await this.round_; continue; }
+        const wait = [...this.begins.values()].filter((b) => !b.done && !b.tried && !this.answered(b)); own = true; for (const b of wait) b.tried = true;
+        await this.round(this.o.projects().filter((x) => wait.some((b) => b.path === x.path)));
+      }
+      if (s.tried && !own) await this.round_; // one that another start began for it too
+    } catch (e) { console.error(`apad: private notes: ${(e as Error).message}`); }
+    s.done = true; if (this.begins.get(id) === s) this.say(s);
+  }
+  /** What a step may not do, a session's start does not either; but it asks at once after a failure that may be over. */
+  private get maySync() { return this.available && this.s.on && this.s.every > 0 && !this.o.safe && !this.stopping && !this.over && (!this.trouble || this.trouble.kind === "offline"); }
+  /** Was GitHub asked after this start, and is that over: its project's turn, or `main` read, which says that no device has notes of it? */
+  private answered(s: Begun): boolean { return (this.askedFor.get(s.path) ?? -Infinity) >= s.since || (this.readAt >= s.since && this.none(s.path)); }
+  private none(path: string): boolean { const p = this.o.projects().find((x) => x.path === path); return !!p && !!this.facts[path] && !this.judged(p); }
+  private say(s: Begun) {
+    const p = this.o.projects().find((x) => x.path === s.path), f = p && this.facts[p.path], j = p && f ? this.judged(p) : null, was = p && this.s.results[p.path], r = f && was?.id !== j?.id ? undefined : was; // no look yet: what was kept
+    if (!s.done && this.answered(s)) s.done = true; // its turn is over, the round may go on with others
+    try {
+      if (!p || !this.s.on || (j && !j.yes) || (f && !j && this.readAt >= s.since)) { s.said = ""; return rmSync(s.file, { force: true }); } // stopped or off since, or no device has notes of it: nothing is said
+      const same = Math.max(this.sameAt.get(p.path) ?? 0, Date.parse(r?.same ?? "") || 0), t = this.trouble?.kind ?? (this.quick.unheard ? "offline" : "");
+      const why: Why | "" = this.o.safe ? "safe" : !this.s.every ? "never" : t ? t : !r ? (!s.done ? "late" : f?.has || f?.record ? "unsent" : "failed") : r.held.length ? "held" : r.state === "held" ? "moving" : r.state === "busy" ? "busy" : r.why ? "failed" : r.unsent || this.waits(p.path, r) ? "unsent" : r.state === "synced" && (this.agreed.get(p.path) ?? -Infinity) >= s.since ? "" : s.done ? "failed" : "late"; // "" = the same as on GitHub: only of a question asked after the start
+      const said: Said = { v: 1, from: s.from, done: s.done, folder: join(p.path, "agent", "private"), same: Math.floor(same / 60_000) * 60_000, why }, text = JSON.stringify(said);
+      if (text !== s.said) { writeAtomic(s.file, text); s.said = text; }
+    } catch (e) { console.error(`apad: private notes: ${(e as Error).message}`); }
+  }
   private tick() {
     if (this.s.want && !this.s.on) { if (this.o.token() !== this.tokenThen) { this.tokenThen = this.o.token(); this.wantNext = 0; } if (Date.now() >= this.wantNext) void this.begin(); return; }
     if (this.o.token() !== this.tokenThen && this.trouble) { this.tokenThen = this.o.token(); if (["signin", "right", "account"].includes(this.trouble.kind)) { if (this.s.every) void this.round(); return; } } // another sign-in: no waiting
