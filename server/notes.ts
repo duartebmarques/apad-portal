@@ -896,7 +896,8 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   const bring = (x: string, y: string, second: [string, string][]): { end: Result } | { got: number; /** what this device leaves out */ passed: Change[] } => {
     const no = (why: string) => { resetIndex(); return { end: fail(`notes: the received notes could not be written (${why}); nothing was overwritten and nothing was sent`, why) }; };
     const ch = changesOf(m, M, x, y); if (typeof ch === "string") return no(ch);
-    const un = unasked(c, m, M), off = leftOutOf(m, M, ch.map((e) => e.path), un); if (typeof off === "string") return no(off);
+    const waits = unasked(c, m, M), doubtful = new Set(pl.left.filter((l) => l.kind === "secret" && UNDER_MEMORY.test(l.path)).map((l) => l.path)), un = (f: string) => doubtful.has(f) || waits(f); // a doubt about one of Claude's files is often a false alarm: it does not stop the project
+    const off = leftOutOf(m, M, ch.map((e) => e.path), un); if (typeof off === "string") return no(off);
     const mine = ch.filter((e) => off.has(e.path)), take = ch.filter((e) => !off.has(e.path)), names = new Set(take.map((e) => e.path)), added = take.filter((e) => e.how === "A").map((e) => e.path), known = new Set(x ? split(g("ls-tree", "-r", "-z", "--name-only", x).out) : []);
     { // a note received where a folder is: what this device leaves out in that folder is in the way
       const dirs = added.filter((p) => stat(join(M, ...p.split("/")))?.isDirectory()), inside = leftOutOf(m, M, [...known].filter((f) => dirs.some((d) => f.startsWith(`${d}/`))), un); if (typeof inside === "string") return no(inside); for (const f of inside.keys()) known.delete(f); }
