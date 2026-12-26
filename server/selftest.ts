@@ -3451,7 +3451,7 @@ async function sessionStartPhase() {
       check("append: with private notes on, a session in a project is told where to keep notes, in the one option; helpers, the playbook's and the APAD folder's session and a task are not; off → as before",
         got.join("|") === ['new 1 true "APAD-TEXT\\n\\nNOTES-TEXT"', "continue 1 true", "resume 1 true", "pick 1 true", "helper 1 false", "integrate 1 false", "sync 1 false", "playbook 1 false", "apaddir 1 false", 'mine 1 true "MINE\\n\\nAPAD-TEXT\\n\\nNOTES-TEXT"'].join("|") && task.join() === "x" && asked.every((p) => p === aProj) && offA[offA.indexOf("--append-system-prompt-file") + 1] === apadP, `${got.join(" | ")} ${task} ${asked}`);
     }
-    { // D101 (l): the folder for Claude's memory
+    { // D101 (m): the folder for Claude's memory
       let asked = 0; const mem = join(aProj, "agent", "private", "memory"), mm = mgrOf(true), mem2 = (o: any, write = true) => { const a = mm.buildArgv(metaA(o), write), i = a.indexOf("--settings"); return i < 0 ? undefined : JSON.parse(a[i + 1]).autoMemoryDirectory; }, notesTold = () => ({ told: true, home: true, memory: () => { asked++; return mem; } });
       Object.assign(mm, { notesTold }); const older = kinds.map(([, o]: any) => mem2(o)), n0 = asked; mm.memoryKnown = true; const got = [...kinds, ["playbook", { mode: "playbook", path: aPb }], ["apaddir", { mode: "apaddir" }]].map(([k, o]: any) => `${k} ${mem2(o) === mem}`), n1 = asked, shown = mem2({}, false), red = mem2({ reduced: true }), n2 = asked;
       Object.assign(mm, { notesTold: () => ({ told: true, home: true, memory: () => null }) }); const none = mem2({});

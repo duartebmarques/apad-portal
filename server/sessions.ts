@@ -711,7 +711,7 @@ export class SessionManager {
   turnsKnown = false;
   /** D101 (k): its terminal does not wait for a hook at a session's start (set from the probe). */
   startKnown = false;
-  /** D101 (l): it can keep its memory in another folder (set from the probe). */
+  /** D101 (m): it can keep its memory in another folder (set from the probe). */
   memoryKnown = false;
   /** R12: what the installed Claude Code supports (set from the probe); all true until known. */
   caps: Record<string, boolean> = {};
@@ -830,7 +830,7 @@ export class SessionManager {
     const notes = this.notesAt(meta), wait = notes.home && this.startKnown ? notesStartCommand(this.usage.file(meta.id)) : null;
     if (wait) h.SessionStart = [{ matcher: START_EVENTS, hooks: [{ type: "command", command: wait, timeout: HOOK_S }] }];
     const hooks = Object.keys(h).length ? { hooks: h } : {};
-    // D101 (l): Claude's own memory lies in the project's private notes. Only at a real start that takes the settings: what the old folder holds is copied then
+    // D101 (m): Claude's own memory lies in the project's private notes. Only at a real start that takes the settings: what the old folder holds is copied then
     const memory = start && this.memoryKnown && !meta.reduced && !this.rejectsFlags && this.caps.settings !== false ? notes.memory?.() : null;
     const dirs = notes.aside ?? (memory && !inside(memory, real(meta.path) ?? meta.path) ? dirname(memory) : null);
     return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { allow: [`Read(${permPath(playbookDir())}/**)`], deny, ...(dirs ? { additionalDirectories: [dirs] } : {}) }, ...(memory ? { autoMemoryDirectory: memory } : {}) }); // the rules the project's CLAUDE.md leads to lie outside the project: read without a question. A denial, the user's own too, ranks above

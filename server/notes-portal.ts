@@ -168,7 +168,7 @@ export interface PortalOpts {
   push: (s: NotesState) => void; /** the one yes got on, or could not */ told?: () => void; available?: boolean;
 }
 /** For a session in a folder. (i, k) `told` = it is told to keep notes; `home` = and they sync, so its start waits for them; `aside` = the notes
- *  folder to open to it, where that lies outside its own folder. (l) `memory`: asked at its very start, the folder for Claude's memory (null = none after all). */
+ *  folder to open to it, where that lies outside its own folder. (m) `memory`: asked at its very start, the folder for Claude's memory (null = none after all). */
 export interface NotesAt { told: boolean; home?: boolean; aside?: string; memory?: () => string | null }
 const UNC = /^[\\/]{2}/;
 type Reply = { status: number; body: unknown };
@@ -268,7 +268,7 @@ export class NotesPortal {
     } catch { return none; }
   }
   private get remembers() { return this.s.memory === "told" || this.s.memory === "ok"; }
-  /** (l) The folder of Claude's memory in the project's notes, for a session in `path` that starts now: what Claude Code's own folder holds is
+  /** (m) The folder of Claude's memory in the project's notes, for a session in `path` that starts now: what Claude Code's own folder holds is
    *  in it then. null = none for this session. Where the notes folder is not set up yet, the project's git is kept from it first. */
   private bring(path: string, p: Listed, f: Facts): string | null {
     const from = this.remembers ? this.o.memory?.(path, p.path) : null; if (!from) return null; const c = { apad: this.o.apad, store: this.o.store, project: p.path, git: this.o.git };

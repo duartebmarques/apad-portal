@@ -10,7 +10,7 @@
 // `ready()`. `starts` counts the git programs of a round (a number, never a time): it fails when one rises.
 // `quick`: the quick sync (j), its steps taken by the test with a clock it gives; no wait is a time.
 // `waits`: a session waits for its state (k): the hook as the settings name it, run by the stand-in Claude Code.
-// `memory`: Claude's own memory lies in the notes (l): the one copy of the old folder alone, then the settings sessions get.
+// `memory`: Claude's own memory lies in the notes (m): the one copy of the old folder alone, then the settings sessions get.
 import "./help";
 import { checker } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -500,7 +500,7 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
       check("until a page showed the line, which comes after the one about the record, no session gets the folder and nothing is copied; an answer nobody knows is refused; shown, it stays until it is answered", !line0 && line1 === true && untold.dir === undefined && still.dir === undefined && !nothing && bad.status === 400 && shown.status === 200 && line2 === true, J([line0, line1, line2, untold, still, nothing, bad]));
       const a = await session(web), here = all(memOf(web)), st = row(await synced(desk), "website"), g = st.left.find((x: any) => x.kind === "memory"); await synced(pocket);
       check("then a session keeps its memory in the project's notes, with what was remembered before in it, and the notes carry it to the other device; the file with a key stays, and the notes page names it", a.dir === memOf(web) && a.dirs === undefined && here["tests.md"] === "needs Redis\n" && !here["nas.md"] && read(join(memOf(web2), "tests.md")) === "needs Redis\n" && !there(st.id, "memory/nas.md") && g?.count === 1 && J(g.names) === '["nas.md"]' && !JSON.stringify(st).includes("gh" + "p_"), J([a, Object.keys(here), g]));
-      const e = await session(empty), git = G(empty, "status", "--porcelain", "-uall").out; check("a project without notes so far gets them with its memory, and its own git does not see them", e.dir === memOf(empty) && read(join(memOf(empty), "e.md")) === "e\n" && git === "", J([e, git])); 
+      await desk.call("every", { minutes: 0 }); /* no round sets the folder up meanwhile */ const e = await session(empty), git = G(empty, "status", "--porcelain", "-uall").out; await desk.call("every", { minutes: 15 }); check("a project without notes so far gets them with its memory, and its own git does not see them", e.dir === memOf(empty) && read(join(memOf(empty), "e.md")) === "e\n" && git === "", J([e, git]));
       const ok = await desk.call("memory", { answer: "ok" }); check("after OK the line does not come again and all goes on", ok.status === 200 && (await asks()) === false && (await session(web)).dir === memOf(web), ""); }
     { // which sessions
       const wt = join(desk.root, "website-side"); G(web, "worktree", "add", "-q", "-b", "side", wt); await synced(desk); const w = await session(wt), p = await session(plain);

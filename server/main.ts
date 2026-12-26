@@ -723,7 +723,7 @@ function reprobe(): Promise<void> {
       if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true; // tests whose stand-in Claude Code is not a full one
       sessions.turnsKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version)) || testSwitch("APAD_TEST_TURNS") === "on"; // D131
       sessions.startKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version, START_MIN)) || testSwitch("APAD_TEST_TURNS") === "on"; // D101 (k)
-      sessions.memoryKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version, MEMORY_MIN)) || testSwitch("APAD_TEST_TURNS") === "on"; // D101 (l)
+      sessions.memoryKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version, MEMORY_MIN)) || testSwitch("APAD_TEST_TURNS") === "on"; // D101 (m)
       sessions.rejected = apply ? claudeProbe.rejected : [];
       hudRefresh(); hudAuto(); claudeAuto();
       broadcast({ type: "config", info: configInfo() });

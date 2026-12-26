@@ -6,6 +6,7 @@ A new, calmer look, and with private notes on, your devices keep up with each ot
 
 ### Added
 - **Usage, in full words.** *Details* beside your limits at the bottom shows each limit, when it resets, how old the numbers are, and what the open session has used.
+- **What Claude remembers about a project is known on all your devices.** With private notes on, Claude's own memory of each project goes with them, and what it remembers already is copied once, without passwords or keys. The start page tells you first, and *Leave it out* keeps it on this computer.
 
 ### Changed
 - **A new look, the same on every computer.** Quiet dark grounds in place of lines and frames, one clear typeface that comes with APAD, and drawn signs. One color means one thing: green is the next step, amber waits for you, red did not work.

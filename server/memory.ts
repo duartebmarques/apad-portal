@@ -1,4 +1,4 @@
-// D101 (l) Claude Code's own memory of a project lies in the project's private notes (`agent/private/memory/`), so that it is
+// D101 (m) Claude Code's own memory of a project lies in the project's private notes (`agent/private/memory/`), so that it is
 // there on each of the user's devices. APAD names the folder to the sessions it starts (`autoMemoryDirectory` among its
 // `--settings`, server/sessions.ts); Claude Code reads and writes it as it does its own. Here: where Claude Code keeps the memory
 // by itself, whether the user has a say of their own in it, and the one copy of what that folder holds. Whether a session gets
