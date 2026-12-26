@@ -25,7 +25,7 @@ const FLATPAK_IDS = ["org.chromium.Chromium", "com.google.Chrome", "com.brave.Br
 
 export function browserCmd(profile: string, port: number, read: string[] = [], more: string[] = []): string[] {
   const flags = [...more, "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run",
-    "--no-default-browser-check", "--disable-gpu", "--hide-scrollbars", "about:blank"];
+    "--no-default-browser-check", "--disable-gpu", "--hide-scrollbars", "--mute-audio" /* the pages under test play the done sound: never to the person at this computer */, "about:blank"];
   if (process.env.APAD_BROWSER) return [...process.env.APAD_BROWSER.split(/\s+/).filter(Boolean), ...flags];
   for (const c of ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "brave-browser", "brave", "microsoft-edge"]) if (which(c)) return [c, ...flags];
   if (process.platform === "win32") { // Windows: Edge is always there; Chrome if installed
