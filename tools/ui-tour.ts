@@ -942,7 +942,7 @@ async function workTour() {
   const p = await b.page(s.url); await p.waitFor(`${under("Claude is working")}.length===2&&${under("Needs your answer")}.length===1`, 20000); await hideGetStarted(p);
   const body = "#work-scroll";
   const open = (n: string, then = "") => async (q: Page) => { await q.ev(closeAll); await q.ev(`${openWork(n)}; 1`); if (!await q.waitFor(`document.getElementById('work').open&&(document.querySelector('#work-body').childElementCount>0||!document.getElementById('work-err').hidden)`, 15000)) throw new Error(`the Work page of ${n} did not open`); if (then) { await q.ev(then); await still(q); } };
-  await shoot(p, "work-dialog-entry", "a project's dialog with its Work entry", async (q) => { await q.ev(closeAll); await q.ev(`${row("garden-planner")}.querySelector('.item').click(); 1`); });
+  await shoot(p, "work-dialog-entry", "a project's dialog with its Work entry", async (q) => { await q.ev(closeAll); await q.ev(`${openProjectPage("garden-planner")}; 1`); });
   await shoot(p, "work-full", "a project's Work page: a session and a task wait for the user on top, then Planned, In progress, Done, Dropped", open("garden-planner"), body);
   await shoot(p, "work-smaller-waits", "a task whose smaller one waits: one card for the whole task, with the smaller one's question", open("balcony"), body);
   await s.api("/api/sessions", { method: "POST", body: J({ path: join(wRoot, "balcony"), label: "How large the boxes are", task: "box-size" }) });

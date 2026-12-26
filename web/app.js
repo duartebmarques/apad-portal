@@ -1934,6 +1934,7 @@
     recordTells = recordLine = true; try { await api("/api/notes/told", { method: "POST", body: "{}" }); info.notesRecord = false; } catch {} recordTells = false; // not kept: told again with the next change
   }
   for (const on of ["visibilitychange", "close", "transitionend", "click"]) document.addEventListener(on, () => { if ($("record-line")) requestAnimationFrame(recordShown); }, true);
+  new MutationObserver(() => { if ($("record-line")) requestAnimationFrame(recordShown); }).observe(document.body, { attributes: true, attributeFilter: ["class"] }); // the panel went: with motion switched off no transition ends
   /** Another account, a part switched on or off, or an answer: what is open and speaks of it is drawn again */
   let choiceWas = "null|null";
   function choiceMoved() {
