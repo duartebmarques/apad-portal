@@ -90,7 +90,7 @@ export const MORE_STOPPED = "#panel-list .p-more";
 export const moreStopped = `document.querySelector('${MORE_STOPPED}')`;
 export const moreUnder = (heading: string) => `${all("#panel-list .p-g")}.find((e)=>e.querySelector('h2').textContent===${J(heading)})?.querySelector('.p-more')`;
 
-// ---- projects: those without a session stand under Projects / Other projects ----
+// ---- projects: every one stands under Projects, also one with sessions above ----
 export const inProjects = (what: string) => `#panel-list ${what}`;
 export const projectRows = all("#panel-list li[data-project]");
 export const projectButtons = all("#panel-list .p-row");

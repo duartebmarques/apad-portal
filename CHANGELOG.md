@@ -1,6 +1,15 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD next
+Your projects are all in the side panel again.
+
+### Fixed
+- **Fixed project list:** a project with sessions was missing from the list in the side panel. Every project is now under *Projects*, the last used first.
+
+### After updating
+Nothing to do.
+
 ## APAD 1.4.0 (2026-12-26)
 A new look: the side panel shows what needs you first, the menu moved, and three pages have new names.
 

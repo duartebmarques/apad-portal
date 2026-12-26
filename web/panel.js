@@ -122,7 +122,7 @@ window.apadPanel = (app) => {
     const had = document.activeElement, mine = scroll.contains(had), li = mine && had.closest("li[data-sid]"), lists = [...list.children];
     const was = li && { g: li.closest(".p-g"), i: [...li.parentNode.children].indexOf(li), after: lists.slice(lists.indexOf(li.closest(".p-g")) + 1), before: lists.slice(0, lists.indexOf(li.closest(".p-g"))).reverse() };
     const all = app.projects(), loaded = app.loaded(), names = new Map(); for (const p of all) names.set(p.name.toLowerCase(), (names.get(p.name.toLowerCase()) || 0) + 1);
-    const rowOf = (p) => row(p, names.get(p.name.toLowerCase()) > 1), ses = app.sessions().map((s) => ({ s, at: placeOf(s) })), here = new Set(ses.map((x) => app.key(x.s.path))), out = [];
+    const rowOf = (p) => row(p, names.get(p.name.toLowerCase()) > 1), ses = app.sessions().map((s) => ({ s, at: placeOf(s) })), out = [];
     for (const x of ses) x.at.time = x.at.lasts ? lasts(x.at.at) : stamp(x.at.at);
     say(ses);
     for (const id of [...entries.keys()]) if (!ses.some((x) => x.s.id === id)) entries.delete(id);
@@ -142,8 +142,7 @@ window.apadPanel = (app) => {
         else if (mine.length >= FOLDS[is]) { const on = whole.has(is); put(is, HEAD[is], on ? mine : mine.filter((x, i) => i < 3 || x.s.id === app.current()), [on ? "Show fewer" : `Show all ${mine.length}`, on, () => { if (!whole.delete(is)) whole.add(is); draw(); }]); }
         else put(is, is === "new" && mine.length > 1 ? "New results" : HEAD[is], mine);
       }
-      const rest = all.filter((p) => !here.has(app.key(p.path)) || app.care(p)).sort(latest); // what needs care has its row also beside its sessions: it is solved from there
-      if (rest.length) out.push(group("projects", ses.length ? "Other projects" : "Projects", "", rest.map(rowOf)));
+      if (all.length) out.push(group("projects", "Projects", "", [...all].sort(latest).map(rowOf))); // every one, also those with sessions above: who looks for a project looks here
       text(calm, loaded && !all.length ? "No projects yet." : ""); cls(calm, "p-calm phone");
     }
     hide(calm, !calm.textContent); order(list, out); for (const [k, g] of groups) if (!out.includes(g)) groups.delete(k);
