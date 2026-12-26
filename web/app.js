@@ -2953,11 +2953,11 @@
   }
   async function loadTasks() { try { tasks = (await api("/api/tasks")).tasks; } catch {} }
   // a short, plain message for a dialog — a proper focused modal, never the browser's own box
-  // The question is its title: all up to the first "?", or up to a line's end where the question holds a name (which may have one)
+  // The question is its title: the sentence that ends at the first "?" (what is said before it stands first below), or up to a line's end where the question holds a name (which may have a sign of its own)
   function ask(text, yes = "OK", danger = false, neutral = false) {
     return new Promise((done) => {
-      const at = text.includes("\n") ? text.indexOf("\n") : text.indexOf("?") + 1 || text.length, rest = text.slice(at).trim();
-      const d = $("ask"); $("ask-title").textContent = text.slice(0, at); $("ask-text").textContent = rest; $("ask-text").hidden = !rest; $("ask-yes").textContent = yes; $("ask-yes").className = neutral ? "" : danger ? "danger" : "primary";
+      const at = text.includes("\n") ? text.indexOf("\n") : text.indexOf("?") + 1 || text.length, from = text.includes("\n") ? 0 : text.lastIndexOf(". ", at) + 1, rest = `${text.slice(0, from)}${text.slice(at)}`.trim();
+      const d = $("ask"); $("ask-title").textContent = text.slice(from, at).trim(); $("ask-text").textContent = rest; $("ask-text").hidden = !rest; $("ask-yes").textContent = yes; $("ask-yes").className = neutral ? "" : danger ? "danger" : "primary";
       const end = (v) => { d.onclose = null; if (d.open) d.close(); done(v); };
       $("ask-yes").onclick = () => end(true); $("ask-no").onclick = () => end(false); d.onclose = () => end(false);
       d.showModal(); (danger ? $("ask-no") : $("ask-yes")).focus();
@@ -2977,7 +2977,7 @@
     $("browse-where").textContent = r.path ? "In: " + (parts.length > 3 ? "… › " : "") + parts.slice(-3).join(" › ") : "This computer"; $("browse-where").title = r.path || "";
     const row = (label, cls, go) => { const l = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = "b-row " + cls; b.textContent = label; b.onclick = go; l.append(b); ul.append(l); };
     if (r.parent !== null && r.parent !== undefined) row("Up one folder", "b-up", () => browseTo(r.parent, r.parent === ""));
-    if (r.path && r.home && r.path !== r.home) row("⌂ My home folder", "b-up", () => browseTo(r.home));
+    if (r.path && r.home && r.path !== r.home) row("My home folder", "b-up", () => browseTo(r.home));
     for (const d of r.dirs) row(d.name, "b-dir", () => browseTo(d.path));
     if (!r.dirs.length) { const l = document.createElement("li"); l.className = "empty"; l.textContent = "no folders in here"; ul.append(l); }
     if (r.more) $("browse-msg").textContent = `${r.more} more folders are not listed; type the folder's name into the field instead.`;
@@ -3785,7 +3785,7 @@
     try {
       const r = await (end || api("/api/copy", { method: "POST", body: JSON.stringify({ target: $("copy-target").value.trim() }) }));
       const parts = String(r.target).replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean), where2 = parts.slice(-2).join(" › ");
-      $("copy-msg").className = "m-done"; $("copy-msg").innerHTML = `<b>✓ The copy is ready</b> in ${esc(where2)} (${esc(r.files)} files).<br>It holds APAD only, nothing of yours. ${(() => { const miss = r.warnings.map((w) => /^The runtime for (\S+) is not in this APAD folder yet/.exec(w)).filter(Boolean).map((m) => m[1]); return miss.length ? `It starts on ${["Linux", "Windows"].filter((x) => !miss.includes(x)).join(" and ") || "neither system yet"}; on ${esc(miss.join(" and "))} it needs internet the first time it starts there.` : "It starts on Linux and Windows."; })()}<br>Next: give the folder to the other person. They double-click APAD (Linux) or Start APAD (Windows) in it and sign in with their own Claude account. On a USB stick, eject it in your file manager before you unplug it.${r.warnings.filter((w) => !/^The runtime for \S+ is not in this APAD folder yet/.test(w)).length ? "<br>" + esc(r.warnings.filter((w) => !/^The runtime for \S+ is not in this APAD folder yet/.test(w)).join(" ")) : ""}<div class="row"><button type="button" id="copy-open">Open the folder</button></div>`;
+      $("copy-msg").className = "m-done"; $("copy-msg").innerHTML = `<b>The copy is ready</b> in ${esc(where2)} (${esc(r.files)} files).<br>It holds APAD only, nothing of yours. ${(() => { const miss = r.warnings.map((w) => /^The runtime for (\S+) is not in this APAD folder yet/.exec(w)).filter(Boolean).map((m) => m[1]); return miss.length ? `It starts on ${["Linux", "Windows"].filter((x) => !miss.includes(x)).join(" and ") || "neither system yet"}; on ${esc(miss.join(" and "))} it needs internet the first time it starts there.` : "It starts on Linux and Windows."; })()}<br>Next: give the folder to the other person. They double-click APAD (Linux) or Start APAD (Windows) in it and sign in with their own Claude account. On a USB stick, eject it in your file manager before you unplug it.${r.warnings.filter((w) => !/^The runtime for \S+ is not in this APAD folder yet/.test(w)).length ? "<br>" + esc(r.warnings.filter((w) => !/^The runtime for \S+ is not in this APAD folder yet/.test(w)).join(" ")) : ""}<div class="row"><button type="button" id="copy-open">Open the folder</button></div>`;
       $("copy-open").onclick = async () => { try { await api("/api/copy/open", { method: "POST" }); } catch (e) { $("copy-where").textContent = e.message; } };
       $("copy-places").hidden = true;
       $("copy-msg").title = r.target; $("copy-go").textContent = "Make another copy"; $("copy-go").className = ""; $("copy-msg").scrollIntoView({ block: "nearest" });
@@ -3862,7 +3862,7 @@
       const n = bad + warn, tone = bad ? "h-sum-bad" : warn || slow ? "h-sum-warn" : "h-sum-ok"; // what is optional never counts: green when all that is needed works
       const late = !slow ? "" : `${slow === 1 ? "1 program is" : `${slow} programs are`} slow to answer. Nothing to install: choose Check again in a moment.`; // every slow row counts here, an optional one too, and none as "does not work"
       $("health-again").hidden = !slow;
-      $("health-sum").textContent = !n ? late || "✓ Everything needed works." : (n === 1 ? "1 thing does not work." : `${n} things do not work.`) + ([...ul.children].every((l) => l.dataset.slow || l.querySelector(".fix")) ? (n === 1 ? " It has a button to fix it." : " Each has a button to fix it.") : "") + (late && " " + late);
+      $("health-sum").textContent = !n ? late || "Everything needed works." : (n === 1 ? "1 thing does not work." : `${n} things do not work.`) + ([...ul.children].every((l) => l.dataset.slow || l.querySelector(".fix")) ? (n === 1 ? " It has a button to fix it." : " Each has a button to fix it.") : "") + (late && " " + late);
       $("health-sum").className = "m-lead " + tone; $("health-opt-box").hidden = !optUl.children.length;
       $("nav-health").textContent = [n && `${n} need${n > 1 ? "" : "s"} a look`, slow && `${slow} slow to answer`].filter(Boolean).join(", ") || "everything works";
       $("nav-health").className = bad ? "notes-bad" : warn ? "notes-warn" : ""; healthAt = Date.now();
@@ -4281,11 +4281,11 @@
         if (restarting && Date.now() - restarting < 900000) { offlineHelp = setTimeout(help, 5000); return; } // it ends when a server answers (the old one does when the new one fails); a quarter of an hour without either is a hang
         offlineNote = true;
         const long = Date.now() - gone > 14000; // the way to start it again only where it does not come back by itself
-        topnote(`This page keeps trying.${long ? ` Still not back? On the computer that runs APAD: ${$("stopped-how").innerHTML.replace(/^To start it again, /, "")} Your sessions can be resumed after it starts.` : ""}`, undefined, "bad", "APAD is not answering"); if (!long) offlineHelp = setTimeout(help, 15000 - (Date.now() - gone)); }, gone = Date.now(); offlineHelp = setTimeout(help, 1500); // QB-09: said in this one place; all that stands beside it looks old
+        topnote(`This page keeps trying.${long ? ` Still not back? On the computer that runs APAD: ${$("stopped-how").innerHTML.replace(/^To start it again, /, "")} Your sessions can be resumed after it starts.` : ""}`, undefined, "bad", "APAD is not answering"); $("gone-say").textContent = `APAD is not answering. This page keeps trying.${long ? ` Still not back? ${$("stopped-how").textContent}` : ""}`; if (!long) offlineHelp = setTimeout(help, 15000 - (Date.now() - gone)); }, gone = Date.now(); offlineHelp = setTimeout(help, 1500); // QB-09: said in this one place; all that stands beside it looks old
       clearTimeout(eventsRetry);
       if (!restarting) eventsRetry = setTimeout(() => refresh(), 2000); // a restart: the page is loaded again when a server answers
     };
-    sock.onopen = () => { clearTimeout(offlineHelp); if (offlineNote) { offlineNote = false; topnote(""); } $("strip").classList.remove("offline"); document.body.classList.remove("offline"); renderUsage(); workLive(); askWork(); };
+    sock.onopen = () => { clearTimeout(offlineHelp); if (offlineNote) { offlineNote = false; topnote(""); $("gone-say").textContent = "APAD answers again."; } $("strip").classList.remove("offline"); document.body.classList.remove("offline"); renderUsage(); workLive(); askWork(); };
   }
 
   $("refresh").onclick = refresh;

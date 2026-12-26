@@ -817,7 +817,7 @@ dialog#rules { width: min(680px, calc(100vw - 24px)); max-height: 90vh; overflow
 .m-into { color: var(--dim); } .m-into + .m-reset::before { content: "· "; }
 @media (max-width: 720px) { .chip-l { display: none; } }
 /* ---- Private notes (APAD menu, D101) ---- */
-#notes-say { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* heard, not seen: each message also stands in its place */
+#notes-say, #gone-say { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* heard, not seen: each message also stands in its place */
 #notes-offline { display: none; } body.offline #notes-offline { display: block; }
 #notes-sec { position: relative; font-size: 13px; overflow-wrap: anywhere; }
 #notes-sec [tabindex="-1"]:focus { outline: none; } #notes-sec [tabindex="-1"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -981,7 +981,7 @@ button:is(:disabled, [aria-disabled=true]):not(.act, .item, .m-x, .back, .work-c
 button.busy:not(#strip *) { background: var(--off) !important; color: var(--fg2) !important; cursor: default; }
 button.busy::after, #updnote.n-busy .un-h::after, #menu .h-busy::after { content: ""; display: inline-block; width: 12px; height: 12px; margin-left: 8px; box-sizing: border-box; border: 2px solid var(--track); border-top-color: var(--fg); border-radius: 50%; vertical-align: -2px; animation: spin 1s linear infinite; }
 :is(dialog button, .home-btn, .home-chip, .banner-act, .fix, .n-fix, .work-open, .work-all):not(:disabled, .m-go, .act, .b-row, .art-row, .notes-row, .work-in, .work-card):active { transform: scale(.97); }
-@media (prefers-reduced-motion: reduce) { button.busy::after { animation: none; } button:active { transform: none !important; } }
+@media (prefers-reduced-motion: reduce) { :is(button.busy, #updnote.n-busy .un-h, #menu .h-busy)::after { animation: none; } button:active { transform: none !important; } }
 @media (max-width: 720px), (pointer: coarse) {
   :where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .home-btn, .home-chip, .u-help, .work-open, .work-all, .av-links a, #gh-code button, #login button, #selview .sv-bar button, #launch-work, a.s-link, a.rep-pv-issue, .notes-a.primary):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-card, .rep-update, .rep-pv-copy, .act)) { min-height: 44px; border-radius: var(--r-m); padding: 6px 16px; }
   :is(a.s-link, a.rep-pv-issue, .notes-a.primary) { padding-block: 12px; }
