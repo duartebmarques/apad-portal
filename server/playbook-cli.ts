@@ -66,9 +66,10 @@ if (cmd === "mark") {
   process.exit(0);
 }
 if (cmd === "bump") {
-  const r = await bump();
+  const at = args.indexOf("--unchecked"), said = at < 0 ? "" : args[at + 1] ?? ""; if (at >= 0 && !said) { console.log("playbook bump: FAIL — --unchecked needs the commit it is for"); process.exit(2); }
+  const r = await bump(undefined, said);
   console.log(`playbook bump: ${r.ok ? "OK" : "FAIL"} — ${r.msg}`);
   process.exit(r.ok ? 0 : 1);
 }
 void fingerprint;
-console.log("usage: ./apad playbook status | repoint [--dry-run] [--adopt] | mark <run id> | bump"); process.exit(2);
+console.log("usage: ./apad playbook status | repoint [--dry-run] [--adopt] | mark <run id> | bump [--unchecked <commit>]"); process.exit(2);

@@ -16,7 +16,7 @@ import { Gates } from "./projectgate";
 import { Penpot } from "./penpot";
 import { addNote } from "./penpotnote";
 import { hider, savedForms } from "./hide";
-import { Work, type Who } from "./work";
+import { NOT_HERE, Work, type Who } from "./work";
 import { LOGIN_RE, signIn } from "./github";
 import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
 import { GitHubAccount } from "./ghaccount";
@@ -36,7 +36,7 @@ import { REPORT_NAME, type Report } from "./migrate";
 import { badPathReason, inside as insidePath, nameProblem, permPath, real as realPath, samePath } from "./paths";
 import { asksBeforeStop, childEnv } from "./sessions";
 import { START_MIN, startFile } from "./notes-start";
-import { mainOf } from "./place";
+import { lookUp, mainOf, noteHomes } from "./place";
 import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
@@ -450,7 +450,7 @@ const artifacts = new Artifacts({ on: pagesOn, tell: (id, text) => addNote(STATE
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
 // D101 (g) private notes: the page's state and the rounds that sync by themselves; off until the user turns it on
 const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => safety.yesFor(login, ["notes"]), heard: (token, login) => account.heard(token, login), anew: () => { forgetSignIn(); return account.ready(); }, safe: SAFE, ticked: () => looked("notes"), lives: livesHere, use: () => ({ page: eventSockets.size > 0, paths: [...sessions.sessions.values()].flatMap((s) => { const p = s.running && s.meta.path ? projects.resolve(s.meta.path) : null; const main = p && mainOf(p.path); return p ? [p.path, ...(main ? [main] : [])] : []; }) }), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
-  projects: () => projects.names().filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => { if (s.signin === "settings" && s.trouble?.kind === "signin") void account.look(savedGithub()); broadcast({ type: "notes", notes: s }); safetySoon(); }, told: () => safetySoon(),
+  projects: () => noteHomes(projects.names()).filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p) ?? noteHomes(projects.names()).find((x) => x.path === p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => { if (s.signin === "settings" && s.trouble?.kind === "signin") void account.look(savedGithub()); broadcast({ type: "notes", notes: s }); safetySoon(); }, told: () => safetySoon(),
   ...(testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {}) });
 notes.start();
 // D138: one yes for the four parts; each answer stands where its part keeps it
@@ -613,7 +613,7 @@ function tellUpdateResult() {
 async function safetyMore() {
   await account.ready(); const n = await notes.get(), own = (x: Listed) => ({ name: x.name, path: x.path }), listed = projects.names().filter((x) => DEV || !samePath(x.path, APAD_DIR));
   const more: Record<Part, { earlier: boolean; stopped: Held[] }> = { gate: { earlier: false, stopped: [] }, pages: { earlier: artifacts.unsent(), stopped: [] },
-    backup: { earlier: copyOwners(listed.map((x) => x.path)).length > 0, stopped: listed.filter((x) => copyStopped(x.path)).map(own) }, notes: { earlier: notes.asked().earlier, stopped: n.projects.filter((x) => x.state === "out").map((x) => ({ name: x.name, path: x.project })) } };
+    backup: { earlier: copyOwners(listed.map((x) => x.path)).length > 0, stopped: listed.filter((x) => copyStopped(x.path)).map(own) }, notes: { earlier: notes.asked().earlier, stopped: n.projects.filter((x) => x.state === "out").map((x) => ({ name: x.name, path: (listed.find((l) => samePath(l.path, x.project)) ?? listed.find((l) => samePath(mainOf(l.path) ?? "", x.project)))?.path ?? x.project /* only its worktree is listed: the page can open that one */ })) } };
   return { safety: safety.view(), more };
 }
 let releases: string | undefined; // the Releases page, for a page that cannot read the news (D122 g); asked once
@@ -1185,7 +1185,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const proj = projects.resolve(url.searchParams.get("path")); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const who = workWho(proj.path), id = url.searchParams.get("task"); if (id !== null && (!id || id.length > 400)) return json({ error: "task must name one task of this project." }, 400);
     await work.asked(proj.path, who); if (id === null) return json({ work: await work.board(proj.path, who), from: notes.from(proj.path) }); // `from`: how old what other devices sent is (D101 j)
-    const task = await work.path(proj.path, id, who); return task ? json({ task, from: notes.from(proj.path) }) : json({ error: "This task is not in the project any more." }, 404);
+    const task = await work.path(proj.path, id, who); return task ? json({ task, from: notes.from(proj.path) }) : json({ error: lookUp(proj.path)?.kind === "absent" ? NOT_HERE : "This task is not in the project any more." }, 404);
   }
   if (p === "/api/session-text" && req.method === "GET") { // D94: the true text behind the select view's copy
     const s = sessions.sessions.get(url.searchParams.get("id") ?? "");

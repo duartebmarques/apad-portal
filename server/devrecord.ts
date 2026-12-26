@@ -12,7 +12,7 @@ export const isGreen = (commonGitDir: string, tree: string) => /^[0-9a-f]{40,64}
 export const FIXTURE = "server/fixtures/playbook";
 const BINS = ["new-project", "adoption-check", "stages", "update-project", "stamp-history", "lock", "route-gate", "gate"]; // adoption-check loads stages
 /** Is this file of the playbook (`/` between folders) one the fixture holds a copy of? Its other files are stand-ins. */
-export const inFixture = (rel: string) => rel.startsWith("templates/") || rel === "tests/gate-samples.json" || BINS.some((b) => rel === `bin/${b}`);
+export const inFixture = (rel: string) => rel.startsWith("templates/") || ["gate", "state"].some((s) => rel === `tests/${s}-samples.json`) || BINS.some((b) => rel === `bin/${b}`);
 const filesOf = (dir: string) => (readdirSync(dir, { recursive: true }) as string[]).map((f) => f.replace(/\\/g, "/")).filter((f) => inFixture(f) && statSync(join(dir, f)).isFile());
 /** The files that differ between the playbook folder and the fixture; [] = the same. */
 export function fixtureDiff(playbook: string, fixture: string): string[] {
