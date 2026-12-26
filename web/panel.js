@@ -1,0 +1,185 @@
+// D141: the side panel (a drawer on a phone): what needs the person first, then what Claude does, then the projects, the
+// latest first. app.js gives the state and does what is pressed; this file only draws:
+//   apadPanel(app) → { draw(), foot(), lost(since), asking(), show(on), open(), find(on) }
+// Every text here comes from sessions, conversations and folders and may be anything: it reaches the page as text only.
+// Nothing is made anew when nothing changed: a row keeps its element by its id, a text is set only where it differs, so
+// the focus, a press under way and a screen reader's place stay.
+"use strict";
+window.apadPanel = (app) => {
+  const $ = (id) => document.getElementById(id), MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
+  const mk = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; };
+  const button = (cls, ...kids) => { const b = mk("button", cls, ...kids); b.type = "button"; return b; };
+  const drawn = (html) => { const t = document.createElement("template"); t.innerHTML = html; return t.content.firstChild; }; // our own signs, never a text from outside
+  const GO = `<svg class="p-go" viewBox="0 0 20 16" aria-hidden="true"><path d="m13.5 3 5 5-5 5"/></svg>`, DOTS = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>`;
+  const RING = `<svg class="p-ring" viewBox="0 0 26 26" aria-hidden="true"><circle class="bg" cx="13" cy="13" r="11"/><circle class="on" cx="13" cy="13" r="11" pathLength="100"/></svg>`;
+  // ---- set only what differs ----
+  const text = (e, t) => { if (e.textContent !== t) e.textContent = t; };
+  const attr = (e, n, v) => { if (v === null || v === undefined) { if (e.hasAttribute(n)) e.removeAttribute(n); } else if (e.getAttribute(n) !== String(v)) e.setAttribute(n, v); };
+  const cls = (e, v) => { if (e.className !== v) e.className = v; };
+  const hide = (e, on) => { if (e.hidden !== on) e.hidden = on; };
+  /** a name may break after _ and . as well as after - */
+  const name = (e, t) => { if (e._name === t) return; e._name = t; const bits = t.split(/(?<=[_.])/); e.replaceChildren(...bits.flatMap((x, i) => (i ? [mk("wbr"), x] : [x]))); };
+  /** `box` holds exactly these elements in this order; one that stands right is not touched. The focus stays with its element. */
+  function order(box, els) {
+    const had = document.activeElement, mine = had && had !== document.body && box.contains(had);
+    for (const e of [...box.children]) if (!els.includes(e)) e.remove();
+    els.forEach((e, i) => { if (box.children[i] !== e) box.insertBefore(e, box.children[i] || null); });
+    if (mine && document.activeElement !== had && had.isConnected) had.focus({ preventScroll: true });
+  }
+
+  // ---- times: "for 4 min" for what lasts, a clock or a day for what happened ----
+  let lostSince = 0;
+  const now = () => lostSince || app.now(); // what stands here while APAD does not answer is old: it does not count on
+  const lasts = (t) => { const d = Math.max(0, now() - t); return `for ${d < HOUR ? `${Math.max(1, Math.floor(d / MIN))} min` : d < DAY ? `${Math.floor(d / HOUR)} h` : `${Math.floor(d / DAY)} day${d < 2 * DAY ? "" : "s"}`}`; };
+  const dayOf = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  function stamp(t) {
+    const days = Math.round((dayOf(now()) - dayOf(t)) / DAY), d = new Date(t);
+    if (days <= 0) return app.clock(t);
+    if (days < 6) return d.toLocaleDateString(undefined, { weekday: "short" });
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() === new Date(now()).getFullYear() ? {} : { year: "numeric" }) });
+  }
+
+  // ---- a session's place: under which heading, since when, what its second line says ----
+  const HEAD = { asks: "Needs your answer", failed: "Stopped by an error", new: "New result", held: "Paused", stopped: "Stopped", runs: "Claude is working", idle: "Also open" };
+  function placeOf(s) {
+    const t = s.running ? s.turn : null, said = (t && t.text) || [];
+    if (!s.running) { const end = Date.parse(s.endedAt || s.startedAt); return s.failed && (s.seenAt || 0) < end ? { is: "failed", at: end, says: ["Claude Code ended with an error. Open the session to see its last screen."] } : { is: "stopped", at: end }; }
+    if (!t) return { is: "idle", at: Date.parse(s.startedAt) };
+    if (t.s === "ask") { const from = t.since || t.at; return { is: "asks", at: from, lasts: true, says: [...(said.length ? said : ["Claude has a question for you. Open the session to read it."]), ...(t.cut ? ["Open the session to read all of it."] : [])] }; }
+    if (t.s === "work") { return { is: "runs", at: t.from || t.at, lasts: true }; }
+    if (t.what === "error" && t.until && !t.reset) return { is: "held", until: t.until, at: t.at, lasts: true };
+    const at = Math.max(t.at, t.reset || 0);
+    if (t.s === "done" && (s.seenAt || 0) < at) return t.what === "error" ? { is: "failed", at, says: said.length ? said : ["Claude stopped because of an error. The session says which."] } : { is: "new", at, says: said.length ? said : null };
+    return { is: "idle", at };
+  }
+  const SORT = { asks: (a, b) => a.at - b.at }; // who has waited longest stands first; elsewhere the newest
+
+  const letters = (n) => { const w = String(n).split(/[-_.\s]+/).filter(Boolean); return (w.length > 1 ? [...w[0]][0] + [...w[1]][0] : [...(w[0] || n)].slice(0, 2).join("")).toUpperCase(); };
+  const HUE = (c) => Math.round(110 + (c * 275) / 9) % 360; // the server's HUES (projectlook.ts)
+  function tile(e, n, p) { cls(e, `p-tile${p ? "" : " grey"}`); text(e, letters(n)); const h = p ? String(HUE(p.colour || 0)) : ""; if (e.style.getPropertyValue("--h") !== h) e.style.setProperty("--h", h); }
+
+  // ---- one entry: a bold first line that tells it apart, then what it asks or does ----
+  const entries = new Map(), rows = new Map(), groups = new Map(); let made = 0;
+  function entry(s) {
+    let l = entries.get(s.id); if (l) return l;
+    const when = mk("span", "p-when"), first = mk("span", "p-name"), line = mk("span", "p-one", when, first), tx = mk("span", "p-tx", line), t = mk("span", "p-tile"), main = button("p-main", t, tx), dots = button("p-dots", drawn(DOTS));
+    t.setAttribute("aria-hidden", "true"); dots.setAttribute("aria-haspopup", "dialog");
+    main.onclick = () => app.open(s.id); dots.onclick = () => app.more(s.id);
+    l = mk("li", "", main, dots, mk("div", "p-answer")); l.dataset.sid = s.id; l._p = { when, first, line, tx, t, main, dots }; // .p-answer: the place where the choices of a question can be offered later
+    entries.set(s.id, l); return l;
+  }
+  function drawEntry(s, at, many) {
+    const l = entry(s), p = l._p, proj = app.project(s), title = s.title || (proj ? "New session" : ""), own = many || !proj, on = app.current() === s.id;
+    // the first line is the project's name; where that does not tell it apart (several of one project, none in the list), what it says or its title
+    const says = at.says || (title ? [title] : []), lead = own ? says[0] || s.name : s.name, rest = own ? [...says.slice(1), ...(lead === s.name ? [] : [s.name])] : says, short = !at.says; // a title may end after two lines; a question never does
+    cls(l, `p-now ${at.is}${on ? " on" : ""}`); tile(p.t, s.name, proj);
+    cls(p.line, `p-one${own && short ? " two" : ""}`); cls(p.first, own ? "p-lead" : "p-name"); name(p.first, lead); text(p.when, at.time);
+    while (p.tx.children.length - 1 > rest.length) p.tx.lastChild.remove();
+    while (p.tx.children.length - 1 < rest.length) p.tx.append(mk("span", "p-say"));
+    rest.forEach((t, i) => { const e = p.tx.children[i + 1]; cls(e, `p-say${short && !own ? " two" : ""}`); if (own && i === rest.length - 1 && lead !== s.name) name(e, t); else { e._name = undefined; text(e, t); } });
+    attr(p.main, "aria-current", on ? "true" : null); const what = (at.says || [title]).join(" "); attr(p.main, "aria-label", `${s.name}${what ? `: ${what}` : ""}${/[.?!…]$/.test(what) ? "" : "."} ${headOf(at)}, ${at.time}`);
+    attr(p.dots, "aria-label", `More for ${s.name}${title ? `, ${title}` : ""}`);
+    return l;
+  }
+  const headOf = (at) => (at.is === "held" ? `Paused until ${until(at.until)}` : HEAD[at.is]);
+  const until = (t) => app.clock(t, dayOf(t) > dayOf(now()) ? { weekday: "short" } : undefined);
+  function group(key, head, kind, els, more) {
+    let g = groups.get(key);
+    if (!g) { const h = mk("h2"), ul = mk("ul"); h.id = `p-h-${++made}`; ul.setAttribute("aria-labelledby", h.id); g = mk("div", "p-g", h, ul); groups.set(key, g); }
+    cls(g.children[0], kind); text(g.children[0], head); order(g.children[1], els);
+    if (more && !g._more) { g._more = button("p-more"); g.append(g._more); } else if (!more && g._more) { g._more.remove(); g._more = null; }
+    if (more) { text(g._more, more[0]); attr(g._more, "aria-expanded", more[1]); g._more.onclick = more[2]; }
+    return g;
+  }
+
+  // ---- a project: its name, when it was used last, and only where something is wrong a second line ----
+  function row(p, twin) {
+    let l = rows.get(p.path);
+    if (!l) {
+      const t = mk("span", "p-tile"), n = mk("span", "nm"), sub = mk("small"), r = mk("span", "p-r"), b = button("p-row", t, mk("span", "p-tx", n, sub), r, drawn(GO));
+      t.setAttribute("aria-hidden", "true"); l = mk("li", "", b); l._p = { t, n, sub, r, b }; b.onclick = () => app.openProject(p.path); rows.set(p.path, l);
+    }
+    const { t, n, sub, r, b } = l._p, care = app.care(p), parts = String(p.path).split(/[\\/]+/).filter(Boolean), where = twin ? `in ${parts.at(-2) || p.path}` : "", when = p.last ? stamp(p.last) : "";
+    tile(t, p.name, p); name(n, p.name); text(r, when); cls(sub, care ? "care" : ""); text(sub, care || where); hide(sub, !(care || where));
+    attr(b, "aria-label", [p.name, where, care, when && `last used ${when}`].filter(Boolean).join(", ")); l.dataset.project = p.name;
+    return l;
+  }
+  const latest = (a, b) => (b.last || 0) - (a.last || 0) || a.name.localeCompare(b.name);
+
+  // ---- the whole ----
+  let finding = null, allStopped = false, asked = null;
+  const scroll = $("panel-scroll"), list = $("panel-list"), calm = $("panel-calm"), note = $("panel-lost");
+  function draw() {
+    const all = app.projects(), loaded = app.loaded(), names = new Map(); for (const p of all) names.set(p.name.toLowerCase(), (names.get(p.name.toLowerCase()) || 0) + 1);
+    const rowOf = (p) => row(p, names.get(p.name.toLowerCase()) > 1), ses = app.sessions().map((s) => ({ s, at: placeOf(s) })), here = new Set(ses.map((x) => app.key(x.s.path))), out = [];
+    for (const x of ses) x.at.time = x.at.lasts ? lasts(x.at.at) : stamp(x.at.at);
+    say(ses);
+    for (const id of [...entries.keys()]) if (!ses.some((x) => x.s.id === id)) entries.delete(id);
+    for (const path of [...rows.keys()]) if (!all.some((p) => p.path === path)) rows.delete(path);
+    // the top: the search takes the place of the name and of New project; it is offered from nine projects on
+    if (finding !== null && all.length < 9 && !finding) finding = null;
+    hide($("panel-home"), finding !== null); hide($("panel-find"), finding === null); hide($("find-open"), all.length < 9); cls($("new-project"), loaded && !all.length ? "p-add none" : "p-add");
+    if (finding !== null) {
+      const q = finding.toLowerCase().trim(), hits = all.filter((p) => p.name.toLowerCase().includes(q) || (!!q && !!p.git && (p.git.branch || "").toLowerCase().includes(q))).sort(latest);
+      if (hits.length) out.push(group("find", q ? `${hits.length} ${hits.length === 1 ? "project" : "projects"} found` : "All projects", "", hits.map(rowOf)));
+      text(calm, hits.length ? "" : `No project has “${finding.trim()}” in its name.`); cls(calm, "p-calm");
+    } else {
+      for (const is of Object.keys(HEAD)) {
+        const mine = ses.filter((x) => x.at.is === is).sort((a, b) => (SORT[is] || ((c, d) => d.at - c.at))(a.at, b.at) || a.s.id.localeCompare(b.s.id)); if (!mine.length) continue;
+        const put = (key, head, l, more) => out.push(group(key, head, is, l.map((x) => drawEntry(x.s, x.at, ses.filter((y) => app.key(y.s.path) === app.key(x.s.path)).length > 1)), more));
+        if (is === "held") for (const u of [...new Set(mine.map((x) => x.at.until))].sort((a, b) => a - b)) put(`held ${u}`, `Paused until ${until(u)}`, mine.filter((x) => x.at.until === u));
+        else if (is === "stopped" && mine.length > 3) put(is, HEAD[is], allStopped ? mine : mine.filter((x, i) => i < 3 || x.s.id === app.current()), [allStopped ? "Show fewer" : `Show all ${mine.length}`, allStopped, () => { allStopped = !allStopped; draw(); }]);
+        else put(is, is === "new" && mine.length > 1 ? "New results" : HEAD[is], mine);
+      }
+      const rest = all.filter((p) => !here.has(app.key(p.path))).sort(latest); if (rest.length) out.push(group("projects", ses.length ? "Other projects" : "Projects", "", rest.map(rowOf)));
+      text(calm, loaded && !all.length ? "No projects yet." : ""); cls(calm, "p-calm phone");
+    }
+    hide(calm, !calm.textContent); order(list, out); for (const [k, g] of groups) if (!out.includes(g)) groups.delete(k);
+    below();
+  }
+  /** a new question is read out once, and nothing else */
+  function say(ses) {
+    const asks = ses.filter((x) => x.at.is === "asks"), ids = new Map(asks.map((x) => [x.s.id, x.at.at])), fresh = asked && asks.filter((x) => asked.get(x.s.id) !== x.at.at && x.s.id !== app.current()); asked = ids;
+    if (fresh && fresh.length) { const n = [...new Set(fresh.map((x) => x.s.name))], e = $("panel-live"), t = `${n.length > 2 ? `${n.length} projects` : n.join(" and ")} ${n.length > 1 ? "need" : "needs"} your answer`; e.textContent = ""; e.textContent = t; }
+  }
+  /** the names of the projects that ask, but for the session on the screen */
+  const asking = () => [...new Set(app.sessions().filter((s) => s.id !== app.current() && placeOf(s).is === "asks").map((s) => s.name))];
+  // the lower edge fades only while there is more below
+  function below() { const e = scroll, more = e.scrollHeight - e.clientHeight - e.scrollTop > 2; if (e.classList.contains("more-below") !== more) e.classList.toggle("more-below", more); const up = e.scrollTop > 2; if (e.classList.contains("more-above") !== up) e.classList.toggle("more-above", up); }
+  scroll.addEventListener("scroll", below, { passive: true }); if (window.ResizeObserver) new ResizeObserver(below).observe(scroll);
+
+  // ---- the foot: the tightest limit in words; near its end a card says it, above the row ----
+  const use = $("u-all"), card = $("panel-limit"), menu = $("apad-menu"); use.append(drawn(RING)); card.append(drawn(RING));
+  const ring = (box, pct) => { const r = box.querySelector(".p-ring"), on = r.lastChild; r.classList.toggle("none", pct === null); attr(on, "stroke-dasharray", pct === null || pct >= 100 ? null : `${Math.max(0, Math.round(pct))} 100`); };
+  function foot() {
+    const { main, sub, pct, near } = app.usage(), more = app.news();
+    hide(card, !near); hide(use, near); const box = near ? card : use; text(box.querySelector("b"), main); text(box.querySelector("small"), sub); hide(box.querySelector("small"), !sub); ring(box, pct);
+    attr(box, "aria-label", `Usage: ${main}${sub ? `. ${sub}` : ""}`); const small = menu.querySelector("small"); text(small, more); hide(small, !more); $("panel-foot").classList.toggle("two", !!more);
+  }
+  use.onclick = card.onclick = () => app.openUsage(); menu.onclick = () => app.openMenu();
+
+  // ---- not connected: what stands here is old, nothing here can be pressed (the focus stays where it is) ----
+  const panel = $("panel");
+  function lost(since, words = []) {
+    if (!!since !== !!lostSince) { panel.classList.toggle("lost", !!since); lostSince = since; for (const b of panel.querySelectorAll("button, input")) attr(b, "aria-disabled", since ? "true" : null); draw(); foot(); }
+    hide(note, !since); if (since) { const l = words.map((t, i) => [i ? "p" : "b", t]); if (note.textContent !== words.join("")) note.replaceChildren(...l.map(([tag, t]) => mk(tag, "", t))); }
+  }
+  for (const ev of ["click", "beforeinput"]) panel.addEventListener(ev, (e) => { if (lostSince) { e.preventDefault(); e.stopPropagation(); } }, true);
+
+  // ---- the search ----
+  function find(on) { finding = on ? "" : null; $("find").value = ""; draw(); if (on) $("find").focus(); else if (!$("find-open").hidden) $("find-open").focus(); }
+  $("find-open").onclick = () => find(true); $("find-shut").onclick = () => find(false); $("find").addEventListener("input", () => { finding = $("find").value; draw(); scroll.scrollTop = 0; });
+  $("new-project").onclick = () => app.newProject();
+
+  // ---- a phone: the panel is a drawer over the page, which cannot be reached meanwhile ----
+  const narrow = matchMedia("(max-width: 720px)"), opener = $("panel-toggle"), behind = ["strip", "main", "keys"].map($);
+  const open = () => document.body.classList.contains("panel-open");
+  const settle = () => { const over = narrow.matches && open(); for (const e of behind) if (e.inert !== over) e.inert = over; attr(opener, "aria-expanded", String(open())); };
+  function show(on, focus = false) { if (open() !== on) document.body.classList.toggle("panel-open", on); settle(); if (focus && narrow.matches) (on ? panel.querySelector("button:not([hidden])") : opener).focus({ preventScroll: true }); }
+  opener.onclick = () => show(!open(), true); $("panel-shut").onclick = () => show(false, true); narrow.addEventListener("change", settle);
+  new MutationObserver(settle).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  // Escape acts only while the focus is in here: in the terminal it is Claude's
+  panel.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (finding !== null) { e.preventDefault(); if (!lostSince) find(false); } else if (narrow.matches && open()) { e.preventDefault(); show(false, true); } });
+
+  return { draw, foot, lost, asking, show, open, find, isLost: () => !!lostSince };
+};

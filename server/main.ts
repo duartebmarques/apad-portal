@@ -1204,7 +1204,8 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/conversations" && req.method === "GET") {
     const proj = projects.resolve(url.searchParams.get("path"));
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
-    return json(projects.conversations(proj.path, Math.max(0, Math.min(1e6, Number(url.searchParams.get("from")) || 0))));
+    const r = projects.conversations(proj.path, Math.max(0, Math.min(1e6, Number(url.searchParams.get("from")) || 0)));
+    return json({ ...r, conversations: r.conversations.map((c) => ({ ...c, title: c.title && sessions.hide(c.title) })) }); // a last prompt can hold a key (D131 f)
   }
   if (p === "/api/notes" && req.method === "GET") return json(await notes.get(url.searchParams.has("nav"))); // D101 (g)
   if (p.startsWith("/api/notes/") && req.method === "POST") { const told = notes.untold(), r = await notes.call(p.slice(11), await body(req)); if (told !== notes.untold()) broadcast({ type: "config", info: configInfo() }); return json(r.body, r.status); }

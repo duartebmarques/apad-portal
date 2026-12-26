@@ -612,17 +612,15 @@
     if (g.canUpdate) el.append(" ", btn("banner-act", "Get newer code", "Downloads the newer version of this project's code from its server into this folder. It is offered only when nothing here is unsaved in git, so nothing of yours is touched.", () => gitUpdate(g.path, false, (ng) => { if (ng) renderLaunchGit(ng); })));
   }
   // D132: the project's private copy on GitHub, kept by APAD itself: one line, and a button only where the user decides.
-  // What needs the user is a tag on the project's row too; `copyShow`: the dialog was opened for this line
-  const copies = new Map(); let copyShow = false;
+  // What needs the user stands in words in the project's row too
+  const copies = new Map();
   const copyOf = (p) => copies.get(pkey(p.path));
   function setCopy(path, c) {
     const k = pkey(path), was = copies.get(k); if (c) copies.set(k, c); else copies.delete(k);
-    if (!!(c && c.needs) !== !!(was && was.needs)) { renderProjects(); noticeDot(); }
+    if (!!(c && c.needs) !== !!(was && was.needs)) { panel.draw(); noticeDot(); }
     if ($("launch").open && launchProject && pkey(launchProject.path) === k) renderCopy(c);
   }
   const loadCopy = (p) => api("/api/backup?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderCopy(r.copy); }).catch(() => {});
-  const copyRow = (p) => { const d = document.createElement("div"); d.className = "rd-line"; d.append(btn("rules-due rd-need rd-short copy-due", `<span class="rd-in"><span class="rd-chip">not backed up</span></span>`, `${p.name}: its private copy on GitHub waits for you. ${copyOf(p).why || ""}`, () => openCopy(p))); return d; };
-  function openCopy(p) { copyShow = true; openLaunch(p); }
   const signInGitHub = () => info.githubSaved ? btn("banner-act", USE_SIGN_IN, "Removes the saved GitHub token; APAD then uses your sign-in to GitHub", useSignIn) : btn("banner-act", "Sign in to GitHub…", "Opens the sign-in to GitHub", () => { if ($("launch").open) $("launch").close(); goGitHub(); });
   // a saved token that is refused, or lacks a right: the plain sign-in takes its place (another account: asked first)
   const USE_SIGN_IN = "Use the sign-in instead";
@@ -703,7 +701,6 @@
     if (c.state === "stopped") acts.append(" ", btn("banner-act quiet", "Start again", "APAD keeps the private copy current again", act({ do: "start" })));
     else if (c.state !== "off") acts.append(" ", btn("banner-act quiet", "Stop", "No more is sent from this project; what is on GitHub stays there", act({ do: "stop" })));
     if (acts.children.length) el.append(" ", acts);
-    if (copyShow) { copyShow = false; el.scrollIntoView({ block: "center" }); }
   }
   // a button that hands the problem to Claude: a new session in the dialog's project, with these words as its first message
   const ASKS = "Opens a Claude Code session in this project and asks it";
@@ -729,7 +726,6 @@
     return `Safety checks are only partly on, because another program put its own check in place of APAD's: ${missing.includes("pre-commit") ? "" : "keys are still refused; "}${not.join(", and ")}.${ff}`;
   }
   const GUARDS = "Every change that Claude saves in the project's history is checked: no keys or passwords get in, and the main branch takes only code that passed the project's self-test. Unfinished work is saved on another branch";
-  const gateRow = (p) => { const d = document.createElement("div"); d.className = "rd-line"; d.append(btn("rules-due rd-need rd-short gate-due", `<span class="rd-in"><span class="rd-chip">self-test fails</span></span>`, `${p.name}: its last self-test failed. Click to see more`, () => openLaunch(p))); return d; };
   // D135: the project's mockups in the user's Penpot: how many, the way there, and why one waits
   const loadMockups = (p) => api("/api/penpot?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderMockups(r.mockups); }).catch(() => {});
   function renderMockups(m) {
@@ -927,10 +923,10 @@
     wantOpen = true;
     $("placeholder").hidden = true;
     setCurrentTitle();
-    document.body.classList.remove("rail-open");
+    panel.show(false);
     banner("");
     connect();
-    renderSessions();
+    drawSessions();
     renderUsage();
     term.focus();
   }
@@ -1031,7 +1027,7 @@
 
   function clearCurrent() {
     closeSelect(); showCode(""); detach(); current = null; term.reset(); stale(false); ptySize = null; sizeHint();
-    $("placeholder").hidden = false; setCurrentTitle(); banner(""); renderUsage();
+    $("placeholder").hidden = false; setCurrentTitle(); banner(""); drawSessions(); renderUsage();
   }
 
   // ---- helpers ----
@@ -1055,35 +1051,15 @@
     if (h >= 1) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
     return `${Math.max(1, m)}m`;
   }
-  const durShort = (ms) => dur(ms).split(" ")[0]; // its largest unit alone: "29d"
   // compact (QB-07): <$0.01 · $0.42 · $12.30 · $123 · $1.2k · $12k
   const money = (n) => (n == null || !isFinite(n) || n < 0 ? "–" : n > 0 && n < 0.01 ? "<$0.01" : n < 100 ? `$${n.toFixed(2)}` : n < 1000 ? `$${Math.round(n)}` : n < 10000 ? `$${(n / 1000).toFixed(1)}k` : `$${Math.round(n / 1000)}k`);
 
-  // ---- usage strip (R7: always on screen) ----
+  // ---- usage: the tightest limit in words at the panel's foot, every limit in the dialog Usage ----
   let usage = null, clockSkew = 0;
   const now = () => Date.now() + clockSkew;
-  const billingNote = () => (usage && usage.billing === "api" ? "real API spend" : "API-equivalent, not billed");
 
-  // D72 meters: one per window (5h, week, each model's week) — a bar, the number, the time to its reset; colour as the
-  // limit nears (75 % amber, 90 % red); "updated … ago" says how current they are, and a click asks for fresh ones (D71)
-  const SPAN = { "5h": 5 * 3600e3, week: 7 * 86400e3 };
-  let oldData = false; // numbers older than an hour: their countdowns are not shown (they would be wrong)
-  let topMeter = null; // the tightest limit: all a phone shows until the bar is tapped
-  function meter(label, x, span, full) { return meterHtml(label, x, span, full).replace('class="meter', `class="meter${x === topMeter ? " u-tight" : ""}`); }
-  function meterHtml(label, x, span, full) {
-    const name = `<b class="m-name${label.replace(/<.*/, "").length > 8 ? " m-long" : ""}">${label}</b>`; // m-long: folded on a phone, a long name is cut before the reset time
-    if (!x) return `<span class="meter m-none" title="${esc(full)}: not reported">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span></span>`;
-    const left = x.resetsAt ? x.resetsAt - now() : null;
-    if (left !== null && left <= 0) return `<span class="meter m-none" title="${esc(full)}: renewed at ${clock(x.resetsAt, DAY)}; fresh numbers are on their way">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span><small class="m-reset">window reset · new number soon</small></span>`;
-    if (!(x.pct >= 0 && x.pct <= 1000) || (left !== null && left > span * 1.1)) return `<span class="meter warn" title="${esc(full)}: implausible value from Claude Code (${esc(String(x.pct))}%)">${name}<span class="m-bar"><i></i></span><span class="m-pct">?</span></span>`;
-    const lim = x.pct >= 100, { cls: lv, flag } = limitSign(x.pct), at = x.resetsAt ? clock(x.resetsAt, { weekday: "short" }) : "";
-    // the time into the window as Claude Code said it (D71): only while that is recent, and not once the limit is reached
-    const into = !lim && !oldData && left !== null && x.into && now() - x.into.at < 15 * 60e3 ? esc(x.into.text) : "";
-    const tip = `${full}: ${Math.round(x.pct)}% used${lim ? " — limit reached" : ""}${into ? `, time into the window: ${x.into.text}` : ""}${at ? `, resets ${at} (in ${dur(left)})` : ""}`;
-    return `<span class="meter${lv}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(x.pct)}" aria-label="${esc(tip)}" title="${esc(tip)}">${name}<span class="m-bar"><i style="width:${Math.min(100, Math.max(2, x.pct))}%"></i></span><span class="m-pct">${flag}${pct(x.pct)}</span>${into ? `<small class="m-into">${into}</small>` : ""}${lim ? `<small class="m-reset m-lim"><span class="m-lw">limit · </span>back in ${left !== null ? dur(left) : "?"}</small>` : left !== null ? `<small class="m-reset"><span class="m-rl">resets </span><span class="m-rl2">in </span>${dur(left)}</small>` : ""}</span>`;
-  }
-  // D74d: the strip is rendered often (usage pushes); its DOM is replaced only when the markup changed, so the
-  // element under the mouse and its tooltip stay put
+  const SPAN = { "5h": 5 * 3600e3, week: 7 * 86400e3 }; // how long each window is
+  // D74d: numbers come often; what they show is replaced only when the markup changed, so the element under the mouse stays put
   const htmlSink = (el) => ({ classList: el.classList, set innerHTML(v) { if (el._apadHtml !== v) { el.innerHTML = v; el._apadHtml = v; } } });
   function usageNow() {
     const a = usage && usage.account, nat = (usage && usage.native) || {}, noplan = nat.state === "noplan"; // D74b: this sign-in has no plan view — said plainly, not an error to retry
@@ -1093,60 +1069,24 @@
   /** no numbers can come at all, and why */
   const usageBlocked = (nat) => (info.claude && (info.claude.statusLineBlocked || (info.claude.missingCaps || []).includes("settings") || info.claude.state === "rejects-flags") && nat.state !== "ok"
     ? info.claude.statusLineBlocked || (info.claude.state === "rejects-flags" ? "the Claude command does not accept APAD's options" : "this Claude Code is too old to report it to APAD") : "");
-  const hitLimit = (x) => x && x.pct >= 100 && x.resetsAt && x.resetsAt > now(), nearLimit = (x) => x && x.pct >= 90 && x.pct < 100 && x.resetsAt && x.resetsAt > now();
-  function renderUsage() {
-    const acc = htmlSink($("u-account")), ses = htmlSink($("u-session")), { a, nat, api, busy, noplan, why, offline } = usageNow();
-    const tipOf = () => noplan ? `${nat.why || ""}. Numbers come from Claude Code sessions on this computer when there are any. Click to ask again.` : why ? `${why}: ${nat.why || "no reason given"}. Click to ask Claude Code again (no model request, free).` : "Ask Claude Code for fresh numbers (no model request, free)";
-    // on a phone the sign is drawn: as a letter its size is that of whichever font the system has it in, and it ran into the text (Windows)
-    const SIGN = `<svg class="u-ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6l2.5 2.5M20.5 3.5v5h-5"/></svg>`;
-    const refresh = (label, cls, spoken) => `<button type="button" class="u-upd${cls}" data-refresh aria-label="${esc(spoken)}" title="${esc(tipOf())}"><span class="u-sign" aria-hidden="true"><span class="u-ul">${ic("again", 1)}</span>${SIGN}</span><span class="u-lbl"> ${label}</span></button>`;
-    const help = `<button type="button" class="u-upd u-help" data-help title="What to do when it keeps failing">Still failing?</button>`;
-    acc.classList.remove("u-old");
-    if (api && !a) {
-      acc.innerHTML = `<span class="u-msg" title="API-key billing has no plan windows; cost per session is real spend">API-key billing: no plan limits — cost per session below</span>`;
-    } else if (!a && usageBlocked(nat)) {
-      acc.innerHTML = `<span class="u-msg">Plan usage unavailable: ${esc(usageBlocked(nat))}</span>`;
-    } else if (!a) {
-      acc.innerHTML = busy || nat.state === "idle" || !nat.state ? `<span class="u-msg">Plan usage: asking Claude Code…</span>`
-        : noplan ? `<span class="u-msg" title="${esc(tipOf())}">Plan usage: ${esc(why)} — shown here once a Claude Code session on this computer reports it<span class="u-ok">. Sessions work as usual.</span></span>`
-        : `<span class="u-msg warn" title="${esc(tipOf())}">Can't show plan usage yet — ${esc(why || "no numbers")}<span class="u-ok">. Sessions work as usual.</span></span>${refresh("Try again", " u-btn", `Try again for fresh numbers${why ? `, ${why}` : ""}`)}${help}`;
-    } else {
-      const age = now() - a.at, old = age > 3600e3; oldData = old;
-      acc.classList.toggle("u-old", old); // D70: numbers older than an hour are history, not now
-      topMeter = [a.fiveHour, a.sevenDay, ...(a.models || [])].filter((x) => x && !(x.resetsAt && x.resetsAt <= now())).sort((x, y) => y.pct - x.pct)[0] || a.fiveHour;
-      const models = (a.models || []).map((m) => meter(`${esc(m.name)}<span class="m-wk"> week</span>`, m, SPAN.week, `${m.name}, this week`)).join("");
-      const ago = (ms, f) => (ms < 60000 ? "just now" : `${f(ms)} ago`), shown = offline ? Math.max(age, 60000) : age;
-      // the button's text: whole (.u-ul) where there is room, on a phone (.u-ph) the age in its largest unit, which its fixed width holds
-      const from = why && a.from !== "native" ? `from ${a.from === "machine" ? "a Claude Code session" : "an APAD session"}, ` : "updated "; // D74c: Claude Code's /usage failing → say where these numbers came from (not "updated")
-      const whole = offline ? `numbers from ${ago(shown, dur)}` : busy ? "updating…" : old ? "Try again" : from + ago(age, dur); // old: the age is already said first
-      const brief = busy && !offline ? "asking…" : ago(shown, durShort), ageTxt = `<span class="u-ul">${whole}</span><span class="u-ph">${brief}</span>`;
-      const note = offline ? "" : why && !busy ? why : "";
-      const until = (x) => `${clock(x.resetsAt, { weekday: "short" })}<span class="u-xl"> (in ${dur(x.resetsAt - now())})</span>`;
-      const hit = hitLimit, near = nearLimit;
-      const lim = old ? [] : [hit(a.fiveHour) && `5-hour limit reached — Claude Code can't answer until ${until(a.fiveHour)}`,
-        hit(a.sevenDay) && `Weekly limit reached — Claude Code can't answer until ${until(a.sevenDay)}`,
-        ...(a.models || []).filter(hit).map((m) => `<span class="u-ln">${esc(m.name)}</span> week limit reached — <span class="u-xl">no ${esc(m.name)} </span>until ${until(m)}; <span class="u-xl">switch model in the session (</span>type /model<span class="u-xl">)</span> to go on`),
-        near(a.sevenDay) && `<i class="u-near">Week ${Math.round(a.sevenDay.pct)}% — every model stops at 100%; resets ${until(a.sevenDay)}</i>`,
-        near(a.fiveHour) && `<i class="u-near">5h ${Math.round(a.fiveHour.pct)}% — Claude Code stops at 100%; resets ${until(a.fiveHour)}</i>`].filter(Boolean);
-      acc.innerHTML = (lim.length ? `<span class="u-limit" role="status">${lim.map((t) => `<span>${t}</span>`).join("")}</span>` : "") + (old ? `<span class="u-asof"><span class="u-ul">as of ${dur(age)} ago</span><span class="u-ph">${durShort(age)} ago</span></span>` : "") + `<span class="meters">${meter("5h", a.fiveHour, SPAN["5h"], "5-hour window")}${meter("Week", a.sevenDay, SPAN.week, "This week, all models")}${models}</span>`
-        + (note ? `<span class="u-note">${esc(note)}</span>` : "") // a phone's button has a fixed width and shows only the age (.u-ul is hidden there, .u-ph shown): this is said under the limits
-        + refresh(`${ageTxt}${why && !busy ? `<span class="u-ul"> · <span class="u-why">${esc(why)}${old || noplan ? "" : " — try again"}</span></span>` : ""}`, age > 15 * 60e3 && !busy ? " stale" : busy ? " u-busy" : "", `Fresh numbers, ${brief}${note ? `, ${note}` : ""}`) + (why && !busy && old && !noplan ? help : "");
-      oldData = false;
-    }
-    const su = current && usage && usage.sessions[current.id];
-    if (!current) ses.innerHTML = "";
-    else if (!su || (su.model == null && su.ctxPct == null && su.costUsd == null)) ses.innerHTML = `<span class="u-msg">This session: no numbers yet</span>`;
-    else {
-      // QB-09: numbers of a session that is not running are its final ones
-      const fin = current.running ? "" : `<span class="u-item u-final" title="final numbers of a session that is no longer running">${current.state === "interrupted" ? "interrupted" : "ended"}</span>`;
-      ses.innerHTML = fin + `<span class="u-item u-model">${esc(su.model || "model ?")}</span>` +
-        `<span class="u-item${level(su.ctxPct)}" title="context window used"><b>context</b> ${pct(su.ctxPct)}</span>` +
-        `<span class="u-item" title="session cost — ${billingNote()}"><b>cost</b> ${money(su.costUsd)} <small class="u-bill">${usage.billing === "api" ? "real API spend" : `<span class="u-ae">API-equivalent, </span>not billed`}</small></span>`;
-    }
-    drawUsageBox();
+  /** the panel's foot: `main` and `sub` = its two lines, `pct` = its ring (null = none), `near` = the card above the foot says it */
+  function footUsage() {
+    const { a, api, busy, noplan, offline, nat } = usageNow();
+    if (api && !a) return { main: "No plan limits", sub: "Paid with your API key", pct: null };
+    // a number that cannot be right, or of a window that is over, says nothing
+    const known = !a ? [] : [["5-hour limit", a.fiveHour, SPAN["5h"]], ["weekly limit", a.sevenDay, SPAN.week], ...(a.models || []).map((m) => [`${m.name} limit`, m, SPAN.week])]
+      .filter(([, x, span]) => x && x.pct >= 0 && x.pct <= 1000 && !(x.resetsAt && (x.resetsAt <= now() || x.resetsAt - now() > span * 1.1)));
+    if (!known.length) return { main: "5-hour limit: not known", sub: a || busy || (!noplan && (nat.state === "idle" || !nat.state)) ? "Asking Claude Code…" : "Sessions work as usual", pct: null };
+    const [name, x] = known.sort((p, q) => q[1].pct - p[1].pct)[0], age = now() - a.at, old = age > 3600e3, pct = Math.round(x.pct), left = x.resetsAt ? x.resetsAt - now() : null, big = name.replace(/^./, (c) => c.toUpperCase());
+    const at = left === null ? "" : clock(x.resetsAt, left > 20 * 3600e3 ? { weekday: "short" } : undefined);
+    if (x.pct >= 90 && !old && !offline) return x.pct >= 100
+      ? { near: true, pct: 100, main: `${big} reached`, sub: `${x.name ? `Claude can go on with another model: type /model in the session. ${x.name} is back` : "Claude can work again"} ${at ? `from ${at}` : "after the reset"}.${x.name ? "" : " Your sessions stay as they are."}` }
+      : { near: true, pct, main: `${pct} % of your ${name} used`, sub: `At 100 % ${x.name ? `${x.name} stops` : "Claude pauses"}${at ? ` until ${at}` : ""}.` };
+    return { main: `${big}: ${pct} % used`, sub: offline ? "" : old ? `As of ${dur(age).split(" ")[0].replace(/(\d)([a-z])/, "$1 $2")} ago` : at ? `Resets ${left > 20 * 3600e3 ? "" : "at "}${at}` : "", pct };
   }
+  function renderUsage() { panel.foot(); drawUsageBox(); }
   // ---- the dialog Usage: the same numbers whole, each limit in words, with the age, Ask again, the help and this
-  // session. The strip's Details opens it; it is drawn while it is open, and only what changed ----
+  // session. The panel's foot opens it; it is drawn while it is open, and only what changed ----
   function limitRow(name, x, span, old) {
     const left = x && x.resetsAt ? x.resetsAt - now() : null, bar = (n) => `<span class="m-bar"><i style="width:${n > 0 ? Math.min(100, Math.max(2, n)) : 0}%"></i></span>`;
     const row = (says, more, n = 0, cls = "") => `<li class="ul${cls}"><p><b>${esc(name)}</b> <span class="ul-n">${says}</span></p>${bar(n)}${more ? `<small>${more}</small>` : ""}</li>`;
@@ -1175,7 +1115,7 @@
         + line("Cost", money(su.costUsd), usage.billing === "api" ? "Real spend: it is billed to your API key." : "What it would cost over Claude's API. Not billed: your plan covers it.")}`;
   }
 
-  // ---- sessions rail ----
+  // ---- the sessions ----
   let lastSessions = [];
   let releaseAsked = false; // D68: the release check of the portal opening, once per page
   let updateOffered = ""; const seenEnded = new Set();
@@ -1198,9 +1138,8 @@
       if (again) attach(again);
       if (fresh) { const was = current.running; current = fresh; setCurrentTitle(); if (!fresh.running) endedBanner(fresh); if (was !== fresh.running) try { renderGetStarted(); } catch {} }
     }
-    renderSessions();
-    tell.check();
-    if (changed("live", list.filter((s) => s.running).map((s) => [s.path, s.name]))) renderProjects(); else renderHome(); // the rows show only how many run
+    drawSessions(); entryShown();
+    tell.check(); offerTell();
     renderParallel(); askWork();
   }
 
@@ -1229,13 +1168,14 @@
   const byRank = (a, b) => rank(a) - rank(b) || b.startedAt.localeCompare(a.startedAt);
   const waits = (s) => { const t = turnOf(s); return !!t && t.kind !== "work"; };
   function seeTurn() {
-    const s = current && looking() && lastSessions.find((x) => x.id === current.id);
-    if (!s || !s.turn || s.turn.s !== "done" || (s.seenAt || 0) >= s.turn.at) return false;
-    s.seenAt = s.turn.at; // here at once; the other pages hear it from the server. Lost on the way: the next push says "not seen", and it is sent again
+    const s = current && looking() && lastSessions.find((x) => x.id === current.id), t = s && s.turn;
+    const at = !s ? 0 : !s.running ? (s.failed && Date.parse(s.endedAt)) || 0 : t && t.s === "done" ? Math.max(t.at, t.reset || 0) : 0; // a result, an error, a limit that has reset, an end with an error
+    if (!at || (s.seenAt || 0) >= at) return false;
+    s.seenAt = at; // here at once; the other pages hear it from the server. Lost on the way: the next push says "not seen", and it is sent again
     api(`/api/sessions/${s.id}/seen`, { method: "POST", body: JSON.stringify({ at: s.seenAt }) }).catch(() => {});
     return true;
   }
-  const seeNow = () => { if (seeTurn()) { renderSessions(); renderHome(); } };
+  const seeNow = () => { if (seeTurn()) drawSessions(); };
   addEventListener("focus", seeNow); document.addEventListener("visibilitychange", seeNow);
   // Notifications: this browser's own permission and its own switch. A phone's browser has no such call for a page.
   const tell = (() => {
@@ -1248,7 +1188,7 @@
       try { localStorage.setItem(KEY, yes ? "yes" : "no"); } catch {}
       return on();
     };
-    /** offered in the rail until it was answered once, here or in Settings */
+    /** offered once, until it was answered here or in Settings */
     st.offer = () => { try { return can && N().permission === "default" && !localStorage.getItem(KEY); } catch { return false; } };
     st.check = () => {
       for (const s of lastSessions) {
@@ -1267,80 +1207,49 @@
     };
     return st;
   })();
-  window.apad.tell = tell; window.apad.showCode = (code) => { current = { ...current, taskId: "gh-login" }; showCode(code); }; window.apad.goGitHub = goGitHub; window.apad.withInfo = (x) => setInfo({ ...info, ...x }); window.apad.setCopy = setCopy; window.apad.setUsage = setUsage; window.apad.setFails = (path, on) => { for (const p of lastProjects.projects) if (pkey(p.path) === pkey(path)) p.git = { ...p.git, fails: on || undefined }; renderProjects(); noticeDot(); }; // tests
-  $("tell-me").onclick = async () => {
-    const ok = await tell.set(true); renderSessions();
-    topnote(ok ? "This browser now shows a notification when a session waits for you while you are elsewhere. Switch it off in APAD menu → Settings." : "The browser did not allow notifications. The list of sessions and this tab's title still show which session waits for you.", [{ label: "OK", quiet: true, run: () => topnote("") }]);
-  };
+  window.apad.tell = tell; window.apad.showCode = (code) => { current = { ...current, taskId: "gh-login" }; showCode(code); }; window.apad.goGitHub = goGitHub; window.apad.withInfo = (x) => setInfo({ ...info, ...x }); window.apad.setCopy = setCopy; window.apad.setUsage = setUsage; window.apad.setFails = (path, on) => { for (const p of lastProjects.projects) if (pkey(p.path) === pkey(path)) p.git = { ...p.git, fails: on || undefined }; panel.draw(); noticeDot(); }; window.apad.refresh = refresh; window.apad.leave = () => clearCurrent(); // tests
+  /** the first time a session tells what it does: one note, answered once */
+  let tellOffered = false;
+  function offerTell() {
+    if (tellOffered || !$("topnote").hidden || !tell.offer() || !lastSessions.some((s) => s.running && s.turn)) return; tellOffered = true;
+    const OK = [{ label: "OK", quiet: true, run: () => topnote("") }];
+    topnote("APAD can show a notification on this computer when a session waits for you while you are elsewhere.", [
+      { label: "Notify me", run: async () => topnote((await tell.set(true)) ? "This browser now shows a notification when a session waits for you while you are elsewhere. Switch it off in APAD menu → Settings." : "The browser did not allow notifications. The side panel and this tab's title still show which session waits for you.", OK) },
+      { label: "Not now", quiet: true, run: () => { tell.set(false); topnote(""); } }]);
+  }
 
-  function renderSessions() {
-    seeTurn();
-    const n = lastSessions.filter(waits).length; document.title = n ? `(${n}) APAD` : "APAD"; noticeDot();
-    $("tell-me").hidden = !tell.offer() || !lastSessions.some((s) => s.running && s.turn);
-    const ul = $("sessions"); ul.replaceChildren();
-    $("clear-ended").hidden = !lastSessions.some((s) => s.state === "ended");
-    $("sessions-sec").hidden = !lastSessions.length;
-    const isCurrent = (s) => !!current && current.id === s.id;
-    const all = [...lastSessions].sort(byRank), ended = all.filter((s) => s.state === "ended"), open = all.filter((s) => s.state !== "ended");
-    const more = (text, on, press) => { const l = li("more"), b = btn("item", text, "", press); b.setAttribute("aria-expanded", String(on)); l.append(b); ul.append(l); };
-    // one scroll container (QB-10): beyond 8 entries show the first 6 (+ the focused one) and a toggle
-    const COLLAPSE = 8, SHOW = 6;
-    for (const s of open.length > COLLAPSE && !sessionsExpanded ? open.filter((s, i) => i < SHOW || waits(s) || isCurrent(s)) : open) row(s);
-    if (open.length > COLLAPSE) more(sessionsExpanded ? "show fewer" : `show all ${open.length} sessions`, sessionsExpanded, () => { sessionsExpanded = !sessionsExpanded; renderSessions(); });
-    // the ended ones are one line until it is pressed; the one on screen always has its row
-    if (ended.length) more(`${ic(endedOpen ? "down" : "go", 1)} ${ended.length} ended`, endedOpen, () => { endedOpen = !endedOpen; renderSessions(); });
-    for (const s of ended) if (endedOpen || isCurrent(s)) row(s);
-    // every row is the same three lines: the project and the session's own name; the state; the time and the numbers
-    function row(s) {
-      const l = li((isCurrent(s) ? "active " : "") + "sess");
-      l.dataset.sid = s.id;
-      const turn = turnOf(s), own = s.label && s.label !== s.name ? s.label : "";
-      const tip = `${fullTitle(s)}\n${s.path}\nstarted ${clock(s.startedAt, DAY)}${s.endedAt ? `\n${s.state} ${clock(s.endedAt, DAY)}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
-      const top = `<span class="dot ${esc(s.state)}${turn ? ` turn-${turn.kind}` : ""}"></span><span class="nm">${esc(s.name)}</span>${own ? ` <span class="own">${esc(own)}</span>` : ""}`;
-      const sb = btn("item", `<span class="s-top">${top}</span><small>${rowLine(s)}</small>`, tip, () => attach(s));
-      sb.setAttribute("aria-label", `${fullTitle(s, ", ")} — ${turn ? turn.text : s.state}`); // accessible name = project, name (QB-10)
-      const acts = document.createElement("span"); acts.className = "acts";
-      l.append(sb, acts);
-      acts.append(btn("act", ic("edit"), "Rename session", async () => {
-        const label = prompt("Session label — leave empty and OK to clear it (then only the project's name is shown)", s.label || "");
-        if (label === null) return;
-        try { await api(`/api/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ label }) }); } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
-      }));
-      if (s.canResume) acts.append(btn("act", ic("again"), "Resume this conversation (claude --resume)", () => resumeSession(s)));
-      acts.append(btn("act", ic("x"), s.running ? "Kill session" : "Dismiss session", async () => {
-        if (s.running) {
-          // kill keeps the entry (ended, final screen viewable); a second × dismisses it
-          if (!(await ask(`Close the running session "${sessionTitle(s)}"?\nClaude Code stops in it; once it has answered, the conversation can be continued later with Resume.`, "Close the session", true))) return;
-          try { await api(`/api/sessions/${s.id}/kill`, { method: "POST" }); } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
-          return;
-        }
-        try { await api(`/api/sessions/${s.id}`, { method: "DELETE" }); } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
-        if (current && current.id === s.id) clearCurrent();
-      }));
-      l.style.setProperty("--acts", acts.childElementCount); // the room the second line leaves them
-      ul.append(l);
-    }
-  }
-  /** a row's other two lines: the state alone, then time · context · cost */
-  function rowLine(s) {
-    const e = new Date((s.state === "ended" && s.endedAt) || s.startedAt), today = e.toDateString() === new Date().toDateString();
-    const turn = turnOf(s), su = usage && usage.sessions[s.id];
-    const nums = su ? [su.ctxPct != null && `${pct(su.ctxPct)} context`, su.costUsd != null && money(su.costUsd)].filter(Boolean).join(" · ") : "";
-    const state = turn ? `<span class="turn-${turn.kind}">${turn.text}</span>` : `<span class="st-${esc(s.state)}">${s.state === "live" ? "running" : esc((s.state === "ended" && s.endReason) || s.state)}</span>`;
-    const bits = [today ? clock(e) : e.toLocaleDateString([], { month: "short", day: "numeric" })];
-    if (nums) bits.push(`<span class="mini" title="context used · cost (${billingNote()})">${nums}</span>`);
-    return `<span class="s-state">${state}</span><span class="s-nums">${bits.join(" · ")}</span>`;
-  }
-  /** new numbers change the rows in place: a row made anew would lose the focus and a press under way */
-  function rowNumbers() {
-    for (const l of $("sessions").querySelectorAll("li.sess")) {
-      const s = lastSessions.find((x) => x.id === l.dataset.sid), el = l.querySelector("small"), html = s && rowLine(s);
-      if (s && el._html !== html) { el.innerHTML = html; el._html = html; }
-    }
-  }
-  let sessionsExpanded = false, endedOpen = false;
+  // ---- the side panel (web/panel.js) ----
+  const panel = window.apadPanel({
+    sessions: () => lastSessions, projects: () => lastProjects.projects, loaded: () => lastProjects !== NOT_ASKED, current: () => (current ? current.id : null), now, clock, key: pkey,
+    project: (s) => (s.mode === "task" ? null : projOf(s.path)), care: (p) => [copyOf(p) && copyOf(p).needs && "Not backed up", p.git && p.git.fails && "Its self-test fails"].filter(Boolean).join(". "),
+    open: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) attach(s); }, more: (id) => entryActs(id), openProject: (path) => { const p = projOf(path); if (p) openLaunch(p); },
+    usage: footUsage, news: menuNews, openUsage: () => { $("usage-box").showModal(); drawUsageBox(); }, openMenu: () => openMenu(), newProject: () => newProject(),
+  });
+  function drawSessions() { seeTurn(); const n = lastSessions.filter(waits).length; document.title = n ? `(${n}) APAD` : "APAD"; panel.draw(); noticeDot(); renderHome(); }
 
-  // ---- projects rail ----
+  // what can be done with a session, behind the dots of its entry
+  let entryId = "";
+  const entryDo = async (path, opts) => { try { await api(path, opts); return true; } catch (e) { if (e.message !== "unauthorized") alert(e.message); return false; } };
+  const hideSession = async (s) => { if (await entryDo(`/api/sessions/${s.id}`, { method: "DELETE" }) && current && current.id === s.id) clearCurrent(); };
+  function entryActs(id) {
+    const s = lastSessions.find((x) => x.id === id); if (!s) return; entryId = id;
+    const p = s.mode === "task" ? null : projOf(s.path), over = lastSessions.filter((x) => !x.running), box = $("entry-acts"), title = s.title || s.name;
+    const act = (label, title, run, cls = "") => { const b = btn(cls, label, "", async () => { $("entry").close(); await run(); }); b.title = title; box.append(b); };
+    $("entry-title").textContent = title; $("entry-where").textContent = title === s.name ? "" : s.name; $("entry-where").hidden = title === s.name; box.replaceChildren();
+    if (!s.running && s.canResume) act("Continue", "Goes on with this conversation", () => resumeSession(s), "primary");
+    act("Rename", "An empty name brings the automatic title back", async () => {
+      const label = prompt("Name of this session. Leave it empty to get the automatic title back.", s.label || s.title || ""); if (label !== null) await entryDo(`/api/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ label: label === s.title ? s.label : label }) }); });
+    if (p) { act("Open the project", "Its sessions, folder and settings", () => openLaunch(p)); act("New session in this project", "Starts Claude Code there", () => startSession(p)); }
+    if (s.running) act("End session", "Claude stops working on it", async () => { // the entry stays under "Stopped"
+      if (await ask(`End the session "${sessionTitle(s)}"?\nClaude stops working on it; once it has answered, the conversation can be continued later.`, "End session", true)) await entryDo(`/api/sessions/${s.id}/kill`, { method: "POST" }); });
+    else { act("Hide from this list", s.canResume ? "The conversation stays with the project" : "Its last screen goes with it", () => hideSession(s)); if (over.length > 1) act(`Hide all ${over.length} stopped`, "Conversations stay with their projects", async () => { for (const x of lastSessions.filter((y) => !y.running)) await hideSession(x); }); }
+    $("entry").showModal();
+  }
+  /** a session that went meanwhile, or that stopped, has no such actions any more */
+  function entryShown() { if (!$("entry").open) return; const s = lastSessions.find((x) => x.id === entryId); if (!s || s.running === !!$("entry-acts").querySelector(".primary")) $("entry").close(); }
+  $("entry-close").onclick = () => $("entry").close();
+
+  // ---- the projects ----
   const NOT_ASKED = { roots: [], projects: [] }; let lastProjects = NOT_ASKED;
   async function startSession(p, opts = {}) {
     try {
@@ -1383,50 +1292,11 @@
       const h = document.createElement("h3"); h.textContent = "New session in"; hp.append(h);
       const wrap = document.createElement("div"); wrap.className = "home-chips";
       for (const p of ps) wrap.append(btn("home-chip", `+ ${esc(p.name)}`, `New Claude Code session in ${p.path}`, () => startSession(p)));
-      if (lastProjects.projects.length > ps.length) { const m = document.createElement("small"); m.textContent = `${lastProjects.projects.length - ps.length} more in the sidebar`; wrap.append(m); }
+      if (lastProjects.projects.length > ps.length) { const m = document.createElement("small"); m.textContent = `${lastProjects.projects.length - ps.length} more in the side panel`; wrap.append(m); }
       hp.append(wrap);
     }
   }
 
-  function renderProjects() {
-    renderHome();
-    const at = document.activeElement && document.activeElement.dataset.rowcheck; if (at) queueMicrotask(() => rowFocus(at)); // the rows are made anew: the focus stays on a row's Check now
-    const ul = $("projects"); ul.replaceChildren();
-    const f = $("filter").value.trim().toLowerCase();
-    const live = new Map();
-    // keyed by path + listed name: an alias and its target are separate rows (QB-10)
-    for (const s of lastSessions) if (s.running) live.set(s.path + "\0" + s.name, (live.get(s.path + "\0" + s.name) || 0) + 1);
-    const shown = lastProjects.projects.filter((p) => !f || p.name.toLowerCase().includes(f) || (p.git && (p.git.branch || "").toLowerCase().includes(f)));
-    if (!shown.length) { const l = li("empty"); l.textContent = lastProjects.projects.length ? `no projects match “${$("filter").value.trim()}” (name or branch)` : lastProjects === NOT_ASKED ? "loading…" : `no projects yet in your projects folder${lastProjects.roots.length > 1 ? "s" : ""}`; ul.append(l); return; }
-    const multi = lastProjects.roots.length > 1;
-    for (const root of lastProjects.roots) {
-      const group = shown.filter((p) => p.root === root).sort((a, b) => a.name.localeCompare(b.name)); // stable: no jumping rows (QB-10)
-      if (!group.length) continue;
-      if (multi) { const h = li("root"); h.textContent = root.split("/").filter(Boolean).slice(-2).join("/"); h.title = root; ul.append(h); }
-      for (const p of group) {
-        const l = li("proj");
-        const n = live.get(p.path + "\0" + p.name) || 0;
-        let meta = "";
-        // dirty: true = "*", false = clean, null = not checked yet → "…" (QB-01)
-        if (p.git && !p.git.main) meta += `<span class="br${p.git.dirty ? " dirty" : p.git.dirty == null ? " unknown" : ""}" title="git branch ${esc(p.git.branch || "?")}${p.git.dirty ? " — * = changes not saved to the project's history yet" : p.git.dirty === false ? " — every change saved to the history" : " — checking for changes…"}" aria-label="branch ${esc(p.git.branch || "?")}${p.git.dirty ? ", changes not saved to the history yet" : ""}">${esc(p.git.branch || "?")}${p.git.dirty ? "*" : ""}</span>`;
-        // only exceptions are marked: nothing where all is well
-        const rs = rulesOf(p.path), cat = rulesCat(rs), due = cat === "ok" || (!!rs && !!CAT[cat].chip);
-        if (!!p.brain !== !!p.claudeMd && !due) meta += `<span class="tag" title="Partly set up for Claude: it has ${p.claudeMd ? "its instructions (CLAUDE.md) but no notes folder (agent/)" : "a notes folder (agent/) but no instructions (CLAUDE.md)"}. Click the project to finish it.">partly set up</span>`;
-        if (n) meta += `<span class="live" title="${n} live session(s)"><span class="dot"></span>${n}</span>`;
-        const ib = btn("item", `<span class="nm">${esc(p.name)}</span> ${meta}`, `${p.path} — click for launch options${p.git ? `\nbranch ${p.git.branch || "?"}: ${p.git.dirty ? "changes not saved to the project's history yet" : p.git.dirty === false ? "every change saved to the history" : "checking for changes…"}` : ""}`, () => openLaunch(p));
-        l.dataset.git = !p.git ? "none" : p.git.dirty ? "changes" : p.git.dirty === false ? "saved" : "checking";
-        ib.setAttribute("aria-label", p.name); // accessible name = project name (QA-06)
-        l.append(ib);
-        l.append(btn("act work-go", "Work", `Work in ${p.name}: what is planned, in progress and done`, () => openWork(p)));
-        l.append(btn("act", ic("plus"), "New Claude Code session in " + p.name, () => startSession(p)));
-        if (copyOf(p) && copyOf(p).needs) l.append(copyRow(p)); // D132
-        if (p.git && p.git.fails) l.append(gateRow(p)); // D134
-        rulesRowParts(p, l); // D124: the rules chip, or the quiet line after an automatic update
-        ul.append(l);
-      }
-    }
-  }
-  $("filter").addEventListener("input", renderProjects);
   // a page that shows the same as before is not drawn again: `changed(what, answer)` = is it another answer than the last one
   const shownAs = {};
   const changed = (what, v) => { const t = JSON.stringify(v); return shownAs[what] !== t && (shownAs[what] = t, true); };
@@ -1434,7 +1304,7 @@
     // its history may be made while its dialog is open, first the branch and later a commit: asked again until there is a line
     const p = $("launch").open && launchProject, now = p && $("launch-copy").hidden && pr.projects.find((x) => x.path === p.path);
     if (now && now.git) { p.git = p.git || now.git; if (info.projectBackup) loadCopy(p); }
-    const none = !lastProjects.projects.length; lastProjects = pr; if (workWas) workAgain(pr.projects); if (none && pr.projects.length) setInfo(info); if (!changed("projects", { ...pr, projects: pr.projects.map(({ colour, last, conversations, ...shown }) => shown) })) return; renderProjects(); noticeDot(); // those three are not in this list: they draw nothing
+    const none = !lastProjects.projects.length; lastProjects = pr; if (workWas) workAgain(pr.projects); if (none && pr.projects.length) setInfo(info); if (!changed("projects", { ...pr, projects: pr.projects.map(({ conversations, ...shown }) => shown) })) return; panel.draw(); renderHome(); noticeDot(); // that number is not shown
   }
   // QB-01, QC-02: what stands in a visible page stays current. `fresh` (the server looks into the folders now): when the
   // user comes back to the page, after a turn's end and after the user's own step; the timer only asks what the server knows
@@ -2110,9 +1980,9 @@
   }
 
   // ---- new project (M5) ----
-  $("home-new").onclick = () => $("new-project").click();
-  $("home-add").onclick = () => $("integrate-project").click();
-  $("new-project").onclick = () => {
+  $("home-new").onclick = () => newProject();
+  $("home-add").onclick = () => openInteg("");
+  function newProject() {
     const sel = $("newproj-root"); sel.replaceChildren();
     for (const r of info.newProjectsRoots || []) { const o = document.createElement("option"); o.value = r; o.textContent = r; sel.append(o); }
     $("newproj-root-wrap").hidden = (info.newProjectsRoots || []).length < 2;
@@ -2122,7 +1992,7 @@
       : !(info.newProjectsRoots || []).length ? "There is no folder for new projects in your settings (APAD menu → Settings → Where new projects go)." : "";
     $("newproj").showModal();
     $("newproj-name").focus();
-  };
+  }
   // D88: the folder the project will be made in, said in full before it is made
   function newprojWhere() {
     const root = $("newproj-root").value || (info.newProjectsRoots || [])[0] || "", n = $("newproj-name").value.trim();
@@ -2177,7 +2047,6 @@
     if (!$("integ").open) $("integ").showModal();
     loadInteg();
   }
-  $("integrate-project").onclick = () => openInteg("");
   $("launch-integrate").onclick = () => { const p = launchProject; $("launch").close(); openInteg(p ? p.path : ""); };
   $("integ-cancel").onclick = () => $("integ").close();
   for (const id of ["integ-src-local", "integ-src-github"]) $(id).addEventListener("change", integMode);
@@ -2305,13 +2174,6 @@
   const midTrunc = (s, n = 44) => { s = String(s || ""); if (s.length <= n) return s; const k = Math.floor((n - 1) / 2); return s.slice(0, k) + "…" + s.slice(s.length - (n - 1 - k)); };
   const plural = (n, w, ws = w + "s") => `${n} ${n === 1 ? w : ws}`;
   const filesN = (n) => plural(n, "file");
-  // the quiet line after an automatic update: until it is dismissed (per update) or a day old
-  const doneKey = (e) => `apad.rulesSeen.${pkey(e.path)}`;
-  function recentAuto(e) {
-    const l = e && e.last; if (!l || l.how !== "automatic" || !undoable(e)) return false;
-    if (Date.now() - new Date(l.at).getTime() > RULES_DAY) return false;
-    try { return localStorage.getItem(doneKey(e)) !== l.at; } catch { return true; }
-  }
   function setRules(r) {
     if (!r || !Array.isArray(r.projects)) return;
     rulesAuto = r.auto !== false; rulesLoaded = true; rulesBy.clear();
@@ -2320,7 +2182,7 @@
   }
   function setRule(e) { if (!e || !e.path) return; if (e.state === "not-set-up") rulesBy.delete(pkey(e.path)); else rulesBy.set(pkey(e.path), e); shownAs.rules = JSON.stringify([...rulesBy.values()]); rulesChanged(); }
   function rulesChanged() {
-    renderProjects(); renderPbRules(); renderPbTag(); noticeDot();
+    renderPbRules(); renderPbTag(); noticeDot();
     if ($("launch").open && launchProject) renderLaunchRules(launchProject);
     // the dialog follows a change of state that happened meanwhile (a wait that ended, an update made elsewhere)
     if ($("rules").open && rulesView.path && rulesView.mode === "plan" && !rulesView.busy) { const e = rulesOf(rulesView.path); if (e && rulesView.state && stateKey(e) !== rulesView.state && e.state !== "updating") openRules(e.path); }
@@ -2365,7 +2227,7 @@
   // Check now on the other marked rows, under the chip's reason; its answer stands there for a few seconds. A row where
   // all is well has no mark: its check is in the project's dialog
   const CHECKED = "Checked just now.", rowWord = new Map(); // pkey(path) → "checking" or the answer
-  function rowCheck(p, e, list = "#projects") {
+  function rowCheck(p, e, list) {
     const acts = (...x) => { const d = document.createElement("div"); d.className = "rd-acts"; d.append(...x); return d; };
     const todo = ROW_DO[rulesCat(e)];
     if (todo) { const b = btn("rd-now", todo, `Opens ${p.name}'s rules files: what would change, before anything is written`, () => openRules(p.path)); b.setAttribute("aria-label", `${p.name}: ${todo}`); return acts(b); }
@@ -2377,32 +2239,12 @@
   }
   const rowFocus = (k, list) => { const b = [...document.querySelectorAll(`${list} [data-rowcheck]`)].find((x) => x.dataset.rowcheck === k); if (b) b.focus({ preventScroll: true }); };
   async function rowCheckNow(p, list) {
-    const k = pkey(p.path), draw = () => { renderProjects(); renderPbRules(); };
+    const k = pkey(p.path), draw = () => renderPbRules();
     rowWord.set(k, "checking"); draw();
     let w; try { const x = await rulesCheck(p.path); w = x === "Updated" ? "" : CHECKED; } catch (x) { if (x.message === "unauthorized") { rowWord.delete(k); return; } w = plainFail(x); }
     if (w) rowWord.set(k, w); else rowWord.delete(k);
     draw(); if (document.activeElement === document.body || document.activeElement === $("menu")) rowFocus(k, list); // the button was off while it checked, which drops its focus
     setTimeout(() => { if (rowWord.get(k) === w) { rowWord.delete(k); draw(); } }, 8000);
-  }
-
-  // the row in the sidebar: the chip with its reason (one button: it opens the dialog), or the quiet line
-  function rulesRowParts(p, l) {
-    const e = rulesOf(p.path); if (!e) return false;
-    const c = rulesCat(e), k = CAT[c];
-    if (k.chip) {
-      const why = ["auto", "updating", "choice", "undone", "unsaved"].includes(c) ? "" : c === "error" ? rulesWhy(e).replace(/^APAD could not (?:check|update) .*?: /, "").replace(/^./, (x) => x.toUpperCase()) : rulesWhy(e); // the chip says it failed: the row has room for the cause
-      const b = btn("rules-due rd-" + k.cls + (why ? "" : " rd-short"), `<span class="rd-in"><span class="rd-chip">${chipOf(e)}</span>${why ? ` <span class="rd-why">${esc(why)}</span>` : ""}</span>`, `${p.name}: rules files ${chipOf(e)}. ${why ? why + " " : ""}Opens Update rules.`, () => openRules(p.path));
-      const d = document.createElement("div"); d.className = "rd-line"; d.append(b); if (c !== "updating") d.append(rowCheck(p, e));
-      l.append(d); return k.need;
-    }
-    if (recentAuto(e)) {
-      const d = document.createElement("div"); d.className = "rules-done";
-      d.append(btn("rd-what", `Rules updated ${agoText(e.last.at)} (${filesN(e.last.files.length)})`, "Shows what changed, with Undo", () => openRules(p.path, "last")),
-        btn("rd-undo", "Undo", "Puts the rules files back as they were before this update (asks first)", () => rulesUndo(e)),
-        btn("rd-x", ic("x", 1), "Hide this note", () => { try { localStorage.setItem(doneKey(e), e.last.at); } catch {} renderProjects(); }));
-      l.append(d);
-    }
-    return false;
   }
 
   // the project dialog: one line on its rules files (one state), Check now, the way into the one dialog; the last
@@ -2743,7 +2585,7 @@
     }
   }
 
-  // a phone's start screen, where the sidebar with the rows is closed: how many projects need the user
+  // the start page of a phone, where the panel is closed: how many projects need the user
   function rulesDue(due) {
     const need = due.length === 1 ? "needs" : "need";
     return `${plural(due.length, "project")} ${need} ${due.every((e) => rulesCat(e) === "choice") ? "a choice" : "you"}`;
@@ -2844,24 +2686,17 @@
     catch (x) { if (x.message === "unauthorized") return; $("pbm-auto").checked = !on; msg.textContent = plainFail(x); }
   };
 
-  // ---- playbook (M6): rail entry, sync, stale-pointer notice + repoint preview ----
+  // ---- playbook (M6): its page, sync, stale-pointer notice + repoint preview ----
   let pb = {}, warnShown = false;
   function setPlaybook(p) {
     pb = p || {};
     const minute = pb.updated || (pb.state && pb.state.fetchedAt) ? Math.floor(Date.now() / 60000) : 0; // the ages it shows
     if (!changed("playbook", { ...pb, at: minute })) return;
-    const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?";
     renderPbTag();
-    const pbWho = (pb.changed || []).length ? `New lessons to collect from: ${pb.changed.map((c) => c.name).join(", ")}. ` : "";
-    $("pb-state").title = pb.state ? pbWho + `${pb.state.path}${pb.state.branch ? " · " + pb.state.branch : ""}${pb.state.dirty ? ` · ${pb.state.dirty} unsaved` : ""}${pb.state.ahead ? ` · ${pb.state.ahead} saved here, not shared yet` : ""}${pb.state.behind ? ` · ${pb.state.behind} behind` : ""}${pb.state.offline ? " · offline" : ""}${pb.state.fetchedAt ? ` · ahead/behind as of ${dur(Date.now() - pb.state.fetchedAt)} ago` : pb.state.state !== "no-git" && pb.state.state !== "missing" ? " · remote not fetched yet" : ""}${pb.state.state === "no-git" ? " · a plain copy: lessons cannot be committed or pushed" : ""}${pb.state.identity === false ? " · no git identity: commits will fail" : ""}` : "";
-    const n = (pb.changed || []).length;
-    $("pb-new").hidden = true; // the tag says the state; which projects wait is in its tooltip and on the page Rules for Claude
-    $("pb-new").textContent = `${n} project${n === 1 ? "" : "s"}`;
-    $("pb-new").title = n ? `${n} project(s) have new learnings since the last playbook sync: ${pb.changed.map((c) => c.name).join(", ")}` : "";
     // QH-02: pointers at another APAD folder's (valid) playbook — one calm info line, switching is opt-in
-    const others = pb.other || [], info = $("pb-info"), maint = [];
+    const others = pb.other || [], maint = [];
     // U5: one group per notice (its words, then its buttons), so each button sits with what it is for; the playbook's
-    // own upkeep (combining versions, suggestions to its maintainers) is on the page Rules for Claude, not in the sidebar
+    // own upkeep (combining versions, suggestions to its maintainers) stands under its fold
     let grp = null, parts = maint;
     const line = (txt, cls = "") => { grp = document.createElement("div"); grp.className = "pb-item" + (cls ? " " + cls : ""); const t = document.createElement("p"); t.textContent = txt; grp.append(t); parts.push(grp); return t; };
     const add = (b) => { if (grp) grp.append(b); else parts.push(b); };
@@ -2892,26 +2727,12 @@
       const paths = [...new Set(others.map((o) => o.target))], name = (t) => { const d = t.split(/[\\/]+/).filter(Boolean); return (d.at(-1) === "agentic-pipeline-playbook" && d.at(-2)) || d.at(-1) || t; };
       line(`${who} use${np === 1 && !og ? "s" : ""} the rules of another APAD folder (${[...new Set(paths.map(name))].join(", ")}), not this folder's. That works as it is: that copy keeps itself up to date, and lessons from ${np === 1 && !og ? "it" : "them"} go there.`).title = paths.join("\n");
       add(covExcept("only when projects use another APAD folder's playbook", btn("banner-act quiet", "Switch to this folder&#39;s rules…", "Shows each file that would change first; nothing is written until you confirm", () => openRepoint(true)))); };
-    const calm = () => { parts = []; grp = null; upd(); other(); return parts; }; // made twice: the panel's until step 6 of the drawer, and the page's
-    { const l = calm(); info.replaceChildren(...l); info.hidden = !l.length; }
+    const calm = () => { parts = []; grp = null; upd(); other(); return parts; };
     renderPbPage();
-    const stale = (pb.stale || []).length, gl = (pb.global || []).length, old = stale && gl ? `${plural(stale, "project file")} and your global Claude config point to an old playbook location.`
-      : stale ? `${plural(stale, "project file")} ${stale === 1 ? "points" : "point"} to an old playbook location.` : "Your global Claude config points to an old playbook location.";
+    const stale = (pb.stale || []).length, gl = (pb.global || []).length;
     { const l = [], box = $("pbm-notices"), np = new Set((pb.stale || []).map((x) => x.project)).size, who = [np ? plural(np, "project") : "", gl ? "your own Claude instructions" : ""].filter(Boolean).join(" and ");
       if (who) l.push(nEl("div", "art-note", nEl("p", "", `${who.replace(/^./, (x) => x.toUpperCase())} ${np === 1 && !gl ? "looks for its" : !np ? "look for the" : "look for their"} rules in an old place. Claude does not find them there.`), nEl("div", "row", covExcept("only when project files point to an old playbook location", btn("banner-act", np ? "Show and correct…" : "Show…", np ? "Shows each file and its new text first; nothing is written until you confirm" : "Shows the line and what it should say", openRepoint)))));
       l.push(...calm()); box.replaceChildren(...l); box.hidden = !l.length; }
-    const note = $("pb-notice");
-    if (!stale && !gl) { note.hidden = true; return; }
-    // QF-06: only the global config (typical for a copy of APAD) → quiet: dismissable until it changes
-    const gkey = "apad-pb-global-dismissed", gsig = JSON.stringify(pb.global);
-    let dismissed = ""; try { dismissed = localStorage.getItem(gkey) || ""; } catch {}
-    if (!stale && dismissed === gsig) { note.hidden = true; return; }
-    note.replaceChildren();
-    const t = document.createElement("span");
-    t.textContent = old;
-    note.append(t, covExcept("only when project files point to an old playbook location", btn("banner-act", "Review &amp; repoint", "Review & repoint", openRepoint)));
-    if (!stale) note.append(covExcept("only when your own Claude settings point to an old playbook location", btn("banner-act", "Not now", "Hide this until it changes", () => { try { localStorage.setItem(gkey, gsig); } catch {} note.hidden = true; })));
-    note.hidden = false;
   }
   let repointAdopt = false;
   // ---- D108: local playbook changes — combine with the newer versions; suggest them when this computer may not push ----
@@ -3007,22 +2828,20 @@
     try { fit.fit(); const r = await api(path, { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); attach(r.session); }
     catch (e) { if (e.message !== "unauthorized") alert(e.message); }
   };
-  $("pb-open").onclick = () => openMenu("playbook");
   // D76: the page Rules for Claude says the state in plain words; sessions only on a button press
   const PB_WORDS = { clean: "Up to date: every lesson is saved and shared.", uncommitted: "Has new lessons that are not saved yet. Open the playbook and ask the session to save them.",
     unpushed: "Has saved lessons that are not shared yet (not on GitHub). Open the playbook and ask the session to share them.", behind: "A newer version exists; APAD brings it in by itself when nothing of yours is in the way.",
     diverged: "Has its own lessons and newer ones exist elsewhere. Open the playbook and ask the session to combine them.",
     "no-git": "Read-only: this copy of the playbook came without its history, so its lessons can be read and followed, but new ones cannot be saved or shared from here. To change that, update APAD (APAD menu → Update), or copy a whole APAD folder that has the full playbook.", missing: "The playbook folder is missing. APAD menu → Health shows how to get it back." };
-  // one name per state, the same in the sidebar, the menu list and on the page; one primary action that matches the text
+  // one name per state, the same in the menu's list and on the page; one primary action that matches the text
   const PB_TAG = { "no-git": "read-only", clean: "up to date", uncommitted: "unsaved changes", unpushed: "not shared yet", behind: "newer exists", diverged: "needs combining", missing: "missing" };
   const pbTag = (st, n) => (n && st === "clean" ? "lessons waiting" : PB_TAG[st] || (st === "…" || st === "?" ? "checking…" : st));
-  // the sidebar's Playbook tag and the menu's line say what matters to everyone (the projects' rules); the playbook's own
+  // the menu's line says what matters to everyone (the projects' rules); the playbook's own
   // upkeep (unsaved, not shared, lessons waiting) is for its maintainers, on the page Rules for Claude under its fold (D124)
   function renderPbTag() {
     // counted is only what waits for the person; what goes on by itself, and what they took back, is not
     const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", due = rulesNeed(), need = due.length, all = [...rulesBy.values()], n = (f) => all.filter(f).length, yours = n((e) => rulesCat(e) === "unsaved" || e.cause === "identity"), later = n((e) => rulesCat(e) === "waiting") , undone = n((e) => rulesCat(e) === "undone"), held = yours || later || undone;
     const rules = !rulesLoaded ? "checking…" : !all.length ? "no project uses them yet" : need ? `${need} need${need === 1 ? "s" : ""} you` : yours ? `${yours} waiting for you` : later ? `${later} to update later` : undone ? `${undone} undone by you` : "up to date", text = st === "missing" || st === "no-git" ? PB_TAG[st] : rules;
-    $("pb-state").textContent = text; $("pb-state").className = "tag " + (st === "missing" ? "pb-missing" : due.some((e) => rulesCat(e) === "choice") ? "pb-uncommitted" : need || held ? "" : st === "no-git" ? "pb-no-git" : "pb-clean");
     const old = !need && st !== "missing" && ((pb.stale || []).length || (pb.global || []).length); // an old address in a project's files: its notice stands on top of the page
     $("nav-playbook").textContent = old ? "an old address to repair" : st === "no-git" ? rules : text; $("nav-playbook").className = st === "missing" ? "notes-bad" : rulesLoaded && need || old ? "notes-warn" : ""; // the page changes files: only the playbook's lessons are read-only
   }
@@ -3091,7 +2910,7 @@
     if (restarting) return; // the note says it: nothing in there can be asked now
     if (!$("menu").open) $("menu").showModal();
     $("gitid").hidden = true; $("upd-text").hidden = true; $("upd-go").hidden = true; $("upd-stash").hidden = true; $("upd-session").hidden = true; drawUpd();
-    menuGo(page || "health"); if (!page) $("menu").classList.remove("m-paged"); // opened from the rail: a phone starts at the list
+    menuGo(page || "health"); if (!page) $("menu").classList.remove("m-paged"); // opened from the panel: a phone starts at the list
     if (Date.now() - healthAt > 60000) loadHealth(); loadIntegration(); loadSecrets(); loadSettings(); loadPersonal(); copyUi(); loadPlaces(); if (page !== "notes") loadNotes(true); if (!info.devFolder) loadUpdateCore(); $("upd-adv").hidden = !!info.devFolder;
     await loadTasks();
   }
@@ -3190,7 +3009,7 @@
   function tellRow() {
     const BLOCKED = "The browser blocks them. Allow them with the icon beside the address, then switch this on again.";
     const row = setRow("set-tellme", "Notification when Claude waits", "While you are elsewhere. For this browser only; it asks once.", "yes", tell.on(), async (want) => {
-      const is = await tell.set(want); renderSessions(); if (want && !is) throw new Error(tell.blocked() ? BLOCKED : "the browser did not allow it."); return "✓ Saved"; });
+      const is = await tell.set(want); if (want && !is) throw new Error(tell.blocked() ? BLOCKED : "the browser did not allow it."); return "✓ Saved"; });
     if (tell.blocked()) row.querySelector(".set-ok").textContent = BLOCKED; return row;
   }
   let settingsTouched = 0; // the rows of an earlier opening stand until the answer is there: who is at work in one of them keeps it
@@ -4343,34 +4162,11 @@
       if (e.message !== "unauthorized" && !events) { clearTimeout(eventsRetry); eventsRetry = setTimeout(refresh, 2500); }
     }
   }
-  // D71: a click on the plan numbers asks Claude Code for fresh ones (`/usage`, no model request)
-  const phone = matchMedia("(max-width: 720px)"), usageOpen = (on) => { document.body.classList.toggle("usage-open", on); $("u-more").setAttribute("aria-expanded", String(on)); if (!on) usageHelp(false); };
-  // a phone starts with every limit in view; folded to the tightest one it stays so on this device
-  const FOLD = "apad.usagefolded"; usageOpen((() => { try { return localStorage.getItem(FOLD) !== "yes"; } catch { return true; } })());
-  $("u-more").onclick = () => { const on = !document.body.classList.contains("usage-open"); usageOpen(on); try { localStorage.setItem(FOLD, on ? "no" : "yes"); } catch {} };
-  $("u-account").addEventListener("click", (e) => { if (phone.matches && !document.body.classList.contains("usage-open") && !e.target.closest("button")) { $("u-more").click(); return; } if (e.target.closest("[data-help]")) { usageHelp(); return; } askUsage(); });
+  // D71: Ask again asks Claude Code for fresh ones (`/usage`, no model request)
   function askUsage() { if (usage && usage.native && usage.native.state === "running") return; usage && (usage.native = { ...(usage.native || {}), state: "running" }); renderUsage(); api("/api/usage/refresh", { method: "POST" }).then(setUsage).catch(() => {}); }
-  $("u-all").onclick = () => { usageHelp(false); $("usage-box").showModal(); drawUsageBox(); };
   $("usage-again").onclick = () => { if ($("usage-again").getAttribute("aria-disabled") !== "true") askUsage(); };
   $("usage-close").onclick = () => $("usage-box").close();
-  const usageSteps = () => [nEl("p", "", nEl("b", "", "Plan usage keeps failing?"), " Sessions work as usual meanwhile."), nEl("ol", "u-steps", nEl("li", "", "APAD menu → ", nEl("b", "", "Health"), " checks Claude Code and its sign-in."), nEl("li", "", "APAD menu → ", nEl("b", "", "Update"), ": a newer Claude Code may need a newer APAD."))];
-  // what to do when reading the plan numbers keeps failing — said in place, with the two ways out
-  function usageHelp(show = $("usage-help").hidden) {
-    const h = $("usage-help");
-    if (!show) { h.hidden = true; return; }
-    h.innerHTML = `<div class="row"><button type="button" class="banner-act" data-help-menu>Open APAD menu</button> <button type="button" class="banner-act quiet" data-help-close>Close</button></div>`; h.prepend(...usageSteps());
-    h.hidden = false;
-    // right above its button (a phone: the whole width above the bar)
-    const b = document.querySelector("#u-account [data-help]"), f = $("usage").getBoundingClientRect();
-    h.style.left = Math.max(8, Math.min((b ? b.getBoundingClientRect().left : 8) - f.left, f.width - h.offsetWidth - 8)) + "px";
-  }
-  $("usage-help").addEventListener("click", (e) => { if (e.target.closest("[data-help-menu]")) { usageHelp(false); openMenu(); } else if (e.target.closest("[data-help-close]")) usageHelp(false); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("usage-help").hidden) usageHelp(false); });
-  document.addEventListener("click", (e) => { if (!$("usage-help").hidden && !e.target.closest("#usage-help") && !e.target.closest("[data-help]")) usageHelp(false); });
-  // the footer's height (key bar + usage) for what sits above it on a phone: the sidebar ends where the footer starts
-  { const fh = () => document.documentElement.style.setProperty("--foot-h", ($("usage").offsetHeight + $("keys").offsetHeight) + "px");
-    if (window.ResizeObserver) { const ro = new ResizeObserver(fh); ro.observe($("usage")); ro.observe($("keys")); } fh(); }
-  function setUsage(u) { usage = u; if (u.now) clockSkew = u.now - Date.now(); renderUsage(); rowNumbers(); }
+  function setUsage(u) { usage = u; if (u.now) clockSkew = u.now - Date.now(); renderUsage(); }
 
   // ---- D111 done sound: a session's Claude Code finished its turn (its Stop hook, pushed as "done") → a short
   // fanfare, C5 E5 G5 C6, made here (no sound file). Browsers let a page play sound only after the user has
@@ -4430,7 +4226,7 @@
     events = sock;
     sock.onmessage = (ev) => {
       let m; try { m = JSON.parse(ev.data); } catch { return; }
-      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); followJobs(m.jobs); renderProjects(); noticeDot(); foreignSessions = m.foreign || []; renderParallel(); if (work) workShown(); }
+      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); followJobs(m.jobs); panel.draw(); noticeDot(); foreignSessions = m.foreign || []; renderParallel(); if (work) workShown(); }
       else if (m.type === "git") setGit(m.git);
       else if (m.type === "backup") setCopy(m.path, m.copy); // D132
       else if (m.type === "work") { if (work && pkey(work.p.path) === pkey(m.path)) askWork(); } // D139
@@ -4449,7 +4245,7 @@
     sock.onclose = () => {
       if (events !== sock) return;
       events = null; if (restarting || updating) serverGone = true;
-      $("strip").classList.add("offline"); document.body.classList.add("offline"); renderUsage(); workLive();
+      $("strip").classList.add("offline"); document.body.classList.add("offline"); renderUsage(); workLive(); if (!goneAt) { goneAt = now(); lostSoon = setTimeout(sayLost, 3000); }
       clearTimeout(offlineHelp); const help = () => { if (!document.body.classList.contains("offline") || stoppedOnPurpose) return;
         if (updating && Date.now() - updating < 180000) { offlineHelp = setTimeout(help, 5000); return; } // an update is being put in place: that takes longer than a restart
         if (restarting && Date.now() - restarting < 900000) { offlineHelp = setTimeout(help, 5000); return; } // it ends when a server answers (the old one does when the new one fails); a quarter of an hour without either is a hang
@@ -4459,46 +4255,32 @@
       clearTimeout(eventsRetry);
       if (!restarting) eventsRetry = setTimeout(() => refresh(), 2000); // a restart: the page is loaded again when a server answers
     };
-    sock.onopen = () => { clearTimeout(offlineHelp); if (offlineNote) { offlineNote = false; topnote(""); $("gone-say").textContent = "APAD answers again."; } $("strip").classList.remove("offline"); document.body.classList.remove("offline"); renderUsage(); workLive(); askWork(); };
+    sock.onopen = () => { clearTimeout(offlineHelp); if (offlineNote) { offlineNote = false; topnote(""); $("gone-say").textContent = "APAD answers again."; } $("strip").classList.remove("offline"); document.body.classList.remove("offline"); clearTimeout(lostSoon); goneAt = 0; panel.lost(0); renderUsage(); workLive(); askWork(); };
   }
 
-  $("refresh").onclick = refresh;
-  $("clear-ended").onclick = async () => {
-    for (const s of lastSessions.filter((x) => x.state === "ended")) {
-      try { await api(`/api/sessions/${s.id}`, { method: "DELETE" }); } catch {}
-      if (current && current.id === s.id) clearCurrent();
-    }
-  };
-  // config warnings (QA-04): visible, dismissible until they change
-  // config warnings + session-state warnings (QB-03/04). "cannot write" stays until fixed (not dismissible).
+  // the panel says it only where the connection stays away: a loss of less than 3 s is not shown
+  let goneAt = 0, lostSoon = null;
+  function sayLost() {
+    if (!goneAt || stoppedOnPurpose) return;
+    panel.lost(goneAt, restarting || updating ? ["APAD is starting again", "This page goes on by itself."] : [`Not connected since ${clock(goneAt)}`, onComputer() ? "If APAD was closed, double-click it to start it again." : "Is this device online, and APAD running on the computer?", "It tries again by itself."]);
+  }
+  // What is wrong outside the projects. A projects folder that is gone and a state that cannot be saved are cards above the
+  // panel's foot (the first can be put away until it changes, the second stays); every other warning is in the menu's words
   function showNotice(warnings, stateWarnings) {
     // the menu's line: a folder that is gone, or something else in them; that Claude Code is missing is Health's to say, and a folder APAD will make is no fault
     const off = (warnings || []).filter((w) => !/: command `.*` not found| does not exist yet — APAD makes it /.test(w)), lost = off.filter((w) => /: projects folder not found: /.test(w)).length;
     $("nav-settings").textContent = !off.length ? "project folders and more" : lost === off.length ? `${plural(lost, "folder")} not found` : `${plural(off.length, "thing")} to check`; $("nav-settings").className = off.length ? "notes-warn" : "";
-    const n = $("notice");
-    const persistent = (stateWarnings || []).filter((w) => /cannot write/.test(w));
-    const rest = [...(warnings || []), ...(stateWarnings || []).filter((w) => !/cannot write/.test(w))];
-    const key = JSON.stringify(rest);
+    const n = $("notice"), unsaved = (stateWarnings || []).filter((w) => /cannot write/.test(w)), of = (w) => (/: projects folder not found: (.+) — /.exec(w) || [])[1], gone = (warnings || []).map(of).filter(Boolean), key = JSON.stringify(gone);
     let dismissed = ""; try { dismissed = localStorage.getItem("apad.notice") || ""; } catch {}
-    const showRest = rest.length && dismissed !== key;
-    if (!persistent.length && !showRest) { n.hidden = true; noticeShown(false); return; }
-    n.replaceChildren();
-    const h = document.createElement("b"); h.textContent = persistent.length ? "Session state not saved" : "Check your settings"; n.append(h);
-    const ul = document.createElement("ul"); let toSettings = false, first = "";
-    for (const w of [...persistent, ...(showRest ? rest : [])]) {
-      // the settings file and line go to the tooltip; a folder shows by its name (full path on hover and in Settings)
-      const m = /^(\S+ lines? [\d, ]+): ([^]*)$/.exec(w), where = m ? m[1] : "", text = m ? m[2] : w;
-      const l = li(); l.title = where ? `${w}` : "";
-      const miss = /^projects folder not found: (.+) — /.exec(text);
-      if (miss) { l.textContent = missingText(miss[1]); first = first || miss[1]; l.append(btn("n-fix", FOLDER_DO, "Choose the folder that holds your projects", () => chooseFolder(miss[1]))); }
-      else { const t = text.replace(/ — change or remove it in APAD menu → Settings$/, ""); if (t !== text || /APAD menu → Settings/.test(t)) toSettings = true; l.textContent = t; }
-      ul.append(l);
-    }
-    n.append(ul);
-    if (toSettings) n.append(btn("n-fix", "Open Settings", "APAD menu → Settings: change or remove it", () => openMenu("settings")));
-    if (showRest && !persistent.length) n.append(btn("act", ic("x"), "Dismiss warnings", () => { try { localStorage.setItem("apad.notice", key); } catch {} n.hidden = true; noticeShown(false); }));
-    n.classList.toggle("persistent", !!persistent.length);
-    n.hidden = false; noticeShown(true); homeNote("home-warn", h.textContent, first ? missingText(first) : "", first ? FOLDER_DO : "Show me", first ? () => chooseFolder(first) : () => railTo("notice")); $("home-warn").classList.toggle("persistent", !!persistent.length);
+    const cards = [...unsaved.map((w) => ["bad", "Session state not saved", w, "Open Health", "APAD menu → Health", () => openMenu("health")]),
+      ...(dismissed === key ? [] : gone).map((g) => ["", "Projects folder not found", lastPart(g), FOLDER_DO, "Choose the folder that holds your projects", () => chooseFolder(g), g])];
+    n.hidden = !cards.length; noticeShown(cards.length > 0); if (!cards.length || !changed("notice", cards.map((c) => c.slice(0, 3)))) { if (!cards.length) delete shownAs.notice; return; }
+    n.replaceChildren(...cards.map(([kind, head, text, label, tip, run, whole]) => {
+      const b = nEl("b", "", head), p = nEl("p", "", text), c = nEl("div", `p-card${kind ? ` ${kind}` : ""}`, b, p, btn("n-fix", label, tip, run)); if (whole) p.title = whole;
+      if (!kind) c.append(btn("act", ic("x"), "Hide this until it changes", () => { try { localStorage.setItem("apad.notice", key); } catch {} showNotice(warnings, stateWarnings); }));
+      return c;
+    }));
+    const [kind, head, text, label, , run] = cards[0]; homeNote("home-warn", head, text, label, run); $("home-warn").classList.toggle("persistent", kind === "bad");
   }
   /** A notice of the start page, built as the others: what it is, the words, its button */
   function homeNote(id, head, text, does, run) {
@@ -4514,25 +4296,21 @@
       actionTopnote(esc(`Your projects now come from ${lastPart(r.path)}.`), []); healthAt = 0; if ($("menu").open) { loadHealth(); loadSettings(); }
     } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
   }
-  // on a phone the notice sits in the hidden sidebar — a dot on ☰ and a line on the home panel lead to it
   function noticeShown(on) { warnShown = on; $("home-warn").hidden = !on; noticeDot(); }
-  // U3: on a phone the sidebar is hidden — a dot on ☰ and a line on the home panel lead to what waits there
+  // on a phone the panel is out of sight: the menu button says who asks, and has a dot where anything waits
   function noticeDot() {
     const due = rulesNeed(), on = warnShown || heldBack() || [...copies.values()].some((c) => c.needs) || lastProjects.projects.some((p) => p.git && p.git.fails) || due.length > 0 || lastSessions.some((s) => waits(s) && !(current && current.id === s.id));
     document.body.classList.toggle("has-notice", on);
-    $("home-pb").hidden = !due.length; $("home-pb").classList.toggle("calm", !due.some((e) => rulesCat(e) === "choice")); if (due.length) homeNote("home-pb", rulesDue(due), "", "Show me", () => { if (due.length === 1) openRules(due[0].path); else railTo("projects", due[0]); });
-    $("rail-toggle").setAttribute("aria-label", on ? "Toggle sidebar (something is waiting)" : "Toggle sidebar");
+    $("home-pb").hidden = !due.length; $("home-pb").classList.toggle("calm", !due.some((e) => rulesCat(e) === "choice")); if (due.length) homeNote("home-pb", rulesDue(due), "", "Show me", () => { if (due.length === 1) openRules(due[0].path); else openMenu("playbook"); });
+    const asks = panel.asking(), label = asks.length ? `Open the side panel; ${asks.length === 1 ? `${asks[0]} needs` : `${asks.length} projects need`} your answer` : on ? "Open the side panel; something waits there" : "Open the side panel";
+    if ($("panel-toggle").getAttribute("aria-label") !== label) $("panel-toggle").setAttribute("aria-label", label);
   }
-  // `e`: the project whose row is brought into view, when the filter does not hide it
-  const railTo = (id, e) => {
-    document.body.classList.add("rail-open"); $("rail-toggle").setAttribute("aria-expanded", "true");
-    const row = e && [...document.querySelectorAll("#projects li.proj")].find((x) => x.querySelector(".item").title.startsWith(e.path + " "));
-    (row || $(id)).scrollIntoView({ block: "nearest" });
-  };
-  $("rail-toggle").onclick = () => {
-    const open = document.body.classList.toggle("rail-open");
-    $("rail-toggle").setAttribute("aria-expanded", String(open));
-  };
-  setInterval(() => { if (!document.hidden) { renderUsage(); if (work) workAges(); } }, 30000); // countdowns + staleness age
+  /** the second line of the panel's Menu, only when something other than a question waits: the menu's own lines say what */
+  function menuNews() {
+    const n = document.querySelectorAll("#menu .m-go:not([hidden]) small:is(.notes-warn, .notes-bad)").length;
+    return n ? `${n} ${n === 1 ? "thing needs" : "things need"} you` : (updNext && !updHides) || (updCore && updCore.staged) ? "Update ready" : "";
+  }
+  new MutationObserver(() => panel.foot()).observe(document.querySelector("#menu .m-nav"), { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "hidden"] });
+  setInterval(() => { if (!document.hidden) { panel.draw(); renderUsage(); if (work) workAges(); } }, 30000); // the times it shows
   refresh();
 })();
