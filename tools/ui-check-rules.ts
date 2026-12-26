@@ -22,7 +22,7 @@ import { join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
 import { pythonArgv } from "../server/os";
 import { startTestServer } from "./test-server";
-import { thePanel, openProjectSettings, projectDialog, closeProject, menuButton, openMenu, openMenuPage, openRulesPage, rulesHeadings, ruleOf, ruleSays, undoRuleOf, seeRuleOf, undoAllButton, undoAllRules, undoneSays, rulesNotices, askAgain, ruleState, ruleWhy, ruleButton, openRuleOf } from "./ui-panel";
+import { menuNews, thePanel, openProjectSettings, projectDialog, closeProject, menuButton, openMenu, openMenuPage, openRulesPage, rulesHeadings, ruleOf, ruleSays, undoRuleOf, seeRuleOf, undoAllButton, undoAllRules, undoneSays, rulesNotices, askAgain, ruleState, ruleWhy, ruleButton, openRuleOf } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -191,14 +191,14 @@ setInterval(() => {}, 1000);
     // colours and causes (staged states): amber only for a choice, a failure red with its cause and Check now, an update ready plain
     const fake2 = (patch: string) => p.ev(`(()=>{const f=window.__rf||window.fetch;window.__rf=f;window.fetch=async(u,o)=>{const q=String(u).split('?')[0],r=await f(u,o);if(q!=='/api/project-update'&&q!=='/api/project-update/plan')return r;const j=await r.clone().json(),w=j.entry?{projects:[j.entry]}:j;(${patch})(w);return new Response(JSON.stringify(j),{status:r.status,headers:{'content-type':'application/json'}})};window.dispatchEvent(new Event('focus'));return 1})()`);
     const real = () => p.ev(`(()=>{if(window.__rf)window.fetch=window.__rf;window.dispatchEvent(new Event('focus'));return 1})()`);
-    const col = (sel: string) => `getComputedStyle(document.querySelector(${J(sel)})||document.body).color`, AMBER = "rgb(255, 184, 77)", RED = "rgb(255, 154, 122)";
+    const AMBER = "rgb(255, 184, 77)", RED = "rgb(255, 154, 122)";
     const headCol = (n: string) => `getComputedStyle(${ruleOf(n)}?.closest('#pbm-rules > li').querySelector('.pr-n')??document.body).color`;
-    const amberChoice = await p.ev(`${headCol("eps")}===${J(AMBER)} && ${col("#home-pb > b")}===${J(AMBER)}`);
+    const amberChoice = await p.ev(`${headCol("eps")}===${J(AMBER)}`);
     await fake2(`(w)=>{for(const e of w.projects){if(e.name==='eps'){e.state='error';e.cause='update';e.sentence="APAD could not update CLAUDE.md in eps: the disk is full. Free some space, then press Check now."}if(e.name==='gamma')e.state='can-update'}w.auto=false}`);
-    const red = await p.waitFor(`${ruleState("eps")}==='error' && ${headCol("eps")}===${J(RED)} && ${ruleWhy("eps")}.startsWith('APAD could not update CLAUDE.md in eps: the disk is full. Free some space') && ${ruleState("gamma")}==='off' && ![${J(AMBER)},${J(RED)}].includes(${headCol("gamma")}) && ${col("#home-pb > b")}!==${J(AMBER)}`, 15000);
+    const red = await p.waitFor(`${ruleState("eps")}==='error' && ${headCol("eps")}===${J(RED)} && ${ruleWhy("eps")}.startsWith('APAD could not update CLAUDE.md in eps: the disk is full. Free some space') && ${ruleState("gamma")}==='off' && ![${J(AMBER)},${J(RED)}].includes(${headCol("gamma")})`, 15000);
     await shot(p, "rules-row-failed");
     const failRow = await p.ev(`${ruleButton("eps")}.textContent==='Check now'`);
-    check("amber only for \"needs your choice\": a failed update is red, names its cause and offers Check now; an update ready is plain", amberChoice === true && red && failRow === true, J({ amberChoice, red, failRow, row: await p.ev(`${ruleOf("eps")}?.textContent`), eps: await p.ev(headCol("eps")), gamma: await p.ev(headCol("gamma")), note: await p.ev(col("#home-pb > b")) }));
+    check("amber only for \"needs your choice\": a failed update is red, names its cause and offers Check now; an update ready is plain", amberChoice === true && red && failRow === true, J({ amberChoice, red, failRow, row: await p.ev(`${ruleOf("eps")}?.textContent`), eps: await p.ev(headCol("eps")), gamma: await p.ev(headCol("gamma")) }));
     // git's name and e-mail from a waiting project: the box is ticked for every repository, and only then
     await fake2(`(w)=>{for(const e of w.projects)if(e.name==='gamma'){e.state='waiting';e.cause='identity';e.sentence='Git has no name and e-mail on this computer yet.'}else if(e.name!=='alpha'){e.state='up-to-date';e.sentence=null;e.cause=null}}`);
     await p.ev(`(()=>{const f=window.fetch;window.fetch=async(u,o)=>String(u)!=='/api/health'?f(u,o):new Response(JSON.stringify({results:[{name:'git id',ok:'warn',detail:'no name and e-mail',fix:'form:git-identity:playbook'}]}),{status:200,headers:{'content-type':'application/json'}});${closeAll}return 1})()`);
@@ -249,10 +249,10 @@ setInterval(() => {}, 1000);
     // the words: renamed labels; the phone's start screen names the project
     const words = await p.ev(`(()=>({add:document.getElementById('newproj-have').textContent, np:/its newest rules for Claude, .* APAD keeps the rules current and tells you only when a choice is yours\\./.test(document.getElementById('newproj').textContent), old:/\\+ existing|Bring up to date|Bring up to the playbook|stamp/i.test(${thePanel}.textContent+${projectDialog}.textContent)}))()`) as any;
     await p.viewport(390, 844, 2, true); await Bun.sleep(600);
-    const homeOk = await p.waitFor(`(()=>{const h=document.getElementById('home-pb');return !h.hidden&&getComputedStyle(h).display!=='none'&&/^(1 project needs|2 projects need) (you|a choice)\\|Show me$/.test([...h.children].map((x)=>x.textContent).join('|'))})()`, 10000);
+    const homeOk = await p.waitFor(`/^\\d+ things? needs? you$/.test(${menuNews})`, 10000);
     await shot(p, "rules-home-phone");
-    check("words: New project leads to \"Add a project you already have\" and says it starts with the newest rules, no \"+ existing\"/\"Bring up to date\"/\"stamp\"; the phone's start screen says how many projects need the user, in the settings notice's form", words?.add === "Add a project you already have" && !!words.np && !words.old && homeOk,
-      J({ words, home: await p.ev(`document.getElementById('home-pb').textContent`) }));
+    check("words: New project leads to \"Add a project you already have\" and says it starts with the newest rules, no \"+ existing\"/\"Bring up to date\"/\"stamp\"; the panel's Menu says that something waits", words?.add === "Add a project you already have" && !!words.np && !words.old && homeOk,
+      J({ words, says: await p.ev(menuNews) }));
     // a phone: the choice's answers stay in view above one row of buttons
     const foot = await openChip("eps") && await p.ev(`(()=>{const b=document.getElementById('rules-btns').getBoundingClientRect(),bs=[...document.querySelectorAll('#rules-btns button')].filter((x)=>x.getClientRects().length).map((x)=>x.getBoundingClientRect());return {h:Math.round(b.height),n:bs.length,row:new Set(bs.map((x)=>Math.round(x.top))).size,tap:bs.every((x)=>x.height>=44),inside:bs.every((x)=>x.left>=0&&x.right<=innerWidth)}})()`) as any;
     await shot(p, "rules-dialog-choice-phone");

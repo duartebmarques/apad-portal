@@ -8,7 +8,7 @@ const MEASURE = `const bad=new Set(),px=document.createElement('canvas').getCont
   const solid=(e)=>{let o=1;for(let a=e;a;a=a.parentElement)o*=Number(getComputedStyle(a).opacity);return o},top=[...document.querySelectorAll('dialog[open]')].pop();`;
 export const CONTRAST = `(()=>{${MEASURE}
   const say=(what,q,e)=>bad.add(what+' '+q.toFixed(2)+': '+((e.closest('[id]')||{}).id||'')+' '+(e.className&&e.className.baseVal===undefined?e.className:e.tagName)+' "'+(e.textContent||e.placeholder||'').trim().slice(0,30)+'"');
-  for(const e of (top||document.body).querySelectorAll('*')){if(e.closest('.xterm,svg,iframe')||!e.checkVisibility({visibilityProperty:true,opacityProperty:true}))continue;const s=getComputedStyle(e),r=e.getBoundingClientRect();if(!r.width||!r.height)continue;
+  for(const e of (top||document.body).querySelectorAll('*')){if(e.closest('.xterm,svg,iframe,#panel.behind')||!e.checkVisibility({visibilityProperty:true,opacityProperty:true}))continue;const s=getComputedStyle(e),r=e.getBoundingClientRect();if(!r.width||!r.height)continue;
     const field=e.matches('input,select,textarea'),mark=e.matches('[type=checkbox],[type=radio]');
     if(field?!mark:[...e.childNodes].some((n)=>n.nodeType===3&&n.data.trim())){const b=ground(e),hint=field&&!e.value&&e.placeholder,c=rgb(hint?getComputedStyle(e,'::placeholder').color:s.color),q=ratio(mix(c,b,c[3]*solid(e)),b);if(q<4.495)say('text',q,e)}
     if(field&&!e.disabled&&!(mark&&e.checked)){const b=ground(e.parentElement),ring=/^(rgba?\\([^)]*\\)|\\S+) .*inset/.exec(s.boxShadow),c=rgb(ring&&!parseFloat(s.borderTopWidth)?ring[1]:s.borderTopColor),q=!ring&&!parseFloat(s.borderTopWidth)?1:ratio(mix(c,b,c[3]*solid(e)),b);if(q<2.995)say('edge',q,e)}}

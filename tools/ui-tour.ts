@@ -20,7 +20,7 @@ import { until } from "./wait";
 import { HOMES, SCREEN, STAGE_INIT, staged } from "./ui-panel-states";
 import { LONG, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
-import { pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, MORE_STOPPED, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
+import { barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, MORE_STOPPED, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off";
@@ -107,8 +107,8 @@ const stop = async (s: { proc: Bun.Subprocess; api: (p: string, o?: RequestInit)
 /** The open session's Remote Control chip is lit; else a failure that says what the page shows, what the server says of the
  *  session, and which conversation Claude Code's own list (`<login folder>/sessions`) names as connected. */
 async function chipLit(p: Page, s: { api: (p: string) => Promise<any> }, id: string, loginDir: string) {
-  if (await p.waitFor(`document.getElementById('rc-chip').classList.contains('ok')`)) return;
-  const page = await p.ev(`(()=>{const c=document.getElementById('rc-chip');return JSON.stringify({hidden:c.hidden,class:c.className,title:c.title,session:document.getElementById('placeholder').hidden})})()`);
+  if (await p.waitFor(`${pageSays("Remote Control")}==='On: use it in the Claude app'`)) { await p.ev(`${closeSmallMenu}; 1`); return; }
+  const page = await p.ev(`(()=>{return JSON.stringify({bar:${openSession},says:${pageSays("Remote Control")},session:document.getElementById('placeholder').hidden})})()`);
   const x = (await s.api("/api/sessions")).sessions.find((y: any) => y.id === id), file = join(loginDir, "sessions", "4242.json");
   throw new Error(`the Remote Control chip did not light up; the page: ${page}; the server: ${JSON.stringify(x && { state: x.state, claudeSessionId: x.claudeSessionId, rc: x.rc })}; Claude Code's list: ${existsSync(file) ? readFileSync(file, "utf8") : "no file"}`);
 }
@@ -130,7 +130,7 @@ let failed = "";
 const sizes: [string, number, number, number, boolean][] = ([["desktop", 1280, 800, 1, false], ["phone", 390, 844, 2, true], ["small", 360, 780, 2, true]] as [string, number, number, number, boolean][]).filter(([n]) => (only ? n === only : n !== "small")); // small: a narrow phone, only when it is asked for
 // the Get started list (here: only "Claude HUD is not installed", which the stand-in lacks) closed, as a user who has it never sees it
 const hideGetStarted = async (p: Page) => { await Bun.sleep(1500); await p.ev(`(()=>{const g=document.getElementById('getstarted');const x=g&&!g.hidden&&g.querySelector('button[title^="Hide"]');if(x)x.click();return !!x})()`); };
-const OVER_SEL = "'#panel *:not(svg *), #home *, #strip > *, dialog[open] *'";
+const OVER_SEL = "'#panel *:not(svg *), #rest *, #bar *:not(svg *), #p-menu *, dialog[open] *'";
 // a shot of the screen; with `scroller` (a selector, or one per size) the scrolling part is shot from its top to its end,
 // one picture per screenful (`-part1of3`), so a critic sees every dialog completely (D76: every dialog is shown completely)
 /** The page has done what it was told to: no request of it is open (COUNT_INIT; at most 30 s), and it has not changed for
@@ -163,7 +163,7 @@ async function shoot(p: Page, name: string, what: string, prep?: (p: Page, size:
 // ---- D76: every dialog, every page of the APAD menu, each confirmation open — scrolled to the end, both sizes ----
 const J = JSON.stringify;
 const TOUR_GH_TOKEN = "gh" + "p_tourSampleNotARealToken1234"; // a sample GitHub token (the tour never reaches GitHub)
-const closeAll = `(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${hidePanel};return 1})()`;
+const closeAll = `(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${closeSmallMenu};${hidePanel};return 1})()`;
 // the menu on one page (desktop: the list and the page; a phone: the page with Back); `adv` opens its Advanced and "Show …" parts
 const menuAt = (page: string, adv = false, extra = "") => async (pg: Page) => {
   await pg.ev(closeAll); await pg.ev(`${openMenu}; 1`); await still(pg);
@@ -495,9 +495,9 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   await shoot(p, "integrate-dialog-github", "Add a project with \"A GitHub link\" chosen", async (q) => { await q.ev(closeAll); await q.ev(`${pressAddProject}; 1`); await still(q); await q.ev(`(()=>{const r=document.getElementById('integ-src-github');r.checked=true;r.dispatchEvent(new Event('change',{bubbles:true}));return 1})()`); await still(q); }, "#integ");
   await shoot(p, "integrate-dialog", "New project's other way in: a project you already have, set up with the playbook", async (q) => { await q.ev(closeAll); await q.ev(`${pressAddProject}; 1`); await still(q); }, "#integ");
   const dots = async (q: Page, act = "") => { await q.ev(closeAll); if (await q.ev(`innerWidth < 720`)) { await q.ev(`${openPanel}; 1`); await still(q); } await q.ev(`document.querySelector('#panel-list .p-now:not(.stopped) .p-dots').click(); 1`); await still(q); if (act) { await q.ev(`${pressAct(act)}; 1`); await still(q); } };
-  await shoot(p, "session-acts", "the dots of the running session: what can be done with it (a dialog until the menus of step 6b)", (q) => dots(q), "#entry");
-  await shoot(p, "session-acts-stopped", "the dots of a session that stopped", async (q) => { await q.ev(closeAll); if (await q.ev(`innerWidth < 720`)) await q.ev(`${openPanel}; 1`); await q.ev(`document.querySelector('#panel-list .p-now.stopped .p-dots').click(); 1`); await still(q); }, "#entry");
-  await shoot(p, "confirm-close-session", "End session of the running session: the confirmation", (q) => dots(q, "End session"));
+  await shoot(p, "session-acts", "the dots of the running session: what can be done with it", (q) => dots(q));
+  await shoot(p, "session-acts-stopped", "the dots of a session that stopped", async (q) => { await q.ev(closeAll); if (await q.ev(`innerWidth < 720`)) await q.ev(`${openPanel}; 1`); await q.ev(`document.querySelector('#panel-list .p-now.stopped .p-dots').click(); 1`); await still(q); });
+  await shoot(p, "confirm-close-session", "End session of the running session: the question in its place", (q) => dots(q, "End session"));
   await p.ev(closeAll);
 }
 
@@ -536,7 +536,7 @@ async function healthyTour() {
   // what the page says, judged before anyone looks at the picture
   const judge = async (name: string) => {
     const r = JSON.parse(await p.ev(`(()=>{const on=(e)=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
-      return JSON.stringify({text:document.body.innerText,notes:['notice','topnote','updnote','getstarted','banner','home-warn','home-pb','gs-chip'].filter((i)=>{const e=document.getElementById(i);return e&&on(e)}),
+      return JSON.stringify({text:document.body.innerText,notes:['notice','topnote','updnote','getstarted','banner'].filter((i)=>{const e=document.getElementById(i);return e&&on(e)}),
         cut:[...document.querySelectorAll('body *')].filter((e)=>on(e)&&(getComputedStyle(e).textOverflow==='ellipsis'&&e.scrollWidth>e.clientWidth+1 || getComputedStyle(e).webkitLineClamp!=='none' && e.scrollHeight>e.clientHeight+1)).map((e)=>(e.id||e.className||e.tagName)+': '+e.textContent.trim().slice(0,60)+' (+'+(e.scrollWidth-e.clientWidth)+'px)')})})()`) as string);
     const text = `${r.text}\n${await p.term()}`, word = NOT_HEALTHY.exec(text)?.[0] ?? (text.includes(basename(tmp)) ? "the run's own folder" : "");
     if (process.argv.includes("--text")) console.log(`--- ${name}\n${text}`);
@@ -659,9 +659,9 @@ async function fullTour() {
   writeFileSync(join(cfgDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, cwd: P("apad"), kind: "interactive", sessionId: "terminal-one", startedAt: Date.now() - 50 * 60e3, status: "busy" }));
   const second = (await s.api("/api/sessions", { method: "POST", body: JSON.stringify({ path: P("apad"), label: "release notes" }) })).session;
   await p.ev(`window.apad.attachId(${JSON.stringify(live.id)}); 0`);
-  if (!(await p.waitFor(`document.getElementById('par-chip').textContent.trim()==='2'`, 15000))) throw new Error("the parallel chip did not show");
+  if (!(await p.waitFor(`${barSays}==='2 other sessions work here'`, 15000))) throw new Error("the bar did not say who else is at work");
   await shoot(p, "session-parallel", "the same session while another session of this APAD and a Claude Code session started in a terminal work in the same project: the chip with the warning sign and 2 (D97)");
-  await shoot(p, "session-parallel-note", "the chip with the warning sign and 2 tapped: who else works on the project, with Open it (D97)", async (q) => { await q.ev(`document.getElementById('par-chip').click(); 0`); await still(q); });
+  await shoot(p, "session-parallel-note", "Others at work in the session's menu pressed: who else works on the project, with Open it (D97)", async (q) => { await q.ev(`${pressPage("Others at work")}; 0`); await still(q); });
   await p.ev(`[...document.querySelectorAll('#topnote button')].pop()?.click(); 0`);
   await shoot(p, "project-dialog-parallel", "the project's dialog when sessions already work in it: each named, Open it for this APAD's (D97); the git line (D96)", async (q) => {
     await q.ev(`${projectDialogOpen} || ${openProjectPage("apad")}; 0`); await still(q); }, PROJECT_DIALOG);
@@ -673,7 +673,7 @@ async function fullTour() {
   if (!(await until(async () => { if (await p.ev(usageNear) === true) return true; await s.api("/api/usage/refresh", { method: "POST" }); return false; }, 8000, 500))) throw new Error("the numbers near the limits did not come"); // asked until they are there: a question already under way brings the older ones
   await shoot(p, "session-nearlimit", "a session open; 5h 92%, week 97%, Fable week 100% (limit reached)");
   { const wide = sizes.splice(0); sizes.push(...wide.filter(([n]) => n === "phone"));
-    if (sizes.length) { await shoot(p, "session-chips-open", "phone: the one chip tapped: every chip of the session", async (q) => { await q.ev(`document.body.classList.contains('chips-open') || document.getElementById('all-chip').click(); 1`); }); await p.ev(`document.body.click(); 1`); }
+    await shoot(p, "session-menu", "the open session's own menu, behind the dots of the bar", async (q) => { await q.ev(`${openPageMenu}; 1`); await still(q); }); await p.ev(`${closeSmallMenu}; 1`);
     sizes.splice(0, sizes.length, ...wide); }
   await shoot(p, "usage-limits", "Usage (a press on the panel's foot): the 5-hour limit at 92%, the week at 97%, one model's week reached, and the open session's numbers", usageOpen, USAGE);
   await p.ev(closeAll);
@@ -907,7 +907,7 @@ async function fullTour() {
     await shoot(pG, "home-getstarted", "the Get started list (Claude Code's login folder is missing), before it is hidden with ×");
     const g = (await sG.api("/api/sessions", { method: "POST", body: J({ path: P("notes-app") }) })).session;
     await pG.waitFor(`${sessionRows}.length > 0`, 8000); await pG.ev(`window.apad.attachId(${J(g.id)}); 0`); await pG.waitFor(`/Welcome to Claude Code/.test(document.querySelector('#term').textContent)`, 8000);
-    await pG.waitFor(`!document.getElementById('gs-chip').hidden`, 8000);
+    await pG.waitFor(`/^Claude|^Sign|^Install|^Choose/.test(${barSays})`, 8000);
     await shoot(pG, "session-getstarted-chip", "the same with a session open: the Get started list folded into a chip in the top bar");
     await pG.close(); await stop(sG); }
   // 6) D99: no projects at all (an empty projects folder), and a full home (many sessions)

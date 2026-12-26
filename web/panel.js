@@ -137,7 +137,8 @@ window.apadPanel = (app) => {
     }
     hide(calm, !calm.textContent); order(list, out); for (const [k, g] of groups) if (!out.includes(g)) groups.delete(k);
     if (mine && document.activeElement !== had && had.isConnected) had.focus({ preventScroll: true }); // it moved under another heading
-    below(); menuStill(); bar();
+    if (mine && !had.isConnected) $("new-project").focus({ preventScroll: true }); // its entry is gone
+    below(); bar();
   }
   /** a new question is read out once, and nothing else */
   function say(ses) {
@@ -154,7 +155,7 @@ window.apadPanel = (app) => {
   function foot() {
     const { main, sub, pct, near } = app.usage(), more = app.news();
     hide(card, !near); hide(use, near); const box = near ? card : use; text(box.querySelector("b"), main); text(box.querySelector("small"), sub); hide(box.querySelector("small"), !sub); ring(box, pct);
-    attr(box, "aria-label", `Usage: ${main}${sub ? `. ${sub}` : ""}`); const small = menu.querySelector("small"); text(small, more); hide(small, !more); $("panel-foot").classList.toggle("two", !!more); menuStill(); bar();
+    attr(box, "aria-label", `Usage: ${main}${sub ? `. ${sub}` : ""}`); const small = menu.querySelector("small"); text(small, more); hide(small, !more); $("panel-foot").classList.toggle("two", !!more); bar();
   }
   use.onclick = card.onclick = () => app.openUsage(); menu.onclick = () => { app.askMenu(); menuAt(menu, "apad", app.menu, menu); };
 
@@ -197,9 +198,9 @@ window.apadPanel = (app) => {
     popped.form = { key: f.key, box: form }; menuDraw(); if (field) { if (!CSS.supports("field-sizing", "content")) grow(field); field.focus({ preventScroll: true }); field.setSelectionRange(field.value.length, field.value.length); menuPlace(); } else no.focus({ preventScroll: true });
   }
   const grow = (e) => { e.style.height = "0"; e.style.height = `${e.scrollHeight}px`; };
-  /** below what opened it, above it where there is no room */
+  /** below what opened it, above it where there is no room; sideways by the panel's own place, also while it still slides in */
   function menuPlace() {
-    const inPanel = panel.contains(popped.opener), o = popped.hold.getBoundingClientRect(), p = inPanel ? panel.getBoundingClientRect() : { left: 0, right: innerWidth }, h = box.offsetHeight, y = o.bottom + 4, foot = popped.opener === menu;
+    const inPanel = panel.contains(popped.opener), o = popped.hold.getBoundingClientRect(), p = { left: panel.offsetLeft, right: panel.offsetLeft + panel.offsetWidth }, h = box.offsetHeight, y = o.bottom + 4, foot = popped.opener === menu;
     const left = foot ? p.left + 8 : (inPanel ? p.right - 16 : o.right) - box.offsetWidth, top = y + h > innerHeight - 8 ? Math.max(8, o.top - h - 4) : y;
     if (box.style.left !== `${left}px`) box.style.left = `${left}px`; if (box.style.top !== `${top}px`) box.style.top = `${top}px`;
   }
@@ -217,6 +218,7 @@ window.apadPanel = (app) => {
   // sessions ask and a limit near its end, as the panel is out of sight there ----
   const who = $("bar-who"), line = $("bar-say"), more = $("bar-more"), count = $("bar-asks"); let lostSays = "";
   function bar() {
+    menuStill();
     const p = app.page(), asks = app.sessions().filter((s) => s.id !== app.current() && placeOf(s).is === "asks"), n = lostSince ? 0 : asks.length, u = narrow.matches && !lostSince ? app.usage() : {}, warn = p && !lostSince ? p.warn : [], says = lostSince ? lostSays : u.near ? (p ? u.main : u.sub) : warn[0] || (p ? p.title : "");
     text(count, String(n)); hide(count, !n); attr(opener, "aria-label", `Open the side panel${n ? `; ${n === 1 ? `${asks[0].name} needs` : `${n} sessions need`} your answer` : ""}`);
     hide(who, !p && !u.near); hide(more, !p); text(who.querySelector(".b-one"), p ? p.name : u.main || ""); text(line, says); cls(line, lostSince ? "" : u.near ? "near" : warn.length ? "warn" : ""); hide(who.querySelector(".p-go"), !!p && !p.project);

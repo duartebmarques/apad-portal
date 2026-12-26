@@ -33,7 +33,7 @@ const t0 = performance.now();
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push({ name, ok, detail }); if (verbose) console.error(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); };
 import { until } from "./wait";
-import { PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject } from "./ui-panel";
+import { moreStopped, barSays, openSession as pageSession, pageSays, pressPage, closeSmallMenu, restHead, restSays, restButtons, pressRest, pressRestHave, PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject } from "./ui-panel";
 
 const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uicheck-"))); // real path (Windows: no 8.3 RUNNER~1 form)
 const root = join(tmp, "roots"), proj = join(root, "demo"), cfgDir = join(tmp, "claudecfg"), rec = join(tmp, "rec.txt"), ctl = join(tmp, "ctl.txt"), ctlOn = join(tmp, "ctl.on");
@@ -106,7 +106,7 @@ try {
   // ---- QA-10: nothing before login; a rejected token is never stored ----
   const p0 = await b.page(`${srv.base}/?token=wrong-token`);
   await p0.waitFor("!document.getElementById('login').hidden", 8000);
-  const locked = await p0.ev(`(()=>{const v=(id)=>getComputedStyle(document.getElementById(id)).visibility;return document.body.classList.contains('locked')&&v('strip')==='hidden'&&v('${PANEL_ID}')==='hidden'&&v('login')!=='hidden'})()`);
+  const locked = await p0.ev(`(()=>{const v=(id)=>getComputedStyle(document.getElementById(id)).visibility;return document.body.classList.contains('locked')&&v('bar')==='hidden'&&v('${PANEL_ID}')==='hidden'&&v('login')!=='hidden'})()`);
   const stored = await p0.ev(`localStorage.getItem('apad.token')`);
   check("login: app chrome hidden before login", locked === true);
   check("login: rejected ?token= not stored", stored === null, String(stored));
@@ -214,15 +214,12 @@ try {
   // ---- D72 layout: nothing wider than the screen, the home panel without a session ----
   const layout = async (pg: Page) => pg.ev(`JSON.stringify({docW:document.documentElement.scrollWidth,vw:innerWidth,over:[...${thePanel}.querySelectorAll('*')].filter((e)=>e.getClientRects().length&&!e.closest('svg')&&e.getBoundingClientRect().right>${thePanel}.getBoundingClientRect().right+.5).map((e)=>e.className||e.id)})`).then((t: any) => JSON.parse(t));
   const pH = await b.page(`${srv.base}/?token=${encodeURIComponent(srv.token)}`);
-  await pH.waitFor(`document.querySelectorAll('#home-projects .home-chip').length > 0 && !document.getElementById('placeholder').hidden`, 8000);
-  const dL = await layout(pH);
-  const homeOk = await pH.ev(`document.querySelectorAll('#home-sessions .home-row').length >= 1 && document.querySelectorAll('#home-projects .home-chip').length >= 1`);
+  await pH.waitFor(`!!${restHead}`, 8000);
+  const dL = await layout(pH), homeOk = await pH.ev(`${restHead}.length>0&&${restButtons}.length===1`);
   await pH.viewport(390, 844, 2, true); await Bun.sleep(500);
   const pL = await layout(pH);
   await shot(pH, "home-phone"); await pH.viewport(1280, 800); await shot(pH, "home-desktop");
-  const cut = await pH.ev(`JSON.stringify([...(document.querySelector('#home-sessions .own')?.clientWidth>0?[]:['no session name is shown']),...[...document.querySelectorAll('#home-sessions .nm, #home-sessions .own')].filter((e)=>e.scrollWidth>e.clientWidth).map((e)=>e.textContent+' '+e.clientWidth+' of '+e.scrollWidth+' px')])`);
-  check("start page: a short project name with a short session name stands in full, on the desktop", cut === "[]", String(cut));
-  check("layout (D72): no horizontal overflow on desktop and phone, nothing passes the panel's edge; home panel lists sessions and projects",
+  check("layout (D72): no horizontal overflow on desktop and phone, nothing passes the panel's edge; the page without a session has one sentence and one button",
     dL.docW <= dL.vw && !dL.over.length && pL.docW <= pL.vw && !pL.over.length && homeOk === true, JSON.stringify({ dL, pL, homeOk }));
   // D81: Menu and the usage at the panel's foot stay on screen however long the list above them; the list scrolls instead
   const toolsOn = async (pg: Page) => {
@@ -508,20 +505,19 @@ try {
     await p1.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   }
 
-  // ---- D95: the Remote Control chip beside the session's name ----
+  // ---- D95: Remote Control in the session's menu ----
   {
-    const chipNow = () => p1.ev(`(()=>{const c=document.getElementById('rc-chip');return {shown:!c.hidden,text:c.textContent,ok:c.classList.contains('ok'),title:c.title}})()`) as Promise<any>;
-    const asked = await chipNow();
+    const rcNow = () => p1.ev(pageSays("Remote Control")), asked = await rcNow(); await p1.ev(`${pressPage("Remote Control")}; 1`); const why = await p1.ev(`document.getElementById('topnote').textContent`);
     mkdirSync(join(cfgDir, "sessions"), { recursive: true });
     writeFileSync(join(cfgDir, "sessions", "424242.json"), JSON.stringify({ pid: 424242, sessionId: sess.claudeSessionId, bridgeSessionId: "session_01UiCheckLink" }));
-    const linked = await p1.waitFor(`document.getElementById('rc-chip').classList.contains('ok')`, 9000), conn = await chipNow();
-    await shot(p1, "session-rc-chip");
-    check("remote control chip: the session says it asked for Remote Control under its name; once Claude Code reports it connected, the chip links to the session's claude.ai page (D95)",
-      asked.shown && asked.text === "Remote Control" && /asked for, as ".+ · demo · qa"/.test(asked.title) && linked && /open this session in the Claude app/.test(conn.title), JSON.stringify({ asked, conn }));
+    const linked = await p1.waitFor(`${pageSays("Remote Control")}==='On: use it in the Claude app'`, 9000); await shot(p1, "session-remote-control");
+    const goes = await p1.ev(`(()=>{const o=window.open;let u='';window.open=(x)=>{u=x};${pressPage("Remote Control")};window.open=o;return u})()`);
+    check("remote control: the session's menu says it was asked for, a press under which name; once Claude Code reports it connected, the press opens the session's claude.ai page (D95)",
+      asked === "Asked for, not connected yet" && /asked for, as ".+ · demo · qa"/.test(String(why)) && linked && /^https:\/\/claude\.ai\/code\/session_01UiCheckLink/.test(String(goes)), JSON.stringify({ asked, why, linked, goes }));
     rmSync(join(cfgDir, "sessions", "424242.json"), { force: true });
   }
 
-  // ---- D96: the project against its git server — the launch dialog's line, the chip, Get newer code ----
+  // ---- D96: the project against its git server — the launch dialog's line, the bar, Get newer code ----
   {
     await p1.waitFor(projectKnown("gitproj"), 15000);
     await p1.ev(`${openProjectSettings("gitproj")}; 0`);
@@ -535,15 +531,15 @@ try {
     pushOther("second from the other device");
     const gs = (await (await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: gitProj, label: "git" }) })).json() as any).session;
     await p1.waitFor(`window.apad.attachId(${JSON.stringify(gs.id)})`, 5000);
-    const chipBehind = await p1.waitFor(`(()=>{const c=document.getElementById('git-chip');return !c.hidden && c.textContent==='↓1' && c.classList.contains('warn')})()`, 15000);
+    const chipBehind = await p1.waitFor(`${barSays}==='Newer code is on its server'`, 15000);
     await shot(p1, "session-git-behind");
-    await p1.ev(`document.getElementById('git-chip').click(); 0`);
+    await p1.ev(`${pressPage("Git")}; 0`);
     const note = await p1.waitFor(`/1 newer commit/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Get newer code')`, 5000);
     await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='Get newer code').click(); 0`);
     const asks = await p1.waitFor(`/Claude is working in this folder/.test(document.getElementById('topnote').textContent)`, 8000);
     await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/anyway/.test(b.textContent)).click(); 0`);
-    const chipOk = await p1.waitFor(`(()=>{const c=document.getElementById('git-chip');return !c.hidden && c.textContent==='✓ git' && c.classList.contains('ok')})()`, 15000);
-    check("git chip: a session in a project behind its server shows ↓1; a tap says so with Get newer code, which asks first while Claude works there, then fast-forwards (D96)",
+    const chipOk = await p1.waitFor(`${pageSays("Git")}==='Up to date with its server'&&!/server/.test(${barSays})`, 15000); await p1.ev(`${closeSmallMenu}; 1`);
+    check("git: the bar of a session in a project behind its server says so; its menu tells more, with Get newer code, which asks first while Claude works there, then fast-forwards (D96)",
       chipBehind && note && asks && chipOk && readFileSync(join(gitProj, "notes.txt"), "utf8") === "second from the other device\n", JSON.stringify({ chipBehind, note, asks, chipOk, t: await p1.ev(`document.getElementById('topnote').textContent`) }));
     await p1.ev(`document.querySelector('#topnote button')?.click(); 0`);
     await fetch(`${srv.base}/api/sessions/${gs.id}`, { method: "DELETE", headers: { authorization: `Bearer ${srv.token}` } });
@@ -553,13 +549,13 @@ try {
   // ---- D97: other sessions on the same project (this APAD; this computer, not started by this APAD) ----
   {
     const second = (await (await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: proj, label: "second one" }) })).json() as any).session;
-    const parHere = await p1.waitFor(`(()=>{const c=document.getElementById('par-chip');return !c.hidden && c.textContent.trim()==='1' && !!c.querySelector('use[href="#i-warn"]') && /Another session in this APAD .*"second one"/.test(c.title)})()`, 8000);
+    const parHere = await p1.waitFor(`${pageSays("Others at work")}==='Another session works here'&&!/session/.test(${barSays})`, 8000);
     // a Claude Code session on this computer that this APAD did not start (Claude Code's own session list: this test's own process stands in)
     mkdirSync(join(cfgDir, "sessions"), { recursive: true });
     writeFileSync(join(cfgDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, cwd: proj, kind: "interactive", sessionId: "not-apad", startedAt: Date.now() - 3600e3, status: "busy" }));
-    const parBoth = await p1.waitFor(`(()=>{const c=document.getElementById('par-chip');return c.textContent.trim()==='2' && /did not start/.test(c.title)})()`, 12000);
+    const parBoth = await p1.waitFor(`${barSays}==='2 other sessions work here'`, 12000);
     await shot(p1, "session-parallel");
-    await p1.ev(`document.getElementById('par-chip').click(); 0`);
+    await p1.ev(`${pressPage("Others at work")}; 0`);
     const note = await p1.waitFor(`/Another session in this APAD/.test(document.getElementById('topnote').textContent) && /did not start/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Open it')`, 5000);
     await p1.ev(`document.querySelector('#topnote button.quiet, #topnote button:last-child')?.click(); 0`);
     // the project's dialog says it before a third session starts
@@ -567,12 +563,12 @@ try {
     const dlg = await p1.waitFor(`${projectDialogOpen} && !document.getElementById('launch-others').hidden && document.querySelectorAll('#launch-others .warn-line').length===3 && !!document.querySelector('#launch-others button')`, 8000);
     await shot(p1, "launch-parallel");
     await p1.ev(`${closeProject}; 0`);
-    check("parallel: a second session of this APAD in the project and a Claude Code session on this computer that APAD did not start → the chip with the sign and 2 says both (Open it for the first); the project's dialog lists both sessions of this APAD and the other one before another starts (D97)",
-      parHere && parBoth && note && dlg, JSON.stringify({ parHere, parBoth, note, dlg, t: await p1.ev(`document.getElementById('par-chip').title`) }));
+    check("parallel: a second session of this APAD in the project is in the menu of the bar alone; with a Claude Code session on this computer that APAD did not start → the bar says 2, its menu tells of both (Open it for the first); the project's dialog lists both sessions of this APAD and the other one before another starts (D97)",
+      parHere && parBoth && note && dlg, JSON.stringify({ parHere, parBoth, note, dlg, t: await p1.ev(barSays) }));
     rmSync(join(cfgDir, "sessions", `${process.pid}.json`), { force: true });
     await fetch(`${srv.base}/api/sessions/${second.id}`, { method: "DELETE", headers: { authorization: `Bearer ${srv.token}` } });
-    const gone = await p1.waitFor(`document.getElementById('par-chip').hidden`, 12000);
-    check("parallel: when the others end, the chip goes away (D97)", gone);
+    const gone = await p1.waitFor(`${pageSays("Others at work")}===''&&!/session/.test(${barSays})`, 12000);
+    check("parallel: when the others end, the bar has the session's title again (D97)", gone);
   }
 
   // ---- QA-02: server restart → the open tab shows interrupted (+ Resume when resumable) ----
@@ -582,9 +578,8 @@ try {
   mkdirSync(tdir, { recursive: true }); writeFileSync(join(tdir, `${sess.claudeSessionId}.jsonl`), "{}\n");
   await stopServer(srv);
   await until(async () => (await p1.ev(`document.getElementById('term').classList.contains('stale')`)) === true, 4000);
-  const said = await p1.waitFor(`/^APAD is not answering\\s+This page keeps trying\\./.test(document.getElementById('topnote').innerText) && !document.getElementById('banner').checkVisibility()`, 8000), down = await p1.ev(`document.getElementById('topnote').innerText`);
-  const isLost = await p1.waitFor(`${panelLost} && /^Not connected since /.test(document.getElementById('panel-lost').textContent)`, 8000); check("server down: the panel says since when it is not connected", isLost);
-  check("restart: while down the terminal is dimmed and one notice says so", said, String(down));
+  const said = await p1.waitFor(`${panelLost} && /^Not connected since /.test(document.getElementById('panel-lost').textContent) && /^Not connected since /.test(${barSays}) && document.getElementById('topnote').hidden && !document.getElementById('banner').checkVisibility()`, 9000);
+  check("restart: while down the terminal is dimmed; the panel and the bar say since when, and no note lies over the page", said, String(await p1.ev(`document.body.innerText.slice(0, 400)`)));
   srv = await startServer();
   const back = await until(async () => /interrupted/.test((await p1.ev(`document.getElementById('banner').innerText`)) ?? ""), 8000);
   const ban = await p1.ev(`document.getElementById('banner').innerText`);
@@ -597,7 +592,7 @@ try {
   // ---- QA-06: ~20 sessions never push the projects out of reach; accessible names ----
   const H = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" };
   await Promise.all(Array.from({ length: 20 }, (_, i) => fetch(`${srv.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj, label: `s${i}` }) })));
-  await p1.waitFor(`${sessionRows}.length >= 21`, 8000);
+  await p1.waitFor(`/^Show all (19|2\\d)$/.test(${moreStopped}?.textContent)`, 8000); await p1.ev(`${moreStopped}.click(); 1`); await p1.waitFor(`${sessionRows}.length >= 21`, 8000);
   const reach = await p1.ev(`(()=>{const r=${firstProjectRow};r.scrollIntoView({block:'nearest'});const q=r.getBoundingClientRect(),m=${menuButton}.getBoundingClientRect();return q.bottom<=m.top&&document.elementFromPoint(q.left+80,q.top+q.height/2)?.closest('li')===r&&document.elementFromPoint(m.left+10,m.top+m.height/2)?.closest('button')===${menuButton}})()`);
   check("panel: with 21 sessions the projects are one scroll away, and Menu stays in view", reach === true, String(reach));
   check("panel: a project's row is spoken by its name", String(await p1.ev(`${firstProjectRow}.querySelector('button').getAttribute('aria-label').startsWith(${firstProjectRow}.dataset.project)`)) === "true");
@@ -616,7 +611,7 @@ try {
   const whereText = String(await p1.ev(`document.getElementById('newproj-where').textContent`) ?? "");
   check("new project: the dialog says the full folder the project will be made in (D88)", whereText.startsWith("It will be made in: ") && whereText.endsWith("ui-proj") && whereText.includes(join(proj, "..").replace(/[\\/]+$/, "").split(/[\\/]/).pop()!) && /[\\/]/.test(whereText), whereText);
   await p1.ev(`(()=>{const n=document.getElementById('newproj-name'); n.value='ui-proj'; n.dispatchEvent(new Event('input')); document.getElementById('newproj-form').requestSubmit()})()`);
-  const npOk = await until(async () => /ui-proj/.test((await p1.ev(`document.getElementById('current').innerText`)) ?? ""), 6000);
+  const npOk = await until(async () => /ui-proj/.test((await p1.ev(pageSession)) ?? ""), 6000);
   check("new project: rules shown + validated as you type (QC-14), creates + opens a session", npBad === true && npOk && existsSync(join(proj, "..", "ui-proj", "agent", "STATUS.md")));
   await shot(p1, "new-project");
 
@@ -648,19 +643,19 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const start = (name: string, w5: object, w7: object) => { const st = join(tmp, name); mkdirSync(st, { recursive: true });
       writeFileSync(join(st, "usage-account.json"), JSON.stringify({ at, from: "native", fiveHour: { pct: 34, resetsAt: at + 3.25 * 3600e3, ...w5 }, sevenDay: { pct: 62, resetsAt: at + 5.4 * 86400e3, ...w7 }, models: [{ name: "Fable", pct: 81, resetsAt: at + 1.1 * 86400e3 }], modelsAt: at }));
       return startTestServer({ config: cfgH, state: st, args: ["--port", "0"], env: { ...process.env, ...homeEnv, APAD_NO_FETCH: "1", APAD_NATIVE_USAGE: "off" } }); };
-    const says = async (pg: Page) => { await pg.waitFor(`/ used/.test(${usageFoot})`, 10000); await pg.ev(`${openUsage}; 1`); await pg.waitFor(`/34% used/.test(${usageWords})`, 10000); const t = String(await pg.ev(`${usageWords}.replace(/\\s+/g,' ')`)), wide = await pg.ev(`document.documentElement.scrollWidth>innerWidth||[...document.querySelectorAll('#usage-box *, #home *')].some((e)=>e.getClientRects().length&&e.getBoundingClientRect().right>innerWidth+1)`); await pg.ev(`${usageDialog}.close(); 1`); return { t, wide }; };
+    const says = async (pg: Page) => { await pg.waitFor(`/ used/.test(${usageFoot})`, 10000); await pg.ev(`${openUsage}; 1`); await pg.waitFor(`/34% used/.test(${usageWords})`, 10000); const t = String(await pg.ev(`${usageWords}.replace(/\\s+/g,' ')`)), wide = await pg.ev(`document.documentElement.scrollWidth>innerWidth||[...document.querySelectorAll('#usage-box *, #rest *')].some((e)=>e.getClientRects().length&&e.getBoundingClientRect().right>innerWidth+1)`); await pg.ev(`${usageDialog}.close(); 1`); return { t, wide }; };
     const one = await start("state-first", into("1h 45m of 5h"), into("day 2 of 7"));
     try {
       const p = await b.page(one.url);
-      const up = await p.waitFor(`!document.getElementById('home-first').hidden && /^Fable limit: 81 % used/.test(${usageFoot})`, 10000);
-      const home = JSON.parse(String(await p.ev(`JSON.stringify({main:[...document.querySelectorAll('#home button.primary')].filter((e)=>e.getClientRects().length).map((e)=>e.textContent),title:document.getElementById('home-title').textContent,rail:document.getElementById('panel-calm').textContent})`)));
+      const up = await p.waitFor(`/^Start with/.test(${restHead}) && /^Fable limit: 81 % used/.test(${usageFoot})`, 10000);
+      const home = JSON.parse(String(await p.ev(`JSON.stringify({main:[...document.querySelectorAll('#rest button.primary')].map((e)=>e.textContent),all:${restButtons},title:${restHead},rail:document.getElementById('panel-calm').textContent})`)));
       const wide = await says(p); await shot(p, "home-first-desktop");
       await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && ${thePanel}.getBoundingClientRect().right <= 0`, 5000);
       const phone = await says(p); await shot(p, "home-first-phone");
-      await p.ev(`document.getElementById('home-new').click(); 0`); const opens = await p.waitFor(`document.getElementById('newproj').open`, 5000);
-      await p.ev(`document.getElementById('newproj').close(); document.getElementById('home-add').click(); 0`); const adds = await p.waitFor(`document.getElementById('integ').open`, 5000);
-      check("home without a project: one first action, \"Create your first project\", opens New project; adding an existing one is the quieter way; the panel says there are none yet",
-        up && home.main.join() === "Create your first project" && home.title === "Start with your first project" && home.rail === "No projects yet." && opens && adds, JSON.stringify({ up, home, opens, adds }));
+      await p.ev(`${pressRest}; 0`); const opens = await p.waitFor(`document.getElementById('newproj').open`, 5000);
+      await p.ev(`document.getElementById('newproj').close(); ${pressRestHave}; 0`); const adds = await p.waitFor(`document.getElementById('integ').open`, 5000);
+      check("home without a project: one first action, \"New project\"; adding an existing one is the quieter way; the panel says there are none yet",
+        up && home.main.join() === "New project" && home.all.length === 2 && home.title === "Start with your first project" && home.rail === "No projects yet." && opens && adds, JSON.stringify({ up, home, opens, adds }));
       const ok = (x: { t: string; wide: unknown }) => /5-hour limit 34% used .*Now at 1h 45m of 5h\./.test(x.t) && /all models 62% used .*Now at day 2 of 7\./.test(x.t) && !/Now at.*Now at.*Now at/.test(x.t) && x.wide === false;
       check("usage (D71): the time into the window as Claude Code said it, nothing wider than the screen on desktop and at 390 px", ok(wide) && ok(phone), JSON.stringify({ wide, phone }));
       await p.close();
@@ -670,37 +665,24 @@ echo HELPER-STANDIN; exec cat > /dev/null
     try {
       const p = await b.page(two.url);
       const s = await says(p); check("usage (D71): without that part (an older Claude Code), or once it is over 15 minutes old, it is not said", !/Now at/.test(s.t) && /5-hour limit 34% used/.test(s.t) && /all models 62% used/.test(s.t), JSON.stringify(s));
-      const below = `document.getElementById('home-title').getBoundingClientRect().top >= document.getElementById('getstarted').getBoundingClientRect().bottom`;
-      const after = await p.waitFor(`!document.getElementById('getstarted').hidden && !document.getElementById('home-first').hidden && !document.querySelector('#home button.primary') && ${below}`, 10000);
+      const below = `document.getElementById('rest-title').getBoundingClientRect().top >= document.getElementById('getstarted').getBoundingClientRect().bottom`;
+      const after = await p.waitFor(`!document.getElementById('getstarted').hidden && /^Start with/.test(${restHead}) && !document.querySelector('#rest button.primary') && ${below}`, 10000);
       await shot(p, "home-first-no-claude");
-      check("home without a project while Claude Code does not work: the Get started list comes first, the page starts below it and has no main button of its own", after, String(await p.ev(`document.getElementById('home').textContent`)));
+      check("home without a project while Claude Code does not work: the Get started list comes first, the page starts below it and has no main button of its own", after, String(await p.ev(`document.getElementById('rest').textContent`)));
       await p.close();
     } finally { two.proc.kill("SIGTERM"); await two.proc.exited; }
-    // the names of closed sessions that can be resumed (two buttons each), measured
-    const names = ["duplicates", "shopping list sorted by aisle and by shop", "MANY WIDE WORDS ".repeat(5).trim()], work = join(root, "demo");
+    // one closed session that can be resumed: the page says where one was, and goes on there
+    const label = "MANY WIDE WORDS ".repeat(5).trim(), work = join(root, "demo");
     writeFileSync(cfgH, `## Projects\n- root: ${root}\n## Claude\n- command: bash ${join(tmp, "idle.sh")}\n- config_dir: ${cfgDir}\n`);
     const three = await start("state-names", {}, {});
     try {
       const call = (path: string, o: RequestInit = {}) => fetch(three.base + path, { ...o, headers: { authorization: `Bearer ${three.token}`, "content-type": "application/json" } }).then((r) => r.json() as any);
-      for (const label of names) {
-        const id = (await call("/api/sessions", { method: "POST", body: JSON.stringify({ path: work, label }) })).session.id, now = async () => (await call("/api/sessions")).sessions.find((x: any) => x.id === id);
-        await call(`/api/sessions/${id}/kill`, { method: "POST" }); await until(async () => (await now())?.state === "ended");
-        const dir = join(cfgDir, "projects", work.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, `${(await now()).claudeSessionId}.jsonl`), "{}\n");
-        await until(async () => (await now())?.canResume);
-      }
-      const p = await b.page(three.url), rows = `document.querySelectorAll('#home-sessions .home-row')`;
-      await p.waitFor(`${rows}.length === 3 && [...${rows}].every((r) => r.querySelectorAll('button').length === 2)`);
-      // cut: the box of the name, or a part of it, is smaller than its text; under: every button starts below the name
-      const measure = () => p.ev(`JSON.stringify({wide:document.documentElement.scrollWidth>innerWidth||[...document.querySelectorAll('#home *')].some((e)=>e.getClientRects().length&&e.getBoundingClientRect().right>innerWidth+1),
-        rows:[...${rows}].map((r)=>{const n=r.querySelector('.home-name'),t=n.querySelector('.hn-t')||n,s=n.querySelector('small'),b=[...r.querySelectorAll('button')],box=n.getBoundingClientRect(),g=document.createRange();g.selectNodeContents(t);
-          return {name:t.textContent.trim(),title:n.title,spoken:r.getAttribute('aria-label'),cut:[n,t].some((e)=>getComputedStyle(e).display!=='inline'&&(e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)),
-            lines:Math.round(t.getBoundingClientRect().height/parseFloat(getComputedStyle(t).lineHeight)),state:s.getBoundingClientRect().right<=box.right+1&&s.getBoundingClientRect().width>0,
-            under:b.every((x)=>x.getBoundingClientRect().top>=box.bottom),beside:b.every((x)=>x.getBoundingClientRect().left>=box.right),tall:Math.min(...b.map((x)=>x.getBoundingClientRect().height)),labels:b.map((x)=>x.textContent)}})})`).then((x: any) => JSON.parse(x));
-      const desk = await measure(); await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && ${thePanel}.getBoundingClientRect().right <= 0`);
-      const m = await measure(), of = (n: string) => m.rows.find((r: any) => r.name.startsWith(`demo ${n.slice(0, 10)}`)) ?? {}; await shot(p, "home-names-phone");
-      check("home on a phone: the name of a closed session that can be resumed is not cut at 10 and at 40 letters, its state beside it and both buttons under it, 44 px high; a longer one is cut after two lines, whole in the title and the spoken name; nothing wider than the screen; the desktop keeps one line, its state in view",
-        !m.wide && m.rows.length === 3 && names.slice(0, 2).every((n) => of(n).cut === false) && of(names[2]).cut === true && of(names[2]).lines === 2 && names.every((n) => [of(n).title, of(n).spoken].every((x) => x === `demo — ${n}, closed by you`))
-        && m.rows.every((r: any) => r.state && r.under && r.tall >= 44 && r.labels.join() === "View last screen,Resume") && !desk.wide && desk.rows.every((r: any) => r.beside && r.state && r.lines === 1), JSON.stringify({ m, desk }));
+      const id = (await call("/api/sessions", { method: "POST", body: JSON.stringify({ path: work, label }) })).session.id, now = async () => (await call("/api/sessions")).sessions.find((x: any) => x.id === id);
+      const dir = join(cfgDir, "projects", work.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(dir, { recursive: true });
+      await call(`/api/sessions/${id}/kill`, { method: "POST" }); await until(async () => (await now())?.state === "ended"); writeFileSync(join(dir, `${(await now()).claudeSessionId}.jsonl`), "{}\n"); await until(async () => (await now())?.canResume);
+      const p = await b.page(three.url); await p.viewport(360, 780, 2, true); const there = await p.waitFor(`${restHead}==='Nothing needs you'&&${restSays}===${JSON.stringify(`Last time you were in demo: ${label}.`)}`, 10000), fits = await p.ev(`document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('#rest *')].every((e)=>e.getBoundingClientRect().right<=innerWidth)`); await shot(p, "home-names-phone");
+      await p.ev(`${pressRest}; 1`); const on = await p.waitFor(`/^Open the project demo\\. This session: MANY WIDE/.test(${pageSession})`, 10000);
+      check("the page without a session says where one was last, with the session's whole name at 360 px, and Continue there goes on with it", there && fits === true && on, JSON.stringify({ there, fits, on, says: await p.ev(restSays) }));
       await p.close();
     } finally { three.proc.kill("SIGTERM"); await three.proc.exited; }
   }
@@ -710,7 +692,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
   try {
     const p4 = await b.page(ncS.url);
     const gs = await p4.waitFor(`!document.getElementById('getstarted').hidden && /^Install Claude Code/.test(document.getElementById('getstarted').textContent) && /not installed/.test(document.getElementById('getstarted').textContent) && [...document.querySelectorAll('#getstarted button')].some(b=>/Install Claude Code/.test(b.textContent))`, 10000);
-    const noHelper = await p4.ev(`!/Settings helper/.test(document.getElementById('current').textContent)`);
+    const noHelper = await p4.ev(`!/Settings helper/.test(${pageSession})`);
     await shot(p4, "get-started");
     await p4.ev(`[...document.querySelectorAll('#getstarted button')].find(b=>/Install Claude Code/.test(b.textContent)).click(); 0`);
     const installConfirm = await p4.waitFor(`document.getElementById('task-confirm').open && document.getElementById('task-line').textContent.includes(${JSON.stringify(process.platform === 'win32' ? 'claude.ai/install.ps1' : 'claude.ai/install.sh')})`, 5000);
@@ -783,21 +765,21 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await fetch(`${base6}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${tok6}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(fakeHome, "Projects", "demo2") }) });
     await p6.waitFor(`${firstSession}`, 5000);
     await p6.ev(`${openFirstSession}; 0`);
-    const folded = await p6.waitFor(`(()=>{const t=document.getElementById('term').getBoundingClientRect(), g=document.getElementById('getstarted'), c=document.getElementById('gs-chip');
+    const folded = await p6.waitFor(`(()=>{const t=document.getElementById('term').getBoundingClientRect(), g=document.getElementById('getstarted');
       const over=(e)=>{if(!e||e.hidden||!e.offsetParent)return false;const r=e.getBoundingClientRect();return r.width>0&&r.left<t.right&&r.right>t.left&&r.top<t.bottom&&r.bottom>t.top;};
       const bf=window.apad.term.buffer.active;let tx='';for(let i=0;i<bf.length;i++){const l=bf.getLine(i);tx+=l?l.translateToString(true):'';}
-      return /HELPER-STANDIN/.test(tx) && !!c && !c.hidden && /^Claude Code works in part/.test(c.textContent) && !over(g) && !over(c);})()`, 10000);
+      return /HELPER-STANDIN/.test(tx) && /^Claude Code works in part/.test(${barSays}) && !over(g);})()`, 10000);
     await shot(p6, "getstarted-folded");
-    await p6.ev(`document.getElementById('gs-chip').click(); 0`);
+    await p6.ev(`${pressPage("Get started")}; 0`);
     const reopened = await p6.waitFor(`!document.getElementById('getstarted').hidden && /usage strip/.test(document.getElementById('getstarted').textContent)`, 4000);
-    check("Get started over a running session: folded into the top strip, no terminal rows covered; one click shows the list (QG-16)", folded && reopened, String(await p6.ev(`JSON.stringify([document.getElementById('getstarted').getBoundingClientRect(), document.getElementById('term').getBoundingClientRect(), document.getElementById('gs-chip') && document.getElementById('gs-chip').outerHTML])`)));
+    check("Get started over a running session: folded into the bar's second line, no terminal rows covered; its menu shows the list (QG-16)", folded && reopened, String(await p6.ev(`JSON.stringify([document.getElementById('getstarted').getBoundingClientRect(), document.getElementById('term').getBoundingClientRect(), ${barSays}])`)));
     await p6.close();
   } finally { oi.kill("SIGTERM"); await Promise.race([oi.exited, Bun.sleep(6000)]); }
   const flS = await startFl(`bash ${join(tmp, "idle.sh")}`, "state-fl"); const fl = flS.proc;
   try {
     const flUrl = flS.url;
     const p3 = await b.page(flUrl);
-    const opened = await p3.waitFor(`/Settings helper/.test(document.getElementById('current').innerText) && !document.getElementById('topnote').hidden`, 10000);
+    const opened = await p3.waitFor(`/Settings helper/.test(${pageSession}) && !document.getElementById('topnote').hidden`, 10000);
     const note = await p3.ev(`document.getElementById('topnote').innerText`);
     await shot(p3, "first-launch");
     await p3.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/Skip/.test(b.textContent)).click(); 0`);
@@ -832,7 +814,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
   await p1.ev(`document.querySelector('#menu [data-task="doctor"]').click(); 0`);
   const confirmLine = await p1.ev(`document.getElementById('task-line').textContent`);
   await p1.click("#task-run");
-  const taskSeen = await p1.waitFor(`/Health check/.test(document.getElementById('current').textContent) && ${sessionRows}.some(l=>/Health check/.test(l.textContent))`, 5000);
+  const taskSeen = await p1.waitFor(`/Health check/.test(${pageSession}) && ${sessionRows}.some(l=>/Health check/.test(l.textContent))`, 5000);
   // the task ran to its verdict: doctor exits 1 here (the test program is not a working Claude Code) — read from the API, not the screen
   const doctorTask = async () => (((await (await fetch(`${srv.base}/api/sessions`, { headers: { authorization: `Bearer ${srv.token}` } })).json()) as any).sessions as any[]).find((x) => x.taskId === "doctor");
   const taskOut = await until(async () => (await doctorTask())?.exitCode === 1, process.platform === "win32" ? 40000 : 15000);
@@ -1141,9 +1123,9 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   const explained = await p1.waitFor(`!document.getElementById('token-explain').hidden && /Anyone who has a copy of this folder can use your plan/.test(document.getElementById('token-explain').textContent) && /cannot cancel it early/.test(document.getElementById('token-explain').textContent)`, 5000);
   await shot(p1, "token-dialog");
   await p1.click("#token-go");
-  const tokSession = await p1.waitFor(`/Create a portable sign-in token/.test(document.getElementById('current').textContent) && /Sign-in/.test(document.getElementById('topnote').textContent)`, 10000);
+  const tokSession = await p1.waitFor(`/Create a portable sign-in token/.test(${pageSession}) && /Sign-in/.test(document.getElementById('topnote').textContent)`, 10000);
   check("portable token dialog: explains (one year, plan, anyone holding the copy, revocation), runs setup-token as a visible task, then points to the paste field", explained === true && tokSession,
-    JSON.stringify({ explained, tokSession, current: await p1.ev(`document.getElementById('current').textContent.slice(0, 120)`), note: await p1.ev(`document.getElementById('topnote').textContent.slice(0, 160)`) }));
+    JSON.stringify({ explained, tokSession, current: await p1.ev(`${pageSession}.slice(0, 120)`), note: await p1.ev(`document.getElementById('topnote').textContent.slice(0, 160)`) }));
 
   // D123 S5 + S10: the Problem reports page and the page's own errors (a server of their own, a stand-in GitHub)
   if (!process.argv.includes("--own")) { // `--own`: only the checks of this file; each part runs alone too

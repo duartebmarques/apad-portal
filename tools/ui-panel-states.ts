@@ -10,11 +10,11 @@ export const STAGE_INIT = `(() => {
   const st = window.__stage = { projects: [], sessions: [], usage: {}, down: false, sent: [], posts: [] }, Real = window.WebSocket, live = new Set();
   addEventListener("error", (e) => (st.errors = st.errors || []).push(String(e.error && e.error.stack || e.message))); addEventListener("unhandledrejection", (e) => (st.errors = st.errors || []).push(String(e.reason && e.reason.stack || e.reason)));
   class Fake extends EventTarget { constructor(url) { super(); this.url = url; this.readyState = 0; live.add(this);
-      setTimeout(() => { if (st.down) return this.end(); this.readyState = 1; this.say("open", {}); if (url.includes("/ws/events")) this.data({ type: "hello", usage: st.usage, sessions: st.sessions, git: [], copies: [], jobs: [], foreign: [] });
-        else { const s = st.sessions.find((x) => url.includes("/ws/" + x.id)); this.data({ type: "attached", running: !!s && s.running, responder: true, cols: 80, rows: 24 }); this.raw(st.screen ? st.screen(s) : ""); this.data({ type: "replayed" }); } }, 0); }
+      setTimeout(() => { if (st.down) return this.end(); this.readyState = 1; this.say("open", {}); if (url.includes("/ws/events")) this.data({ type: "hello", usage: st.usage, sessions: st.sessions, git: st.git || [], copies: [], jobs: [], foreign: st.foreign || [] });
+        else { const s = st.sessions.find((x) => url.includes("/ws/" + x.id)); this.data({ type: "attached", running: !!s && s.running, responder: true, ...(st.size || { cols: 80, rows: 24 }) }); this.raw(st.screen ? st.screen(s) : ""); this.data({ type: "replayed" }); } }, 0); }
     say(n, o) { const e = Object.assign(new Event(n), o); if (this["on" + n]) this["on" + n](e); }
     data(m) { this.say("message", { data: JSON.stringify(m) }); } raw(t) { this.say("message", { data: new TextEncoder().encode(t).buffer }); }
-    send(b) { const t = typeof b === "string" ? b : new TextDecoder().decode(b); st.sent.push(t); try { const m = JSON.parse(t); if (m.type === "resize") this.data({ type: "size", cols: m.cols, rows: m.rows }); } catch {} } close() { this.end(); }
+    send(b) { const t = typeof b === "string" ? b : new TextDecoder().decode(b); st.sent.push(t); try { const m = JSON.parse(t); if (m.type === "resize") st.size = { cols: m.cols, rows: m.rows }; if (m.type === "resize") this.data({ type: "size", cols: m.cols, rows: m.rows }); } catch {} } close() { this.end(); }
     end() { if (this.readyState === 3) return; this.readyState = 3; live.delete(this); this.say("close", { code: 1006 }); } }
   window.WebSocket = Object.assign(function (u, p) { return /\\/ws\\//.test(u) ? new Fake(u) : new Real(u, p); }, { OPEN: 1, CONNECTING: 0, CLOSING: 2, CLOSED: 3 });
   window.__push = (m) => { for (const s of live) if (s.url.includes("/ws/events")) s.data(m); };
@@ -23,6 +23,7 @@ export const STAGE_INIT = `(() => {
     if (st.down) throw new TypeError("Failed to fetch"); if (put) st.posts.push([o.method, q, o.body || ""]);
     if (q === "/api/projects") return ok({ roots: ["/home/anna/Projects"], projects: st.projects }); if (q === "/api/sessions" && !put) return ok({ sessions: st.sessions }); if (q === "/api/usage") return ok(st.usage);
     if (/^\\/api\\/sessions\\/[^/]+\\/(seen|kill|end)$/.test(q) || (put && /^\\/api\\/sessions\\/[^/]+$/.test(q))) return ok({ ok: true }); if (st.info && q === "/api/info") { const r = await f(u, o), j = await r.json(); return ok({ ...j, ...st.info }); }
+    if (q === "/api/conversations") return ok({ conversations: st.talk ? [{ id: "c0ffee00-0000-4000-8000-000000000001", title: st.talk, mtime: 0 }] : [], next: null });
     return f(u, o); };
 })()`;
 
@@ -47,8 +48,12 @@ const failed = () => session("bike-log", "Rides from the old watch", broke(at(25
 export const usage = (five: number | null, more: object = {}, x: object = {}) => ({ billing: "subscription", now: NOW, sessions: {}, native: { state: "ok" }, account: five === null ? null : { at: NOW - MIN, from: "native", fiveHour: { pct: five, resetsAt: RESET }, sevenDay: { pct: 9, resetsAt: at(28, 9) }, models: [], ...more }, ...x });
 const LONG = "Compare the three ways to keep the photographs and write down which one costs least over ten years";
 
-export interface State { what: string; projects: P[]; sessions: ReturnType<typeof session>[]; /** the session on the screen */ on?: number; usage?: object; find?: string; end?: boolean; lost?: boolean; info?: object; focus?: boolean }
+export interface State { what: string; projects: P[]; sessions: ReturnType<typeof session>[]; /** the session on the screen */ on?: number; usage?: object; find?: string; end?: boolean; lost?: boolean; info?: object; focus?: boolean;
+  /** the panel is shut (a phone) */ shut?: boolean; /** the small menu that is open: of the entry with these words, "apad", or "page" (the open session's) */ menu?: string; /** and the step taken in it */ step?: string;
+  /** what git says of the projects, who else is at work, the last conversation of the project one was in last */ git?: object[]; foreign?: object[]; talk?: string }
 const day = (x: Partial<State> = {}): Omit<State, "what"> => ({ projects: few(), sessions: [disk(), subs()], on: 1, ...x });
+const atWork = () => { const s = subs(); return day({ sessions: [disk(), { ...s, rc: { on: true, link: "https://claude.ai/code/session_1", name: "Desk · film-export", own: false } }], usage: { ...usage(12), sessions: { [s.id]: { model: "Opus 5.6", ctxPct: 34, costUsd: 1.2 } } },
+  foreign: [{ project: s.path, startedAt: new Date(ago(20)).toISOString(), status: "" }], git: [{ path: s.path, at: NOW, state: "behind", branch: "main", upstream: "origin/main", ahead: 0, behind: 3, dirty: 0, canUpdate: true, text: "origin/main has 3 newer commits not in this folder.", short: "↓3" }] }); };
 /** Each home of the mockup under its own name, then those it does not draw */
 export const HOMES: Record<string, () => State> = {
   "everyday": () => ({ what: "an ordinary day", ...day() }),
@@ -71,7 +76,27 @@ export const HOMES: Record<string, () => State> = {
   "usage-limit-reached": () => ({ what: "the limit is reached, a session waits for its reset", ...day({ usage: usage(100), sessions: [disk(), session("film-export", "Subtitles in two languages", broke(ago(1), null, { until: RESET }))] }) }),
   "usage-unknown": () => ({ what: "the numbers are not known", ...day({ usage: usage(null, {}, { native: { state: "failed", why: "no answer" } }) }) }),
   "keyboard-focus": () => ({ what: "reached with the keyboard", ...day({ focus: true }) }),
+  "after-an-hour": () => ({ what: "the phone after an hour: the bar says that one session asks", ...day({ sessions: [disk(60), seen("film-export", "Subtitles in two languages", at(25, 14, 46))], on: 1, shut: true }) }),
+  "session-asking": () => ({ what: "the session on the screen asks", ...day({ on: 0, shut: true }) }),
+  "session-long-title": () => ({ ...HOMES["long-texts"](), what: "a session with a long name and title", shut: true }),
+  "connection-lost-page": () => ({ what: "APAD does not answer: the bar says it, the session looks old", ...day({ lost: true, shut: true }) }),
+  "first-use": () => ({ what: "no project yet: one thing to do", projects: [], sessions: [], usage: usage(null), shut: true }),
+  "nothing-going-on-page": () => ({ what: "no session: where one was last, and one button", projects: few(), sessions: [], shut: true }),
+  "menu-running": () => ({ what: "the menu of a session that works", ...day({ menu: "Subtitles in two" }) }),
+  "menu-asking": () => ({ what: "the menu of a session that asks", ...day({ menu: "Which disk" }) }),
+  "menu-finished": () => ({ what: "the menu of a session that stopped", ...day({ sessions: [gone("recipe-box", "Sort the shopping list by aisle", at(25, 13, 5)), subs()], menu: "Sort the shopping" }) }),
+  "menu-rename": () => ({ what: "a session renamed in place", ...day({ menu: "Subtitles in two", step: "Rename" }) }),
+  "menu-rename-long": () => ({ ...HOMES["long-texts"](), what: "a long title renamed in place", menu: "holiday_film", step: "Rename" }),
+  "menu-end": () => ({ what: "the question before a session ends", ...day({ menu: "Subtitles in two", step: "End session" }) }),
+  "menu-near-the-end": () => ({ ...HOMES["several-sessions"](), what: "the menu of an entry near the lower edge", menu: "Fixed address" }),
+  "menu-of-apad": () => ({ what: "Menu at the foot", ...day({ menu: "apad" }) }),
   // not in the mockup
+  "page-asks": () => ({ what: "no session open while one asks: its question and the way there", ...day({ on: undefined, shut: true }) }),
+  "page-limit": () => ({ what: "a limit near its end, on a phone with the panel shut", ...day({ usage: usage(92), shut: true }) }),
+  "page-limit-no-session": () => ({ what: "the same with no session open", projects: few(), sessions: [], usage: usage(92), shut: true }),
+  "page-lost-no-session": () => ({ what: "APAD does not answer and no session is open", projects: few(), sessions: [], lost: true, shut: true }),
+  "page-warning": () => ({ what: "somebody else works in the project: the bar says so", ...atWork(), shut: true }),
+  "page-menu": () => ({ what: "the open session's own menu: its numbers, who else is at work, git, Remote Control", ...atWork(), shut: true, menu: "page" }),
   "weeks-of-use": () => ({ what: "a plain question at a turn's end, a session of no listed project, a limit that has reset, five that stopped, two folders of one name, a weekly limit that is tighter", projects: [...many(), project("recipe-box", at(3, 9), "podcast-cutter", "/home/anna/Old projects")], on: 1, usage: usage(12, { sevenDay: { pct: 71, resetsAt: at(28, 9) } }),
     sessions: [session("film-export", "Chapters from markers", done(at(25, 14, 25), ["Both languages are in the file now. Shall I also write the chapters into it, or do you want to look at them first?"])), subs(), seen("Settings helper", null, at(25, 11), { mode: "settings", path: "/opt/apad" }), session("tax-letters", "Letter to the tax office", broke(at(25, 13), "The limit has reset. Open the session and tell Claude to go on.", { until: at(25, 13), reset: at(25, 13, 5) })),
       gone("home-lab", "Quiet fans at night", at(25, 11, 15)), gone("home-lab", "Fixed address for the server", at(24, 20)), gone("bike-log", "Rides from the old watch", at(23, 20)), gone("choir-website", null, at(22, 20), { canResume: false }), gone("garden-planner", "Which beds rest next year", at(12, 20))] }),
@@ -81,12 +106,14 @@ export const HOMES: Record<string, () => State> = {
 export function staged(name: string | State): string {
   const s = typeof name === "string" ? HOMES[name]() : name, on = s.on === undefined ? "" : s.sessions[s.on].id;
   return `(async () => { const st = window.__stage, s = ${J({ ...s, usage: s.usage ?? usage(12) })}, wait = (f) => new Promise((ok) => { const t = setInterval(() => { if (f()) { clearInterval(t); ok(1); } }, 20); setTimeout(() => { clearInterval(t); ok(0); }, 8000); });
-    for (const d of document.querySelectorAll("dialog[open]")) d.close(); if (st.down) { window.__down(false); await window.apad.refresh(); await wait(() => !document.getElementById("panel").classList.contains("lost")); } if (!document.getElementById("panel-find").hidden) document.getElementById("find-shut").click(); try { localStorage.removeItem("apad.notice"); } catch {}
-    st.projects = s.projects; st.sessions = s.sessions; st.usage = s.usage; st.info = s.info || { warnings: [], stateWarnings: [] }; await window.apad.refresh(); await wait(() => s.sessions.length ? !!document.querySelector('#panel [data-sid="' + s.sessions[0].id + '"]') : !document.querySelector("#panel .p-now"));
+    if (!document.getElementById("p-menu").hidden) document.getElementById("p-menu-under").click(); for (const d of document.querySelectorAll("dialog[open]")) d.close(); if (st.down) { window.__down(false); await window.apad.refresh(); await wait(() => !document.getElementById("panel").classList.contains("lost")); } if (!document.getElementById("panel-find").hidden) document.getElementById("find-shut").click(); try { localStorage.removeItem("apad.notice"); } catch {}
+    st.projects = s.projects; st.sessions = s.sessions; st.usage = s.usage; for (const g of st.git || []) window.__push({ type: "git", git: { ...g, state: "no-remote", short: "", canUpdate: false } }); st.git = s.git; st.foreign = s.foreign; st.talk = s.talk ?? (s.projects.length ? "Set up the two new disks" : ""); st.info = s.info || { warnings: [], stateWarnings: [] }; await window.apad.refresh(); await wait(() => s.sessions.length ? !!document.querySelector('#panel [data-sid="' + s.sessions[0].id + '"]') : !document.querySelector("#panel .p-now"));
     if (${J(on)}) { document.querySelector('#panel [data-sid="${on}"] .p-main').click(); await wait(() => document.getElementById("placeholder").hidden); } else window.apad.leave();
-    document.body.classList.add("panel-open"); const sc = document.getElementById("panel-scroll"); sc.scrollTop = 0; if (document.activeElement) document.activeElement.blur();
+    for (const g of st.git || []) window.__push({ type: "git", git: g }); window.__push({ type: "parallel", foreign: st.foreign || [] }); document.body.classList.toggle("panel-open", !s.shut); const sc = document.getElementById("panel-scroll"); sc.scrollTop = 0; if (document.activeElement) document.activeElement.blur();
     if (s.find !== undefined) { document.getElementById("find-open").click(); const f = document.getElementById("find"); f.value = s.find; f.dispatchEvent(new Event("input")); }
-    if (s.lost) { window.__down(true); await wait(() => document.getElementById("panel").classList.contains("lost")); } if (s.end) sc.scrollTop = 1e6; return 1; })().catch((e) => [String(e && e.stack), ...(window.__stage.errors || [])].join(" | "))`;
+    if (s.lost) { window.__down(true); await wait(() => document.getElementById("panel").classList.contains("lost")); } if (s.end) sc.scrollTop = 1e6; await wait(() => document.getElementById("placeholder").hidden || !document.getElementById("rest").hidden);
+    if (s.menu) { const l = [...document.querySelectorAll("#panel-list li.p-now")].find((e) => e.textContent.includes(s.menu)), b = s.menu === "apad" ? document.getElementById("apad-menu") : s.menu === "page" ? document.getElementById("bar-more") : l.querySelector(".p-dots"); b.scrollIntoView({ block: "nearest" }); b.click(); if (s.step) [...document.querySelectorAll("#p-menu button")].find((e) => e.textContent === s.step).click(); if (s.step !== "Rename") document.activeElement.blur(); } // a finger sees no focus ring
+    return 1; })().catch((e) => [String(e && e.stack), ...(window.__stage.errors || [])].join(" | "))`;
 }
 /** what the mockup's terminal shows, near enough */
 export const SCREEN = `window.__stage.screen = (s) => ["> " + (s && s.title || ""), "", "● I'll read how the export writes its tracks first.", "", "● Read export/tracks.ts", "  ⎿ 184 lines", "", "● Update export/subtitles.ts", "  ⎿ 46 lines added, 3 removed", "", "● Both languages are written to the file now.", "  Next I check that the player lists them."].join("\\r\\n"); 1`;

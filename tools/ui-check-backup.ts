@@ -15,7 +15,7 @@ import { githubStandIn } from "./github-standin";
 import { startTestServer } from "./test-server";
 import type { launchBrowser, Page } from "./ui-shot";
 import { until } from "./wait";
-import { projectRows, projectKnown, openProjectSettings, projectDialog, projectDialogOpen, closeProject, projectTitle, openMenu, openMenuPage } from "./ui-panel";
+import { barName, projectRows, projectKnown, openProjectSettings, projectDialog, projectDialogOpen, closeProject, projectTitle, openMenu, openMenuPage } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -47,9 +47,9 @@ export async function backupPageChecks(o: { b: Awaited<ReturnType<typeof launchB
     await press(note, "Yes, keep it safe"); const gone = await pg.waitFor(`${note}.hidden||!/Keep my work safe/.test(${note}.textContent)`, 10000); // the note of a quick first round may stand in its place already
     check("private copies: the one card lists only what was never answered and names the account, asks GitHub no more than whose the sign-in is before the yes, and goes with it", offered && gone && asked === 0 && /- project_backup: yes/.test(readFileSync(cfg, "utf8")), J([offered, gone, asked]));
     const told = await pg.waitFor(`!${note}.hidden&&${note}.textContent.startsWith('1 project has a private copy on GitHub. 1 waits for you: keys.')`, 20000);
-    const tag = `${projectRows}.filter((l)=>l.querySelector('small.care:not([hidden])')).map((l)=>l.dataset.project+': '+l.querySelector('small.care').textContent).join()`, dot = `document.body.classList.contains('has-notice')`, tagged = await pg.ev(tag), dotted = await pg.ev(dot); await shot(pg, "backup-note");
+    const tag = `${projectRows}.filter((l)=>l.querySelector('small.care:not([hidden])')).map((l)=>l.dataset.project+': '+l.querySelector('small.care').textContent).join()`, tagged = await pg.ev(tag); await shot(pg, "backup-note");
     await press(note, "Show"); const shown = await pg.waitFor(`${projectDialogOpen}&&${projectTitle}.textContent.includes('keys')&&/waits for you/.test(${line}.textContent)&&${note}.hidden`, 10000);
-    check("private copies: the first round's end is told once, with who waits; that project's row says \"Not backed up\", with the dot on a phone's menu button, the other has none; Show opens it at the line", told && tagged === "keys: Not backed up" && dotted === true && shown, J([told, tagged, dotted, shown, await text(note)]));
+    check("private copies: the first round's end is told once, with who waits; that project's row says \"Not backed up\"; the other has no such line; Show opens it at the line", told && tagged === "keys: Not backed up" && shown, J([told, tagged, shown, await text(note)]));
     await open("recipes"); const ok = await pg.waitFor(`!${line}.hidden&&/^Private copy on GitHub: up to date, branch main \\(\\d/.test(${line}.textContent)&&${line}.querySelector('a')?.href==='https://github.com/sample-user/recipes'`, 20000), git = await pg.waitFor(`/Up to date with origin/.test(document.getElementById('launch-gitstate').textContent)`, 20000); await shot(pg, "backup-line");
     check("private copies: the project's dialog says that its copy is up to date, with the branch, the time and the address, and its git line agrees", ok && git && main("recipes") === g(recipes, "rev-parse", "HEAD") && !(await pg.ev(`document.getElementById('ask').open`)), await text(line));
     check("a project that has a history is not offered one (the box beside Set it up)", await pg.ev(`!document.getElementById('launch-brain').hidden&&getComputedStyle(document.getElementById('launch-git-wrap')).display==='none'`) === true);
@@ -61,7 +61,7 @@ export async function backupPageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const kept = g(bare("recipes"), "for-each-ref", "--format=%(refname:short) %(objectname)").split("\n");
     check("private copies: after an amend outside a session, opening the dialog sends it; main on GitHub is the new version, the older one stays beside it, and the line says up to date again", am && main("recipes") === g(recipes, "rev-parse", "HEAD") && kept.length === 2 && kept[1].startsWith("main-before-") && kept[1].endsWith(old), J([am, kept, await pg.ev(`JSON.stringify(window.__said)`)]));
     await open("keys"); const found = await pg.waitFor(`/waits for you\\. .*notes\\.txt \\(commit /.test(${line}.textContent)`, 20000), none = !gh.repos.has("sample-user/keys"); await shot(pg, "backup-found");
-    const loud = await pg.ev(`[...${line}.querySelectorAll('button')].map((b)=>b.textContent+(b.classList.contains('quiet')?' (quiet)':'')).join()`); await press(line, "Ask Claude to take it out"); const went = await pg.waitFor(`!${projectDialogOpen}&&document.getElementById('current').textContent==='keys'`, 20000), argv = await started();
+    const loud = await pg.ev(`[...${line}.querySelectorAll('button')].map((b)=>b.textContent+(b.classList.contains('quiet')?' (quiet)':'')).join()`); await press(line, "Ask Claude to take it out"); const went = await pg.waitFor(`!${projectDialogOpen}&&${barName}==='keys'`, 20000), argv = await started();
     check("private copies: a history with a key: the first button asks Claude to take it out, in a new session in that project whose first words name the file; sending it anyway and Stop are quiet", loud === "Ask Claude to take it out,These are only examples: send anyway (quiet),Stop (quiet)" && went && argv[0] === keys && /^APAD keeps a private copy .* 'notes\.txt \(commit [0-9a-f]{7}\)'\. /.test(argv[1]) && /ask me, then take it out of the whole git history/.test(argv[1]), J([loud, went, argv.slice(0, 2)]));
     await open("keys"); await pg.waitFor(`/waits for you/.test(${line}.textContent)`, 20000); await press(line, "These are only examples: send anyway");
     const sent = await pg.waitFor(`/up to date/.test(${line}.textContent)`, 20000);

@@ -553,12 +553,14 @@
   /** a project's git state in a few words; the menu's line leads to the whole sentence */
   const gitWords = (g) => (g.state === "diverged" ? "New work here and on its server: to be combined" : g.state === "behind" ? "Newer code is on its server" : g.reach ? "Its server did not answer" : g.state === "up-to-date" ? "Up to date with its server" : g.state === "ahead" ? "Work here is not on its server yet" : g.state === "busy" ? "Something is in progress" : "Cannot be compared with a server");
   const pageGit = () => { const g = current && current.running ? gitStates.get(pkey(current.path)) : null; return g && g.short ? g : null; };
-  const pageOthers = () => (current && current.running && current.mode !== "task" ? othersFor(current.path, current.id) : { here: [], machine: [], n: 0 });
-  const othersWords = (o) => { const n = o.here.length + o.machine.length; return n === 1 ? "Another session works in this project" : n ? `${n} other sessions work in this project` : "Someone else works on this project"; };
+  const pageOthers = () => (current && current.running && current.mode !== "task" ? othersFor(current.path, current.id) : { here: [], machine: [], moved: null, n: 0 });
+  const othersWords = (o) => { const n = o.here.length + o.machine.length; return n === 1 ? "Another session works here" : n ? `${n} other sessions work here` : "Someone else works on this"; };
+  /** at work here without this APAD: one's own sessions stand in the panel, and need no word in the bar */
+  const strangers = (o) => o.machine.length > 0 || !!o.moved;
   /** what stands in the bar: null = no session is open; `warn`: what needs a word, the weightiest first */
   function pageNow() {
-    const s = current; if (!s) return null; const p = s.mode !== "task" && !!projOf(s.path), g = pageGit(), o = pageOthers();
-    return { name: s.name, title: s.title || (p ? "New session" : ""), project: p, warn: [gsWaits, o.n ? othersWords(o) : "", g && gitOdd(g) && (!g.movedElsewhere || g.state === "behind" || g.state === "diverged") ? gitWords(g) : ""].filter(Boolean) };
+    const s = current; if (!s) return null; const p = s.mode !== "task" && !!projOf(s.path), g = pageGit(), o = pageOthers(), stuck = !(info.claude && info.claude.usable); // "works in part" is the lightest word, "sign in again" the weightiest
+    return { name: s.name, title: s.title || (p ? "New session" : ""), project: p, warn: [stuck ? gsWaits : "", strangers(o) ? othersWords(o) : "", g && gitOdd(g) && (!g.movedElsewhere || g.state === "behind" || g.state === "diverged") ? gitWords(g) : "", stuck ? "" : gsWaits].filter(Boolean) };
   }
   /** the open session's own numbers first, then Remote Control, git and who else is at work: a line says it, a press says more or does it */
   function pageMenu() {
@@ -567,7 +569,7 @@
     return { label: "This session", items: [
       { label: (su && su.model) || "Model not known yet", sub: su && (su.ctxPct != null || cost) ? [su.ctxPct == null ? "" : `Context ${pct(su.ctxPct).replace("%", " %")} full`, cost].filter(Boolean).join(" · ") : "Context and cost come with Claude's first answer", run: openUsageBox },
       ...(gsWaits ? [{ label: "Get started", sub: gsWaits, tone: "warn", run: () => { gsOpen = true; renderGetStarted(); } }] : []),
-      ...(o.n ? [{ label: "Others at work", sub: othersWords(o), tone: "warn", run: othersNote }] : []),
+      ...(o.n ? [{ label: "Others at work", sub: othersWords(o), tone: strangers(o) ? "warn" : "", run: othersNote }] : []),
       ...(g ? [{ label: "Git", sub: gitWords(g), tone: gitOdd(g) ? "warn" : "", run: () => actionTopnote(esc(g.text), gitActions(g)) }] : []),
       ...(rc ? [{ label: "Remote Control", sub: !rc.on ? "Off for this session" : rc.link ? "On: use it in the Claude app" : "Asked for, not connected yet", run: () => rcSay(rc) }] : []) ] };
   }
@@ -3830,7 +3832,7 @@
       $("health-again").hidden = !slow;
       $("health-sum").textContent = !n ? late || "Everything needed works." : (n === 1 ? "1 thing does not work." : `${n} things do not work.`) + ([...ul.children].every((l) => l.dataset.slow || l.querySelector(".fix")) ? (n === 1 ? " It has a button to fix it." : " Each has a button to fix it.") : "") + (late && " " + late);
       $("health-sum").className = "m-lead " + tone; $("health-opt-box").hidden = !optUl.children.length;
-      $("nav-health").textContent = [n && `${n} need${n > 1 ? "" : "s"} a look`, slow && `${slow} slow to answer`].filter(Boolean).join(", ") || "everything works";
+      $("nav-health").textContent = [n && `${n} need${n > 1 ? "" : "s"} a look`, slow && `${slow} slow to answer`].filter(Boolean).join(", ") || "all is well";
       $("nav-health").className = bad ? "notes-bad" : warn ? "notes-warn" : ""; healthAt = Date.now();
       $("health-ok-sum").textContent = `Show the ${ok} check${ok === 1 ? "" : "s"} that passed`; $("health-ok-box").hidden = !ok;
     } catch (e) { ul.replaceChildren(); const l = li("h-fail"); l.textContent = e.message; ul.append(l); $("health-sum").textContent = "The health check could not run."; }
@@ -4241,7 +4243,7 @@
   function showNotice(warnings, stateWarnings) {
     // the menu's line: a folder that is gone, or something else in them; that Claude Code is missing is Health's to say, and a folder APAD will make is no fault
     const off = (warnings || []).filter((w) => !/: command `.*` not found| does not exist yet — APAD makes it /.test(w)), lost = off.filter((w) => /: projects folder not found: /.test(w)).length;
-    $("nav-settings").textContent = !off.length ? "project folders and more" : lost === off.length ? `${plural(lost, "folder")} not found` : `${plural(off.length, "thing")} to check`; $("nav-settings").className = off.length ? "notes-warn" : "";
+    $("nav-settings").textContent = !off.length ? "project folders, notifications" : lost === off.length ? `${plural(lost, "folder")} not found` : `${plural(off.length, "thing")} to check`; $("nav-settings").className = off.length ? "notes-warn" : "";
     const n = $("notice"), unsaved = (stateWarnings || []).filter((w) => /cannot write/.test(w)), of = (w) => (/: projects folder not found: (.+) — /.exec(w) || [])[1], gone = (warnings || []).map(of).filter(Boolean), key = JSON.stringify(gone);
     let dismissed = ""; try { dismissed = localStorage.getItem("apad.notice") || ""; } catch {}
     const cards = [...unsaved.map((w) => ["bad", "Session state not saved", w.replace(/^./, (x) => x.toUpperCase()), "Check APAD", "APAD menu → Check APAD", () => openMenu("health")]),

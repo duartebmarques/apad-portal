@@ -70,7 +70,7 @@ code { background: var(--panel); padding: 0 3px; }
 /* phone width: the panel is a drawer over the page */
 @media (max-width: 720px) {
   body { grid-template-columns: 1fr; grid-template-areas: "bar" "main"; }
-  #term { inset: 2px 0 0 2px; }
+  #term { inset: 4px 0 0 8px; }
 }
 
 /* ---- launch dialog ---- */
@@ -884,6 +884,7 @@ label:is(.choice, .inline) { display: flex; gap: 10px; align-items: flex-start; 
 #panel-toggle { display: none; } #bar-asks { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--warn); color: #241803; font-size: 13px; line-height: 22px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
 @media (max-width: 720px) { #bar { padding: 8px 4px 8px 8px; } #panel-toggle { display: flex; align-items: center; gap: 2px; width: 60px; height: 44px; margin-top: 2px; padding: 0 0 0 12px; } #bar-who { min-height: 48px; padding: 6px 8px 6px 12px; } #bar-tools { margin-top: 2px; } }
 /* the page with no session open: one sentence, one button */
+body:not(.has-session) #term { visibility: hidden; }
 #placeholder { overflow-y: auto; } #rest { width: 100%; max-width: 420px; margin: auto; padding: 0 4px 68px; text-align: left; color: var(--fg); } #rest[hidden] { display: none; } #rest h2 { margin: 0; font-size: 26px; line-height: 32px; font-weight: 650; letter-spacing: -.02em; text-wrap: balance; overflow-wrap: anywhere; } #rest p { margin: 8px 0 0; font-size: 16px; line-height: 24px; color: var(--fg2); white-space: pre-line; overflow-wrap: anywhere; }
 #rest > div { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 24px; } #rest button { min-height: 48px; padding: 0 24px; border-radius: var(--r-m); background: var(--btn); font-size: 15px; font-weight: 600; } #rest button[hidden] { display: none; } #rest-go.primary { background: var(--accent); color: var(--on-accent); } #rest-go.primary:hover { background: var(--accent2); } #rest-go:focus-visible { outline-color: var(--fg); } #rest #rest-have { padding: 0 12px; margin-left: -12px; background: none; font-size: 14px; font-weight: 400; color: var(--fg2); text-align: left; } #rest-have:hover { background: var(--raised) !important; }
 @media (max-width: 720px) { #rest { max-width: none; padding: 0 0 88px; } }

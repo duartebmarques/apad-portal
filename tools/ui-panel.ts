@@ -31,6 +31,29 @@ export const panelLost = `${thePanel}.classList.contains('lost')`;
 /** The headings, in order. */
 export const panelHeadings = `${all("#panel-list h2")}.map((h)=>h.textContent)`;
 
+// ---- the bar above the page, its menu, and the page with no session open ----
+export const BAR = "#bar";
+export const bar = byId("bar");
+/** The project in the bar, and the line below it: the session's title, or what needs a word ("" = nothing). */
+export const barName = `(${byId("bar-who")}.hidden?'':document.querySelector('#bar-who .b-one').textContent)`;
+export const barSays = `(${byId("bar-who")}.hidden?'':${byId("bar-say")}.textContent)`;
+/** The open session, by its project and its title, whatever the line below says ("" = none is open). */
+export const openSession = `(document.body.classList.contains('has-session')?${byId("bar-who")}.getAttribute('aria-label'):'')`;
+/** How many sessions ask, in the bar's button on a phone ("" = none). */
+export const barAsks = `(${byId("bar-asks")}.hidden?'':${byId("bar-asks")}.textContent)`;
+export const PAGE_MENU = "#bar-more";
+export const openPageMenu = `(()=>{const b=${byId("bar-more")};if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`;
+/** An item of that menu: its second line ("" = it is not there); the menu stays open. */
+export const pageSays = (label: string) => `(()=>{${openPageMenu};return ${actSays(label)}})()`;
+export const pressPage = (label: string) => `(()=>{${openPageMenu};${pressAct(label)};return 1})()`;
+export const closeSmallMenu = `(()=>{if(!${byId("p-menu")}.hidden)${byId("p-menu-under")}.click();return 1})()`;
+export const REST = "#rest";
+export const restHead = `(${byId("rest")}.getClientRects().length?${byId("rest-title")}.textContent:'')`;
+export const restSays = byId("rest-say") + ".textContent";
+export const restButtons = `${all("#rest button")}.filter((b)=>b.getClientRects().length).map((b)=>b.textContent)`;
+export const pressRest = click(byId("rest-go"));
+export const pressRestHave = click(byId("rest-have"));
+
 // ---- sessions ----
 export const inSessions = (...what: string[]) => what.map((w) => `#panel-list ${w}`).join(", ");
 export const sessionList = byId("panel-list");
@@ -55,8 +78,8 @@ export const smallMenu = byId("p-menu");
 export const smallMenuOpen = `!${smallMenu}.hidden`;
 export const actNames = `${all("#p-menu [role=menuitem]")}.map((b)=>b.firstChild.textContent)`;
 /** The second line of an item: a state in words. */
-export const actSays = (label: string) => `(${all("#p-menu [role=menuitem]")}.find((b)=>b.firstChild.textContent===${J(label)})?.querySelector('small')?.textContent??'')`;
-export const pressAct = (label: string) => click(`${all("#p-menu [role=menuitem]")}.find((b)=>b.firstChild.textContent===${J(label)})`);
+export function actSays(label: string) { return `(${all("#p-menu [role=menuitem]")}.find((b)=>b.firstChild.textContent===${J(label)})?.querySelector('small')?.textContent??'')`; }
+export function pressAct(label: string) { return click(`${all("#p-menu [role=menuitem]")}.find((b)=>b.firstChild.textContent===${J(label)})`); }
 /** A button of the step: Save, Cancel, End it, Keep it. */
 export const pressStep = (label: string) => click(`${all("#p-menu .p-btn")}.find((b)=>b.textContent===${J(label)})`);
 export const nameField = byId("p-name");
