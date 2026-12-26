@@ -9,8 +9,9 @@
   --bg: #070b12; --panel: #0f1622; --page: var(--panel); --raised: #141d2b; --float: #1f2a3b; --hover: #111827; --sel: #182234; --picked: #2c3a50;
   --fg: #eef2f7; --fg2: #c5ceda; --dim: #9aa6b6; --picked-fg2: #c5ceda; --field: #6e7b8e; --track: #34465f;
   /* lime: the one leading button, APAD's block, the focus ring; amber: the person is needed; red: it failed */
-  --accent: #a3e635; --accent2: #b3ef4d; --on-accent: #0a0f05; --ok: var(--fg); --warn: #ffb84d; --warn-bg: #3b2b10; --warn-bg2: #4a3716; --bad: #fca5a5; --bad-bg: #2d1c17;
-  --danger: #ffb3a0; --danger2: #ffc6b8; --on-danger: #33100a; --btn: #141d2b; --btn2: #1f2a3b; --off: #182234;
+  --accent: #a3e635; --accent2: #b3ef4d; --on-accent: #0a0f05; --ok: var(--fg); --warn: #ffb84d; --warn-bg: #182234; --warn-bg2: #1f2a3b; --bad: #ff5257; --bad-bg: #182234; /* amber and red are edges and words, never mixed into a ground: that makes brown */
+  --warn-edge: inset 0 0 0 1.5px var(--warn); --bad-edge: inset 0 0 0 1.5px var(--bad);
+  --danger: #d92d3a; --danger2: #c3202e; --on-danger: #fff; --btn: #141d2b; --btn2: #1f2a3b; --off: #182234;
   --r-l: 24px; --r: 18px; --r-m: 14px; --r-s: 10px; --behind: rgba(7, 11, 18, .75); --lift: 0 16px 48px #000b;
   /* the drawn signs that a rule sets */
   --s-folder: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linejoin='round'%3E%3Cpath d='M4 7.5A1.5 1.5 0 0 1 5.5 6h4l2 2.5h7A1.5 1.5 0 0 1 20 10v6.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z'/%3E%3C/svg%3E");
@@ -707,8 +708,8 @@ body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: d
 #updnote, #topnote, #getstarted, #banner, #gh-code, .rep-card, .rep-pv, .news-next, .pb-item, .ri, #rules-result, .art-note.notes-good, #copy-msg:not(:empty), .work-say.chosen, #selview .sv-bar, .s-public,
 :root:has(dialog[open]:is(#menu, #launch, #integ, #newproj, #rules, #work)) :is(#ask, #task-confirm, #browse, #safe) { --btn: #1f2a3b; --btn2: #2c3a50; --off: #1a2535; }
 
-#topnote.n-warn, #updnote.n-warn, .m-warn, .art-note:not(.notes-good, .art-bad), .s-warn, .work-wait, .work-ask { --btn: #5a4623; --btn2: #6b542b; --off: #4a3915; --rest: var(--fg2); }
-#topnote.n-bad, #updnote.n-bad, #banner.n-bad, .art-note.art-bad, #rules-fail, #upd-why { --btn: #4d322a; --btn2: #5f3f35; --off: #42291f; }
+#topnote.n-warn, #updnote.n-warn, .m-warn, .art-note:not(.notes-good, .art-bad), .s-warn, .work-wait, .work-ask { --btn: #2c3a50; --btn2: #34465f; --off: #1f2a3b; --rest: var(--fg2); }
+#topnote.n-bad, #updnote.n-bad, #banner.n-bad, .art-note.art-bad, #rules-fail, #upd-why { --btn: #2c3a50; --btn2: #34465f; --off: #1f2a3b; }
 
 [hidden] { display: none !important; }
 
@@ -804,7 +805,7 @@ label:is(.choice, .inline) { display: flex; gap: 10px; align-items: flex-start; 
 @media (hover: hover) and (pointer: fine) { #panel-scroll:hover { scrollbar-width: thin; scrollbar-color: var(--track) transparent; scrollbar-gutter: auto; } #panel-scroll { margin-right: 0; } }
 #panel ul { list-style: none; margin: 0; padding: 0; } #panel h2 { margin: 0; padding: 6px 12px; font-size: 13px; line-height: 18px; font-weight: 550; color: var(--dim); } #panel .p-g + .p-g > h2, #panel-lost:not([hidden]) ~ #panel-list > .p-g:first-child > h2 { padding-top: 26px; }
 #panel h2.asks { color: var(--warn); } #panel h2:is(.new, .ready) { color: var(--fg); } #panel h2.failed { color: var(--bad); }
-.p-tile { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 9px; font: 700 13px/1 var(--letters); background: oklch(.27 .03 var(--h)); color: oklch(.8 .085 var(--h)); } .p-tile.grey { background: var(--raised); color: var(--fg2); }
+.p-tile { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 9px; font: 700 13px/1 var(--letters); background: oklch(.29 .05 var(--h)); color: oklch(.84 .1 var(--h)); } .p-tile.grey { background: var(--raised); color: var(--fg2); }
 .p-now { position: relative; border-radius: var(--r); transition: background .15s; } .p-now + .p-now { margin-top: 4px; }
 #panel .p-main { display: flex; gap: 12px; width: 100%; padding: 12px; border-radius: var(--r); } .p-tx { flex: 1; min-width: 0; display: block; }
 .p-when { float: right; padding: 0 28px 0 12px; font-size: 13px; color: var(--fg2); white-space: nowrap; font-variant-numeric: tabular-nums; } .p-one { display: block; }
@@ -812,8 +813,8 @@ label:is(.choice, .inline) { display: flex; gap: 10px; align-items: flex-start; 
 :is(.p-one.two > .p-lead, .p-say.two) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } /* a title only: a question is never cut */
 .p-say { display: block; margin-top: 2px; font-size: 14px; line-height: 20px; color: var(--fg2); text-wrap: pretty; }
 .p-now:is(.new, .ready, .failed) .p-say:not(.of), .p-now:is(.new, .ready, .failed, .asks) .p-when { color: var(--fg); } .p-now:is(.new, .ready, .failed) .p-name { font-weight: 700; }
-.p-now.asks { background: var(--warn-bg); } .p-now.asks .p-say { color: var(--fg); font-size: 15px; } .p-now.asks .p-lead ~ .p-say, .p-now.asks .p-one:has(.p-lead) ~ .p-say:last-child { font-size: 14px; color: var(--fg2); } .p-now.asks:is(:hover, .on) { background: var(--warn-bg2); }
-.p-now.failed { background: var(--bad-bg); } .p-now:hover:not(.asks, .failed, .on) { background: var(--hover); } .p-now.on:not(.asks) { background: var(--here); }
+.p-now.asks { background: var(--warn-bg); box-shadow: var(--warn-edge); } .p-now.asks .p-say { color: var(--fg); font-size: 15px; } .p-now.asks .p-lead ~ .p-say, .p-now.asks .p-one:has(.p-lead) ~ .p-say:last-child { font-size: 14px; color: var(--fg2); } .p-now.asks:is(:hover, .on) { background: var(--warn-bg2); }
+.p-now.failed { background: var(--bad-bg); box-shadow: var(--bad-edge); } .p-now:hover:not(.asks, .failed, .on) { background: var(--hover); } .p-now.on:not(.asks) { background: var(--here); }
 .p-now:is(.asks, .on, .failed) .p-tile:not(.grey) { background: oklch(.4 .06 var(--h)); color: oklch(.92 .06 var(--h)); } .p-now:is(.asks, .on, .failed) .p-tile.grey { background: var(--picked); color: var(--fg); }
 .p-now.on::before { content: ""; position: absolute; left: 0; top: 50%; width: 4px; height: 24px; margin-top: -12px; border-radius: 0 4px 4px 0; background: var(--fg); }
 .p-answer { padding: 0 12px 12px 56px; } .p-answer:empty { display: none; }
@@ -832,7 +833,7 @@ label:is(.choice, .inline) { display: flex; gap: 10px; align-items: flex-start; 
 #panel-limit, .p-card { position: relative; width: calc(100% - 16px); margin: 0 8px 4px; border-radius: var(--r); background: var(--raised); } #panel #panel-limit { display: flex; gap: 12px; align-items: center; padding: 12px; } #panel-limit:hover { background: var(--float); } #panel-limit > span { flex: 1; min-width: 0; } #panel-limit b { font-weight: 600; white-space: normal; } #panel-limit small { margin-top: 2px; } #panel-limit .p-ring { width: 32px; height: 32px; }
 .p-card { padding: 12px; } .p-card p { margin: 0 0 8px; font-size: 14px; color: var(--fg); overflow-wrap: anywhere; text-wrap: pretty; } .p-card:has(.act) p { padding-right: 28px; } #panel .p-card .n-fix { padding: 6px 12px; background: var(--float); } #panel .p-card .n-fix:hover { background: var(--picked); } #panel .p-card .act { position: absolute; top: 4px; right: 4px; width: 36px; height: 36px; text-align: center; }
 /* not connected: what stands here is old, nothing here can be pressed */
-#panel.lost #notice { display: none; } #panel.lost #panel-limit { background: var(--hover) !important; } #panel.lost .p-ring { opacity: .5; } #panel.lost { --warn-bg: var(--hover); --warn-bg2: var(--hover); --bad-bg: var(--hover); --warn: var(--dim); --bad: var(--dim); } #panel.lost button { cursor: default; background: none !important; transform: none; } #panel.lost :is(h2, .p-name, .p-lead, .p-say, .p-when, .nm, .p-r, .p-add, #panel-low b, #panel-low small, .p-card p, small) { color: var(--dim) !important; } #panel.lost .p-tile { filter: grayscale(1); } #panel.lost :is(.p-dots, .p-go) { opacity: .4; } #panel.lost .p-now.on::before { background: var(--dim); } #panel.lost #panel-brand::after { background: none; box-shadow: inset 0 0 0 1.5px var(--fg2); } #panel.lost .p-dots::before { background: none; }
+#panel.lost #notice { display: none; } #panel.lost #panel-limit { background: var(--hover) !important; } #panel.lost .p-ring { opacity: .5; } #panel.lost { --warn-edge: none; --bad-edge: none; --warn-bg: var(--hover); --warn-bg2: var(--hover); --bad-bg: var(--hover); --warn: var(--dim); --bad: var(--dim); } #panel.lost button { cursor: default; background: none !important; transform: none; } #panel.lost :is(h2, .p-name, .p-lead, .p-say, .p-when, .nm, .p-r, .p-add, #panel-low b, #panel-low small, .p-card p, small) { color: var(--dim) !important; } #panel.lost .p-tile { filter: grayscale(1); } #panel.lost :is(.p-dots, .p-go) { opacity: .4; } #panel.lost .p-now.on::before { background: var(--dim); } #panel.lost #panel-brand::after { background: none; box-shadow: inset 0 0 0 1.5px var(--fg2); } #panel.lost .p-dots::before { background: none; }
 @media (min-width: 721px) { #panel-calm.phone, #panel .p-add.none { display: none; } }
 @media (max-width: 720px), (pointer: coarse) { #panel .p-row { min-height: 56px; padding-block: 8px; } #panel .p-card .n-fix { min-height: 44px; } #panel .p-card .act { width: 44px; height: 44px; top: 0; right: 0; } }
 @media (max-width: 720px) {
@@ -880,7 +881,7 @@ body.offline #banner { display: none; } /* the one notice says it */
 #updnote, #topnote, #getstarted, #banner, #gh-code { border-radius: var(--r); background: var(--raised); padding: 14px 16px; font-size: 14px; line-height: 20px; box-shadow: 0 12px 32px #0008; color: var(--fg); }
 @media (min-width: 721px) { #updnote, #topnote, #getstarted { width: min(560px, calc(100% - 40px)); max-width: none; } } /* the page's own column */
 :is(#updnote, #topnote) > span { flex: 1 1 100%; } .un-h, #getstarted > b { flex: 1 1 100%; font-size: 16px; line-height: 20px; font-weight: 600; color: var(--fg); }
-#updnote.n-warn, #topnote.n-warn, .m-warn, .art-note, .s-warn { background: var(--warn-bg); color: var(--fg); } #updnote.n-bad, #topnote.n-bad, #banner.n-bad, .art-note.art-bad, #rules-fail, #upd-why, .m-out.err, .m-err, #copy-msg.err { background: var(--bad-bg); color: var(--fg); }
+#updnote.n-warn, #topnote.n-warn, .m-warn, .art-note, .s-warn { background: var(--warn-bg); color: var(--fg); box-shadow: var(--warn-edge); } #updnote.n-bad, #topnote.n-bad, #banner.n-bad, .art-note.art-bad, #rules-fail, #upd-why, .m-out.err, .m-err, #copy-msg.err { background: var(--bad-bg); color: var(--fg); box-shadow: var(--bad-edge); } :is(#updnote, #topnote).n-warn { box-shadow: var(--warn-edge), 0 12px 32px #0008; } :is(#updnote, #topnote, #banner).n-bad { box-shadow: var(--bad-edge), 0 12px 32px #0008; }
 .n-warn .un-h { color: var(--warn); } .n-bad .un-h, .art-bad .un-h { color: var(--bad); } .art-note > .un-h { display: block; margin-bottom: 8px; }
     .n-fix { margin-top: 8px; }
 .m-warn, .art-note, .s-warn, .s-public, #copy-msg:not(:empty), #rules-result, #rules-fail, #upd-why, .m-out.err, .m-err { border-radius: var(--r-m); padding: 12px 14px; } .art-note.notes-good, .s-public, #copy-msg:not(:empty, .err), #rules-result { background: var(--raised); }
@@ -932,7 +933,7 @@ dialog#menu, dialog#work, dialog#artview { padding: 0; } dialog#work, dialog#art
 #work .work-cols h4 { margin-bottom: 0; } .work-rows { gap: 0; } .work-wait .work-rows { gap: 8px 16px; } .work-parts .work-ask { margin-block: 4px; } .work-rows > .work-all { margin-top: 8px; }
 .work-card { background: none; border-radius: var(--r-m); padding: 12px var(--out); line-height: 20px; } body:not(.offline) :is(button.work-card, .work-in):hover { background: var(--hover); }
 .work-in { border-radius: inherit; padding: 12px var(--out); line-height: 20px; } .work-in:hover { background: none; } .work-task { padding: 0; } .work-task > .work-open { margin-right: var(--out); }
-:is(.work-wait .work-card, .work-ask) { background: var(--warn-bg); border-radius: var(--r); } body:not(.offline) :is(.work-wait button.work-card, .work-ask .work-in):hover { background: var(--warn-bg2); } #work :is(.work-wait, .work-ask) :is(.work-need, small) { color: var(--fg); } #work .work-ask > .work-open { margin: 0 var(--out) 14px; } #work button.work-ask { padding-bottom: 14px; } #work button.work-ask > .work-open { margin: 12px 0 0; }
+:is(.work-wait .work-card, .work-ask) { background: var(--warn-bg); border-radius: var(--r); box-shadow: var(--warn-edge); } body:not(.offline) :is(.work-wait button.work-card, .work-ask .work-in):hover { background: var(--warn-bg2); } #work :is(.work-wait, .work-ask) :is(.work-need, small) { color: var(--fg); } #work .work-ask > .work-open { margin: 0 var(--out) 14px; } #work button.work-ask { padding-bottom: 14px; } #work button.work-ask > .work-open { margin: 12px 0 0; }
 body.offline #work .work-open { background: var(--off); color: var(--rest, var(--dim)); }
 .work-map { background: none; border-radius: 0; margin-top: 4px; padding: 0; } .work-say:not(.chosen) { margin: 0; } @media (max-width: 720px) { .work-map { margin: 14px -8px 0; } }
 .work-say.chosen { --btn: #141d2b; --btn2: #1f2a3b; --fg2: var(--picked-fg2); --dim: var(--picked-fg2); --field: #9aa6b6; bottom: 8px; display: flex; flex-direction: column; overflow: visible; margin-top: 14px; background: var(--picked); border-radius: var(--r); padding: 10px var(--out) 12px; box-shadow: 0 0 0 8px var(--page); /* the drawing ends before it, nothing shows at its corners */ } .work-say.chosen .work-told { min-height: 0; overflow-y: auto; }
@@ -948,8 +949,8 @@ body.offline #work .work-in[data-live], body.offline #work .work-in[data-live]:h
 
 /* the drawing (web/orbit.js). A station's ground says how it went, a ring where the task is: light = now, amber = it waits for the person,
    amber and dashed = stopped or no sign. Who works there has a colour of its own, never one of these */
-#work-orbit { --st: #141d2b; --st-past: #111827; --st-been: #1f2a3b; --st-ok: #2b3a18; --st-back: #4d2a20; --way: #6e7b8e; --way-back: #925a49; overflow: visible; }
-#work-orbit .back .note { fill: var(--danger); }
+#work-orbit { --st: #141d2b; --st-past: #111827; --st-been: #1f2a3b; --st-ok: #2b3a18; --st-back: #46162a; --way: #6e7b8e; --way-back: #c23a4b; overflow: visible; }
+#work-orbit .back .note { fill: var(--bad); }
 #work-orbit .sh { fill: var(--st); stroke: none; stroke-width: 2.5; } #work-orbit .been .sh { fill: var(--st-been); stroke: none; } #work-orbit .past .sh { fill: var(--st-past); stroke: none; } #work-orbit .past text { opacity: 1; fill: var(--dim); }
 #work-orbit .ok .sh { fill: var(--st-ok); stroke: none; } #work-orbit .back .sh { fill: var(--st-back); stroke: none; }
 #work-orbit .cur .sh { fill: var(--st-been); stroke: var(--fg); } #work-orbit :is(.need, .halt, .mute) .sh { fill: var(--warn-bg); stroke: var(--warn); } #work-orbit :is(.halt, .mute) .sh { stroke-dasharray: 7 5; }

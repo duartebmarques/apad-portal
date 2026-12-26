@@ -151,7 +151,7 @@ window.apadOrbit = (() => {
   // ---- smoke ----
   const ROCKETS = 6; // side by side at most
   const size = (m) => 3 + 13 * Math.min(1, Math.log(1 + m) / Math.log(301)), radius = (m) => 1.5 + size(m) * 0.9;
-  const WHITE = ["#1a2535", "#41536d", "#6e7b8e"], RED = ["#3b241d", "#6b3d30", "#834f40"], OVER = ["#271d17", "#40291f", "#4c332a"]; // quiet: the way behind is never louder than where the task is; OVER: half as red, for a problem that is fixed
+  const WHITE = ["#1a2535", "#41536d", "#6e7b8e"], RED = ["#3a1526", "#7d2136", "#a62b40"], OVER = ["#26142a", "#451b33", "#58223c"]; // quiet: the way behind is never louder than where the task is; OVER: half as red, for a problem that is fixed
   const ring = (x, y, r) => `M${one(x - r)} ${one(y)}a${one(r)} ${one(r)} 0 1 0 ${one(2 * r)} 0a${one(r)} ${one(r)} 0 1 0 ${one(-2 * r)} 0`;
   /** Puffs along a way up to `d`: their shade, their body, their light. `step`: the size that sets their places, so that a
    *  growing cloud swells where it is; while it flies the newest puffs are still small. `clear`: how far a point is from what
