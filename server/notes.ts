@@ -385,7 +385,7 @@ const excludeOf = (pg: GitCtx, P: string) => resolve(P, runGit(pg, P, ["rev-pars
 const LINE = "/agent/private/", hasLine = (f: string) => read(f).split(/\r?\n/).includes(LINE);
 /** Keep the notes out of the project's git: one line in its local ignore list, only if they are not ignored already
  *  and it is not there yet. "" = they are ignored now; `rules`: the project's own rules undo that line. */
-function keepOut(c: Ctx): { why: string; rules?: true } {
+export function keepOut(c: Ctx): { why: string; rules?: true } {
   const P = projectDir(c), pg = inProject(c); if (keptOut(pg, P)) return { why: "" };
   const f = excludeOf(pg, P);
   try { mkdirSync(dirname(f), { recursive: true }); const t = read(f); if (!hasLine(f)) appendFileSync(f, `${t && !t.endsWith("\n") ? "\n" : ""}${LINE}\n`); } catch (e) { return { why: `The setting that keeps the notes out of the project itself could not be written (${(e as Error).message}).` }; } // added, never rewritten: this may be ended at any moment

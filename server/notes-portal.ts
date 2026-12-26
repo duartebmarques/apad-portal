@@ -13,11 +13,16 @@ import { dirname, join } from "node:path";
 import { hasEnded, killTree, writeAtomic } from "./os";
 import { NOTES_REPO, signIn } from "./github";
 import type { Facts, Left, LeftKind, Outcome, Stopped, Trouble } from "./notes";
-import { lookAt, RECORD_WAIT, recordHeld } from "./notes";
+import { keepOut, lookAt, RECORD_WAIT, recordHeld } from "./notes";
+import { bringMemory, heldBack } from "./memory";
+import { where } from "./layout";
+import { knownSecrets } from "./config";
+import { redact } from "./redact";
+import { localValues, Scanner } from "../tools/leak-check";
 import { CURRENT, markOf, Quick, STEP, WAITS, type Ended } from "./notes-quick";
 import { type Said, type Why } from "./notes-start";
 import { itself, mainOf, type Lives } from "./place";
-import { samePath } from "./paths";
+import { real, samePath } from "./paths";
 import { breath } from "./workrecord";
 import type { Folder, Job, Main, Setting } from "./notes-job";
 import { clashWords, deviceId, freeName, nameIssue, readDevices, shownName, suggestName, thisSystem, type Device } from "./notes-devices";
@@ -30,7 +35,7 @@ export const EVERY = [0, 5, 15, 60];
 interface Answer { answer: "yes" | "no"; at: string; repo: string; addresses: string[] }
 /** The last sync of a project's folder. */
 interface Last { id: string; state: Outcome["state"]; unsent: boolean; sent: string | null; received: string | null; held: string[]; back: number; why: string; /** when it was last the same here and on GitHub */ same?: string; /** since when something of it waits to be sent */ since?: string }
-export interface Store { v: 1; on: boolean; want: boolean; declined: boolean; /** the user was told that the record of stages goes with the notes: none is copied before */ recordTold: boolean; /** ms: told by a line on the page, the first copy goes then at the earliest; 0 = at once */ recordFrom: number; every: number; name: string; account: string | null; repo: string | null; last: string | null; projects: Record<string, Answer>; results: Record<string, Last>; /** the stopped projects this APAD folder told the other devices of, on that repository; null = none yet */ offSaid: { repo: string; off: string[] } | null }
+export interface Store { v: 1; on: boolean; want: boolean; declined: boolean; /** the user was told that the record of stages goes with the notes: none is copied before */ recordTold: boolean; /** ms: told by a line on the page, the first copy goes then at the earliest; 0 = at once */ recordFrom: number; /** Claude's memory goes with the notes: "" = the user was not told yet, "told" = a page showed the line, "ok" = and it was answered, "out" = left out */ memory: "" | "told" | "ok" | "out"; every: number; name: string; account: string | null; repo: string | null; last: string | null; projects: Record<string, Answer>; results: Record<string, Last>; /** the stopped projects this APAD folder told the other devices of, on that repository; null = none yet */ offSaid: { repo: string; off: string[] } | null }
 const LOST_MAX = 3;
 const NONE = (id: string): Last => ({ id, state: "waiting", unsent: false, sent: null, received: null, held: [], back: 0, why: "" });
 /** The kept results with every field there: an earlier version wrote fewer, or others: a choice between two versions
@@ -40,7 +45,7 @@ const results = (r: any): Record<string, Last> => Object.fromEntries(Object.entr
   const { choose, choices, undo, open, ...kept } = l, x: Last = { ...NONE(l.id), ...kept, ...(l.state === "choose" ? { state: "waiting", unsent: true } : {}) }; if (!Array.isArray(x.held)) x.held = [];
   return [[path, x]];
 }));
-const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, recordTold: false, recordFrom: 0, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {}, offSaid: null });
+const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, recordTold: false, recordFrom: 0, memory: "", every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {}, offSaid: null });
 export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; /** the record of its tasks goes with them */ record?: true; bytes: number;
   sent: string | null; received: string | null; left: LeftGroup[]; others: string[];
   /** since when something recorded here waits to be on GitHub; not there: nothing does, or for less than a minute (WAITS) */ waits?: string;
@@ -56,7 +61,7 @@ const ownerOf = (repo: string) => repo.split("/")[0];
 const sameRepo = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 /** The files of a project that are not sent, one entry per reason: a project can have hundreds. `fix` = notes the user can
  *  put right; a repository or a link is no note, and what the notes' own list leaves out is the user's choice. `names` = the first three (of a secret with its line, never the value). */
-export interface LeftGroup { kind: LeftKind; count: number; fix: boolean; text: string; names: string[] }
+export interface LeftGroup { kind: LeftKind | "memory"; count: number; fix: boolean; text: string; names: string[] }
 const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown; each says what happened, that nothing is lost, and what to do. @ = KEPT, or what another device did
   ["secret", "1 file looks like it holds a password or key, so it is not sent; it stays on this computer. Take the password or key out of the note and it is sent.", "# files look like they hold a password or key, so they are not sent; they stay on this computer. Take the password or key out of the note and it is sent."],
   ["name", "1 file has a name that does not work on Windows, so it is not sent; it stays on this computer. Rename it and it is sent.", "# files have names that do not work on Windows, so they are not sent; they stay on this computer. Rename them and they are sent."],
@@ -67,6 +72,9 @@ const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown
   ["repository", "1 folder is a project of its own, so it is not part of these notes and is not sent. It stays on this computer; there is nothing to do.", "# folders are projects of their own, so they are not part of these notes and are not sent. They stay on this computer; there is nothing to do."],
   ["link", "1 link (a pointer to a file or folder somewhere else) is not part of the notes: nothing behind it is read or sent.@ To sync what it leads to, put the real file or folder in its place.", "# links (pointers to files or folders somewhere else) are not part of the notes: nothing behind them is read or sent.@ To sync what they lead to, put the real files or folders in their place."],
 ];
+/** Files of Claude's own memory that were not copied into the notes (server/memory.ts). */
+const memoryGroup = (names: string[]): LeftGroup[] => (names.length ? [{ kind: "memory", count: names.length, fix: true, names: names.slice(0, 3),
+  text: `${names.length === 1 ? "1 file of Claude's memory looks like it holds" : `${names.length} files of Claude's memory look like they hold`} a password or key, so ${names.length === 1 ? "that was" : "those were"} not copied into these notes. Nothing is lost: ${names.length === 1 ? "it stays" : "they stay"} in Claude Code's own folder on this computer. To have the rest in the notes, tell a Claude session in this project what it should remember, without the password or key.` }] : []);
 const KEPT = " Nothing is lost: notes sent from there before stay on GitHub.";
 /** Names in a sentence, quoted: at most three, and how many more. */
 const quoted = (names: string[]) => { const l = names.slice(0, 3).map((n) => `"${n.replace(/\/$/, "")}"`), all = names.length > 3 ? [...l, `${names.length - 3} more`] : l; return all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`; };
@@ -156,9 +164,13 @@ export interface PortalOpts {
   projects: () => Listed[]; resolve: (p: unknown) => { path: string; name: string } | null; deviceName: () => string;
   /** the queue of everything that works in the clone of `main` (Artifacts.exclusive) */ exclusive: <T>(f: () => Promise<T>) => Promise<T>;
   /** the guard of what is sent */ may: () => Promise<May>; /** the page's own yes went through: it was for this account */ yes: (login: string) => void; /** GitHub said whose the sign-in is that a job worked with (`token`: the saved one, "" = the CLI's) */ heard?: (token: string, login: string) => void; /** a round found no sign-in it may use: the plain one may have changed since it was read, so it is read and compared anew */ anew?: () => Promise<void>; /** safe mode */ safe?: boolean; /** the timer looked (tests) */ ticked?: () => void;
-  /** what is in use now: a page is open, and the folders of the projects with a session that lives; none = nothing ever is */ use?: () => { page: boolean; paths: string[] }; /** the sessions that live on this computer, for the record's open runs */ lives?: Lives; /** the time (tests) */ now?: () => number;
+  /** what is in use now: a page is open, and the folders of the projects with a session that lives; none = nothing ever is */ use?: () => { page: boolean; paths: string[] }; /** Claude Code's own folder for the memory of a project (its main checkout), for a session in `path`; null = it is not APAD's to lead elsewhere; none = never is */ memory?: (path: string, main: string) => string | null; /** the sessions that live on this computer, for the record's open runs */ lives?: Lives; /** the time (tests) */ now?: () => number;
   push: (s: NotesState) => void; /** the one yes got on, or could not */ told?: () => void; available?: boolean;
 }
+/** For a session in a folder. (i, k) `told` = it is told to keep notes; `home` = and they sync, so its start waits for them; `aside` = the notes
+ *  folder to open to it, where that lies outside its own folder. (l) `memory`: asked at its very start, the folder for Claude's memory (null = none after all). */
+export interface NotesAt { told: boolean; home?: boolean; aside?: string; memory?: () => string | null }
+const UNC = /^[\\/]{2}/;
 type Reply = { status: number; body: unknown };
 const no = (status: number, error: string, more: object = {}): Reply => ({ status, body: { error, ...more } });
 
@@ -176,7 +188,7 @@ export class NotesPortal {
   private load(): Store {
     let j: any; try { j = JSON.parse(readFileSync(this.file, "utf8")); } catch { return EMPTY(); } // nothing kept, or not readable: off, no answer
     if (j?.v !== 1 || !j.projects || typeof j.projects !== "object") return EMPTY();
-    const s: Store = { ...EMPTY(), ...j, results: results(j.results), every: EVERY.includes(j.every) ? j.every : 15, want: j.want === true, declined: j.declined === true, recordTold: j.recordTold === true, recordFrom: Number(j.recordFrom) || 0, offSaid: typeof j.offSaid?.repo === "string" && Array.isArray(j.offSaid.off) ? { repo: j.offSaid.repo, off: j.offSaid.off.filter((x: unknown) => typeof x === "string") } : null };
+    const s: Store = { ...EMPTY(), ...j, results: results(j.results), every: EVERY.includes(j.every) ? j.every : 15, want: j.want === true, declined: j.declined === true, recordTold: j.recordTold === true, recordFrom: Number(j.recordFrom) || 0, memory: ["told", "ok", "out"].includes(j.memory) ? j.memory : "", offSaid: typeof j.offSaid?.repo === "string" && Array.isArray(j.offSaid.off) ? { repo: j.offSaid.repo, off: j.offSaid.off.filter((x: unknown) => typeof x === "string") } : null };
     // on is for one repository, the one kept. An earlier version moved `repo` along with the GitHub sign-in: when it kept
     // yeses and none names `repo`, nobody turned private notes on for that account, so they are off until the user does
     const yes = Object.values(s.projects).filter((a) => a?.answer === "yes");
@@ -212,7 +224,7 @@ export class NotesPortal {
         else if (r.back) text = `All notes were gone from the folder. ${r.back} came back from the last sync; nothing was deleted on your other devices.`;
       }
       list.push({ project: p.path, name: p.name, id: j.id, group: j.yes ? "in" : "out", state, text, notes: f.notes, ...(f.record && { record: true as const }), bytes: f.bytes,
-        sent: r?.sent ?? null, received: r?.received ?? null, left: leftGroups(f.left), others: (this.main.others[j.id] ?? []).filter((d) => d !== id), ...(waits ? { waits } : {}), ...this.heard(p.path, j.id, r) });
+        sent: r?.sent ?? null, received: r?.received ?? null, left: [...leftGroups(f.left), ...(this.remembers && j.yes ? memoryGroup(heldBack(p.path)) : [])], others: (this.main.others[j.id] ?? []).filter((d) => d !== id), ...(waits ? { waits } : {}), ...this.heard(p.path, j.id, r) });
     }
     return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, cause: this.available && this.s.want && !this.s.on ? this.wantWhy?.kind ?? null : null, next: this.available && this.s.want && !this.s.on && this.wantWhy && this.wantNext > Date.now() ? new Date(this.wantNext).toISOString() : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
       devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: this.busy, last: this.s.last,
@@ -246,15 +258,28 @@ export class NotesPortal {
   told(path: string): boolean { return this.at(path).told; }
   /** The same, and (k) whether the session's start waits for its notes: `home`, where they sync; `aside` = the main
    *  checkout's notes folder, for a session in a worktree of it. */
-  at(path: string): { told: boolean; home?: boolean; aside?: string } { // looked at now: the last look may be old, or none was made since the start
+  at(path: string): NotesAt { // looked at now: the last look may be old, or none was made since the start
     const none = { told: false }; if (!this.available || !this.s.on) return none;
     try {
       const look = (project: string) => lookAt({ apad: this.o.apad, store: this.o.store, project, git: this.o.git }, join(this.o.store, "look.git"), undefined, true), ok = (f: Facts) => !f.tracked && !f.foreign && !f.taken;
       const f = look(path); if (!ok(f)) return none; const p = this.homeOf(path); if (!p) return { told: true };
       const main = !samePath(p.path, path), g = main ? look(p.path) : f, j = judge(p, { ...g, has: true }, this.s, this.main), folder = join(p.path, "agent", "private");
-      return !ok(g) || g.link || !j || j.state === "out" ? { told: true } : { told: true, ...(j.yes && { home: true }), ...(main && itself(folder) && !/^[\\/]{2}/.test(folder) ? { aside: folder } : {}) }; // Claude Code takes no network share
+      return !ok(g) || g.link || !j || j.state === "out" ? { told: true } : { told: true, ...(j.yes && { home: true }), ...(j.yes && this.remembers && !UNC.test(p.path) && samePath(p.path, mainOf(path) ?? p.path) ? { memory: () => this.bring(path, p, g) } : {}), ...(main && itself(folder) && !UNC.test(folder) ? { aside: folder } : {}) }; // Claude Code takes no network share
     } catch { return none; }
   }
+  private get remembers() { return this.s.memory === "told" || this.s.memory === "ok"; }
+  /** (l) The folder of Claude's memory in the project's notes, for a session in `path` that starts now: what Claude Code's own folder holds is
+   *  in it then. null = none for this session. Where the notes folder is not set up yet, the project's git is kept from it first. */
+  private bring(path: string, p: Listed, f: Facts): string | null {
+    const from = this.remembers ? this.o.memory?.(path, p.path) : null; if (!from) return null; const c = { apad: this.o.apad, store: this.o.store, project: p.path, git: this.o.git };
+    if (!f.attached) { try { mkdirSync(join(p.path, "agent", "private"), { recursive: true }); } catch { return null; } if (keepOut(c).why) return null; } // git judges a folder's name as one only where it is
+    let sc: Scanner | null = null, values: string[] = []; // read only when there is something to copy
+    return bringMemory({ main: p.path, from, name: this.me()?.name || this.s.name || "this computer", secret: (t) => {
+      if (!sc) { sc = new Scanner(this.o.apad, localValues(this.o.apad), []); values = [...sc.values, ...knownSecrets(where(this.o.apad).state, where(this.o.apad).config), this.o.token()].filter((v) => v.length >= 8); }
+      const n = sc.findings.length; t.split(/\r?\n/).forEach((l, i) => sc!.line(l, i + 1, "memory")); return sc.findings.length > n || redact(t, values) !== t; } });
+  }
+  /** On, and the user has not answered the line that Claude's memory goes with the notes. After the one about the record. */
+  memoryAsks(): boolean { return this.available && !this.o.safe && this.s.on && this.s.recordTold && (this.s.memory === "" || this.s.memory === "told"); }
   /** The project whose notes count for a session in `path`: that of the main checkout, where it is a listed one. */
   private homeOf(path: string): Listed | undefined { const all = this.o.projects(), main = mainOf(path); return (main ? all.find((x) => samePath(x.path, main)) : undefined) ?? all.find((x) => samePath(x.path, path)); }
 
@@ -382,6 +407,10 @@ export class NotesPortal {
       Object.assign(this.s, { recordTold: true, recordFrom: b.card === true ? 0 : Date.now() + RECORD_WAIT }); try { this.save(); } catch (e) { this.s.recordTold = false; throw e; }
       if (b.card === true) void this.round(); else void this.look().then(() => this.changed()); // a project with only a record is in the list now, to be stopped there
       return this.ok();
+    }
+    if (route === "memory") { // "told": a page shows the line, which is enough; "ok", "out": its two answers
+      if (!["told", "ok", "out"].includes(b.answer)) return no(400, "Say whether Claude's memory goes with your private notes."); if (!this.s.on) return no(409, "Private notes are off.");
+      const was = this.s.memory; if (b.answer === "told" && was) return this.ok(); this.s.memory = b.answer; try { this.save(); } catch (e) { this.s.memory = was; throw e; } return this.ok();
     }
     const turn = this.turn; if (!this.lookedAt) await this.look(); // a turning off during this look counts
     if (route === "on") return typeof b.on !== "boolean" ? no(400, "Say whether private notes are on or off.") : this.turnOn(b, turn);

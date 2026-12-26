@@ -89,6 +89,7 @@ import { DISALLOWED, optionsOnly, SESSION_FLAGS, type Words } from "./options";
 import { titleIn, TITLE_TAIL, transcriptPath } from "./projects";
 import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, limitReset, notesStartCommand, type UsageStore } from "./usage";
 import { HOOK_S, START_EVENTS } from "./notes-start";
+import type { NotesAt } from "./notes-portal";
 import { cut, limitOf, mayBeLimit, TURN_EVENTS, turnText, type Limit, type Turn } from "./turnmark";
 import { cut as shorten } from "./workrecord";
 
@@ -604,9 +605,6 @@ export class Session {
 
 export interface LaunchOpts { reduced?: boolean; path: string; name?: string; cols?: unknown; rows?: unknown; mode?: Mode; resumeId?: string | null; extra?: string[]; label?: string; say?: string; workTask?: string; leftOut?: string[] }
 
-/** D101 (i, k): `told` = the session is told to keep notes; `home` = and they sync, so its start waits for them; `aside` = the
- *  notes folder to open to it, where that lies outside its own folder. */
-export interface NotesAt { told: boolean; home?: boolean; aside?: string }
 const NO_NOTES: NotesAt = { told: false };
 export class SessionManager {
   readonly sessions = new Map<string, Session>();
@@ -713,6 +711,8 @@ export class SessionManager {
   turnsKnown = false;
   /** D101 (k): its terminal does not wait for a hook at a session's start (set from the probe). */
   startKnown = false;
+  /** D101 (l): it can keep its memory in another folder (set from the probe). */
+  memoryKnown = false;
   /** R12: what the installed Claude Code supports (set from the probe); all true until known. */
   caps: Record<string, boolean> = {};
   rejectsFlags = false;
@@ -803,8 +803,8 @@ export class SessionManager {
     if (write) { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeFileSync(f, text, { mode: 0o600 }); }
     return ["--append-system-prompt-file", f];
   }
-  /** The injected settings: the status-line wrapper (usage strip) + the PERSONAL guard as permissions.deny. */
-  private settingsArg(meta: Meta, deny: string[]): string {
+  /** The injected settings: the status-line wrapper (usage strip) + the PERSONAL guard as permissions.deny. `start`: the session starts now (no preview). */
+  private settingsArg(meta: Meta, deny: string[], start = false): string {
     let j: Record<string, unknown> = {}; try { j = JSON.parse(statusLineSettings(this.cfg, meta.path, this.usage.file(meta.id), !meta.integrate?.untrusted)); } catch {}
     // D93: Claude Code's built-in chart plugin ("easel") serves its tool from a web server on a random local port in
     // each session; on systems that ask the user about every newly opened local port, that is one question per
@@ -830,7 +830,10 @@ export class SessionManager {
     const notes = this.notesAt(meta), wait = notes.home && this.startKnown ? notesStartCommand(this.usage.file(meta.id)) : null;
     if (wait) h.SessionStart = [{ matcher: START_EVENTS, hooks: [{ type: "command", command: wait, timeout: HOOK_S }] }];
     const hooks = Object.keys(h).length ? { hooks: h } : {};
-    return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { allow: [`Read(${permPath(playbookDir())}/**)`], deny, ...(notes.aside ? { additionalDirectories: [notes.aside] } : {}) } }); // the rules the project's CLAUDE.md leads to lie outside the project: read without a question. A denial, the user's own too, ranks above
+    // D101 (l): Claude's own memory lies in the project's private notes. Only at a real start that takes the settings: what the old folder holds is copied then
+    const memory = start && this.memoryKnown && !meta.reduced && !this.rejectsFlags && this.caps.settings !== false ? notes.memory?.() : null;
+    const dirs = notes.aside ?? (memory && !inside(memory, real(meta.path) ?? meta.path) ? dirname(memory) : null);
+    return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { allow: [`Read(${permPath(playbookDir())}/**)`], deny, ...(dirs ? { additionalDirectories: [dirs] } : {}) }, ...(memory ? { autoMemoryDirectory: memory } : {}) }); // the rules the project's CLAUDE.md leads to lie outside the project: read without a question. A denial, the user's own too, ranks above
   }
 
   /** R12: the probe's sign-in answer (set with caps). */
@@ -907,7 +910,7 @@ export class SessionManager {
     const { rest, own: ownApp } = takeAppend(r0); // the owner's own instructions are merged into the one append option
     // the append option before the user's own options (a variadic one of theirs would take it as a value)
     // `say` goes first, as the helpers' opening does: nothing variadic can swallow it
-    return [...this.cfg.command, ...(meta.say && meta.mode === "new" ? [meta.say] : []), "--settings", this.settingsArg(meta, deny), ...this.rcArg(meta), ...this.appendArg(meta, null, ownApp, write),
+    return [...this.cfg.command, ...(meta.say && meta.mode === "new" ? [meta.say] : []), "--settings", this.settingsArg(meta, deny, write), ...this.rcArg(meta), ...this.appendArg(meta, null, ownApp, write),
       ...rest, ...mode, "--disallowedTools", ...own, ...deny];
   }
 

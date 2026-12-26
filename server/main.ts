@@ -36,6 +36,7 @@ import { REPORT_NAME, type Report } from "./migrate";
 import { badPathReason, inside as insidePath, nameProblem, permPath, real as realPath, samePath } from "./paths";
 import { asksBeforeStop, childEnv } from "./sessions";
 import { START_MIN, startFile } from "./notes-start";
+import { MEMORY_MIN, memoryFolder, ownMemory } from "./memory";
 import { lookUp, mainOf, noteHomes } from "./place";
 import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
@@ -388,7 +389,7 @@ const lookRound = () => { looks.all(projects.names().map((p) => p.path)); void s
 setTimeout(lookRound, 0); setInterval(lookRound, 5 * 60e3).unref?.();
 sessions.onStateWarning = () => broadcast({ type: "config", info: configInfo() });
 if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true;
-if (testSwitch("APAD_TEST_TURNS") === "on") sessions.turnsKnown = sessions.startKnown = true;
+if (testSwitch("APAD_TEST_TURNS") === "on") sessions.turnsKnown = sessions.startKnown = sessions.memoryKnown = true;
 sessions.onStarted = (s) => { if (s.argv.some((a) => a.includes("notesstarthook.ts"))) void notes.starts(s.id, s.meta.path, startFile(usage.dir, s.id)); if (GIT_MODES.has(s.meta.mode) || s.meta.integrate) { gitAfterStart(s.meta.path); if (!SAFE) void gates.refresh(s.meta.path).catch(() => {}); } if (GIT_MODES.has(s.meta.mode) && projects.resolve(s.meta.path)) penpot.look(s.meta.path, s.id, true); if (s.meta.mode !== "task") setTimeout(() => void scanMachine(), 3000); };
 // D97: Claude Code sessions on this computer that this APAD did not start, by project (Claude Code's own list)
 let foreign: (Foreign & { project: string })[] = [], foreignKnown = true, scanning = false;
@@ -449,7 +450,7 @@ const pagesOn = (): boolean => !SAFE && (cfg.artifactCopies ?? (pagesBefore ??= 
 const artifacts = new Artifacts({ on: pagesOn, tell: (id, text) => addNote(STATE, id, sessions.sessions.get(id)?.meta.path ?? "", text), safe: SAFE, ...ghCli, may: () => safety.may("pages"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
 // D101 (g) private notes: the page's state and the rounds that sync by themselves; off until the user turns it on
-const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => safety.yesFor(login, ["notes"]), heard: (token, login) => account.heard(token, login), anew: () => { forgetSignIn(); return account.ready(); }, safe: SAFE, ticked: () => looked("notes"), lives: livesHere, use: () => ({ page: eventSockets.size > 0, paths: [...sessions.sessions.values()].flatMap((s) => { const p = s.running && s.meta.path ? projects.resolve(s.meta.path) : null; const main = p && mainOf(p.path); return p ? [p.path, ...(main ? [main] : [])] : []; }) }), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
+const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => safety.yesFor(login, ["notes"]), heard: (token, login) => account.heard(token, login), anew: () => { forgetSignIn(); return account.ready(); }, safe: SAFE, ticked: () => looked("notes"), memory: (path, main) => (ownMemory(cfg, [path, main]) ? null : memoryFolder(cfg, main)), lives: livesHere, use: () => ({ page: eventSockets.size > 0, paths: [...sessions.sessions.values()].flatMap((s) => { const p = s.running && s.meta.path ? projects.resolve(s.meta.path) : null; const main = p && mainOf(p.path); return p ? [p.path, ...(main ? [main] : [])] : []; }) }), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
   projects: () => noteHomes(projects.names()).filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p) ?? noteHomes(projects.names()).find((x) => x.path === p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => { if (s.signin === "settings" && s.trouble?.kind === "signin") void account.look(savedGithub()); broadcast({ type: "notes", notes: s }); safetySoon(); }, told: () => safetySoon(),
   ...(testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {}) });
 notes.start();
@@ -620,7 +621,7 @@ let releases: string | undefined; // the Releases page, for a page that cannot r
 function configInfo() {
   const mig = migrationInfo();
   return { startedAt: SERVER_STARTED, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
-    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, safety: SAFE ? null : safety.view(), notesRecord: notes.untold(), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
+    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, safety: SAFE ? null : safety.view(), notesRecord: notes.untold(), notesMemory: sessions.memoryKnown && notes.memoryAsks(), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
     playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote(), releases };
 }
 /** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +
@@ -722,6 +723,7 @@ function reprobe(): Promise<void> {
       if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true; // tests whose stand-in Claude Code is not a full one
       sessions.turnsKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version)) || testSwitch("APAD_TEST_TURNS") === "on"; // D131
       sessions.startKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version, START_MIN)) || testSwitch("APAD_TEST_TURNS") === "on"; // D101 (k)
+      sessions.memoryKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version, MEMORY_MIN)) || testSwitch("APAD_TEST_TURNS") === "on"; // D101 (l)
       sessions.rejected = apply ? claudeProbe.rejected : [];
       hudRefresh(); hudAuto(); claudeAuto();
       broadcast({ type: "config", info: configInfo() });
@@ -1207,7 +1209,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json(projects.conversations(proj.path, Math.max(0, Math.min(1e6, Number(url.searchParams.get("from")) || 0))));
   }
   if (p === "/api/notes" && req.method === "GET") return json(await notes.get(url.searchParams.has("nav"))); // D101 (g)
-  if (p.startsWith("/api/notes/") && req.method === "POST") { const told = notes.untold(), r = await notes.call(p.slice(11), await body(req)); if (told !== notes.untold()) broadcast({ type: "config", info: configInfo() }); return json(r.body, r.status); }
+  if (p.startsWith("/api/notes/") && req.method === "POST") { const lines = () => `${notes.untold()} ${notes.memoryAsks()}`, told = lines(), r = await notes.call(p.slice(11), await body(req)); if (told !== lines()) broadcast({ type: "config", info: configInfo() }); return json(r.body, r.status); }
   if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list(), github: artifacts.canSend(), on: pagesOn() }); // github: copies can be sent (a GitHub sign-in) // the copies on this computer, newest first
   if (p === "/api/artifacts/view" && req.method === "POST") { // a copy's rendered view: a key for /v/ (one folder of one commit, one hour)
     const b = await body(req), folder = b?.folder;

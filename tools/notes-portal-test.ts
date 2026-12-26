@@ -1,4 +1,4 @@
-// bun tools/notes-portal-test.ts [-v] [--part answers|stops|itself|work|ends|record|starts|quick|waits] — D101 (g) private notes in the portal (server/notes-portal.ts, notes-job.ts), both
+// bun tools/notes-portal-test.ts [-v] [--part answers|stops|itself|work|ends|record|starts|quick|waits|memory] — D101 (g) private notes in the portal (server/notes-portal.ts, notes-job.ts), both
 // systems, headless, no network: two servers of this checkout, each with a machine id, settings, projects folder and
 // personal folder of its own ("Desk", "Pocket"), against the stand-in GitHub (tools/github-standin.ts) and local bare
 // repositories. Shown here: with private notes on every project syncs without a call, and nothing of one after its stop,
@@ -10,6 +10,7 @@
 // `ready()`. `starts` counts the git programs of a round (a number, never a time): it fails when one rises.
 // `quick`: the quick sync (j), its steps taken by the test with a clock it gives; no wait is a time.
 // `waits`: a session waits for its state (k): the hook as the settings name it, run by the stand-in Claude Code.
+// `memory`: Claude's own memory lies in the notes (l): the one copy of the old folder alone, then the settings sessions get.
 import "./help";
 import { checker } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -23,7 +24,7 @@ import { quietNetSelf } from "../server/os";
 await quietNetSelf();
 process.env.APAD_TEST = "1";
 
-const PARTS = ["answers", "stops", "itself", "work", "ends", "record", "starts", "quick", "waits"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
+const PARTS = ["answers", "stops", "itself", "work", "ends", "record", "starts", "quick", "waits", "memory"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
 if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
 if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
 const verbose = process.argv.includes("-v"), results: boolean[] = [];
@@ -35,7 +36,7 @@ const { NotesPortal, due, judge, leftGroups } = await import("../server/notes-po
 const N = await import("../server/notes"), D = await import("../server/notes-devices");
 
 
-if (PART === "waits") process.env.APAD_TEST_TURNS = "on"; // the servers take the stand-in for a new enough Claude Code
+if (PART === "waits" || PART === "memory") process.env.APAD_TEST_TURNS = "on"; // the servers take the stand-in for a new enough Claude Code
 try {
   const desk = device("Desk"), pocket = device("Pocket"), URL_ = "https://github.com/ann/website.git";
   const web = project(desk.root, "website", URL_), plain = project(desk.root, "plain", null), part = project(desk.root, "part", "https://github.com/ann/part.git"), forge = project(desk.root, "forge", "https://forge.example.org/team/sub/forge.git"); project(desk.root, "empty", "https://github.com/ann/empty.git");
@@ -462,6 +463,56 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
       check("`main`: an entry a run that was cut off had written and not recorded is sent by the next one; a git that cannot take the entries in is told as not sent, and the next round sends them", r1.ok && r1.sent && t1 !== t0 && left.includes("ann/left") && r2.ok && !r2.sent && t2 === t1 && r3.ok && r3.sent && on("ann--later").includes("ann/later"), J([r1, left, r2, t1 === t2, r3]));
     }
     (Bun as any).spawn = spawn;
+  }
+  if (PART === "memory") {
+    const M = await import("../server/memory"), { turnsKnown } = await import("../server/turnmark"), { transcriptDirName } = await import("../server/projects"), home = join(base, "Desk", "home", ".claude"), oldOf = (p: string) => join(home, "projects", transcriptDirName(p), "memory"), memOf = (p: string) => join(notesOf(p), "memory");
+    const all = (d: string, rel = ""): Record<string, string> => { const out: Record<string, string> = {}; let ns: any[] = []; try { ns = readdirSync(join(d, rel), { withFileTypes: true }); } catch {} for (const e of ns) { const r = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) Object.assign(out, all(d, r)); else out[r] = read(join(d, r)); } return out; }, same = (a: object, b: object) => J(Object.entries(a).sort()) === J(Object.entries(b).sort());
+    const KEY = `The token is ${"gh" + "p_"}${"a1B2c3D4e5".repeat(4).slice(0, 36)}\n`, OLD = { "MEMORY.md": "# Memory\n\n- [Tests](tests.md) — need Redis\n- [Plan](plan.md) — ours\n- [Nas](nas.md) — the box\n", "tests.md": "needs Redis\n", "plan.md": "ours\n", "nas.md": KEY, "more/deep.md": "deep\n" };
+    { // the copy alone
+      const mk = (n: string, there: Record<string, string> = {}) => { const main = project(join(base, "alone"), n, `https://github.com/ann/${n}.git`), from = join(base, "old", n); put(from, OLD); put(memOf(main), there); return { main, from }; }, bring = (o: { main: string; from: string }) => M.bringMemory({ ...o, name: "Desk", secret: (t) => t.includes("gh" + "p_") });
+      const a = mk("a"), r = bring(a), first = all(memOf(a.main)), want = { "MEMORY.md": "# Memory\n- [Tests](tests.md) — need Redis\n- [Plan](plan.md) — ours\n", "tests.md": "needs Redis\n", "plan.md": "ours\n", "more/deep.md": "deep\n" }, tidy = (x: Record<string, string>) => ({ ...x, "MEMORY.md": (x["MEMORY.md"] ?? "").replace(/\n+/g, "\n") });
+      check("the old folder's files and its index are copied; one that holds a key is not, and is named; the old folder stays as it was", r === memOf(a.main) && same(tidy(first), want) && J(M.heldBack(a.main)) === '["nas.md"]' && same(all(a.from), OLD), J([r, first, M.heldBack(a.main)]));
+      put(a.from, { "late.md": "late\n" }); rmSync(join(memOf(a.main), "plan.md")); const again = bring(a), second = all(memOf(a.main)); writeFileSync(join(a.from, "nas.md"), "no key\n");
+      check("it is copied once: what came into the old folder later, and what was deleted in the notes, does not come; a file that was put right is no longer named", again === memOf(a.main) && !second["late.md"] && !second["plan.md"] && !M.heldBack(a.main).length, J([again, second]));
+      const theirs = { "MEMORY.md": "# Memory\n\n- [Plan](plan.md) — theirs\n", "plan.md": "theirs\n", "tests.md": "needs Redis\n" }, whole = mk("b", theirs); bring(whole); const b = all(memOf(whole.main)), SECOND_ = "plan (from Desk).md";
+      check("another device's memory is there already: nothing of it is written over, a second version of a file goes beside it, and the index has the lines of both and one for that version", b["plan.md"] === "theirs\n" && b[SECOND_] === "ours\n" && b["MEMORY.md"].startsWith("# Memory\n\n- [Plan](plan.md) — theirs\n") && ["- [Tests](tests.md) — need Redis", "- [Plan](plan.md) — ours", `(<${SECOND_}>)`].every((l) => b["MEMORY.md"].split(l).length === 2) && !b["MEMORY.md"].includes("nas.md"), J(b));
+      const script = join(base, "bring.ts"); writeFileSync(script, `const M = await import(${J(join(import.meta.dir, "..", "server", "memory.ts"))}); const [main, from] = process.argv.slice(2); M.bringMemory({ main, from, name: "Desk", secret: (t) => t.includes("gh" + "p_") });\n`);
+      const cut: any[] = []; for (const step of ["memory", "memory-index"]) { const c = mk(`cut-${step}`, theirs), p = Bun.spawnSync([process.execPath, script, c.main, c.from], { env: { ...process.env, APAD_TEST_NOTES_END_AFTER: step }, windowsHide: true } as any), half = Object.keys(all(memOf(c.main))).length; bring(c); cut.push([p.exitCode !== 0, half, same(all(memOf(c.main)), b)]); }
+      check("ended after the first file, or before it was noted as done: the next start ends with the same files as one that went through, each once", cut.every(([dead, half, fine]) => dead && half > 3 && fine) && cut[0][1] < Object.keys(b).length, J(cut));
+      const { takeLock } = await import("../server/notegit"), l = mk("locked"); G(l.main, "init", "-q", notesOf(l.main)); const lock = takeLock(join(notesOf(l.main), ".git")) as { release: () => void }, busy = bring(l); lock.release(); const free = bring(l);
+      check("while another APAD works in the notes nothing is copied and no folder named; the next start does both", busy === null && free === memOf(l.main), J([busy, free]));
+      const none = project(join(base, "alone"), "none", null), n = bring({ main: none, from: join(base, "old", "nothing") }); check("nothing remembered so far: the folder is there, empty", n === memOf(none) && !Object.keys(all(n!)).length, J(n));
+      const bad = ["password: Xk29fjA1q", "- **password:** `Xk29fjA1q` for the box", "The NAS password is Xk29fjA1q.", "api_key = 9fjA1qXk29", "AKIA" + "ABCDEFGHIJKLMNOP"], good = ["The token budget is large", "password: ask the user", "Key point: use pnpm", "secret: none so far", "- [Token use](token-use.md) — saves 20 percent", "originSessionId: fb5bee8d-e18a-45e5-b655-b95bdc2761e3"];
+      check("what looks like a password or key in a sentence or a list is held back, plain words about them are not", bad.every(M.looksSecret) && !good.some(M.looksSecret), J([bad.map(M.looksSecret), good.map(M.looksSecret)]));
+      const J1 = M.joinIndex("# A\r\n\r\n- one\r\n\r\n# B\r\n- two\r\n", "# A\n- one\n- three\n# C\n- four\n"); check("two indexes become one: a line both have once, a new one under its heading, a new heading at the end, the line ends of the one that is there", J1 === "# A\r\n\r\n- one\r\n- three\r\n\r\n# B\r\n- two\r\n\r\n# C\r\n- four\r\n" && M.joinIndex("", "x\n") === "x\n", J(J1)); }
+    { // a person's own setting, and an older Claude Code
+      const d = join(base, "own"), cfg = { configDir: join(d, "login") } as any, p = join(d, "p"), ask = (files: Record<string, string>) => { rmSync(d, { recursive: true, force: true }); put(d, files); return M.ownMemory(cfg, [p]); };
+      const got = [ask({}), ask({ "login/settings.json": '{"autoMemoryDirectory":"~/m"}' }), ask({ "p/.claude/settings.local.json": '{"autoMemoryDirectory":"~/m"}' }), ask({ "p/.claude/settings.json": '{"autoMemoryEnabled":false}' }), ask({ "p/.claude/settings.json": '{"autoMemoryEnabled":true}', "login/settings.json": '{"autoMemoryEnabled":false}' }), ask({ "login/settings.json": "{" })];
+      check("a folder of the user's own, or a memory they switched off, is left alone, in whichever settings file", J(got) === "[false,true,true,true,false,false]", J(got));
+      check("only a Claude Code that knows the setting gets it: from 2.1.74 on, not where the version is not known", J([null, "2.1.73", "2.1.74", "2.2.0"].map((v) => turnsKnown(v, M.MEMORY_MIN))) === "[false,false,true,true]", ""); }
+    await ready();
+    const api = async (method: string, p: string, body?: unknown) => (await fetch(`${desk.s.base}${p}`, { method, headers: { authorization: `Bearer ${desk.s.token}`, origin: desk.s.base, "content-type": "application/json" }, ...(body ? { body: J(body) } : {}) })).json() as any;
+    /** the settings a session of the user's gets in a folder: where its memory lies, and what else is open to it */
+    const session = async (path: string) => { const f = join(base, "Desk", "session.json"); rmSync(f, { force: true }); const r = await api("POST", "/api/sessions", { path, mode: "new" }); await until(() => { JSON.parse(read(f)); return true; }); const a: string[] = JSON.parse(read(f)), s = JSON.parse(a[a.indexOf("--settings") + 1]); await api("POST", `/api/sessions/${r.session.id}/kill`, {}); return { dir: s.autoMemoryDirectory, dirs: s.permissions.additionalDirectories }; };
+    const asks = async () => (await api("GET", "/api/info")).notesMemory, empty = join(desk.root, "empty"); put(oldOf(web), OLD); put(oldOf(empty), { "MEMORY.md": "- [E](e.md)\n", "e.md": "e\n" });
+    { // untold, told, and the copy
+      const line0 = await asks(), untold = await session(web); await desk.call("told", {}); const line1 = await asks(), still = await session(web), nothing = existsSync(memOf(web)), bad = await desk.call("memory", { answer: "yes" }), shown = await desk.call("memory", { answer: "told" }), line2 = await asks();
+      check("until a page showed the line, which comes after the one about the record, no session gets the folder and nothing is copied; an answer nobody knows is refused; shown, it stays until it is answered", !line0 && line1 === true && untold.dir === undefined && still.dir === undefined && !nothing && bad.status === 400 && shown.status === 200 && line2 === true, J([line0, line1, line2, untold, still, nothing, bad]));
+      const a = await session(web), here = all(memOf(web)), st = row(await synced(desk), "website"), g = st.left.find((x: any) => x.kind === "memory"); await synced(pocket);
+      check("then a session keeps its memory in the project's notes, with what was remembered before in it, and the notes carry it to the other device; the file with a key stays, and the notes page names it", a.dir === memOf(web) && a.dirs === undefined && here["tests.md"] === "needs Redis\n" && !here["nas.md"] && read(join(memOf(web2), "tests.md")) === "needs Redis\n" && !there(st.id, "memory/nas.md") && g?.count === 1 && J(g.names) === '["nas.md"]' && !JSON.stringify(st).includes("gh" + "p_"), J([a, Object.keys(here), g]));
+      const e = await session(empty), git = G(empty, "status", "--porcelain", "-uall").out; check("a project without notes so far gets them with its memory, and its own git does not see them", e.dir === memOf(empty) && read(join(memOf(empty), "e.md")) === "e\n" && git === "", J([e, git])); 
+      const ok = await desk.call("memory", { answer: "ok" }); check("after OK the line does not come again and all goes on", ok.status === 200 && (await asks()) === false && (await session(web)).dir === memOf(web), ""); }
+    { // which sessions
+      const wt = join(desk.root, "website-side"); G(web, "worktree", "add", "-q", "-b", "side", wt); await synced(desk); const w = await session(wt), p = await session(plain);
+      check("a session in a worktree has the main checkout's memory, open to it; a project without an online repository keeps it where it was", w.dir === memOf(web) && J(w.dirs) === J([notesOf(web)]) && p.dir === undefined && !existsSync(memOf(plain)), J([w, p]));
+      put(web, { ".claude/settings.local.json": '{"autoMemoryDirectory":"~/mine"}' }); const mine = await session(web); rmSync(join(web, ".claude"), { recursive: true }); check("a person's own folder for it counts", mine.dir === undefined, J(mine));
+      await desk.call("project", { project: web, sync: false }); const stopped = await session(web); await desk.call("project", { project: web, sync: true }); await synced(desk); const back = await session(web);
+      check("a project the user stopped starts as before; synced again, it has its memory in the notes again", stopped.dir === undefined && back.dir === memOf(web), J([stopped, back])); }
+    { // left out, off, an older Claude Code
+      const before = all(memOf(web)), out = await desk.call("memory", { answer: "out" }), a = await session(web), f = await session(join(desk.root, "forge")), after = all(memOf(web)), told = await desk.call("memory", { answer: "told" }), b = await session(web), st = row(await desk.call(""), "website");
+      check("left out: from then on no session gets the folder and nothing is copied, what is in the notes stays, no line comes, and a page that still shows it changes nothing", out.status === 200 && a.dir === undefined && f.dir === undefined && !existsSync(memOf(forge)) && same(before, after) && told.status === 200 && b.dir === undefined && (await asks()) === false && !st.left.some((x: any) => x.kind === "memory"), J([a, f, b]));
+      await desk.stop(); await desk.start(); const kept = await session(web); await desk.call("memory", { answer: "ok" }); await desk.stop(); await desk.start({ APAD_TEST_TURNS: "" }); const old = await session(web); await desk.stop(); await desk.start(); const now = await session(web); await desk.call("on", { on: false }); const off = await session(web), no = await desk.call("memory", { answer: "ok" });
+      check("the answer outlives a restart; a Claude Code that is not known to take the setting starts without it, and so does each session once private notes are off", [kept, old, off].every((x) => x.dir === undefined) && now.dir === memOf(web) && no.status === 409, J([kept, old, now, off, no.status])); }
   }
   // ---- the quick sync (D101 j): the clock is given, a step is taken when the test says so ----
   if (PART === "waits") {
