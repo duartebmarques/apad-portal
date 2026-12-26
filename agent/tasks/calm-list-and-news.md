@@ -24,6 +24,7 @@ Log:
 - 2026-12-25 Step 2, the news and the Update page, is on main (9aacd41). Its look (title sizes, bars, buttons) is judged again with step 4 of the drawer.
 - 2026-12-25 for step 5: the notice of an update that did not finish gets the button Restart APAD, and one sentence with the Update page.
 - 2026-12-26 step 2 of the drawer built (D140, D139 d, D131 b and g), on `feat/drawer-2-projects`: colour, last use and number of conversations of each project; a session's name; `conv`, `line`, `noted` on the board. M2 as the review says it, a connected tool's end counts only if the tool began *before* the question (the line of 2026-12-25 above has it the wrong way round); a sandboxed command's way to the network keeps the old rule, because `duration_ms` leaves out the wait for a permission (code.claude.com/docs/en/hooks, read 2026-12-26). M3: teammates alone do not hold the done sound back. Left: review, the whole selftest, Windows.
+- 2026-12-26 step 4b of the drawer built on `feat/drawer-4-ground`: the Work page and a task's path on the new ground, each state looked at in three sizes. Left: a fresh ux, the whole selftest, uicheck, the tour, Windows.
 
 ## Step 1: the side panel
 Step: as the approved mockup, in every state it shows; first settle what the server must give: Claude's question as text, since when a session asks or works, new result and error told apart, a kept colour for each project, the source of to-do and done
