@@ -1,6 +1,20 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD next
+Each project has a page of its own, where one press lets Claude start on a task.
+
+### Added
+- **Project page:** press a project in the side panel to see its sessions, *To do* and *Done*.
+- **Start**, on something to do, opens a session where Claude says what it will do and waits for your yes.
+- **Earlier sessions**, on the same page: press one to go on with it.
+
+### Changed
+- **Project settings** is now at the bottom of the project's page.
+
+### After updating
+Nothing to do.
+
 ## APAD 1.4.0 (2026-12-26)
 A new look: the side panel shows what needs you first, the menu moved, and three pages have new names.
 
