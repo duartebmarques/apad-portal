@@ -84,16 +84,16 @@ interface Line { t: string; key: string; head: string }
 interface Text { lines: Line[]; bom: boolean; crlf: boolean | null; /** the last line is ended */ ended: boolean }
 const HEADING = /^#{1,6}\s/, ITEM = /^([-*+]|\d+[.)])\s/, FIELD = /^(?:[-*]\s+)?\*{0,2}(Goal|Owner|State|Needs you|Part of|Step)\*{0,2}:/i;
 /** opens or closes something that holds other lines: a second one in between would turn it inside out */
-const BLOCK = /^\s*(```|~~~)|<!--(?!.*-->)|^(?!.*<!--).*-->/;
+const block = (t: string) => { const open = t.indexOf("<!--"), shut = t.indexOf("-->"); return /^\s*(```|~~~)/.test(t) || t.lastIndexOf("<!--") > t.lastIndexOf("-->") || (shut >= 0 && (open < 0 || shut < open)); };
 /** What git writes where it could not join the versions both sides came from. */
-const MARKED = /^<{7,} [\s\S]*^>{7,} /m;
+const marked = (ls: Line[]) => [/^<{7,} /, /^>{7,} /].every((m) => ls.some((l) => m.test(l.t)));
 function keyed(ts: string[]): Line[] {
   let above: { by: number; key: string }[] = [], head = "", item = false; // item: the line before belongs to an item that begins at the margin
   return ts.map((t) => {
     if (!t.trim()) { item = false; return { t, key: "", head }; }
     const by = t.match(/^\s*/)![0].replace(/\t/g, "    ").length;
     if (!by && item && !ITEM.test(t) && !HEADING.test(t)) return { t, key: `${above[0].key}\n${t}`, head }; // an item that goes on without an indent
-    above = above.filter((a) => a.by < by); const key = above.length ? `${above.at(-1)!.key}\n${t}` : t; above.push({ by, key });
+    above = above.filter((a) => a.by < by); const key = above.length && above.length < 20 ? `${above.at(-1)!.key}\n${t}` : t; above.push({ by, key });
     if (!by) { item = ITEM.test(t); if (HEADING.test(t)) head = t; }
     return { t, key, head };
   });
@@ -142,13 +142,13 @@ export function joinText(kind: Kind, ancestor: Uint8Array | null, github: Uint8A
   const r = joined(kind, ancestor, github, here); return r && joined(kind, ancestor, here, github) ? r : null; // which device was first never decides whether
 }
 function joined(kind: Kind, ancestor: Uint8Array | null, github: Uint8Array, here: Uint8Array): Buffer | null {
-  const g = textOf(github), h = textOf(here); let was = ancestor && textOf(ancestor); if (was && MARKED.test(was.lines.map((l) => l.t).join("\n"))) was = null;
+  const g = textOf(github), h = textOf(here); let was = ancestor && textOf(ancestor); if (was && marked(was.lines)) was = null;
   if (!g || !h || (!was && kind === "task")) return null;
   const keys = (ls: Line[]) => ls.map((l) => l.key); let base = was?.lines;
   if (!base) { const same = align(keys(g.lines), keys(h.lines)); if (!same) return null; base = g.lines.filter((_, i) => same[i] >= 0); }
   const inG = align(keys(base), keys(g.lines)), inH = align(keys(base), keys(h.lines)); if (!inG || !inH) return null;
   const [G, H, W] = [g.lines, h.lines, base].map((ls) => new Set(keys(ls).filter(Boolean))), gapsG = addedIn(g.lines, inG), gapsH = addedIn(h.lines, inH), newG = gapsG.flat(), newH = gapsH.flat();
-  if ([...newG, ...newH].some((l) => BLOCK.test(l.t))) return null;
+  if ([...newG, ...newH].some((l) => block(l.t))) return null;
   if (kind === "task") {
     if (inG.includes(-1) || inH.includes(-1)) return null;
     let log = false; for (let i = 0; i <= base.length; i++) { if (!log && gapsG[i].length && gapsH[i].length) return null; const t = base[i]?.t ?? ""; if (/^(#{1,6}\s+|[-*]\s+)?\*{0,2}Log\b/i.test(t)) log = true; else if (HEADING.test(t)) log = false; }
