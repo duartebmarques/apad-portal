@@ -3,6 +3,7 @@
 // online address), against the stand-in GitHub (tools/github-standin.ts). Private notes can be turned on and are not
 // answered yet. No real sign-in, network or home folder is used; a session opened there runs no Claude. It prints each
 // one's sign-in address, project folder and log, then waits; Ctrl+C (or SIGTERM) stops all and deletes what it made.
+// As on a real device, what changes in a project that is in use (its page is open) is on the other within a minute.
 // <folder> must be empty or not there yet. While it runs, from another shell:
 //   --dir <folder> --step <laptop|phone> <task> <role> <pass|fail|open> ["<reason>"]   a step in that device's record, written by
 //         the playbook's bin/record (needs Python); <role>: a playbook role; open = it still runs and keeps no reason;
@@ -119,7 +120,7 @@ async function stage(): Promise<void> {
       const api = `http://127.0.0.1:${proxy.port}`, project = f.project(d.root, "website", "https://github.com/ann/website.git");
       f.put(project, { "agent/tasks/welcome-text.md": "# Task: a welcome text on the front page\nState: open\n" }); f.G(project, "add", "-A"); f.G(project, "commit", "-q", "-m", "a task");
       writeFileSync(log, "");
-      await d.start({ APAD_TEST_GITHUB_API: api, APAD_TEST_PY_API: api, APAD_TEST_PY_BASE: api, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"), APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") }, [], (t) => appendFileSync(log, t));
+      await d.start({ APAD_TEST_NOTES_STEP_MS: "5000", APAD_TEST_GITHUB_API: api, APAD_TEST_PY_API: api, APAD_TEST_PY_BASE: api, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"), APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") }, [], (t) => appendFileSync(log, t));
       info.devices[name] = { root: d.root, project };
       lines.push(`${name}\n  sign in: ${d.s.url}\n  project: ${project}\n  log:     ${log}`);
     }

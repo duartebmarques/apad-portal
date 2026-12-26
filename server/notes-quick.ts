@@ -1,0 +1,85 @@
+// D101 (j) The quick sync of private notes: while a project is in use, what changes in its state (`work/` and `memory/` of its
+// notes, the record of its stages) is sent, and what another device sent is fetched, within a minute. Here: what a look at the
+// files gives, and what is due when. It starts no program, knows no clock of its own and syncs nothing: server/notes-portal.ts
+// takes the steps, and a sync goes the way of every round.
+import { lstatSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { itself, recordMark } from "./place";
+
+/** ms between two steps · two looks at the files · after the last change · after the first at the latest · between two questions to GitHub · after a first failure, twice that after each further one · before a sync that something held up is tried again */
+export const STEP = 5000, LOOK = 10_000, REST = 5000, LATEST = 20_000, ASK = 30_000, SILENT = 60_000, AGAIN = 10_000;
+/** What comes from GitHub counts as current that long after it was last found the same: a look or two may fail. */
+export const CURRENT = 3 * 60_000;
+const TRIES = 6; // of a sync that something here held up; then the next change or round
+const FILES_MAX = 20_000;
+
+/** Names, sizes and times of what counts: changes when a file there does. "" = nothing there. `record`: the record may be sent. A
+ *  link is not followed, and the copies of the record are left out: they are written by the sync itself. */
+export function markOf(project: string, record: boolean, now: number): string {
+  const M = join(project, "agent", "private"), out: string[] = [];
+  const walk = (d: string, rel: string) => {
+    let names: string[] = []; try { names = readdirSync(d).sort(); } catch {}
+    for (const n of names) {
+      const r = `${rel}/${n}`; if (/^work\/(record|\.git)$/i.test(r) || out.length >= FILES_MAX) continue;
+      try { const s = lstatSync(join(d, n)); if (s.isDirectory()) walk(join(d, n), r); else out.push(`${r}\0${s.size}\0${s.mtimeMs}`); } catch {}
+    }
+  };
+  for (const n of ["work", "memory"]) if (itself(join(M, n))) walk(join(M, n), n);
+  const r = record ? recordMark(project, now) : "", t = out.join("\n"); return t || r ? String(Bun.hash(`${t}\0\0${r}`)) : "";
+}
+
+/** A project in use: its folder, and the id of its notes ("" = not known yet). */
+export interface InUse { path: string; id: string }
+/** How a sync of a project ended, as far as it says when the next is due. `same`: GitHub's commit, which is here now; `held`: something
+ *  here was in the way for a moment; `failed`: whatever else went wrong with this project. null = nothing to be gained by trying again. */
+export type Ended = { same: string } | "held" | "failed" | null;
+/** Failures in a row, and until when (ms) nothing is tried again. */
+interface Rest { fails: number; until: number }
+interface Seen extends Rest { /** as it was right before the last sync read it */ base: string; mark: string; /** ms: the first and the last change since; 0 = none */ first: number; last: number;
+  /** GitHub's commit that is here, and the last one a sync was started for */ tip: string; tried: string; /** ms: when to try again; 0 = not */ again: number; tries: number }
+
+/** Whatever fails is tried again after SILENT, then twice as long each time, up to `most` (ms: the time between two rounds); the first
+ *  success sets that back. GitHub itself has one such rest, which holds everything up; each project has its own, and so has
+ *  what this device writes on `main` (the path ""). */
+export class Quick {
+  constructor(private most: () => number) {}
+  private of = new Map<string, Seen>(); private looked = -Infinity; private asked = -Infinity; private down: Rest = { fails: 0, until: 0 };
+  private at(path: string) { let s = this.of.get(path); if (!s) this.of.set(path, s = { base: "", mark: "", first: 0, last: 0, tip: "", tried: "", again: 0, tries: 0, fails: 0, until: 0 }); return s; }
+  /** One more failure; the time until the next try. */
+  private fail(r: Rest, now: number): number { const w = Math.min(SILENT * 2 ** r.fails++, this.most()); r.until = now + w; return w; }
+  /** GitHub gave no answer · it did. */
+  silent(now: number) { this.fail(this.down, now); }
+  answered() { this.down = { fails: 0, until: 0 }; }
+  /** What concerns this path alone failed · worked. */
+  failed(path: string, now: number): number { return this.fail(this.at(path), now); }
+  worked(path: string) { const s = this.at(path); s.fails = s.until = 0; }
+  /** Is nothing to be tried for it now? */
+  rests(path: string, now: number): boolean { return now < this.down.until || now < (this.of.get(path)?.until ?? 0); }
+  /** Is it time to look at the files? A change that is not sent yet, and may be, is looked at with every step. */
+  looks(now: number): boolean { const yes = now - this.looked >= LOOK || [...this.of].some(([path, s]) => s.first && !this.rests(path, now)); if (yes) this.looked = now; return yes; }
+  saw(path: string, mark: string, now: number) {
+    const s = this.at(path); if (mark === s.base) { s.first = s.last = 0; s.mark = mark; return; }
+    if (!s.first) s.first = s.last = now; else if (mark !== s.mark) s.last = now; s.mark = mark;
+  }
+  /** Is it time to ask GitHub? */
+  asks(now: number): boolean { return now - this.asked >= ASK && now >= this.down.until; }
+  /** GitHub's answer: the commit of each project's notes; null = it gave none. `yet`: a round failed since it last answered one, so
+   *  that only a round's success counts. */
+  heard(list: InUse[], tips: Record<string, string> | null, now: number, yet: boolean) {
+    this.asked = now; if (!tips) return this.silent(now); if (!yet) this.answered();
+    for (const { path, id } of list) { const s = this.at(path), tip = tips[id]; if (tip && tip !== s.tip && tip !== s.tried) { s.tried = tip; s.again = now; s.tries = 0; } }
+  }
+  /** Is GitHub's commit of it, as just heard, the one that is here? */
+  same(path: string, tip: string | undefined): boolean { return !!tip && this.of.get(path)?.tip === tip; }
+  due(path: string, now: number): boolean {
+    const s = this.of.get(path); return !!s && !this.rests(path, now) && ((s.again > 0 && now >= s.again) || (s.first > 0 && (now - s.last >= REST || now - s.first >= LATEST)));
+  }
+  /** A sync of it begins: what is there now goes with it, what comes later is a new change. */
+  begun(path: string, mark: string) { const s = this.at(path); if (mark !== s.base) s.tries = 0; s.base = s.mark = mark; s.first = s.last = s.again = 0; }
+  ended(path: string, r: Ended, now: number) {
+    const s = this.at(path);
+    if (r && typeof r === "object") { s.tip = r.same; s.tries = 0; this.worked(path); }
+    else if (r === "failed") { const w = this.failed(path, now); if (w < this.most()) s.again = now + w; } // else the next round, or a change after that time, tries it
+    else if (r === "held" && ++s.tries <= TRIES) s.again = now + AGAIN;
+  }
+}

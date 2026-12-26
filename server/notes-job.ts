@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { signIn, whoami } from "./github";
-import { attach, factsAfter, keepDevice, lookAt, openRound, removeDevice, stopFolder, sync, walkSig, type Ctx, type Facts, type Registered } from "./notes";
+import { attach, factsAfter, keepDevice, lookAt, openRound, removeDevice, stopFolder, sync, tipsOf, walkSig, type Ctx, type Facts, type Registered, type Stopped } from "./notes";
 import { readDevices, deviceOf, type Device } from "./notes-devices";
 import { runGit } from "./notegit";
 import { compared } from "./ghaccount";
@@ -16,29 +16,30 @@ import { Guards } from "./gitsafe";
 
 export interface Setting { apad: string; store: string; token: string; gh?: string[] | null; git?: string[]; /** where the account the server compared is noted: only its sign-in is used */ state?: string }
 /** What the clone of `main` on this computer says, without asking GitHub. */
-export interface Main { devices: Device[]; /** project id → its addresses */ projects: Record<string, string[]>; /** project id → devices that sent notes of it */ others: Record<string, string[]>; /** commit at the tip of a project's branch → who recorded notes up to it, as git gives them (never shown) */ authors?: Record<string, string[]> }
+export interface Main { devices: Device[]; /** project id → its addresses */ projects: Record<string, string[]>; /** project id → devices that sent notes of it */ others: Record<string, string[]>; /** project id → device → when it last recorded something of it that is on GitHub */ news?: Record<string, Record<string, string>>; /** the commit of `main` it was read at */ tip?: string; /** commit at the tip of a project's branch → who recorded notes up to it, and when last, as git gives them (never shown) */ authors?: Record<string, string[]> }
 /** A project to sync: the id and the address it had when it was looked at, and the repository private notes are on for. */
 export interface Folder { path: string; id: string; repo: string; address: string }
 export type Job = { do: "look"; projects: { path: string; prev?: Facts }[]; who: boolean; /** what `main` says too */ main: boolean; authors?: Main["authors"] }
-  | { do: "open"; name: string; was: string[]; projects: Registered[]; owner: string; /** the last answer's: a commit's history never changes, so a branch still at that commit is not read again */ authors?: Main["authors"] }
+  | { do: "open"; name: string; was: string[]; projects: Registered[]; stopped?: Stopped; hold?: boolean; owner: string; /** the last answer's: a commit's history never changes, so a branch still at that commit is not read again */ authors?: Main["authors"] }
+  | { do: "tips"; repo: string; owner: string }
   | ({ do: "sync"; local: boolean; /** GitHub's commit of it, from the round's `open` */ tip?: string } & Folder)
   | { do: "attach"; path: string; id: string; repo: string; start: boolean } | { do: "stop"; path: string }
   | { do: "name"; name: string; sameAs?: string; was: string[]; create: boolean; owner?: string; authors?: Main["authors"] } | { do: "remove"; id: string; owner: string; authors?: Main["authors"] };
 
 function readMain(c: Ctx, known: Main["authors"] = {}): Main {
-  const reg = join(c.store!, "main"), g = (...a: string[]) => runGit(c, reg, a).out, devices = readDevices(reg), projects: Main["projects"] = {}, others: Main["others"] = {}, authors: NonNullable<Main["authors"]> = {};
+  const reg = join(c.store!, "main"), g = (...a: string[]) => runGit(c, reg, a).out, devices = readDevices(reg), projects: Main["projects"] = {}, others: Main["others"] = {}, authors: NonNullable<Main["authors"]> = {}, news: NonNullable<Main["news"]> = {}; let main = "";
   for (const f of g("ls-files", "-z", "--", "projects").split("\0")) {
     const id = f.match(/^projects\/([a-z0-9][a-z0-9._-]*)\.json$/)?.[1]; if (!id) continue;
     try { const a = JSON.parse(readFileSync(join(reg, f), "utf8")).addresses; projects[id] = Array.isArray(a) ? a.filter((x: unknown) => typeof x === "string") : []; } catch {}
   }
-  for (const l of g("for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin/p/").split("\n").filter(Boolean)) {
-    const [tip, ref] = l.split(" "), ids = new Set<string>(); let by = known[tip];
-    if (!by) { const r = runGit(c, reg, ["log", "-n", "2000", "--no-merges", "--format=%an%x00%ae", tip]); by = [...new Set(r.out.split("\n").filter(Boolean))]; if (r.code === 0) authors[tip] = by; } else authors[tip] = by;
+  for (const l of g("for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin/main", "refs/remotes/origin/p/").split("\n").filter(Boolean)) {
+    const [tip, ref] = l.split(" "), id = ref.slice("refs/remotes/origin/p/".length), of: Record<string, string> = {}; if (ref === "refs/remotes/origin/main") { main = tip; continue; } let by = known[tip];
+    if (!by) { const r = runGit(c, reg, ["log", "-n", "2000", "--no-merges", "--format=%an%x00%ae%x00%ct", tip]), last = new Map<string, string>(); for (const a of r.out.split("\n").filter(Boolean)) { const who = a.slice(0, a.lastIndexOf("\0")), was = last.get(who); if (!was || Number(a.slice(who.length + 1)) > Number(was.slice(who.length + 1))) last.set(who, a); } by = [...last.values()]; if (r.code === 0) authors[tip] = by; } else authors[tip] = by;
     for (const a of by) { // the devices' names as they are now
-      const [name, email] = a.split("\0"), d = deviceOf(devices, { name, email: email ?? "" }); if (d) ids.add(d.id); }
-    others[ref.slice("refs/remotes/origin/p/".length)] = [...ids];
+      const [name, email, ct] = a.split("\0"), d = deviceOf(devices, { name, email: email ?? "" }), t = new Date(Math.min(Number(ct) * 1000 || 0, Date.now())).toISOString(); if (d && !(of[d.id] > t)) of[d.id] = t; }
+    others[id] = Object.keys(of); news[id] = of;
   }
-  return { devices, projects, others, authors };
+  return { devices, projects, others, news, tip: main, authors };
 }
 const guards = new Guards(); // as long as this process
 async function run(s: Setting, j: Job): Promise<unknown> {
@@ -57,6 +58,7 @@ async function run(s: Setting, j: Job): Promise<unknown> {
       if (Number(n[1]) < 2 || (Number(n[1]) === 2 && Number(n[2]) < 38)) return { ok: false, trouble: { kind: "git", text: "old" } }; // merge-tree --write-tree came with 2.38
       const r = await openRound({ ...c, owner: j.owner }, j); return { ...r, main: readMain(c, j.authors) };
     }
+    case "tips": return (await tipsOf({ ...c, owner: j.owner }, j.repo)) ?? { silent: true };
     case "sync": { // looked at again right before: the project may have changed since
       // the readings of both folders' settings from the look at the round's start: while they still hold after the sync, the address and
       // the stop mark (both are git settings) are what the look below said, and the round need not look again

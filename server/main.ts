@@ -440,7 +440,7 @@ const pagesOn = (): boolean => !SAFE && (cfg.artifactCopies ?? (pagesBefore ??= 
 const artifacts = new Artifacts({ on: pagesOn, tell: (id, text) => addNote(STATE, id, sessions.sessions.get(id)?.meta.path ?? "", text), safe: SAFE, ...ghCli, may: () => safety.may("pages"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
 // D101 (g) private notes: the page's state and the rounds that sync by themselves; off until the user turns it on
-const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => safety.yesFor(login, ["notes"]), heard: (token, login) => account.heard(token, login), anew: () => { forgetSignIn(); return account.ready(); }, safe: SAFE, ticked: () => looked("notes"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
+const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => safety.yesFor(login, ["notes"]), heard: (token, login) => account.heard(token, login), anew: () => { forgetSignIn(); return account.ready(); }, safe: SAFE, ticked: () => looked("notes"), use: () => ({ page: eventSockets.size > 0, paths: [...sessions.sessions.values()].flatMap((s) => { const p = s.running && s.meta.path ? projects.resolve(s.meta.path) : null; return p ? [p.path] : []; }) }), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
   projects: () => projects.names().filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => { if (s.signin === "settings" && s.trouble?.kind === "signin") void account.look(savedGithub()); broadcast({ type: "notes", notes: s }); safetySoon(); }, told: () => safetySoon(),
   ...(testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {}) });
 notes.start();
@@ -1172,8 +1172,8 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/work" && req.method === "GET") { // D139: what waits, is in progress, planned and done in a project
     const proj = projects.resolve(url.searchParams.get("path")); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const who = workWho(proj.path), id = url.searchParams.get("task"); if (id !== null && (!id || id.length > 400)) return json({ error: "task must name one task of this project." }, 400);
-    await work.asked(proj.path, who); if (id === null) return json({ work: await work.board(proj.path, who) });
-    const task = await work.path(proj.path, id, who); return task ? json({ task }) : json({ error: "This task is not in the project any more." }, 404);
+    await work.asked(proj.path, who); if (id === null) return json({ work: await work.board(proj.path, who), from: notes.from(proj.path) }); // `from`: how old what other devices sent is (D101 j)
+    const task = await work.path(proj.path, id, who); return task ? json({ task, from: notes.from(proj.path) }) : json({ error: "This task is not in the project any more." }, 404);
   }
   if (p === "/api/session-text" && req.method === "GET") { // D94: the true text behind the select view's copy
     const s = sessions.sessions.get(url.searchParams.get("id") ?? "");

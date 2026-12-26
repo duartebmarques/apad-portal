@@ -20,9 +20,9 @@ import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { Guards, netRisk, parseZ, REFUSE, type Held } from "./gitsafe";
+import { Guards, netRisk, parseZ, REFUSE, repoGuardSync, type Held } from "./gitsafe";
 import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
-import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
+import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, offOf, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
 import { authorName, endAfter, indexLines, lastBy, treeFrom, treeWith, type Author, type Clash } from "./notes-both";
 import { knownSecrets } from "./config";
 import { where } from "./layout";
@@ -170,7 +170,7 @@ export type Register = (reg: string) => { files: Record<string, string | null>; 
  *  Several devices write `main`: each time it is set to GitHub's, the own files are written on it and sent; when
  *  another device was faster the whole step is done again (MAIN_TRIES). */
 export const MAIN_TRIES = 3;
-export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; register?: Register } = {}): Promise<Ensured> {
+export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; register?: Register; /** recorded here, not sent now */ hold?: boolean } = {}): Promise<Ensured> {
   const a = signIn(o.token ?? c.token ?? "", c.gh);
   if (!a) return { ok: false, kind: "none", why: "no GitHub sign-in on this computer" };
   const me = await whoami(a);
@@ -182,7 +182,7 @@ export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; r
   const repo = f.repo, full = `${repo.owner}/${repo.name}`, url = remoteUrl(repo.owner, repo.name), found = f.state;
   const reg = join(storeOf(c), "main"); mkdirSync(storeOf(c), { recursive: true });
   // one at a time, the first download included, so the lock stands beside the clone; another holder is waited for a while
-  const take = () => takeLock(join(reg, ".git"), "main", join(storeOf(c), "main.lock"));
+  const take = () => takeLock(join(reg, ".git"), join(storeOf(c), "main.lock"));
   let lock = take(); for (let i = 0; lock === "busy" && i < 100; i++) { await Bun.sleep(limit(100)); lock = take(); }
   if (lock === "busy") return { ok: false, kind: "local", why: "Another APAD on this computer is working with the notes repository right now." };
   if ("error" in lock) return { ok: false, kind: "local", why: `The personal folder cannot be written (${lock.error}).` };
@@ -197,14 +197,27 @@ export async function ensureRepo(c: Ctx, o: { token?: string; device?: string; r
       if (!why) { for (const [k, v] of [["core.autocrlf", "false"], ["core.longpaths", "true"], ["core.symlinks", "false"]]) runGit(c, part, ["config", k, v]); try { renameRetry(part, reg); fresh = true; } catch (e) { why = (e as Error).message; } }
       if (why) { rmSync(part, { recursive: true, force: true }); return { ok: false, kind: "clone", why, found, a, repo, full, url }; }
     }
-    return { ok: true, found, a, repo, full, url, reg, ...(await writeMain(m, reg, a, repo, fresh, o)) };
+    const w = await writeMain(m, reg, a, repo, fresh, o); tidy(join(reg, ".git"), () => () => runGit(m, reg, TIDY, { max: TIDY_MAX_MS })); // every project's notes are downloaded here too
+    return { ok: true, found, a, repo, full, url, reg, ...w };
   } finally { lock.release(); }
 }
 const MAIN = "refs/remotes/origin/main";
+/** `git ls-remote --heads` → GitHub's branches: `main`, `p/<id>` → commit. */
+const headsIn = (out: string): Record<string, string> => Object.fromEntries(out.split(/\r?\n/).flatMap((l) => { const m = l.match(/^([0-9a-f]{40,64})\trefs\/heads\/(main|p\/\S+)$/); return m ? [[m[2], m[1]]] : []; }));
+/** project id → the commit of its notes. */
+const tipsIn = (heads: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(heads).flatMap(([b, id]) => (b.startsWith("p/") ? [[b.slice(2), id]] : [])));
+/** Which commit the notes of each project are at on GitHub, and `main`: one question, nothing is downloaded, written or sent. Asked only
+ *  with the sign-in of the account private notes are on for. null = no answer. */
+export async function tipsOf(c: Ctx, repo: string): Promise<{ main: string; tips: Record<string, string> } | null> {
+  const reg = join(storeOf(c), "main"), a = REPO_RE.test(repo) && existsSync(join(reg, ".git")) ? signIn(c.token ?? "", c.gh) : null; if (!a) return null;
+  const me = await whoami(a), [ow, nm] = repo.split("/"); if (!me.ok || me.login.toLowerCase() !== (c.owner ?? ow).toLowerCase()) return null;
+  const ls = await runGitNet(c, reg, ["ls-remote", "--heads", remoteUrl(ow, nm)], { token: a.token }); if (ls.code !== 0) return null;
+  const heads = headsIn(ls.out); return { main: heads.main ?? "", tips: tipsIn(heads) };
+}
 const json = (s: string): any => { try { return JSON.parse(s); } catch { return null; } };
 const addressesOf = (s: string): string[] => { const x = json(s)?.addresses; return Array.isArray(x) ? x.filter((v) => typeof v === "string") : []; };
 export const projectEntry = (addresses: string[]) => JSON.stringify({ addresses: [...new Set(addresses)].sort() }, null, 1) + "\n";
-async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fresh: boolean, o: { device?: string; register?: Register }): Promise<{ sent: { ok: boolean; why: string } | null; heads?: Record<string, string> }> {
+async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fresh: boolean, o: { device?: string; register?: Register; hold?: boolean }): Promise<{ sent: { ok: boolean; why: string } | null; heads?: Record<string, string> }> {
   const g = (...x: string[]) => runGit(c, reg, x), rev = (r: string) => g("rev-parse", "--verify", "--quiet", r).out.trim(); let heads: Record<string, string> | undefined;
   const end = (sent: { ok: boolean; why: string } | null) => ({ sent, ...(heads ? { heads } : {}) }), refs = (): Record<string, string> => Object.fromEntries(g("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/main", "refs/remotes/origin/").out.split(/\r?\n/).filter(Boolean).map((l) => l.split(" ") as [string, string]));
   for (let round = 1; ; round++) {
@@ -213,7 +226,7 @@ async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fres
     let at = refs();
     if (!fresh && round === 1) { // GitHub is asked once which commit each branch is at; downloaded only when one of them is not here yet
       const ls = await runGitNet(c, reg, ["ls-remote", "--heads", "origin"], { token: a.token });
-      if (ls.code === 0) heads = Object.fromEntries(ls.out.split(/\r?\n/).flatMap((l) => { const m = l.match(/^([0-9a-f]{40,64})\trefs\/heads\/(main|p\/\S+)$/); return m ? [[m[2], m[1]]] : []; }));
+      if (ls.code === 0) heads = headsIn(ls.out);
       if (heads && Object.entries(heads).some(([b, id]) => at[`refs/remotes/origin/${b}`] !== id)) { await load(); if (at[MAIN] !== heads.main) at = refs(); }
     }
     const there = at[MAIN] ?? "", mine = at["refs/heads/main"] ?? "";
@@ -247,6 +260,7 @@ async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fres
     }
     const head = rev("HEAD"); if (!head || head === there) return end(null);
     if (c.still && !(await c.still())) return end({ ok: false, why: "This was switched off meanwhile." });
+    if (o.hold) return end({ ok: false, why: "not sent yet: the last tries failed" });
     const pu = await runGitNet(c, reg, ["push", "-q", "origin", "HEAD:refs/heads/main"], { token: a.token });
     if (pu.code === 0) return end({ ok: true, why: "" });
     if (round >= MAIN_TRIES || !/rejected|non-fast-forward|fetch first|cannot lock ref/i.test(pu.err + pu.why)) return end({ ok: false, why: pu.why });
@@ -276,21 +290,25 @@ export async function keepDevice(c: Ctx, o: { name: string; sameAs?: string; was
 /** A project that syncs, for `main`: its id and the address it has now. `fixed`: the id is its folder's own, or this
  *  device already found it on `main`; else it is only made from the address. */
 export interface Registered { id: string; address: string; fixed: boolean }
-/** The start of a round: what GitHub's `main` says now, this device seen today, and the addresses of the projects that
+/** The projects the user stopped in this APAD folder, by id (`off`), and which stop and which start `main` was not told of yet. */
+export interface Stopped { off: string[]; stop: string[]; start: string[] }
+/** The start of a round: what GitHub's `main` says now, this device seen today, with the projects stopped on it, and the addresses of the projects that
  *  sync. Never makes a repository. A device that is not listed any more is listed again, by `name`. A project whose
  *  address `main` has under another id (another device knew it before its address changed) gets no second entry. */
-export async function openRound(c: Ctx, o: { name: string; was?: string[]; projects: Registered[]; day?: string }): Promise<{ ok: true; repo: string; sent: boolean; /** project id → the commit of its notes on GitHub, as of now */ tips?: Record<string, string> } | { ok: false; trouble: Trouble }> {
-  const e = await ensureRepo({ ...c, create: false }, { register: (reg) => {
+export async function openRound(c: Ctx, o: { name: string; was?: string[]; projects: Registered[]; day?: string; /** what another APAD folder of this computer wrote stays */ stopped?: Stopped; /** what this device writes is not sent now: the last tries failed */ hold?: boolean }): Promise<{ ok: true; repo: string; sent: boolean; /** project id → the commit of its notes on GitHub, as of now */ tips?: Record<string, string> } | { ok: false; trouble: Trouble }> {
+  const e = await ensureRepo({ ...c, create: false }, { hold: o.hold, register: (reg) => {
     const list = readDevices(reg), id = deviceId(), day = o.day ?? today(), prev = list.find((d) => d.id === id), was = prev ? (o.was ?? []).filter((w) => w && w !== prev.name && !prev.was.includes(w)) : [];
     const e = prev ? { entry: { ...prev, system: thisSystem(), seen: prev.seen > day ? prev.seen : day, was: [...prev.was, ...was] } } : entryFor(list, { id, system: thisSystem(), day }, { name: o.name, was: o.was }); // its own name stands, also where two devices chose the same one apart
     const entries = join(reg, "projects"), text = (pid: string) => read(join(entries, `${pid}.json`)); let names: string[] = []; try { names = readdirSync(entries); } catch {}
+    if ("entry" in e && o.stopped) { // an entry that is new says all of them; never a project that `main` does not name
+      const { off, stop, start } = o.stopped, { off: was = [], ...rest } = e.entry; e.entry = { ...rest, ...offOf([...was.filter((x) => !start.includes(x)), ...(prev ? stop : off).filter((x) => names.includes(`${x}.json`))]) }; }
     const known = new Set(names.flatMap((f) => addressesOf(read(join(entries, f))))), files: Record<string, string> = {};
     for (const p of o.projects) if (p.fixed || text(p.id) || !known.has(p.address)) files[`projects/${p.id}.json`] = projectEntry([...addressesOf(files[`projects/${p.id}.json`] ?? text(p.id)), p.address]);
     return { files: { ...("entry" in e ? { [deviceFile(id)]: deviceText(e.entry) } : {}), ...files }, message: "notes: devices and projects" };
   } });
   if (!e.ok) return { ok: false, trouble: notReached(e) };
   if (e.sent?.ok === false && troubleKind(undefined, e.sent.why) !== "offline") return { ok: false, trouble: { kind: troubleKind(undefined, e.sent.why), text: e.sent.why } };
-  return { ok: true, repo: e.full, sent: e.sent?.ok !== false, ...(e.heads ? { tips: Object.fromEntries(Object.entries(e.heads).flatMap(([b, id]) => (b.startsWith("p/") ? [[b.slice(2), id]] : []))) } : {}) };
+  return { ok: true, repo: e.full, sent: e.sent?.ok !== false, ...(e.heads ? { tips: tipsIn(e.heads) } : {}) };
 }
 /** Take a device that is no longer used off the list: its notes and versions stay. Not this one. */
 export async function removeDevice(c: Ctx, id: string): Promise<{ ok: true; devices: Device[] } | { ok: false; why: string; trouble?: Trouble }> {
@@ -388,7 +406,7 @@ export async function attach(c: Ctx, o: { id: string; repo: string; start?: bool
   mkdirSync(M, { recursive: true });
   const out = keepOut(c); if (out.why) return no(out.why);
   { const bad = makeRepo(c, M); if (bad !== null) return no(`The notes folder could not be set up (${bad}).`); }
-  const r = await alone({ ...c, out: undefined }, `p/${o.id}`, starting({ ...c, out: undefined }), async () => {
+  const r = await alone({ ...c, out: undefined }, starting({ ...c, out: undefined }), async () => {
     const s = starting({ ...c, out: undefined }), m = inMount(c), g = (...x: string[]) => runGit(m, M, x), stop = (text: string) => s.done(false, { trouble: { kind: "git", text } });
     if (refusedBy(m)) return stop("The notes folder's own git settings cannot be read in full.");
     if (off()) return stop(STOP);
@@ -425,8 +443,8 @@ type Say = (s: string) => void;
 const starting = (c: Ctx) => { const lines: string[] = [], out = outcome(); return { lines, out, say: ((s) => { lines.push(s); c.out?.(s); }) as Say, done: (ok: boolean, more: Partial<Outcome> = {}): Result => ({ ...Object.assign(out, more), ok, lines }) }; };
 const BUSY = "notes: another APAD is working in this notes folder right now, so nothing was done; try again in a moment";
 /** Run `f` as the only APAD in the mount's repository. */
-async function alone(c: Ctx, branch: string, r: ReturnType<typeof starting>, f: () => Promise<Result>): Promise<Result> {
-  const l = takeLock(join(mountOf(c), ".git"), branch);
+async function alone(c: Ctx, r: ReturnType<typeof starting>, f: () => Promise<Result>): Promise<Result> {
+  const l = takeLock(join(mountOf(c), ".git"));
   if (l === "busy") { r.say(BUSY); return r.done(false, { state: "busy" }); }
   if ("error" in l) { r.say(`notes: the notes folder cannot be written (${l.error}); nothing was done`); return r.done(false, { trouble: { kind: "git", text: l.error } }); }
   try { return await f(); } finally { l.release(); }
@@ -444,7 +462,7 @@ export async function init(c: Ctx, o: { id?: string; addresses?: string[] } = {}
   // the mount, in place: a repository of its own on p/<id>; existing files are never touched
   const branch = `p/${id}`, made = !existsSync(join(M, ".git")) || begun(M);
   { const bad = makeRepo(c, M); if (bad !== null) { say(`notes: git could not make the notes folder a repository (${bad})`); return done(false, { trouble: { kind: "git", text: bad } }); } }
-  return alone(c, branch, r, async () => {
+  return alone(c, r, async () => {
     const m = inMount(c), g = (...x: string[]) => runGit(m, M, x);
     if (refusedBy(m)) { say("notes: the notes folder's own git settings cannot be read in full, so nothing was done"); return done(false, { trouble: { kind: "git", text: "the notes folder's own git settings cannot be read in full" } }); }
     const cur = g("symbolic-ref", "--short", "HEAD").out.trim();
@@ -741,7 +759,7 @@ async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | u
   if (refusedBy(m)) { say("notes: the notes folder's own git settings cannot be read in full, so nothing was done"); return done(false, { trouble: { kind: "git", text: "the notes folder's own git settings cannot be read in full" } }); }
   const branch = branchOf(m, M);
   if (!/^p\/[a-z0-9][a-z0-9._-]*$/.test(branch)) { say("notes: the notes folder is not on a notes branch (p/<id>); nothing was done"); return done(false, { trouble: { kind: "git", text: "the notes folder is not on the branch of its notes" } }); }
-  return alone(c, branch, r, async () => {
+  return alone(c, r, async () => {
     const { off, repo: full } = marksOf(c, m, M); if (off) { say(STOPPED); return done(false); }
     if (repo !== undefined && repo.toLowerCase() !== full.toLowerCase()) { say(`notes: this folder is set to ${full || "no repository"}, not to ${repo}; nothing was done`); return done(false, { trouble: { kind: "git", text: `the notes folder is set to ${full || "no repository"}` } }); }
     return f(m, M, branch, full);
@@ -769,7 +787,32 @@ export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: st
         if ("why" in n) not(n.why, n.kind); else ({ R, at } = n);
       }
     }
-    return round(c, m, M, branch, { a, url, full, R, at, send: true, why }, r);
+    const end = await round(c, m, M, branch, { a, url, full, R, at, send: true, why }, r); if (end.state === "synced") tidyNotes(c, M); return end;
+  });
+}
+// ---------------- git's own clean-up ----------------
+/** Above so many objects in files of their own git puts them together: a sync makes a few with every change. */
+export const LOOSE_MAX = 5000;
+/** Nothing is ever deleted by it: what git holds for unused stays too, in a pack. */
+const TIDY = ["gc", "--quiet", "--no-prune"];
+/** How many objects of a repository lie in files of their own, from 8 of their 256 folders (the names are hashes). */
+export const looseIn = (gitDir: string) => 32 * ["07", "27", "47", "67", "87", "a7", "c7", "e7"].reduce((n, d) => { try { return n + readdirSync(join(gitDir, "objects", d)).length; } catch { return n; } }, 0);
+/** A slow disk needs longer for it than for any other local call. */
+const TIDY_MAX_MS = 15 * 60_000;
+/** Clean up where it is due, with the lock of that repository held. How many objects lie in files of their own is noted before it, and what it
+ *  left after it, so that neither a full one nor one that failed or was cut off is begun anew with each sync: only once there are LOOSE_MAX
+ *  more. One that was cut off has changed nothing that counts. `make`: null = not in this repository. */
+function tidy(gitDir: string, make: () => (() => { code: number }) | null): void {
+  const at = join(gitDir, "apad-notes.tidied"); if (looseIn(gitDir) <= LOOSE_MAX + (Number(read(at)) || 0)) return;
+  try { const run = make(), note = () => writeAtomic(at, `${looseIn(gitDir)}\n`); if (!run) return; note(); if (run().code === 0) note(); } catch {}
+}
+/** In a notes folder, whose settings somebody else may have written: with the guard's answer for this very call, and not at all where
+ *  they say how git is to pack (gc.repackFilter moves objects away). */
+export function tidyNotes(c: Ctx, M: string): void {
+  tidy(join(M, ".git"), () => {
+    if (guardOf(c, M).settings.some((s) => /^(gc|pack|repack|maintenance)\.|^extensions\.partialclone$|\.(promisor|partialclonefilter)$/i.test(s.key))) return null;
+    const made = repoGuardSync(M, process.env as any, "git", TIDY), m = inMount(c); if (made.includes(REFUSE)) return null;
+    return () => runGit({ ...m, made, pre: [...made, ...m.pre!.slice(guardOf(c, M).args.length)] }, M, TIDY, { max: TIDY_MAX_MS });
   });
 }
 const otherName = (c: Ctx, a: Author) => authorName(readDevices(join(storeOf(c), "main")), a);

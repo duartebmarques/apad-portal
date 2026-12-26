@@ -68,6 +68,11 @@ function openRuns(live: string, tasks: Set<string>, now: number): Record<string,
   }
   return Object.fromEntries(out.sort((a, b) => b[1] - a[1]).slice(0, OPEN_MAX).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([run, t]) => [run, new Date(t).toISOString()]));
 }
+/** Changes when what a sync would copy of this checkout's record does: the files' sizes and times, and the open runs. "" = no record. */
+export function recordMark(project: string, now = Date.now()): string {
+  if (!hasRecord(project)) return ""; const from = join(placeOf(project)!.common, "pipeline"), names = filesOf(from).filter((n) => FILE.test(n)).sort();
+  return `${names.map((n) => { try { const s = lstatSync(join(from, n)); return `${n}\0${s.size}\0${s.mtimeMs}`; } catch { return n; } }).join("\n")}\n${JSON.stringify(openRuns(join(from, "live"), new Set(names.map((n) => FILE.exec(n)![1])), now))}`;
+}
 // written in the notes' own `.git` first: a write that is cut off leaves nothing among the notes
 /** Lay copies of the project's record into its notes folder, each up to its last whole line, with the task's title behind it, and only when it differs.
  *  `holds`: does this line hold what the leak guard finds? `secrets`: the saved ones. A text that the Work page would hide, and
