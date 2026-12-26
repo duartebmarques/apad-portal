@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD next
+## APAD 1.4.2 (2026-12-26)
 New colours: dark blue in place of dark green and brown.
 
 ### Changed
