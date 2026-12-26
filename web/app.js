@@ -1387,7 +1387,7 @@
     // its history may be made while its dialog is open, first the branch and later a commit: asked again until there is a line
     const p = $("launch").open && launchProject, now = p && $("launch-copy").hidden && pr.projects.find((x) => x.path === p.path);
     if (now && now.git) { p.git = p.git || now.git; if (info.projectBackup) loadCopy(p); }
-    const none = !lastProjects.projects.length; lastProjects = pr; if (workWas) workAgain(pr.projects); if (none && pr.projects.length) setInfo(info); if (!changed("projects", pr)) return; renderProjects(); noticeDot();
+    const none = !lastProjects.projects.length; lastProjects = pr; if (workWas) workAgain(pr.projects); if (none && pr.projects.length) setInfo(info); if (!changed("projects", { ...pr, projects: pr.projects.map(({ colour, last, conversations, ...shown }) => shown) })) return; renderProjects(); noticeDot(); // those three are not in this list: they draw nothing
   }
   // QB-01, QC-02: what stands in a visible page stays current. `fresh` (the server looks into the folders now): when the
   // user comes back to the page, after a turn's end and after the user's own step; the timer only asks what the server knows

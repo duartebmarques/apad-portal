@@ -3,7 +3,8 @@
 // and a real server: a restart, another computer, a turn's end, the sessions' names. One line per check; selftest phase `project-look` reads them.
 import "./help";
 import { checker, NO_AGENTS } from "./suite";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { renameOver } from "../server/atomic";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { quietNetSelf, WIN } from "../server/os";
@@ -69,7 +70,7 @@ try {
     await api(`/api/sessions/${s.id}`, "PATCH", { label: "Mine" }); const t4 = (await me()).title; await api(`/api/sessions/${s.id}`, "PATCH", { label: "" }); const t5 = (await me()).title;
     check("a session is called as its conversation once a turn has ended, on one line and with a key hidden; its real name stays when a long answer pushes it out of sight; the user's own stands before it, and without that the other is back", s.title === null && named && !t1.includes("ghp_") && /^Use … for <b>it<\/b>$/.test(t1) && t2 === "Mend the gate" && t3 === t2 && t4 === "Mine" && t5 === t2, [s.title, t1, t2, t3, t4, t5]);
     check("a session started in a project is its last use, and its conversation is counted at the turn's end", used >= Date.parse(s.startedAt) && two, [used, s.startedAt]);
-    await stop(); const moved = join(base, "elsewhere"); renameSync(root, moved); config(moved);
+    await stop(); const moved = join(base, "elsewhere"); renameOver(root, moved); config(moved);
     // other colours than a new start would give, so that only the file can have them
     const keep = join(state, "projects.json"), j = JSON.parse(readFileSync(keep, "utf8")); writeFileSync(keep, J({ ...j, projects: j.projects.map((x: any) => [x[0], 9 - x[1], x[2]]) })); const mine = J(JSON.parse(before).map((x: any) => [x[0], 9 - x[1]]));
     await start(); const after = await colours(), title = await until(async () => (await me())?.title === "go on" || (await me())?.title === "Mend the gate");
