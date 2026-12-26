@@ -642,15 +642,19 @@ export async function hostedChecks(url: string, commit: string): Promise<null | 
   return { bad: off.status !== "completed" ? `the hosted check of ${name} on ${branch} has not ended yet (${off.html_url})` : `the latest hosted check of ${name} on ${branch} is not green (${off.conclusion}, ${off.html_url})` };
 }
 
+/** Does what the developer wrote name this commit: its whole id, or its first 7 digits or more? */
+export const namesCommit = (said: string, commit: string) => /^[0-9a-f]{7,64}$/.test(said) && commit.startsWith(said);
+
 /** `apad playbook bump`: record the playbook submodule's current commit in the superproject with a
  *  path-limited commit (`.gitmodules ignore = all` makes plain `git add` a no-op → `add -f`). APAD's own checkout
  *  also takes the playbook's files into its test fixture; that is code, so the commit gate wants a selftest first:
  *  everything then stays staged, and the next bump commits it. A version whose hosted checks are not green is not taken;
- *  where GitHub gives no answer that is said, and it is. */
-export async function bump(pb = playbookDir()) {
+ *  where GitHub gives no answer that is said, and it is. `unchecked`: the developer's own word for this one commit. */
+export async function bump(pb = playbookDir(), unchecked = "") {
   const sup = dirname(pb), sub = pb.slice(sup.length + 1);
   const head = (await git(pb, "rev-parse", "HEAD")).out.trim();
   if (!head) return { ok: false, msg: `${pb} is not a git checkout` };
+  if (unchecked && !namesCommit(unchecked, head)) return { ok: false, msg: `--unchecked names ${JSON.stringify(unchecked)}, but the playbook is at ${head}. Nothing was changed` };
   const rec = (await git(sup, "ls-tree", "HEAD", sub)).out.trim().split(/\s+/)[2] ?? "";
   if (!rec) return { ok: false, msg: `${sub} is not a submodule recorded in ${sup}` };
   // what is copied is the commit the pointer will name, never files somebody is still changing there
@@ -664,8 +668,8 @@ export async function bump(pb = playbookDir()) {
     if (rec === head && !fixtureStale) return { ok: true, msg: `already current (${head.slice(0, 7)})${leftOut}` };
     if (!(await hasIdentity(sup))) return { ok: false, msg: `no git name/e-mail in ${sup} — set one in APAD menu → Health, then try again (nothing was staged)` }; // QC-16
     const checks = (await git(pb, "ls-tree", head, "--", ".github/workflows")).out.trim() ? await hostedChecks((await git(pb, "remote", "get-url", "origin")).out.trim(), head) : null; // a playbook without workflows has none
-    if (checks && "bad" in checks) return { ok: false, msg: `${checks.bad}. Nothing was changed; bump again once it is green${leftOut}` };
-    const warn = checks ? `; WARNING: ${checks.unknown}` : "";
+    if (checks && "bad" in checks && !unchecked) return { ok: false, msg: `${checks.bad}. Nothing was changed; bump again once it is green. If you, the developer, decide to take this one version all the same: ./apad playbook bump --unchecked ${head}${leftOut}` };
+    const warn = !checks ? "" : "bad" in checks ? `; WARNING: taken without green checks, as you said: ${checks.bad}` : `; WARNING: ${checks.unknown}`;
     const subj = (await git(pb, "log", "-1", "--format=%s")).out.trim();
     const a = await git(sup, "add", "-f", "--", sub);
     if (a.code !== 0) return { ok: false, msg: a.err.trim() };

@@ -41,8 +41,8 @@ const a = process.argv.slice(2), opt = (n: string) => { const i = a.indexOf(n); 
 const dry = a.includes("--dry-run"), pre = a.includes("--prerelease"), notesFile = opt("--notes");
 const die = (msg: string): never => { console.error(`release: ${msg}`); console.log(JSON.stringify({ ok: false, error: msg })); process.exit(1); };
 { // an argument it does not know (a typo, --help) refuses before anything runs: it never publishes by surprise
-  const flags = ["--dry-run", "--prerelease", "--major", "--bridge"], valued = ["--notes", "--out"];
-  for (let i = 0; i < a.length; i++) { if (valued.includes(a[i])) { if (a[i + 1] === undefined) die(`${a[i]} needs a value`); i++; } else if (!flags.includes(a[i])) die(`unknown argument ${JSON.stringify(a[i])}; usage: ./apad release [--dry-run] [--prerelease] [--major] [--bridge] [--notes FILE] [--out DIR]`); }
+  const flags = ["--dry-run", "--prerelease", "--major", "--bridge"], valued = ["--notes", "--out", "--playbook-unchecked"];
+  for (let i = 0; i < a.length; i++) { if (valued.includes(a[i])) { if (a[i + 1] === undefined) die(`${a[i]} needs a value`); i++; } else if (!flags.includes(a[i])) die(`unknown argument ${JSON.stringify(a[i])}; usage: ./apad release [--dry-run] [--prerelease] [--major] [--bridge] [--notes FILE] [--out DIR] [--playbook-unchecked COMMIT]`); }
 }
 const git = (...x: string[]) => { const r = Bun.spawnSync(["git", "-C", APAD_DIR, "-c", "core.quotepath=off", ...x], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString(), raw: r.stdout, err: r.stderr.toString() }; };
 
@@ -222,7 +222,7 @@ if (dry) {
 // D103: the hosted checks of HEAD are green and warning-free and every action is on its current major (a test run,
 // APAD_NO_FETCH without a stand-in, skips the asking, as it skips every other network step)
 {
-  const wc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "workflow-check.ts"), "--release"], { stdout: "pipe", stderr: "pipe", timeout: 180000 });
+  const wc = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "workflow-check.ts"), "--release", ...(opt("--playbook-unchecked") ? ["--playbook-unchecked", opt("--playbook-unchecked")!] : [])], { stdout: "pipe", stderr: "pipe", timeout: 180000 });
   const said = (wc.stdout.toString() + wc.stderr.toString()).trim();
   if (wc.exitCode !== 0) die(`the hosted checks are not ready for a release (tools/workflow-check.ts --release):\n${said}`);
   for (const l of said.split("\n")) if (l.startsWith("workflow-check: WARNING")) console.error(`release: ${l.slice(16)}`);

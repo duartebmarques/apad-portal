@@ -46,7 +46,13 @@ export interface Card {
   steps: number | null;
   /** a task that waits only because smaller ones of it do: the first NEEDS_MAX of these, and how many there are */
   below?: Need[]; belowCount?: number;
+  /** a task changed on two devices: its other versions, beside the one that has its name */ versions?: Version[];
 }
+/** Another version of a task, `x (from Pocket).md` beside `x.md`; both stay until somebody joins them. `id`: its file's name without `.md`. `device`: whose it is, as
+ *  its name says. `state`: what its own file says, null = it could not be read. `needs`: what it asks of the user. `differs`: the
+ *  two files do not say the same state: `here` that of the one with the task's name, `there` this one's; null where one could not be read. */
+export interface Version { id: string; device: string; state: Says | null; needs: string | null; differs: { here: Says | null; there: Says | null } | null }
+type Says = Task["own"] | "waiting";
 /** A smaller task that waits for the user, with its question and the session opened to answer it. */
 export interface Need { id: string; title: string; text: string; session: string | null; sum?: string }
 export interface Board {
@@ -73,7 +79,7 @@ export interface Path {
   now: { station: Station | null; state: "running" | "waiting" | "stopped" | "done" | /** its last step has no end that is recorded: it may still be worked on */ "unknown"; since: number | null; /** it runs, without a sign for 15 minutes; `sign`: when it gave its last one */ quiet?: true; sign?: number; /** `since` is only the time of its file */ byFile?: true; /** as of a visit */ on?: string; /** between two steps: what comes then, where that is known */ next?: Station } | null;
   /** the stations its last change needs; null = not recorded */
   due: Station[] | null;
-  tries: number; notes: Board["notes"];
+  tries: number; notes: Board["notes"]; /** as of a card */ versions?: Version[];
 }
 /** Who works in a project: its open sessions, the Claude Code sessions that live on this computer, and whether these are all. */
 export interface Who { open: Open[]; alive: Alive[]; sure: boolean; /** the sessions of APAD's list that were opened for a task, newest first: Claude Code's id of each */ by?: { task: string; sid: string }[] }
@@ -163,14 +169,16 @@ export class Work {
     const { hide, saved, names: shownNames } = kept, notes: Board["notes"] = [], live = new Set<string>(), runs = new Set<string>(), pause = breath(), now = Date.now(), tasks: Item[] = [], all = kept;
     // a folder below its checkout has its own agent/ while the state lies in the project; where it lies in the notes, they and the checkout count
     const place = lookUp(dir), away = place?.kind === "absent", noted = place?.kind === "private", home = away || noted ? place!.top : dir, base = noted ? place!.main : dir, state = noted ? "agent/private/work" : "agent";
+    const deviceOf = (n: string) => cut(nameOf(SECOND.exec(n)![0].replace(/^ \(from |\)(?: \d+)?$/g, "")), 40); // as the second one's name has it
     const file = <T>(rel: string, parse: (t: string) => T): Read<T> | null => { live.add(rel); return this.file(all, base, rel, parse); };
     const nameOf = (n: string) => { let s = shownNames.get(n); if (s === undefined) shownNames.set(n, s = hideName(n, hide, saved)); return s; };
     const git = await this.git(kept, home); if (git.failed) notes.push({ title: null, text: "The saved changes of this project could not be read just now." });
     const own_ = deviceId(), pipe = recordsOf(home, (at) => { live.add(OPEN + at); return this.open(all, at); }, (id) => ({ on: (id && hide(this.device(id))) || "another device", here: id === own_ })); if (pipe.note) notes.push({ title: null, text: pipe.note }); if (pipe.over) notes.push({ title: null, text: `The steps of ${count(pipe.over, "older copy", "older copies")} of this project are not shown.`, left: true });
-    const add = async (name: string, t: Task | null, gone: Item["gone"], at: number | null, from?: Read<unknown>) => {
-      const title = (rec: Rec | null) => sentence(cut(t?.title ?? "") || (rec ? cut(shown(rec, rec.title, hide)) : "") || cut(nameOf(name).replace(/[-_]+/g, " ").trim())), r = pipe.names.has(name) ? await this.record(all, pipe, name, now, pause) : null, rec = r?.got ?? null;
+    const add = async (name: string, t: Task | null, gone: Item["gone"], at: number | null, from?: Read<unknown>, more: Second[] = [], both = "") => {
+      const recorded = [name, ...more.map((v) => v.name)].filter((n) => pipe.names.has(n));
+      const title = (rec: Rec | null) => sentence(cut(t?.title ?? "") || (rec ? cut(shown(rec, rec.title, hide)) : "") || cut(nameOf(name).replace(/[-_]+/g, " ").trim())), r = recorded.length ? await this.record(all, pipe, recorded, now, pause) : null, rec = r?.got ?? null;
       const visits = rec ? look(rec.runs, (run) => { runs.add(run); return pipe.live ? liveOf(all, join(pipe.live, run), run) : null; }, who.alive, who.sure, now, r!.far && ((run) => awayOf(run, pipe.copies, r!.far!.get(run)))) : [], heads = rec?.heads ?? [];
-      const it: Item = { name, id: nameOf(name), title: title(rec), t, gone, at, rec, broken: r?.why ?? "", visits, added: heads.length > 0 && heads.every((h) => git.seen.has(h.head)), sum: from?.sum, fileAt: from?.time && from.time <= now + 60e3 ? Math.round(from.time) : null, where: null!, now: null!, asks: null, below: [] };
+      const it: Item = { name, id: nameOf(name), title: title(rec), t, gone, at, rec, broken: r?.why ?? "", visits, added: heads.length > 0 && heads.every((h) => git.seen.has(h.head)), sum: from?.sum, fileAt: from?.time && from.time <= now + 60e3 ? Math.round(from.time) : null, where: null!, now: null!, asks: null, below: [], versions: more.map((v) => v.is), both };
       it.where = whereIs(it, hide, now); tasks.push(it); if (it.broken) notes.push({ title: it.title, text: `The record of its steps ${it.broken}` });
     };
 
@@ -179,10 +187,15 @@ export class Work {
     const known = new Set<string>(), titles = new Set<string>(), bare = (h: string) => plainText(cut(h.trim())).replace(/^task\s*:\s*/i, "");
     for (const name of names) {
       await pause(); known.add(name); const r = file(`${state}/tasks/${name}.md`, (t) => parseTask(t, hide)); if (!r) continue; // gone since the folder was listed
-      const more = seconds.get(name); if (more) notes.push({ title: sentence(r.got?.title ?? "") || sentence(cut(nameOf(name).replace(/[-_]+/g, " ").trim())), text: `Changed on two devices. Both versions are kept, and a session that starts here is told to join them.${more.some((n) => pipe.names.has(n)) ? " Steps recorded for the second version are not shown." : ""}`, left: true });
-      if (r.got) { titles.add(bare(r.got.head)); await add(name, r.got, "", r.got.at, r); continue; }
+      const here = r.got && stateOf(r.got), more = (seconds.get(name) ?? []).flatMap((n): Second[] => {
+        const v = file(`${state}/tasks/${n}.md`, (t) => parseTask(t, hide)); if (!v) return []; const there = v.got && stateOf(v.got);
+        return [{ name: n, t: v.got, why: v.why, is: { id: nameOf(n), device: deviceOf(n), state: there, needs: there === "waiting" ? sentence(cut(v.got!.needs)) : null, differs: here === there ? null : { here, there } } }];
+      }), t = oneOf(r.got, more), title = sentence(t?.title ?? "") || sentence(cut(nameOf(name).replace(/[-_]+/g, " ").trim())), both = more.length ? changedOnTwo(more.map((v) => (v.t === null ? `The version from ${v.is.device} ${v.why}` : v.is.differs ? `The version from ${v.is.device} ${SAYS[v.is.state!]}${here ? `, the other one ${SAYS[here]}` : ""}.` : ""))) : "";
+      if (both) notes.push({ title, text: both, ...(more.every((v) => v.t) && { left: true as const }) });
+      if (t) titles.add(bare(t.head)); if (!r.got && t) notes.push({ title, text: `One version of this task ${r.why}` });
+      if (t) { await add(name, t, "", t.at, r, more, both); continue; }
       notes.push({ title: sentence(cut(nameOf(name).replace(/[-_]+/g, " ").trim())), text: `This task ${r.why}` }); // what is recorded of it still shows
-      if (pipe.names.has(name)) { await add(name, null, "unread", null); if (!tasks.at(-1)!.visits.length) tasks.pop(); }
+      if ([name, ...more.map((v) => v.name)].some((n) => pipe.names.has(n))) { await add(name, null, "unread", null, undefined, more, both); if (!tasks.at(-1)!.visits.length) tasks.pop(); }
     }
     for (const list of seconds.values()) for (const n of list) known.add(n); // no task of its own
     for (const { name, at, task } of away ? [] : git.removed) if (!known.has(name) && !(noted && there(base, `${state}/tasks/${name}.md`)) && !(task?.head && titles.has(bare(task.head)))) { known.add(name); await add(name, task, "removed", at); } // one that only got another file name is there already
@@ -194,6 +207,10 @@ export class Work {
     standNow(tasks, who.open);
     for (const it of tasks) if (it.now.state === "done") it.conv = [...[...(it.rec?.old ?? []), ...(it.rec?.runs ?? [])].sort((x, y) => y.sign - x.sign).map((r) => r.sid), ...(who.by ?? []).filter((b) => b.task === it.id).map((b) => b.sid)].find((sid) => !!sid && UUID.test(sid) && this.talk(dir, sid)) ?? undefined; // a record can come from anybody
     const ideas = away ? null : file(`${state}/ideas/BACKLOG.md`, (t) => parseBacklog(t, hide)); if (ideas && !ideas.got) notes.push({ title: "The list of plans", text: `It ${ideas.why}` });
+    for (const n of noted && ideas ? secondsOf(base, `${state}/ideas`, "BACKLOG") : []) {
+      const v = file(`${state}/ideas/${n}.md`, (t) => parseBacklog(t, hide)), had = new Set(ideas!.got?.map((i) => i.text)), only = v?.got?.filter((i) => !had.has(i.text)).length ?? 0; if (!v) continue;
+      notes.push({ title: "The list of plans", text: changedOnTwo([!v.got ? `The version from ${deviceOf(n)} ${v.why}` : only ? `${count(only, "plan is", "plans are")} only in the version from ${deviceOf(n)} and not shown here.` : ""]), ...(v.got && { left: true as const }) });
+    }
     for (const f of [kept.files, kept.marks]) for (const k of f.keys()) if (!live.has(k) && !pipe.names.has(k.slice(RECORD.length))) f.delete(k);
     for (const n of kept.live.keys()) if (!runs.has(n)) kept.live.delete(n);
     for (const n of kept.opens.keys()) if (!live.has(OPEN + dirname(n))) kept.opens.delete(n);
@@ -217,7 +234,7 @@ export class Work {
     }
     for (const it of k.tasks) {
       const { state, group, text, session, ...small } = shownAs(it), strip = k.strip.has(it), turned = session ? it.now.since : null, v = it.where.state === "done" || it.where.state === "off" ? null : current(it.visits), at = v && (v.result === "running" || (v.result === null && v.r.end === null) ? v.at : v.ended);
-      const c: Card = { ...blank, kind: "task", id: it.id, title: it.title, text: state === "running" ? withOthers(it, text) : text, more: sentence(cut(it.t?.goal ?? "")) || null, state, at: turned || at || it.at || (it.visits.at(-1)?.ended ?? null), day: !turned && !at && !it.gone && !!it.t?.day, steps: it.visits.length + (it.rec?.old.length ?? 0) || null, session, ...(it.sum && { sum: it.sum }), ...(it.conv && { conv: it.conv }), ...(strip && small) };
+      const c: Card = { ...blank, kind: "task", id: it.id, title: it.title, text: state === "running" ? withOthers(it, text) : text, more: sentence(cut(it.t?.goal ?? "")) || null, state, at: turned || at || it.at || (it.visits.at(-1)?.ended ?? null), day: !turned && !at && !it.gone && !!it.t?.day, steps: it.visits.length + (it.rec?.old.length ?? 0) || null, session, ...(it.sum && { sum: it.sum }), ...(it.conv && { conv: it.conv }), ...(it.versions.length && { versions: it.versions }), ...(strip && small) };
       if (c.at === null && state === "done" && it.fileAt) { c.at = it.fileAt; c.byFile = true; }
       if (strip) waits(b[group], c); else b[group].push(c); // one that waits below another stands in that one's card
     }
@@ -241,6 +258,7 @@ export class Work {
     const asks = it.asks && (!step || it.asks.v.r.step === step.n) ? it.asks : null, where = step ? partOf(it, step.n, k.hide) : it.now, visits: Path["visits"] = [];
     const openOf = (x: Visit | null) => (x?.r.sid ? who.open.find((o) => o.id !== null && o.sid === x.r.sid)?.id ?? null : null);
     for (const x of all) { await pause(); visits.push({ at: x.at, station: x.r.station, role: x.r.role, result: x.result, why: whyOf(x, k.hide) || null, minutes: x.minutes, waited: x.waited, ...(x.quiet && { quiet: true as const, ...(x.sign && { sign: x.sign }), session: openOf(x) }), ...(x.on && { on: x.on }) }); }
+    if (it.both) say(it.both, it.versions.every((x) => x.state));
     if (it.broken) say(`The record of its steps ${it.broken}`);
     if (it.rec?.cut) say("The oldest steps are no longer in the record.", true);
     if (old.length) say(`${count(old.length, "older step is", "older steps are")} not shown.`, true);
@@ -256,7 +274,7 @@ export class Work {
     const parts = step ? [] : [...(it.t?.steps ?? []).map((x) => { const p = partOf(it!, x.n, k.hide); return { id: `${it!.id}#${x.n}`, title: sentence(cut(x.title)) || `Step ${x.n}`, ...(it!.asks?.v.r.step === x.n ? { state: "waiting" as const, text: it!.asks.text, session: it!.asks.session.id } : { state: p.state, text: p.text, session: null }), ...(it!.sum && { sum: it!.sum }) }; }),
       ...k.tasks.filter((x) => x !== it && x.t?.part === it!.name).slice(0, PARTS_MAX).map((x) => { const { group: _, ...s } = shownAs(x); return { ...brief(x), ...s, ...(x.sum && { sum: x.sum }) }; })];
     const opened = openedFor(who.open, id)?.id ?? null, recorded = openOf(v); // one that waits is answered where its question was asked
-    return { id, title: step ? sentence(cut(step.title)) || `Step ${step.n}` : it.title, text: asks?.text ?? where.text, state: asks ? "waiting" : where.state, more: step ? null : sentence(cut(it.t?.goal ?? "")) || null, session: asks ? asks.session.id : where.state === "waiting" || where.state === "working" ? opened ?? recorded : recorded ?? opened, ...(it.sum && { sum: it.sum }), part: step ? brief(it) : up ? brief(up) : null, parts, below: step ? [] : needsOf(it), belowCount: step ? 0 : it.below.length, visits, ...((old.length > 0 || it.rec?.cut) && { cut: true as const }), now, due, tries: back.tries, notes };
+    return { id, title: step ? sentence(cut(step.title)) || `Step ${step.n}` : it.title, text: asks?.text ?? where.text, state: asks ? "waiting" : where.state, more: step ? null : sentence(cut(it.t?.goal ?? "")) || null, session: asks ? asks.session.id : where.state === "waiting" || where.state === "working" ? opened ?? recorded : recorded ?? opened, ...(it.sum && { sum: it.sum }), part: step ? brief(it) : up ? brief(up) : null, parts, below: step ? [] : needsOf(it), belowCount: step ? 0 : it.below.length, visits, ...((old.length > 0 || it.rec?.cut) && { cut: true as const }), now, due, tries: back.tries, notes, ...(it.versions.length && { versions: it.versions }) };
   }
 
   // ---- what changed, for the pages that are open ----
@@ -310,20 +328,20 @@ export class Work {
     return got;
   }
 
-  /** The record of the task `name`, this computer's and the copies of other devices as one; null = there is none. */
-  private async record(kept: Kept, pipe: Pipe, name: string, now: number, pause: () => Promise<void> | void): Promise<ReadRec | null> {
-    const files = [{ dir: pipe.at, copy: null as Copy | null }, ...pipe.copies.map((c) => ({ dir: c.at, copy: c }))].flatMap((f) => { if (!f.dir) return []; const at = join(f.dir, `t-${name}.jsonl`); try { return [{ ...f, at, st: lstatSync(at) }]; } catch { return []; } }); if (!files.length) return null;
-    const mark = files.map((f) => (f.copy ? `${f.copy.id}:` : "") + markOf(f.st)).join("|"), was = kept.records.get(name); kept.marks.set(RECORD + name, mark); if (was?.mark === mark && now < (was.got?.next ?? Infinity)) return was;
+  /** The record of the task of these `names` (more than one: of its versions), this computer's and the copies of other devices as one; null = there is none. Kept under the first name. */
+  private async record(kept: Kept, pipe: Pipe, names: string[], now: number, pause: () => Promise<void> | void): Promise<ReadRec | null> {
+    const name = names[0], files = names.flatMap((name) => [{ name, dir: pipe.at, copy: null as Copy | null }, ...pipe.copies.map((c) => ({ name, dir: c.at, copy: c }))]).flatMap((f) => { if (!f.dir) return []; const at = join(f.dir, `t-${f.name}.jsonl`); try { return [{ ...f, at, st: lstatSync(at) }]; } catch { return []; } }); if (!files.length) return null;
+    const mark = files.map((f) => (f.name === name ? "" : `${f.name}:`) + (f.copy ? `${f.copy.id}:` : "") + markOf(f.st)).join("|"), was = kept.records.get(name); kept.marks.set(RECORD + name, mark); if (was?.mark === mark && now < (was.got?.next ?? Infinity)) return was;
     const read = async (): Promise<ReadRec> => {
       const texts: { text: string; copy: Copy | null }[] = [], bad: string[] = [];
       for (const { at, st, copy } of files) {
         const r = st.isSymbolicLink() ? null : readSmallFile(at, RECORD_MAX, st), why = !r ? POINTER : "not" in r ? (r.not === "big" ? "is too large to show." : "could not be read.") : r.text.split("\n", LINES_MAX + 1).length > LINES_MAX ? "could not be read." : "";
         if (why) bad.push(copy ? `on another device ${why}` : why); else texts.push({ text: (r as { text: string }).text, copy });
       }
-      if (!texts.length) return { mark, got: null, why: bad[0] }; if (texts.length === 1 && !texts[0].copy) return { mark, got: await parseRecord(texts[0].text, name, now, pause), why: bad[0] ?? "" };
-      const all = await joinRecords(texts.map((t) => t.text), now, pause), far = new Map<string, string[]>(), mine = texts.findIndex((t) => !t.copy); // what this computer's own record names is judged here
-      for (const [i, { copy }] of texts.entries()) if (copy) for (const run of all.runs[i]) if (!all.runs[mine]?.has(run)) far.set(run, [...(far.get(run) ?? []), copy.id]);
-      return { mark, got: await parseRecord(all.text, name, now, pause), why: bad[0] ?? "", far };
+      if (!texts.length) return { mark, got: null, why: bad[0] }; if (texts.length === 1 && !texts[0].copy) return { mark, got: await parseRecord(texts[0].text, name, now, pause, names), why: bad[0] ?? "" };
+      const all = await joinRecords(texts.map((t) => t.text), now, pause), far = new Map<string, string[]>(), mine = all.runs.filter((_, i) => !texts[i].copy); // what this computer's own record names is judged here
+      for (const [i, { copy }] of texts.entries()) if (copy) for (const run of all.runs[i]) if (!mine.some((m) => m.has(run))) far.set(run, [...(far.get(run) ?? []), copy.id]);
+      return { mark, got: await parseRecord(all.text, name, now, pause, names), why: bad[0] ?? "", far };
     };
     const got = await read(); if (files.every((f) => settled(f.st))) kept.records.set(name, got); else kept.records.delete(name); // as in file()
     return got;
@@ -358,7 +376,7 @@ export class Work {
  *  but cannot be read, "elsewhere" = only the record knows it. `at`: noted, or removed. `added`: what was built is on the main branch. */
 interface Item { name: string; id: string; title: string; t: Task | null; gone: "" | "removed" | "unread" | "elsewhere"; at: number | null; rec: Rec | null; broken: string; visits: Visit[]; added: boolean; sum?: string; /** as of a card */ conv?: string; /** when its file was changed */ fileAt: number | null; /** what its file and its record say */ where: Where;
   /** the same with what its sessions do now: `session` is the one that answers it, `since` when what that one does began */ now: Where & { session: Open | null; since: number | null };
-  /** the session of a step that runs asks something */ asks: { v: Visit; session: Open; at: number; text: string } | null; /** the tasks that wait among those it is made of, however deep */ below: Item[] }
+  /** the session of a step that runs asks something */ asks: { v: Visit; session: Open; at: number; text: string } | null; /** the tasks that wait among those it is made of, however deep */ below: Item[]; /** as of a card, [] = one version only; `both`: that, as a line for the page */ versions: Version[]; both: string }
 interface Where { state: Card["state"]; group: "planned" | "progress" | "done"; text: string }
 interface Known { hide: Mask; notes: Board["notes"]; tasks: Item[]; /** those with a card under what waits */ strip: Set<Item>; git: Git; known: Set<string>; noted: boolean; /** its state lies in private notes that are not here */ away: boolean; ideas: Idea[]; marks: Map<string, string> }
 /** What the sessions do changes where a task stands: one whose step runs waits while the session of that step asks (a session that runs
@@ -393,7 +411,7 @@ const sayAt = (visits: Visit[], hide: Mask): string => { const v = current(visit
 function whereIs(it: Item, hide: Mask, now: number): Where {
   const v = current(it.visits), runs = v?.result === "running", steps = (): Where => ({ state: runs ? "running" : v!.result === "stopped" ? "stopped" : "progress", group: "progress", text: it.added && v!.result === "pass" ? "Added to the project." : sayAt(it.visits, hide) });
   const own = it.t?.own ?? null;
-  if (it.t && !it.gone && stateOf(it.t) === "waiting") return { state: "waiting", group: own === "done" || own === "off" ? "done" : own === "planned" && !v ? "planned" : "progress", text: sentence(cut(it.t.needs)) };
+  if (it.t && !it.gone && stateOf(it.t) === "waiting") return { state: "waiting", group: own === "done" || own === "off" ? "done" : own === "planned" && !v ? "planned" : "progress", text: sentence(cut(it.t.needs, 300 * (1 + it.versions.length))) };
   if (runs) return steps();
   if (own === "done") return { state: "done", group: "done", text: "Done." };
   if (it.gone === "removed" || it.gone === "elsewhere") {
@@ -468,16 +486,30 @@ const own = (dir: string, rel: string) => { const at = join(dir, ...rel.split("/
 /** What the page says where the state lies in private notes that this computer does not have. */
 export const NOT_HERE = "This project's plan is kept in its maintainers' private notes, which are not on this computer.";
 const there = (dir: string, rel: string) => { try { lstatSync(join(dir, ...rel.split("/"))); return true; } catch { return false; } };
+/** Another version of a task, as read: its name, its text and what is told of it. */
+interface Second { name: string; t: Task | null; why: string; is: Version }
+const SAYS: Record<Says, string> = { waiting: "waits for you", done: "is done", off: "is off the list", progress: "is in progress", planned: "is not started" };
+const changedOnTwo = (more: string[]) => ["Changed on two devices.", ...more.filter(Boolean), "Both versions are kept: ask Claude in a session of this project to join them into one."].join(" ");
+/** The task that all its versions make: what any of them asks of the user, the parts of all, the newest line of a log; all else as in the first that could be read. */
+function oneOf(first: Task | null, more: Second[]): Task | null {
+  const all = [...(first ? [{ t: first, on: "" }] : []), ...more.flatMap((v) => (v.t ? [{ t: v.t, on: v.is.device }] : []))], t = all[0]?.t; if (all.length < 2) return t ?? null;
+  const asks = all.filter((v, i) => stateOf(v.t) === "waiting" && all.findIndex((x) => stateOf(x.t) === "waiting" && x.t.needs === v.t.needs) === i), steps = [...t.steps]; for (const v of all) for (const s of v.t.steps) if (!steps.some((x) => x.n === s.n)) steps.push(s);
+  const late = all.map((v) => v.t).reduce((x, y) => ((y.at ?? -Infinity) > (x.at ?? -Infinity) ? y : x));
+  return { ...t, part: all.map((v) => v.t.part).find(Boolean) ?? "", at: late.at, day: late.day, steps: steps.length > t.steps.length ? steps.sort((x, y) => x.n - y.n).slice(0, PARTS_MAX) : t.steps,
+    ...(asks.length && { needs: asks.map((v, i) => (i ? `The version from ${v.on} asks: ${cut(v.t.needs, 230)}` : cut(v.t.needs))).join(" "), own: (["progress", "planned", "off", "done"] as const).find((o) => asks.some((v) => v.t.own === o))! }) }; // where the one that asks stands
+}
+/** The names of the second versions of `<first>.md` in the folder `rel`. */
+const secondsOf = (dir: string, rel: string, first: string): string[] => { try { return own(dir, rel) ? readdirSync(join(dir, ...rel.split("/"))).filter((n) => n.endsWith(".md") && n.slice(0, -3) !== first && n.slice(0, -3).replace(SECOND, "") === first).map((n) => n.slice(0, -3)).sort() : []; } catch { return []; } };
 /** `seconds`: of a task changed on two devices, the names of its other versions (server/notes-both.ts makes them). */
 interface Names { names: string[]; seconds: Map<string, string[]>; note: string; over: number }
 const NO_TASKS: Names = { names: [], seconds: new Map(), note: "", over: 0 };
-/** The task files in the folder `rel` of `dir`, newest first; `over`: how many more there are. `notes`: they are private notes. */
+/** The task files in the folder `rel` of `dir`, newest first (of one with two versions, its newest); `over`: how many more there are. `notes`: they are private notes. */
 function taskNames(dir: string, rel: string, notes: boolean): Names {
   const at = join(dir, ...rel.split("/")), seconds: Names["seconds"] = new Map(); let all: string[]; if (!there(dir, rel)) return NO_TASKS;
   if (!own(dir, rel)) return { ...NO_TASKS, note: "The folder with this project's tasks is only a pointer to a folder kept somewhere else, so they are not shown." };
   try { all = readdirSync(at).filter((n) => /^[^.].*\.md$/i.test(n) && !/^readme\.md$/i.test(n) && n.endsWith(".md")); } catch { return { ...NO_TASKS, note: "The folder with this project's tasks could not be read." }; }
   if (notes) { const is = new Set(all); all = all.filter((n) => { const name = n.slice(0, -3), first = name.replace(SECOND, ""); if (first === name || !is.has(`${first}.md`)) return true; seconds.set(first, [...(seconds.get(first) ?? []), name]); return false; }); }
-  const seen = all.sort().slice(0, NAMES_MAX).map((n) => { let t = 0; try { t = lstatSync(join(at, n)).mtimeMs; } catch {} return { n: n.slice(0, -3), t }; }).sort((x, y) => y.t - x.t);
+  const time = (n: string) => { try { return lstatSync(join(at, `${n}.md`)).mtimeMs; } catch { return 0; } }, seen = all.sort().slice(0, NAMES_MAX).map((f) => { const n = f.slice(0, -3); return { n, t: Math.max(time(n), ...(seconds.get(n) ?? []).map(time)) }; }).sort((x, y) => y.t - x.t);
   return { names: seen.slice(0, TASKS_MAX).map((x) => x.n), seconds, note: "", over: Math.max(0, all.length - TASKS_MAX) };
 }
 

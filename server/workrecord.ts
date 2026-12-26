@@ -90,15 +90,15 @@ export async function joinRecords(files: string[], now: number, pause = breath()
 }
 
 interface Place { head: string; at: number; built: boolean }
-/** A record file of the task `name`, taken apart; null = it is no record at all. */
-export async function parseRecord(file: string, name: string, now: number, pause = breath()): Promise<Rec | null> {
+/** A record file of the task `name`, taken apart; null = it is no record at all. `also`: other names whose lines count as its own. */
+export async function parseRecord(file: string, name: string, now: number, pause = breath(), also: string[] = []): Promise<Rec | null> {
   const r: Rec = { title: "", runs: [], old: [], heads: [], due: null, bad: 0, strange: 0, cut: false, next: Infinity }, lines = file.split("\n", LINES_MAX + 1); if (lines.length > LINES_MAX) return null;
   const runs = new Map<string, Run | null>(), places = new Map<string, Place>(); let place: Place | null = null, built = false;
   for (const raw of lines) {
     const wait = pause(); if (wait) await wait; const l = raw.trim(); if (!l) continue;
     const e = lineOf(l);
     const t = time(e?.t), from = time(e?.from), to = time(e?.to), ahead = Math.max(t ?? 0, to ?? 0) - now - SKEW, bad = () => { r.bad++; };
-    if (e?.v !== 1 || t === null || (e.task !== undefined && e.task !== name)) { bad(); continue; }
+    if (e?.v !== 1 || t === null || (e.task !== undefined && e.task !== name && !also.includes(e.task as string))) { bad(); continue; }
     if (ahead > 0) { r.next = Math.min(r.next, now + ahead); bad(); continue; } // a clock was wrong, or the line is
     const before = place; place = null;
     if (e.e === "title") { if (typeof e.title === "string") r.title = e.title; else bad(); }

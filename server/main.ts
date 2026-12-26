@@ -613,7 +613,7 @@ function tellUpdateResult() {
 async function safetyMore() {
   await account.ready(); const n = await notes.get(), own = (x: Listed) => ({ name: x.name, path: x.path }), listed = projects.names().filter((x) => DEV || !samePath(x.path, APAD_DIR));
   const more: Record<Part, { earlier: boolean; stopped: Held[] }> = { gate: { earlier: false, stopped: [] }, pages: { earlier: artifacts.unsent(), stopped: [] },
-    backup: { earlier: copyOwners(listed.map((x) => x.path)).length > 0, stopped: listed.filter((x) => copyStopped(x.path)).map(own) }, notes: { earlier: notes.asked().earlier, stopped: n.projects.filter((x) => x.state === "out").map((x) => ({ name: x.name, path: x.project })) } };
+    backup: { earlier: copyOwners(listed.map((x) => x.path)).length > 0, stopped: listed.filter((x) => copyStopped(x.path)).map(own) }, notes: { earlier: notes.asked().earlier, stopped: n.projects.filter((x) => x.state === "out").map((x) => ({ name: x.name, path: (listed.find((l) => samePath(l.path, x.project)) ?? listed.find((l) => samePath(mainOf(l.path) ?? "", x.project)))?.path ?? x.project /* only its worktree is listed: the page can open that one */ })) } };
   return { safety: safety.view(), more };
 }
 let releases: string | undefined; // the Releases page, for a page that cannot read the news (D122 g); asked once
