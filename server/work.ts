@@ -36,6 +36,8 @@ export interface Card {
   /** a task: the first 12 digits of the SHA-256 of its file, which name it where its file's name must not be said */ sum?: string;
   /** the session one tap opens; of a task that waits, the one opened from this page to answer it */
   session: string | null;
+  /** a finished task: Claude Code's id of the session that belongs to it, whose conversation is still there (it may be open now) */ conv?: string;
+  /** an idea: its line in agent/ideas/BACKLOG.md, from 1 on; `sum` is then that of this line, without its line break */ line?: number;
   /** an idea: whose wish it is */
   by: "user" | "claude" | null;
   /** how many steps of a task are recorded; null = not recorded */
@@ -50,6 +52,7 @@ export interface Board {
   line: string;
   /** nothing at all to show: only `line` */
   empty: boolean;
+  /** the project keeps task files or a list of plans, also when nothing in them shows here */ noted: boolean;
   /** what waits for the user: no stage of the work, so each card here is also in its own group below, there too with the state "waiting" */
   waiting: Card[];
   /** the groups, in the order of the work */
@@ -71,12 +74,12 @@ export interface Path {
   tries: number; notes: Board["notes"];
 }
 /** Who works in a project: its open sessions, the Claude Code sessions that live on this computer, and whether these are all. */
-export interface Who { open: Open[]; alive: Alive[]; sure: boolean }
+export interface Who { open: Open[]; alive: Alive[]; sure: boolean; /** the sessions of APAD's list that were opened for a task, newest first: Claude Code's id of each */ by?: { task: string; sid: string }[] }
 /** A session of this project that is open now; `id` null = not started in this APAD; `sid`: Claude Code's id of it. */
 export interface Open { sid?: string | null; id: string | null; title: string; startedAt: number | null; turn: { s: TurnState; at: number; what?: TurnWhat | null } | null; /** the task of the page it was opened for */ task?: string | null }
 
 const TASKS = "agent/tasks", IDEAS = "agent/ideas/BACKLOG.md", FILE_MAX = 256 * 1024, TASKS_MAX = 200, NAMES_MAX = 2000, IDEAS_MAX = 200, LATELY = 10, GIT_RETRY = 60e3, WALK = 5000, PARTS_MAX = 100, NEEDS_MAX = 20, DAY = 24 * 3600e3;
-const HEAD = 90;
+const HEAD = 90, UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** The first word with a capital, unless it is a name of its own kind (`iPhone`, `v1.2`, `web/app.js`). */
 const sentence = (t: string) => (/^\p{Ll}+(?=[\s,:;]|$)/u.test(t) ? t[0].toUpperCase() + t.slice(1) : t);
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -117,14 +120,16 @@ export function headOf(text: string): [string, string] {
   const at = /[:;.](?= )| (?=\()/g; for (let m; (m = at.exec(text)) && m.index <= HEAD; ) if (m.index >= 12) return [text.slice(0, m.index), text.slice(m.index + 1).trim()];
   const s = text.slice(0, HEAD), w = s.lastIndexOf(" "); return [`${(w > 12 ? s.slice(0, w) : s.replace(/[\ud800-\udbff]$/, "")).replace(/[\s,]+$/, "")}…`, text];
 }
-export interface Idea { text: string; more: string; by: "user" | "claude"; task: string | null }
+export interface Idea { text: string; more: string; by: "user" | "claude"; task: string | null; /** its line in the file, from 1 on */ line: number; sum: string }
+/** The first 12 digits of the SHA-256, which name a text of the project where its own words must not be said. */
+const sumOf = (x: string | Uint8Array) => new Bun.CryptoHasher("sha256").update(x).digest("hex").slice(0, 12);
 /** The open lines of a backlog: `- [todo] [asked|idea] <idea> — <what it brings>`. A line without the second mark counts as asked. Each whole line through `hide`, without its mark for a task: the mark is no part of what is said. */
 export function parseBacklog(text: string, hide: Mask = (t) => t): Idea[] {
   const out: Idea[] = [];
-  for (const l of text.replace(/^\ufeff/, "").split(/\r\n|\n|\r/)) {
+  for (const [i, l] of text.replace(/^\ufeff/, "").split(/\r\n|\n|\r/).entries()) {
     const m = /^[-*]\s+\[todo\]\s*(?:\[(asked|idea)\]\s*)?(.*)$/is.exec(l); if (!m) continue;
-    const TASK = /\(task:([^()]{1,200})\)/i, task = TASK.exec(m[2]), t = hide(m[2].replace(TASK, " ")).trim(), i = t.lastIndexOf(" — ");
-    if (t) out.push({ text: i > 0 ? t.slice(0, i) : t, more: i > 0 ? t.slice(i + 3) : "", by: m[1]?.toLowerCase() === "idea" ? "claude" : "user", task: task?.[1].trim().replace(/\.md$/i, "") ?? null });
+    const TASK = /\(task:([^()]{1,200})\)/i, task = TASK.exec(m[2]), t = hide(m[2].replace(TASK, " ")).trim(), dash = t.lastIndexOf(" — ");
+    if (t) out.push({ text: dash > 0 ? t.slice(0, dash) : t, more: dash > 0 ? t.slice(dash + 3) : "", by: m[1]?.toLowerCase() === "idea" ? "claude" : "user", task: task?.[1].trim().replace(/\.md$/i, "") ?? null, line: i + 1, sum: sumOf(l) });
   }
   return out;
 }
@@ -146,8 +151,8 @@ const NO_GIT: Git = { commits: [], removed: [], seen: new Map(), failed: false }
 
 export class Work {
   private kept = new Map<string, Kept>();
-  /** `device`: a device of the private notes by its id, in words, "" = not known. */
-  constructor(private secrets: () => string[], private device: (id: string) => string = () => "") {}
+  /** `device`: a device of the private notes by its id, in words, "" = not known. `talk`: is this conversation the project's own and still there? */
+  constructor(private secrets: () => string[], private device: (id: string) => string = () => "", private talk: (dir: string, id: string) => boolean = () => false) {}
 
   /** All that is known of the tasks of a listed project (`dir`: its real path). */
   private async gather(dir: string, who: Who): Promise<Known> {
@@ -181,20 +186,21 @@ export class Work {
     }
     await this.squashed(kept, dir, git, tasks.filter((it) => !it.added && it.rec?.heads.length && current(it.visits)?.result === "pass"), (it) => { it.added = true; it.where = whereIs(it, hide, now); });
     standNow(tasks, who.open);
+    for (const it of tasks) if (it.now.state === "done") it.conv = [...[...(it.rec?.old ?? []), ...(it.rec?.runs ?? [])].sort((x, y) => y.sign - x.sign).map((r) => r.sid), ...(who.by ?? []).filter((b) => b.task === it.id).map((b) => b.sid)].find((sid) => !!sid && UUID.test(sid) && this.talk(dir, sid)) ?? undefined; // a record can come from anybody
     const ideas = file(IDEAS, (t) => parseBacklog(t, hide)); if (ideas && !ideas.got) notes.push({ title: "The list of plans", text: `It ${ideas.why}` });
     for (const f of [kept.files, kept.marks]) for (const k of f.keys()) if (!live.has(k) && !pipe.names.has(k.slice(RECORD.length))) f.delete(k);
     for (const n of kept.live.keys()) if (!runs.has(n)) kept.live.delete(n);
     for (const n of kept.opens.keys()) if (!live.has(OPEN + dirname(n))) kept.opens.delete(n);
     for (const n of kept.records.keys()) if (!pipe.names.has(n)) kept.records.delete(n);
     for (const n of shownNames.keys()) if (!known.has(n)) shownNames.delete(n);
-    return { hide, notes, tasks, strip: tellUp(tasks), git, known, ideas: (ideas?.got ?? []).filter((i) => !i.task || !known.has(i.task)), marks: kept.marks };
+    return { hide, notes, tasks, strip: tellUp(tasks), git, known, noted: names.length > 0 || ideas !== null, ideas: (ideas?.got ?? []).filter((i) => !i.task || !known.has(i.task)), marks: kept.marks };
   }
 
   /** The board of a listed project. */
   async board(dir: string, who: Who = NOBODY): Promise<Board> { return this.boardOf(await this.gather(dir, who), who.open); }
 
   private boardOf(k: Known, open: Open[]): Board {
-    const b: Board = { line: "", empty: false, waiting: [], planned: [], progress: [], done: [], notes: [...k.notes] }, waits = (group: Card[], c: Card) => { b.waiting.push(c); group.push(c); };
+    const b: Board = { line: "", empty: false, noted: k.noted, waiting: [], planned: [], progress: [], done: [], notes: [...k.notes] }, waits = (group: Card[], c: Card) => { b.waiting.push(c); group.push(c); };
     const blank = { id: null, more: null, at: null, day: false, session: null, by: null, steps: null } satisfies Partial<Card>;
     const held = new Set(k.tasks.filter((it) => it.now.state === "waiting" || !it.below.length).map((it) => it.now.session?.id)); // the task's own card leads to it (that of one whose smaller ones wait leads to those)
     for (const s of open) {
@@ -205,13 +211,13 @@ export class Work {
     }
     for (const it of k.tasks) {
       const { state, group, text, session, ...small } = shownAs(it), strip = k.strip.has(it), turned = session ? it.now.since : null, v = it.where.state === "done" || it.where.state === "off" ? null : current(it.visits), at = v && (v.result === "running" || (v.result === null && v.r.end === null) ? v.at : v.ended);
-      const c: Card = { ...blank, kind: "task", id: it.id, title: it.title, text: state === "running" ? withOthers(it, text) : text, more: sentence(cut(it.t?.goal ?? "")) || null, state, at: turned || at || it.at || (it.visits.at(-1)?.ended ?? null), day: !turned && !at && !it.gone && !!it.t?.day, steps: it.visits.length + (it.rec?.old.length ?? 0) || null, session, ...(it.sum && { sum: it.sum }), ...(strip && small) };
+      const c: Card = { ...blank, kind: "task", id: it.id, title: it.title, text: state === "running" ? withOthers(it, text) : text, more: sentence(cut(it.t?.goal ?? "")) || null, state, at: turned || at || it.at || (it.visits.at(-1)?.ended ?? null), day: !turned && !at && !it.gone && !!it.t?.day, steps: it.visits.length + (it.rec?.old.length ?? 0) || null, session, ...(it.sum && { sum: it.sum }), ...(it.conv && { conv: it.conv }), ...(strip && small) };
       if (c.at === null && state === "done" && it.fileAt) { c.at = it.fileAt; c.byFile = true; }
       if (strip) waits(b[group], c); else b[group].push(c); // one that waits below another stands in that one's card
     }
     for (const c of k.git.commits) b.done.push({ ...blank, kind: "commit", id: c.id, title: c.title || "A change without a description", state: "done", text: "Added to the project.", at: c.at });
     const sorted = [...k.ideas.filter((i) => i.by === "user"), ...k.ideas.filter((i) => i.by === "claude")];
-    for (const i of sorted.slice(0, IDEAS_MAX)) { const [title, rest] = headOf(cut(i.text)); b.planned.push({ ...blank, kind: "idea", title: sentence(title), more: [sentence(rest), sentence(cut(i.more))].filter(Boolean).join(" — ") || null, state: "planned", text: i.by === "user" ? "Asked for by you." : "Suggested by Claude.", by: i.by }); }
+    for (const i of sorted.slice(0, IDEAS_MAX)) { const [title, rest] = headOf(cut(i.text)); b.planned.push({ ...blank, kind: "idea", title: sentence(title), more: [sentence(rest), sentence(cut(i.more))].filter(Boolean).join(" — ") || null, state: "planned", text: i.by === "user" ? "Asked for by you." : "Suggested by Claude.", by: i.by, line: i.line, sum: i.sum }); }
     if (sorted.length > IDEAS_MAX) b.notes.push({ title: null, text: `${count(sorted.length - IDEAS_MAX, "more plan is", "more plans are")} not shown.`, left: true });
     const newest = (x: Card, y: Card) => (y.at ?? 0) - (x.at ?? 0); b.done.sort(newest);
     for (const l of [b.waiting, b.progress]) l.sort((x, y) => Number(y.kind === "session") - Number(x.kind === "session") || newest(x, y)); // a session waits or works at this moment
@@ -282,7 +288,7 @@ export class Work {
     const read = (): Read<T> => {
       if (st.isSymbolicLink() || !own(dir, rel)) return no(POINTER);
       const r = readSmallFile(at, FILE_MAX, st); if ("not" in r) return no(r.not === "big" ? "is too large to show." : "could not be read.");
-      return r.text.includes("\0") ? no("could not be read: it is not a text file.") : { mark, got: parse(r.text), why: "", sum: new Bun.CryptoHasher("sha256").update(r.bytes).digest("hex").slice(0, 12), time: st.mtimeMs };
+      return r.text.includes("\0") ? no("could not be read: it is not a text file.") : { mark, got: parse(r.text), why: "", sum: sumOf(r.bytes), time: st.mtimeMs };
     };
     const now = read();
     if (settled(st)) kept.files.set(rel, now as Read<unknown>); else kept.files.delete(rel);
@@ -343,11 +349,11 @@ export class Work {
 
 /** A task: its file's text (null = not read) and its record. `gone`: "removed" from the main branch, "unread" = its file is there
  *  but cannot be read, "elsewhere" = only the record knows it. `at`: noted, or removed. `added`: what was built is on the main branch. */
-interface Item { name: string; id: string; title: string; t: Task | null; gone: "" | "removed" | "unread" | "elsewhere"; at: number | null; rec: Rec | null; broken: string; visits: Visit[]; added: boolean; sum?: string; /** when its file was changed */ fileAt: number | null; /** what its file and its record say */ where: Where;
+interface Item { name: string; id: string; title: string; t: Task | null; gone: "" | "removed" | "unread" | "elsewhere"; at: number | null; rec: Rec | null; broken: string; visits: Visit[]; added: boolean; sum?: string; /** as of a card */ conv?: string; /** when its file was changed */ fileAt: number | null; /** what its file and its record say */ where: Where;
   /** the same with what its sessions do now: `session` is the one that answers it, `since` when what that one does began */ now: Where & { session: Open | null; since: number | null };
   /** the session of a step that runs asks something */ asks: { v: Visit; session: Open; at: number; text: string } | null; /** the tasks that wait among those it is made of, however deep */ below: Item[] }
 interface Where { state: Card["state"]; group: "planned" | "progress" | "done"; text: string }
-interface Known { hide: Mask; notes: Board["notes"]; tasks: Item[]; /** those with a card under what waits */ strip: Set<Item>; git: Git; known: Set<string>; ideas: Idea[]; marks: Map<string, string> }
+interface Known { hide: Mask; notes: Board["notes"]; tasks: Item[]; /** those with a card under what waits */ strip: Set<Item>; git: Git; known: Set<string>; noted: boolean; ideas: Idea[]; marks: Map<string, string> }
 /** What the sessions do changes where a task stands: one whose step runs waits while the session of that step asks (a session that runs
  *  steps of several tasks does not say for which one, and has its own card), and one that waits does not while the session opened to answer it works.
  *  A session opened from a task's page or card belongs to it as long as it is open: one card, the task's, that leads to it. */

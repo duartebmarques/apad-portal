@@ -22,6 +22,7 @@ export interface Turn {
   /** the answers to pick, for each question */ choices?: string[][]; /** `text` is not all of it */ cut?: true;
   error?: TurnError;
   /** the limit of the plan that Claude Code's own words name: "session", "weekly" or a model; "none" = they say that it is not one */ plan?: string;
+  /** the turn itself is over; only teammates are listed as running, and whether an idle one is listed so is not known */ over?: true;
   /** the session ended: no hook that comes late writes any more */ closed?: true;
 }
 const STATES = ["work", "ask", "done", "idle"], WHATS = ["permission", "question", "plan", "error"];
@@ -42,7 +43,7 @@ const str = (x: unknown) => (typeof x === "string" ? x.slice(0, 200) : "");
 // ---- the words ----
 const QUESTION_MAX = 2000, QUESTIONS_MAX = 4, CHOICE_MAX = 200, CHOICES_MAX = 4, WORDS_MAX = 300;
 /** At most `max` signs, cut between two words where there is one near: half a key is not recognised as one (server/redact.ts). */
-function cut(s: string, max: number): string {
+export function cut(s: string, max: number): string {
   if (s.length <= max) return s;
   let i = max - 1; const least = i - Math.min(200, max / 2); while (i > least && !/\s/.test(s[i])) i--;
   return `${s.slice(0, i > least ? i : max - 1).replace(/[\ud800-\udbff]$/, "").trimEnd()}…`;
@@ -77,7 +78,7 @@ function lastQuestion(message: unknown): Asked {
   return /[?？؟][\s*_`"'”’»)\]]{0,20}$/.test(p.slice(-40)) ? { text: [cut(p, QUESTION_MAX)], ...(p.length > QUESTION_MAX ? { cut: true } : {}) } : {};
 }
 /** Helpers that work on after the turn's end wake Claude when they are done; a program that runs beside it (a test server) does not count. */
-const helpersWork = (tasks: unknown) => Array.isArray(tasks) && tasks.some((t) => t?.status === "running" && ["subagent", "workflow", "teammate"].includes(t.type));
+const running = (tasks: unknown, ...types: string[]) => Array.isArray(tasks) && tasks.some((t) => t?.status === "running" && types.includes(t.type));
 
 /** Which limit an error's message tells of. Documented (code.claude.com/docs/en/errors): "You've hit your session limit · resets 3:45pm", the same
  *  with weekly, Opus, Sonnet; "Server is temporarily limiting requests (not your usage limit)". Only that one word is kept, never the message. */
@@ -116,7 +117,9 @@ const LATER = 10_000;
 const isForm = (t: Turn) => t.what === "question" && !t.tool;
 /** Does the end of this tool say that what `cur` asks is over? */
 function answers(cur: Turn, tool: string, agent: string, ms: unknown, now: number): boolean {
-  if (!cur.tool) return isForm(cur) ? tool.startsWith("mcp__") : /^(Bash|PowerShell|Monitor)$/.test(tool); // the other one: a sandboxed command's way to the network
+  // a form comes while its tool runs, so one that began after it is not the one. Not so for a sandboxed command's way to the network: that is a
+  // permission, and `duration_ms` leaves out the wait for one, so the command that asked may look as if it had begun later
+  if (!cur.tool) return isForm(cur) ? tool.startsWith("mcp__") && !(typeof ms === "number" && now - ms > (cur.since ?? cur.at)) : /^(Bash|PowerShell|Monitor)$/.test(tool);
   if ((cur.agent ?? "") !== agent) return false;
   return cur.tool === tool || (typeof ms === "number" && now - ms > (cur.since ?? cur.at) + LATER); // `duration_ms`: without the wait for a permission
 }
@@ -140,7 +143,11 @@ export function nextTurn(cur: Turn | null, event: string, input: Record<string, 
       if (asks && form === wasForm) return { ...cur!, at: now };
       return { s: "ask", at: now, what: form ? "question" : "permission", tool: "", agent: "", since: now, from, text: [form ? cut(words(input.message), WORDS_MAX) || ASKED.form : ASKED.permission] };
     }
-    case "Stop": return helpersWork(input.background_tasks) ? (asks && cur!.agent ? null /* one of them still asks */ : { s: "work", at: now, from }) : { s: "done", at: now, from, ...lastQuestion(input.last_assistant_message) };
+    case "Stop": {
+      const wakes = running(input.background_tasks, "subagent", "workflow"), over = wakes ? {} : { over: true as const };
+      if (wakes || running(input.background_tasks, "teammate")) return asks && cur!.agent ? (wakes === !cur!.over ? null : { ...cur!, over: undefined, ...over }) /* one of them still asks */ : { s: "work", at: now, from, ...over };
+      return { s: "done", at: now, from, ...lastQuestion(input.last_assistant_message) };
+    }
     case "StopFailure": return { s: "done", at: now, what: "error", from, error: TURN_ERRORS.find((e) => e === input.error) ?? "unknown", ...planOf(input.last_assistant_message) };
     case "Interrupt": return { s: "idle", at: now };
   }
@@ -157,7 +164,7 @@ export function readTurn(file: string): Turn | null {
     if (!STATES.includes(j?.s) || !Number.isFinite(j.at)) return null;
     const text = texts(j.text, QUESTIONS_MAX), rows = Array.isArray(j.choices) && j.choices.length <= QUESTIONS_MAX ? j.choices.map((c: unknown) => texts(c, CHOICES_MAX)) : [undefined], t: Turn = { s: j.s, at: j.at, tool: str(j.tool), agent: str(j.agent) };
     if (WHATS.includes(j.what)) t.what = j.what; if (time(j.since) !== undefined) t.since = j.since; if (time(j.from) !== undefined) t.from = j.from; if (TURN_ERRORS.includes(j.error)) t.error = j.error; if (typeof j.plan === "string" && /^[a-z]{1,20}$/.test(j.plan)) t.plan = j.plan;
-    if (text?.length) { t.text = text; if (rows.every(Boolean)) t.choices = rows; if (j.cut === true) t.cut = true; } if (j.closed === true) t.closed = true;
+    if (text?.length) { t.text = text; if (rows.every(Boolean)) t.choices = rows; if (j.cut === true) t.cut = true; } if (j.over === true) t.over = true; if (j.closed === true) t.closed = true;
     return t;
   } catch { return null; }
 }

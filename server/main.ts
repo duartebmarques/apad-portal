@@ -8,6 +8,7 @@ import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { APAD_DIR, HOT_KEYS, loadConfig, LOGIN_DIR_RULE, loginDirMisplaced, parseConfigText, RESTART_KEYS, resolvePath, SECRET_KEYS, setConfigValues, splitCommand } from "./config";
 import { Projects, transcriptTexts } from "./projects";
+import { Colours, COLOURS_FILE, ProjectLooks } from "./projectlook";
 import { GitChecker, type GitState } from "./gitcheck";
 import { Backups, copyOwners, copyStopped } from "./backup";
 import { Safety, type Held, type Part } from "./safety";
@@ -134,7 +135,7 @@ function installCheck() {
     // state belongs to another folder/machine: archive it (not shown, not resumable — their cwd/ids belong there)
     const arch = join(STATE, `foreign-${new Date().toISOString().replace(/[:.]/g, "-")}`);
     mkdirSync(arch, { recursive: true, mode: 0o700 });
-    for (const n of readdirSync(STATE)) if (!n.startsWith("foreign-")) { try { renameSync(join(STATE, n), join(arch, n)); } catch {} }
+    for (const n of readdirSync(STATE)) if (!n.startsWith("foreign-") && n !== COLOURS_FILE /* by the projects' names, so they hold on every computer that uses this folder */) { try { renameSync(join(STATE, n), join(arch, n)); } catch {} }
     console.error(`apad: the saved state came from ${prev.path === me.path ? "another machine" : prev.path} — archived to ${shortPath(arch)}; fresh token and session list`);
     // R11 (one folder, both systems): this computer's own earlier state comes back — each machine keeps its
     // sessions, token and history; nothing is mixed
@@ -218,7 +219,8 @@ function hostOk(req: Request): boolean {
 }
 
 // ---- projects / sessions / usage ----
-const projects = new Projects(cfg);
+const looks = new ProjectLooks(() => claudeDir(cfg)); // D140: what Claude Code keeps of each project
+const projects = new Projects(cfg, { colours: new Colours(join(STATE, COLOURS_FILE)), looks, used: () => sessions.used() });
 // sessions get credentials from the config only (childEnv strips inherited ones), so the config decides billing
 const billing = () => (cfg.apiKey ? "api" : "subscription");
 const usage = new UsageStore(STATE, billing);
@@ -280,13 +282,14 @@ function gatesSoon(ms = GATE_MS) { if (!GATE_MS || SAFE) return; clearTimeout(ga
 gatesSoon(); setInterval(() => gatesSoon(), 15 * 60e3).unref?.();
 // D135: the projects' mockups in the user's Penpot: after a session's turn, when a session starts, and once the token is there
 const penpot = new Penpot({ state: STATE, url: () => cfg.penpotUrl, token: () => (SAFE ? "" : cfg.penpotToken), secrets: logSecrets, ending: () => stopping, running: (id) => !!sessions.sessions.get(id)?.running, say: (path, mockups) => broadcast({ type: "penpot", path, mockups }) });
-const work = new Work(logSecrets, (id) => notes.called(id));
+const work = new Work(logSecrets, (id) => notes.called(id), (path, id) => looks.has(path, id));
 sessions.hide = (t) => hider(savedForms(logSecrets()))(t); // D131: what a session asks, as every text on the Work page
 /** Who works in a project (D139 a). With `parallel_check: no` Claude Code's own list is not read, and what goes on outside this APAD is not known. */
 function workWho(path: string): Who {
-  const mine = sessions.list().filter((s) => s.running && s.mode !== "task").map((s) => ({ sid: s.claudeSessionId, id: s.id, path: s.path, title: s.label || s.name, startedAt: Date.parse(s.startedAt), turn: s.turn && { s: s.turn.s, at: s.turn.at, what: s.turn.what } /* never what is asked: the board has its own words for it */, task: s.workTask })), listed = cfg.parallelCheck ? sessionsAlive(claudeDir(cfg)) : null;
+  const all = sessions.list(), mine = all.filter((s) => s.running && s.mode !== "task").map((s) => ({ sid: s.claudeSessionId, id: s.id, path: s.path, title: s.label || s.name, startedAt: Date.parse(s.startedAt), turn: s.turn && { s: s.turn.s, at: s.turn.at, what: s.turn.what } /* never what is asked: the board has its own words for it */, task: s.workTask })), listed = cfg.parallelCheck ? sessionsAlive(claudeDir(cfg)) : null;
   return { open: [...mine.filter((s) => samePath(s.path, path)), ...foreign.filter((f) => samePath(f.project, path)).map((f) => ({ sid: f.sessionId, id: null, title: f.name ?? "", startedAt: f.startedAt, turn: null }))],
-    alive: living(mine, foreign, listed), sure: listed !== null };
+    alive: living(mine, foreign, listed), sure: listed !== null,
+    by: all.filter((s) => s.workTask && s.claudeSessionId && samePath(s.path, path)).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map((s) => ({ task: s.workTask!, sid: s.claudeSessionId! })) };
 }
 const penpotAll = () => { for (const p of projects.names()) penpot.look(p.path, undefined, true); };
 // ---- D123 problem reports, the local half: the faults this server sees go into the journal (nothing is sent) ----
@@ -370,7 +373,10 @@ sessions.onChange = () => {
   for (const s of sessions.sessions.values()) if (s.meta.mode === "task" && !s.running && !tasksEnded.has(s.id)) { tasksEnded.add(s.id); void reprobe(); }
 };
 setTimeout(() => void reprobe(), 50);
-projects.onChange = () => broadcast({ type: "projects" });
+projects.onChange = looks.onChange = () => broadcast({ type: "projects" });
+// D140: when each project was used last, its conversations counted, and the sessions' names: at the start and every 5 minutes; after a turn's end below
+const lookRound = () => { looks.all(projects.names().map((p) => p.path)); void sessions.readTitles(); };
+setTimeout(lookRound, 0); setInterval(lookRound, 5 * 60e3).unref?.();
 sessions.onStateWarning = () => broadcast({ type: "config", info: configInfo() });
 if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true;
 if (testSwitch("APAD_TEST_TURNS") === "on") sessions.turnsKnown = true;
@@ -424,7 +430,7 @@ setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg)
 setInterval(() => sessions.pollTurns(), 1000); // D131: working, waiting for an answer, finished
 setInterval(() => { if (eventSockets.size) void work.tick((p) => (projects.resolve(p) ? workWho(p) : null), (path) => broadcast({ type: "work", path }), new Set([...eventSockets].flatMap((w) => w.data.work ?? []))).catch((e) => console.error("apad: work:", (e as Error).message)); }, 1000); // D139 (d)
 // D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on; not while helpers work on (D131 g)
-setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound && !d.goesOn) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); const at = (cfg.projectBackup || cfg.penpotToken) && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) { if (cfg.projectBackup) backupSoon(at.path); penpot.look(at.path, d.id); } } }, 1000); // D123 S8: a turn's end also collects its fault folder
+setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound && !d.goesOn) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); void sessions.readTitles(d.id); const of = sessions.sessions.get(d.id); if (of) looks.soon(of.meta.path); const at = (cfg.projectBackup || cfg.penpotToken) && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) { if (cfg.projectBackup) backupSoon(at.path); penpot.look(at.path, d.id); } } }, 1000); // D123 S8: a turn's end also collects its fault folder
 // Artifact copies: the sessions' PostToolUse hook hands each artifact publish over in <usage dir>/<id>.artifacts/; the
 // copy goes to the private repository (created private on first need with the settings' GitHub token, else the GitHub
 // CLI's); copies recorded earlier and not yet sent go at start.

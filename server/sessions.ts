@@ -6,6 +6,7 @@ import { TASKS } from "./tasks";
 import { playbookDir } from "./playbook";
 import type { ServerWebSocket } from "bun";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { lstat, open } from "node:fs/promises";
 import { constants as osConstants, homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { workDir, killTreeAsync, writeAtomic, ResizeSpare, startable, WIN } from "./os";
@@ -85,9 +86,10 @@ function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
   return { rest, own };
 }
 import { DISALLOWED, optionsOnly, SESSION_FLAGS, type Words } from "./options";
-import { transcriptPath } from "./projects";
+import { titleIn, TITLE_TAIL, transcriptPath } from "./projects";
 import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, limitReset, type UsageStore } from "./usage";
-import { limitOf, mayBeLimit, TURN_EVENTS, turnText, type Limit, type Turn } from "./turnmark";
+import { cut, limitOf, mayBeLimit, TURN_EVENTS, turnText, type Limit, type Turn } from "./turnmark";
+import { cut as shorten } from "./workrecord";
 
 export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean; /** events: the project whose work the page shows */ work?: string }
 type Viewer = ServerWebSocket<ViewerData>;
@@ -560,6 +562,23 @@ export class Session {
     return files.some((f) => saidSince(f, start));
   }
 
+  /** What its conversation is called, a key in it hidden; null = nothing yet. */
+  title: string | null = null;
+  private titleOf = { file: "", mark: "", prompt: true };
+  /** Reads that name where the conversation changed since the last look; true = it is another one now. */
+  async readTitle(): Promise<boolean> {
+    const file = this.transcriptFile(); if (!file) return false;
+    let st, tail; try {
+      st = await lstat(file); if (!st.isFile() || (this.titleOf.file === file && this.titleOf.mark === `${st.mtimeMs}:${st.size}`)) return false;
+      const h = await open(file, "r"); try { const buf = Buffer.alloc(Math.min(st.size, TITLE_TAIL)), { bytesRead } = await h.read(buf, 0, buf.length, st.size - buf.length); tail = buf.toString("utf8", 0, bytesRead); } finally { await h.close(); }
+    } catch { return false; }
+    const same = this.titleOf.file === file, t = titleIn(tail), was = this.title;
+    // a long answer can push the name out of the part that is read: it stays, and no prompt takes its place
+    if (t && !(same && t.prompt && !this.titleOf.prompt)) this.title = shorten(this.mgr.hide(cut(t.text.trim(), 2000)), 120) || null; else if (!same) this.title = null;
+    this.titleOf = { file, mark: `${st.mtimeMs}:${st.size}`, prompt: same && !this.titleOf.prompt ? false : t?.prompt ?? true };
+    return this.title !== was;
+  }
+
   /** Ended by itself with an error: not by the user, not by APAD; a task's end is its own result. */
   failed(): boolean { const m = this.meta; return m.state === "ended" && !m.closedByUser && m.mode !== "task" && (m.exitCode !== 0 || !!m.exitSignal); }
   /** The time of the newest thing of it that a user can have seen: a result, an error, a limit that has reset, its end. */
@@ -574,7 +593,7 @@ export class Session {
 
   info() {
     const m = this.meta;
-    return { id: m.id, name: this.name, path: m.path, label: m.label, workTask: m.workTask ?? null, mode: m.mode, extra: m.extra,
+    return { id: m.id, name: this.name, path: m.path, label: m.label, title: m.label || this.title, workTask: m.workTask ?? null, mode: m.mode, extra: m.extra,
       claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
       startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
       turn: this.turnInfo(), seenAt: m.seenAt ?? null, failed: this.failed(),
@@ -1026,7 +1045,21 @@ export class SessionManager {
     s.spawn(this.buildArgv(meta), this.cfg);
     this.sessions.set(meta.id, s);
     this.changed();
+    void this.readTitles(meta.id); // one that goes on has its name already
     return s;
+  }
+
+  /** The names of the conversations, of one session or all, where they changed; the pages are told. */
+  async readTitles(id?: string): Promise<void> {
+    let any = false; for (const s of id ? [this.sessions.get(id)] : [...this.sessions.values()]) if (s && await s.readTitle()) any = true;
+    if (any) this.told();
+  }
+
+  /** When APAD's sessions used each folder last, by its key(). The end of one that the server's own end interrupted is only when that was noticed. */
+  used(): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const { meta: m, turn } of this.sessions.values()) { if (m.mode === "task") continue; const k = key(m.path); out.set(k, Math.max(out.get(k) ?? 0, Date.parse(m.startedAt) || 0, turn?.at ?? 0, (m.state === "ended" && Date.parse(m.endedAt ?? "")) || 0)); }
+    return out;
   }
 
   private makeMeta(o: LaunchOpts): Meta {
@@ -1089,10 +1122,10 @@ export class SessionManager {
   }
 
   /** D111: the running sessions whose Claude Code finished a turn since the last call, with when. `goesOn`: it is
-   *  not finished, helpers work on or one of them asks (D131 g; the hook writes the turn's mark before this one). */
+   *  not finished, helpers work on or one of them asks, teammates left out (D131 g; the hook writes the turn's mark before this one). */
   pollDone(): { id: string; at: number; goesOn: boolean }[] {
     const out: { id: string; at: number; goesOn: boolean }[] = [];
-    for (const s of this.sessions.values()) { if (!s.running) continue; const at = this.usage.pollDone(s.id); if (at !== null) out.push({ id: s.id, at, goesOn: /^(work|ask)$/.test(this.usage.turn(s.id)?.s ?? "") }); }
+    for (const s of this.sessions.values()) { if (!s.running) continue; const at = this.usage.pollDone(s.id); if (at !== null) out.push({ id: s.id, at, goesOn: goesOn(this.usage.turn(s.id)) }); }
     return out;
   }
 
@@ -1132,7 +1165,7 @@ export class SessionManager {
       const u = this.usage.sessions.get(s.id)!;
       if (u.claudeSessionId && (u.claudeSessionId !== s.meta.claudeSessionId || u.transcriptPath !== s.meta.transcriptPath)) {
         s.meta.claudeSessionId = u.claudeSessionId; s.meta.transcriptPath = u.transcriptPath;
-        this.changed();
+        this.changed(); void this.readTitles(s.id);
       }
     }
     return any;
@@ -1177,6 +1210,8 @@ export class SessionManager {
     this.save();
   }
 }
+
+const goesOn = (t: Turn | null) => !!t && !t.over && (t.s === "work" || t.s === "ask");
 
 /** D95: the name Remote Control shows for a session: "‹device› · ‹project› · ‹label›" (helpers by their job). */
 export function rcName(device: string, meta: Pick<Meta, "mode" | "name" | "path" | "label" | "integrate">): string {

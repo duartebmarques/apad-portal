@@ -13,13 +13,19 @@ import { gitEnv } from "./integrate";
 import { findGitDir } from "./place";
 import { run } from "./os";
 import { lastRun } from "./projectgate";
+import type { Colours, ProjectLooks } from "./projectlook";
 
 export interface Project {
   name: string; path: string; root: string;
   git: { branch: string | null; dirty: boolean | null; /** the project's main branch is the one checked out */ main: boolean; /** D134: the newest recorded run of its self-test failed */ fails?: true } | null; // null = not a git repo; dirty null = unknown yet
   brain: boolean; // agent/STATUS.md
   claudeMd: boolean;
+  /** D140: its colour, a number into HUES (projectlook.ts) */ colour: number;
+  /** when it was used last (ms): the newest of APAD's own sessions there and of its conversations at Claude Code; null = never, or not known yet */ last: number | null;
+  /** how many conversations Claude Code keeps of it, those of open sessions too; null = not counted yet */ conversations: number | null;
 }
+/** What the list says beside git, all of it known already: `used` = when APAD's own sessions used each folder last, by its key(). */
+export interface About { colours: Pick<Colours, "of">; looks: Pick<ProjectLooks, "of">; used: () => Map<string, number> }
 
 const DIRTY_TTL = 25_000, FRESH_TTL = 5_000, GIT_TIMEOUT = 5_000, GIT_PARALLEL = 2;
 /** Never looks into a repository inside the project (a submodule): git would start there by its settings (gitsafe). */
@@ -53,7 +59,7 @@ export class Projects {
   private running = 0;
   onChange: () => void = () => {};
 
-  constructor(private cfg: Config) {}
+  constructor(private cfg: Config, private about: About | null = null) {}
 
   realRoots() { return this.cfg.roots.flatMap((r) => { const x = real(r); return x ? [x] : []; }); }
 
@@ -99,12 +105,14 @@ export class Projects {
   /** fresh = the caller is a visible page polling: git "dirty" older than 5 s is re-checked (QB-01). */
   list(fresh = false): { roots: string[]; projects: Project[] } {
     this.ttl = fresh ? FRESH_TTL : DIRTY_TTL;
-    const roots = this.realRoots(), out: Project[] = [];
-    for (const { name, path: p, root } of this.entries()) {
+    const roots = this.realRoots(), out: Project[] = [], all = this.entries(), colours = this.about?.colours.of(all.map((e) => e.name)), used = this.about?.used();
+    for (const [i, { name, path: p, root }] of all.entries()) {
       {
+        const seen = this.about?.looks.of(p) ?? null, last = Math.max(used?.get(key(p)) ?? 0, seen?.last ?? 0);
         out.push({ name, path: p, root, git: this.git(p),
           brain: existsSync(join(p, "agent", "STATUS.md")),
-          claudeMd: existsSync(join(p, "CLAUDE.md")) || existsSync(join(p, ".claude", "CLAUDE.md")) });
+          claudeMd: existsSync(join(p, "CLAUDE.md")) || existsSync(join(p, ".claude", "CLAUDE.md")),
+          colour: colours?.[i] ?? 0, last: last || null, conversations: seen?.ids.size ?? null });
       }
     }
     return { roots, projects: out };
@@ -159,7 +167,7 @@ export class Projects {
     let files: { id: string; f: string; mtime: number; size: number }[] = [];
     try {
       for (const n of readdirSync(dir)) {
-        const m = n.match(/^([0-9a-f-]{36})\.jsonl$/);
+        const m = TRANSCRIPT.exec(n);
         if (!m) continue;
         const f = join(dir, n);
         // regular files only — never follow a symlink out of Claude's folder (QB-06)
@@ -188,6 +196,9 @@ export function mainBranch(gitDir: string, now: string): string {
   return /^\[gate\][^[]*?^\s*main\s*=\s*(\S+)/m.exec(read("config"))?.[1] ?? /^ref: refs\/remotes\/origin\/(\S+)/.exec(read("refs/remotes/origin/HEAD"))?.[1] ?? (now === "master" ? "master" : "main");
 }
 
+/** A conversation's file at Claude Code, and its id. */
+export const TRANSCRIPT = /^([0-9a-f-]{36})\.jsonl$/;
+
 /** Claude Code names a project's transcript folder after its path with non-alphanumerics → '-'. */
 export function transcriptDirName(p: string) { return p.replace(/[^a-zA-Z0-9]/g, "-"); }
 
@@ -199,20 +210,29 @@ export function transcriptPath(cfg: Config, projectDir: string, claudeSessionId:
 function transcriptCwd(f: string, size: number): string | null {
   const n = Math.min(size, 64 * 1024), buf = Buffer.alloc(n);
   try { const fd = openSync(f, "r"); readSync(fd, buf, 0, n, 0); closeSync(fd); } catch { return null; }
-  for (const line of buf.toString("utf8").split("\n")) {
+  return cwdIn(buf.toString("utf8"));
+}
+/** The same in a text that may end within a line. */
+export function cwdIn(text: string): string | null {
+  for (const line of text.split("\n")) {
     if (!line.includes('"cwd":"')) continue;
     try { const j = JSON.parse(line); if (typeof j.cwd === "string") return j.cwd; } catch {}
   }
   return null;
 }
 
-/** Title from the tail of a transcript: custom title > AI title > last prompt. */
+/** Where a conversation's title stands: in its last part. */
+export const TITLE_TAIL = 256 * 1024;
 function transcriptTitle(f: string, size: number): string | null {
-  const n = Math.min(size, 256 * 1024);
+  const n = Math.min(size, TITLE_TAIL);
   const buf = Buffer.alloc(n);
   try { const fd = openSync(f, "r"); readSync(fd, buf, 0, n, size - n); closeSync(fd); } catch { return null; }
+  return titleIn(buf.toString("utf8"))?.text.replace(/\s+/g, " ").slice(0, 120) || null;
+}
+/** Title from the tail of a transcript, whole as it stands there: custom title > AI title > last prompt (`prompt`: only that). */
+export function titleIn(text: string): { text: string; prompt: boolean } | null {
   let custom: string | null = null, ai: string | null = null, last: string | null = null;
-  for (const line of buf.toString("utf8").split("\n")) {
+  for (const line of text.split("\n")) {
     if (!line.includes("itle\"") && !line.includes("\"lastPrompt\"")) continue;
     try {
       const j = JSON.parse(line);
@@ -222,7 +242,7 @@ function transcriptTitle(f: string, size: number): string | null {
     } catch {}
   }
   const t = custom ?? ai ?? last;
-  return t ? t.replace(/\s+/g, " ").slice(0, 120) : null;
+  return t ? { text: t, prompt: (custom ?? ai) === null } : null;
 }
 
 /** D94: the true text of a session's recent messages, for the select view's copy (the terminal shows Claude Code's own

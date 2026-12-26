@@ -31,6 +31,7 @@ const task = (title: string, state = "open", more = "") => `# Task: ${title}\nGo
 const LOG = "Log:\n- 2026-01-02 begun\n- 2026-01-03 14:30 built\n";
 const FAKE = ["sk", "live", "A1b2C3d4E5f6G7h8I9j0"].join("_"), SAVED = ["my", "own", "saved", "value"].join("."), GH = `gh${"p_"}${"A1b2C3d4E5".repeat(4)}`;
 const engine = () => new Work(() => [SAVED]);
+const sumOf = (t: string) => new Bun.CryptoHasher("sha256").update(t).digest("hex").slice(0, 12);
 const say = (l: Card[]) => l.map((c) => `${c.kind}:${c.id ?? c.title}:${c.state}`).join(" ");
 const cards = (b: Board) => [...b.planned, ...b.progress, ...b.done]; // what waits is in one of them too
 /** One part's error ends that part alone. */
@@ -50,7 +51,8 @@ try {
     const t = parseTask(`\ufeff# Task: a: b\r\n**State:** open\r\n## Log\r\n- 2026-01-03 14:30 x\r\n- 2026-01-02 y\r\n## Step 1: z\r\n- 2027-01-01 a plan\r\n`);
     check("Windows line ends, a byte order mark, bold keys, a log as a heading: read; the newest line of the log counts, a later section's dates do not", t.title === "a: b" && t.state === "open" && t.at === new Date(2026, 0, 3, 14, 30).getTime() && !t.day, t);
     const b = parseBacklog("# B\n- [todo] [idea] one — more — gain\n- [todo] two (task: t1)\n- [rejected] three\n- [todo] [asked] four\n- [todo] [asked]\nplain");
-    check("the backlog: open lines only, whose wish each is, its gain and its task", J(b) === J([{ text: "one — more", more: "gain", by: "claude", task: null }, { text: "two", more: "", by: "user", task: "t1" }, { text: "four", more: "", by: "user", task: null }]), b);
+    check("the backlog: open lines only, whose wish each is, its gain and its task", J(b) === J([{ text: "one — more", more: "gain", by: "claude", task: null, line: 2, sum: sumOf("- [todo] [idea] one — more — gain") }, { text: "two", more: "", by: "user", task: "t1", line: 3, sum: sumOf("- [todo] two (task: t1)") }, { text: "four", more: "", by: "user", task: null, line: 5, sum: sumOf("- [todo] [asked] four") }]), b);
+    const w = parseBacklog("\ufeff- [todo] a\r\n\r\n- [todo] b\r\n"); check("each with its line and that line's own sum, without its line break; Windows line ends too", J(w.map((x) => [x.line, x.sum])) === J([[1, sumOf("- [todo] a")], [3, sumOf("- [todo] b")]]), w);
   });
   await part("long lines", () => {
     const N = 250_000, sp = " ".repeat(N), lines = [`State: done${sp}x`, `State: ${"done ".repeat(N / 5)}x`, `State: done${".".repeat(N)}x`, `Part of: a${'"'.repeat(N)}b`, `# a${sp}\u2028b`, `#${sp}a\u2028b`, `Goal:${sp}a\u2028b`, `Needs you:${sp}no\u2028b`, `## Step 1${sp}x\u2028`, `Log:\n- ${sp}2026-01-02`];
@@ -426,6 +428,16 @@ try {
       cost = 0; const e = new Work(() => []), told: string[] = []; e.shows(d); await e.tick(() => who, (p) => { told.push(p); }, new Set([d])); for (let i = 0; i < 9; i++) { t += 1000; await e.tick(() => who, (p) => { told.push(p); }, new Set([d])); } check("a page that still shows a project after a restart is told once to ask again", J(told) === J([d]), told);
       told.length = 0; for (let i = 0; i < 9; i++) { t += 1000; await e.tick(() => null, (p) => { told.push(p); }, new Set([d])); } check("a project that is gone while a page shows it: told once, within the next look", J(told) === J([d]), told);
     } finally { performance.now = nowIs; }
+  });
+  await part("the session of a finished task", async () => {
+    const d = project("finished", true); commit(d, "feat: begun"); const id = (n: number) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`, there = new Set<string>(), asked: string[] = [], w = new Work(() => [], () => "", (at, s) => { asked.push(s); return at === d && there.has(s); });
+    const line = (t: string, run: number, sid: unknown, min: number) => ["start", "end"].map((e, i) => J({ v: 1, t: `2026-01-02T10:${String(min + i).padStart(2, "0")}:00Z`, e, run: String(run).padStart(12, "0"), task: t, stage: "backend", role: "backend", sid, ...(e === "end" ? { result: "pass", why: "x" } : {}) }) + "\n").join("");
+    for (const [n, s] of [["rec", "done"], ["bylist", "done"], ["hand", "done"], ["open", "open"]]) put(d, `agent/tasks/${n}.md`, task(n, s)); mkdirSync(pipe(d), { recursive: true });
+    writeFileSync(pipe(d, "t-rec.jsonl"), line("rec", 1, id(1), 0) + line("rec", 2, id(2), 10) + line("rec", 3, "../../../x", 20) + line("rec", 4, id(3), 30)); writeFileSync(pipe(d, "t-open.jsonl"), line("open", 5, id(1), 0));
+    const who: Who = { open: [], alive: [], sure: true, by: [{ task: "bylist", sid: id(5) }, { task: "bylist", sid: id(4) }, { task: "rec", sid: id(4) }] }, conv = async () => { const b = await w.board(d, who); return ["rec", "bylist", "hand", "open"].map((n) => cards(b).find((c) => c.id === n)?.conv?.[0] ?? "-").join(""); };
+    const none = await conv(); for (const n of [1, 2, 4]) there.add(id(n)); const some = await conv(); there.add(id(3)); const newest = await conv(); there.clear(); const gone = await conv();
+    check("a finished task names the session of its newest step whose conversation is still there, else the one opened for it; one done by hand, one not finished and one whose conversation is gone name none; what is no session's id is not looked for", none === "----" && some === "24--" && newest === "34--" && gone === "----" && !asked.some((s) => s.includes("/")), [none, some, newest, gone]);
+    const e = project("empty-lists"), noted = async (x: string) => { const b = await w.board(x); return [b.noted, b.empty].join(); }, bare = await noted(e); put(e, "agent/ideas/BACKLOG.md", "# B\n- [done] old\n"); const listed = await noted(e); check("a project without task files and plans says so; one whose list has nothing open keeps them all the same", bare === "false,true" && listed === "true,true" && await noted(d) === "true,false", [bare, listed]);
   });
   await part("Claude Code's own list", () => {
     const other = { pid: 1, cwd: "", sessionId: "ended", startedAt: 5, status: null, name: null, kind: null }, mine = [{ sid: "m", startedAt: 1 }, { sid: null, startedAt: 2 }]; check("a session known from the look a minute ago counts only where the list cannot be read now", J(living(mine, [other], [{ sid: "a", startedAt: 5 }]).map((x) => x.sid)) === J(["m", "a"]) && J(living(mine, [other], null).map((x) => x.sid)) === J(["m", "ended"]));
