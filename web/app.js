@@ -786,7 +786,7 @@
     } else out.push(`With your yes, APAD keeps private copies of your work ${acc}. Only you, and people you add, can open them.`, `<ul class="safe-list">${SAFE_UI.filter(([p]) => parts.includes(p)).map((x) => `<li><b>${x[1]}</b>${safeSay(x[3])}</li>`).join("")}</ul>`);
     if (more && parts.some((p) => more[p].earlier)) out.push("Work you made while this was off is sent too.");
     if (stopped.length) out.push(`${stopped.length === 1 ? "This stays off because you stopped it:" : "These stay off because you stopped them:"}`, `<ul class="safe-stopped">${stopped.map((x) => `<li><span>${esc(x.name)}</span><button type="button" data-stopped="${esc(x.path)}" aria-label="Open project ${esc(x.name)}">Open project</button></li>`).join("")}</ul>`);
-    out.push(`You can switch ${one ? "it" : "each part"} off later${hub.length ? "; what was sent stays until you delete it on GitHub" : ""}.`);
+    out.push(`${parts.includes("notes") ? "APAD cannot spot every password in a note. " : ""}You can switch ${one ? "it" : "each part"} off later${hub.length ? "; what was sent stays until you delete it on GitHub" : ""}.`);
     return out.map((x) => (x.startsWith("<ul") ? x : `<p>${x}</p>`)).join(" ");
   }
   /** Send an answer; true = kept. A yes that needs GitHub goes on to the sign-in where there is none. `account`: the one the text named; null = it
