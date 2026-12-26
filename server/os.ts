@@ -458,7 +458,7 @@ export async function gui(kind: GuiKind, title: string, text: string, stateDir?:
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   let page = join(stateDir ?? tmpdir(), "launch-message.html");
   try { checkWrite(page, "message page"); mkdirSync(stateDir ?? tmpdir(), { recursive: true }); writeFileSync(page, "x"); } catch { page = join(tmpdir(), "apad-launch-message.html"); }
-  try { writeFileSync(page, `<!doctype html><meta charset="utf-8"><title>APAD</title><body style="font:16px system-ui;max-width:42em;margin:3em auto;padding:0 1em;background:#070b12;color:#eef2f7;color-scheme:dark"><h1>${esc(title)}</h1><p>${esc(text).replace(/\n/g, "<br>")}</p></body>\n`); } catch {}
+  try { writeFileSync(page, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>APAD</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0c09;color:#f2f5ec;color-scheme:dark;font:14px/20px system-ui,sans-serif"><main style="box-sizing:border-box;max-width:min(560px,calc(100% - 40px));padding:24px;background:#131611;border-radius:24px;overflow-wrap:anywhere"><h1 style="margin:0 0 8px;font-size:18px;line-height:24px">${esc(title)}</h1><p style="margin:0;color:#b4baab">${esc(text).replace(/\n/g, "<br>")}</p></main></body>\n`); } catch {}
   await openUrl(page);
   return true;
 }

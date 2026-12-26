@@ -959,9 +959,10 @@ setInterval(() => {}, 1000);
     const at = gh.seen.length;
     const l0 = await call("GET", "/api/reports"), noTok = await fetch(b + "/api/reports").then((r) => r.status), cross = (await call("POST", "/api/reports/mode", { mode: "ask" }, { origin: "http://evil.example" })).status;
     const off = await call("POST", "/api/reports/send", { sig });
-    check("server: GET /api/reports while off: mode off, nothing confirmed, the row ready but not sendable; no request reached GitHub; the API needs the portal's token and refuses another origin; Send while off is refused",
-      l0.status === 200 && l0.j.mode === "off" && l0.j.firstSendConfirmed === false && l0.j.rows.some((x: any) => x.sig === sig && x.state === "ready" && x.canSend === false) && noTok === 401 && cross === 403 && off.status === 409 && gh.seen.length === at,
-      JSON.stringify({ l0: l0.j, noTok, cross, off }));
+    const asked = gh.seen.slice(at).map((x) => `${x.method} ${x.path}`).filter((x) => x !== "GET /user"); // whose the sign-in is: the server asks that at its start, reports on or off
+    check("server: GET /api/reports while off: mode off, nothing confirmed, the row ready but not sendable; no request of theirs reached GitHub; the API needs the portal's token and refuses another origin; Send while off is refused",
+      l0.status === 200 && l0.j.mode === "off" && l0.j.firstSendConfirmed === false && l0.j.rows.some((x: any) => x.sig === sig && x.state === "ready" && x.canSend === false) && noTok === 401 && cross === 403 && off.status === 409 && !asked.length,
+      JSON.stringify({ l0: l0.j, noTok, cross, off, asked }));
     const bad = [await call("POST", "/api/reports/mode", { mode: "loud" }), await call("GET", "/api/reports/preview?sig=nope"), await call("POST", "/api/reports/send", { sig: "x" }), await call("POST", "/api/reports/send", { sig, path: "carrier-pigeon" }), await call("POST", "/api/reports/dismiss", { sig, scope: "all" }), await call("POST", "/api/reports/mode", "x")];
     check("server: malformed input to each reports route is refused with 400 and a message naming the field", bad.every((x) => x.status === 400 && typeof x.j?.error === "string"), JSON.stringify(bad));
     // the report names the Claude Code version once the server's look at Claude Code is done: wait for it, so the

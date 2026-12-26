@@ -84,7 +84,7 @@ setInterval(() => {}, 1000);
     const quiet = await p.waitFor(`(()=>{const l=${row("alpha")};const d=l&&l.querySelector('.rules-done');return !!d&&/Rules updated (just now|\\d+ min ago) \\(\\d+ files?\\)/.test(d.textContent)&&!l.querySelector('.rules-due')&&!l.querySelector('.tag')})()`, 15000);
     await shot(p, "rules-quiet-line");
     await p.ev(`(()=>{${row("alpha")}.querySelector('.rd-undo').click();return 1})()`);
-    const asked = await p.waitFor(`document.getElementById('ask').open && /Undo the rules update of alpha/.test(document.getElementById('ask-text').textContent)`, 5000);
+    const asked = await p.waitFor(`document.getElementById('ask').open && /Undo the rules update of alpha/.test((document.getElementById('ask-title').textContent+' '+document.getElementById('ask-text').textContent))`, 5000);
     await p.ev(`(()=>{document.getElementById('ask-yes').click();return 1})()`);
     const undone = await p.waitFor(`document.getElementById('rules').open && /, undone /.test(${rulesText})`, 30000);
     check("automatic update: the row shows a quiet \"Rules updated (N files)\" line with Undo; Undo asks once and puts the files back (in the project too)", quiet && asked && undone && txt(join(alpha, "CLAUDE.md")) === alpha0 && g(alpha, "status", "--porcelain") === "",
@@ -158,6 +158,8 @@ setInterval(() => {}, 1000);
     const at0 = (await entry(gamma))?.checkedAt; await Bun.sleep(20);
     const rl = `document.getElementById('launch-rules')`, okTag = await p.ev(`(()=>{const r=${row("gamma")};if(r.querySelector('.tag, .rd-chip, .rd-now'))return false;r.querySelector('.item').click();const b=${rl}.querySelector('.lr-check');if(!b||!/^Rules files: up to date/.test(${rl}.textContent))return false;b.focus();b.click();return true})()`);
     const okSaid = await p.waitFor(`${rl}.querySelector('.lr-word')?.textContent==='Up to date'&&document.activeElement===${rl}.querySelector('.lr-check')`, 30000), at1 = (await entry(gamma))?.checkedAt;
+    // news of the rules draws the line anew: the button in use keeps the focus
+    await p.ev(`window.__was=document.activeElement;1`); await call("POST", "/api/project-update/check", { path: gamma }); const held = await p.waitFor(`!window.__was.isConnected&&document.activeElement===${rl}.querySelector('.lr-check')`, 30000);
     await p.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>{if(String(u)!=='/api/project-update/check')return f(u,o);window.fetch=f;return Promise.reject(new TypeError('Failed to fetch'))};${rl}.querySelector('.lr-check').click();return 1})()`);
     const notSaid = await p.waitFor(`/APAD is not answering/.test(${rl}.querySelector('.lr-word')?.textContent??'')`, 10000); await p.ev(`${closeProject}; 1`);
     // a wait the user has no choice in: a merge in progress (the marker git writes), gone before the commit below
@@ -169,7 +171,7 @@ setInterval(() => {}, 1000);
     rmSync(merging, { force: true }); g(lambda, "commit", "-qam", "committed now");
     await p.ev(`(()=>{${row("lambda")}.querySelector('.rd-now').click();return 1})()`);
     const rowUpd = await p.waitFor(`!!${row("lambda")}.querySelector('.rules-done') && !${row("lambda")}.querySelector('.rules-due')`, 60000);
-    check("Check now: a project whose rules are up to date has no mark on its row, and its dialog checks (the answer there, the focus kept; APAD not answering is said), on the row still waiting for a merge (\"Checked just now.\"), and once that has ended and the change is saved it brings the update; a row waiting for the user's change offers Save… instead", saves === "Save…" && okTag === true && okSaid && notSaid && !!at1 && at1 !== at0 && still && rowUpd, J({ saves, okTag, okSaid, notSaid, at0, at1, still, rowUpd, e: (await entry(lambda))?.state }));
+    check("Check now: a project whose rules are up to date has no mark on its row, and its dialog checks (the answer there, the focus kept, also when news of the rules draws the line anew; APAD not answering is said), on the row still waiting for a merge (\"Checked just now.\"), and once that has ended and the change is saved it brings the update; a row waiting for the user's change offers Save… instead", saves === "Save…" && okTag === true && okSaid && held && notSaid && !!at1 && at1 !== at0 && still && rowUpd, J({ saves, okTag, okSaid, held, notSaid, at0, at1, still, rowUpd, e: (await entry(lambda))?.state }));
 
     // a check that fails (a CLAUDE.md that is not text, for real): its cause in plain words, one action, Check now
     await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${row("theta")}.querySelector('.rules-due').click();return 1})()`);
@@ -193,15 +195,15 @@ setInterval(() => {}, 1000);
     // colours and causes (staged states): amber only for a choice, a failure red with its cause and Check now, an update ready plain
     const fake2 = (patch: string) => p.ev(`(()=>{const f=window.__rf||window.fetch;window.__rf=f;window.fetch=async(u,o)=>{const q=String(u).split('?')[0],r=await f(u,o);if(q!=='/api/project-update'&&q!=='/api/project-update/plan')return r;const j=await r.clone().json(),w=j.entry?{projects:[j.entry]}:j;(${patch})(w);return new Response(JSON.stringify(j),{status:r.status,headers:{'content-type':'application/json'}})};window.dispatchEvent(new Event('focus'));return 1})()`);
     const real = () => p.ev(`(()=>{if(window.__rf)window.fetch=window.__rf;window.dispatchEvent(new Event('focus'));return 1})()`);
-    const col = (sel: string) => `getComputedStyle(document.querySelector(${J(sel)})||document.body).color`, AMBER = "rgb(227, 179, 65)", RED = "rgb(252, 165, 165)";
+    const col = (sel: string) => `getComputedStyle(document.querySelector(${J(sel)})||document.body).color`, AMBER = "rgb(255, 184, 77)", RED = "rgb(255, 154, 122)";
     const chipCol = (n: string) => `getComputedStyle(${row(n)}.querySelector('.rd-chip')).color`;
-    const amberChoice = await p.ev(`${chipCol("eps")}===${J(AMBER)} && ${col("#home-pb")}===${J(AMBER)}`);
+    const amberChoice = await p.ev(`${chipCol("eps")}===${J(AMBER)} && ${col("#home-pb > b")}===${J(AMBER)}`);
     await fake2(`(w)=>{for(const e of w.projects){if(e.name==='eps'){e.state='error';e.cause='update';e.sentence="APAD could not update CLAUDE.md in eps: the disk is full. Free some space, then press Check now."}if(e.name==='gamma')e.state='can-update'}w.auto=false}`);
-    const red = await p.waitFor(`${chipCol("eps")}===${J(RED)} && /^update failed The disk is full\\. Free some space/.test(${row("eps")}.querySelector('.rd-in').textContent) && /^update ready/.test(${row("gamma")}.querySelector('.rd-chip').textContent) && ![${J(AMBER)},${J(RED)}].includes(${chipCol("gamma")}) && ${col("#home-pb")}!==${J(AMBER)}`, 15000);
+    const red = await p.waitFor(`${chipCol("eps")}===${J(RED)} && /^update failed The disk is full\\. Free some space/.test(${row("eps")}.querySelector('.rd-in').textContent) && /^update ready/.test(${row("gamma")}.querySelector('.rd-chip').textContent) && ![${J(AMBER)},${J(RED)}].includes(${chipCol("gamma")}) && ${col("#home-pb > b")}!==${J(AMBER)}`, 15000);
     await shot(p, "rules-row-failed");
     await p.ev(`(()=>{${row("eps")}.querySelector('.rules-due').click();return 1})()`);
     const failDlg = await p.waitFor(`document.getElementById('rules').open && /the disk is full/.test(document.getElementById('rules-err').textContent) && !document.getElementById('rules-check').hidden && ![...document.querySelectorAll('#rules button')].some((b)=>b.textContent==='Try again'&&b.getClientRects().length)`, 15000);
-    check("amber only for \"needs your choice\": a failed update is red, names its cause on the row and in its dialog and offers Check now; an update ready is plain", amberChoice === true && red && failDlg, J({ amberChoice, red, failDlg, row: await p.ev(`${row("eps")}.textContent`), eps: await p.ev(chipCol("eps")), gamma: await p.ev(chipCol("gamma")), note: await p.ev(col("#home-pb")) }));
+    check("amber only for \"needs your choice\": a failed update is red, names its cause on the row and in its dialog and offers Check now; an update ready is plain", amberChoice === true && red && failDlg, J({ amberChoice, red, failDlg, row: await p.ev(`${row("eps")}.textContent`), eps: await p.ev(chipCol("eps")), gamma: await p.ev(chipCol("gamma")), note: await p.ev(col("#home-pb > b")) }));
     // git's name and e-mail from a waiting project: the box is ticked for every repository, and only then
     await fake2(`(w)=>{for(const e of w.projects)if(e.name==='gamma'){e.state='waiting';e.cause='identity';e.sentence='Git has no name and e-mail on this computer yet.'}else if(e.name!=='alpha'){e.state='up-to-date';e.sentence=null;e.cause=null}}`);
     await p.ev(`(()=>{const f=window.fetch;window.fetch=async(u,o)=>String(u)!=='/api/health'?f(u,o):new Response(JSON.stringify({results:[{name:'git id',ok:'warn',detail:'no name and e-mail',fix:'form:git-identity:playbook'}]}),{status:200,headers:{'content-type':'application/json'}});${closeAll}return 1})()`);
@@ -252,7 +254,7 @@ setInterval(() => {}, 1000);
     // the words: renamed labels; the phone's start screen names the project
     const words = await p.ev(`(()=>({add:${addProjectButton}.textContent, np:/It starts with the newest rules; APAD keeps them current and tells you only when a choice is yours\\./.test(document.getElementById('newproj').textContent), old:/\\+ existing|Bring up to date|Bring up to the playbook|stamp/i.test(${thePanel}.textContent+${projectDialog}.textContent)}))()`) as any;
     await p.viewport(390, 844, 2, true); await Bun.sleep(600);
-    const homeOk = await p.waitFor(`(()=>{const h=document.getElementById('home-pb');return !h.hidden&&getComputedStyle(h).display!=='none'&&/^⚠ (1 project needs|2 projects need) (you|a choice): show me$/.test(h.textContent)})()`, 10000);
+    const homeOk = await p.waitFor(`(()=>{const h=document.getElementById('home-pb');return !h.hidden&&getComputedStyle(h).display!=='none'&&/^(1 project needs|2 projects need) (you|a choice)\\|Show me$/.test([...h.children].map((x)=>x.textContent).join('|'))})()`, 10000);
     await shot(p, "rules-home-phone");
     check("words: \"Add a project\", New project says it starts with the newest rules, no \"+ existing\"/\"Bring up to date\"/\"stamp\"; the phone's start screen says how many projects need the user, in the settings notice's form", words?.add === "Add a project" && !!words.np && !words.old && homeOk,
       J({ words, home: await p.ev(`document.getElementById('home-pb').textContent`) }));

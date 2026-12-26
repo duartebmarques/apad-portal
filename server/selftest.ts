@@ -302,6 +302,13 @@ async function phase1() {
   const st2 = await fetch(`${s1.base}/..%2fserver%2fmain.ts`);
   check("security: static traversal refused", st1.status === 404 && st2.status === 404, `${st1.status}/${st2.status}`);
   check("static: index served", (await (await fetch(`${s1.base}/`)).text()).includes("vendor/xterm/xterm.js"));
+  { // the typeface: the pinned files, as the page and an expired view fetch them
+    const F = join(APAD_DIR, "web", "vendor", "fonts"), pinned = [...readFileSync(join(F, "SOURCE.md"), "utf8").matchAll(/^- ([0-9a-f]{64}) (\S+\.woff2)$/gm)], css = readFileSync(join(APAD_DIR, "web", "app.css"), "utf8"), bad: string[] = [];
+    for (const [, sum, name] of pinned) { const r = await fetch(`${s1.base}/vendor/fonts/${name}`), b = await r.arrayBuffer();
+      if (new Bun.CryptoHasher("sha256").update(b).digest("hex") !== sum || r.headers.get("content-type") !== "font/woff2" || r.headers.get("access-control-allow-origin") !== "*" || !css.includes(name)) bad.push(name); }
+    const all = readdirSync(F).filter((f) => f.endsWith(".woff2")).sort();
+    check("typeface: served by APAD, each file the pinned one, none without its checksum, no address outside", pinned.length === 2 && !bad.length && JSON.stringify(all) === JSON.stringify(pinned.map((m) => m[2]).sort()) && !/url\(["']?(https?:)?\/\//.test(css), JSON.stringify({ bad, all }));
+  }
   // QA-10
   check("auth: ?token= refused on the API (Bearer only)", (await fetch(`${s1.base}/api/projects?token=${encodeURIComponent(s1.token)}`)).status === 401);
   const badHost = await fetch(`${s1.base}/api/projects`, { headers: { ...A, host: "evil.example" } });
