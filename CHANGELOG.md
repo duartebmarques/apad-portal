@@ -2,13 +2,10 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-The Work page is easier to skim, with private notes on it shows the steps from all your devices, and it no longer misses a check that ran after a last small fix.
+What is new in APAD can be read at any time, and with private notes on, the Work page shows what ran on all your devices.
 
 ### Added
 - **The way of a task from all your devices.** With private notes on, the steps recorded on one device show on the others after their next sync, as one way. A step that ran or runs elsewhere says so, for example *on Laptop*; when there is no fresh sign of it, the page says that its end is not known here.
-What is new in APAD can be read at any time, and the Work page is easier to skim.
-
-### Added
 - **What is new, always at hand**: APAD menu → Update shows the news of your version and of the earlier ones, also without a connection.
 
 ### Changed
