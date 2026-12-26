@@ -358,6 +358,8 @@ function serveStatic(pathname: string): Response {
   const file = resolve(WEB, "." + rel);
   if (!file.startsWith(WEB + sep)) return new Response("not found", { status: 404, headers: SEC_HEADERS });
   try { if (!statSync(file).isFile()) throw 0; } catch { return new Response("not found", { status: 404, headers: SEC_HEADERS }); }
+  // the typeface never changes under its name (web/vendor/fonts/SOURCE.md): kept by the browser, and open to the page of an expired view, whose origin is opaque
+  if (file.endsWith(".woff2")) return new Response(Bun.file(file), { headers: { "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable", "access-control-allow-origin": "*", ...SEC_HEADERS } });
   return new Response(Bun.file(file), { headers: { "cache-control": "no-cache", ...SEC_HEADERS } });
 }
 
@@ -490,9 +492,10 @@ const viewHeaders = (url: URL) => ({ "content-security-policy": viewCsp(VIEW_SEL
 // a wrong or expired key: a page in the portal's colours that says so and links the portal (its root asks for the login
 // as usual; this page itself has an opaque origin and holds nothing)
 const VIEW_EXPIRED = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>This view has expired · APAD</title>
-<style>html{color-scheme:dark}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#070b12;color:#eef2f7;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:30em;margin:24px;padding:24px 28px;background:#0f1622;border:1px solid #1f2a3b;border-radius:8px}h1{margin:0 0 8px;font-size:18px}p{margin:8px 0;color:#9aa6b6}
-a{display:inline-flex;align-items:center;min-height:44px;margin-top:12px;padding:0 18px;border-radius:6px;background:#a3e635;color:#0a0f05;font-weight:600;text-decoration:none}a:focus-visible{outline:2px solid #a3e635;outline-offset:2px}</style></head>
+<style>@font-face{font-family:Inter;src:url(/vendor/fonts/inter-4.1.woff2) format("woff2");font-weight:400 700}
+html{color-scheme:dark}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0c09;color:#f2f5ec;font:14px/20px Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:30em;margin:20px;padding:24px;background:#131611;border-radius:24px}h1{margin:0 0 8px;font-size:18px;line-height:24px}p{margin:8px 0;color:#b4baab}
+a{display:inline-flex;align-items:center;min-height:44px;margin-top:12px;padding:0 24px;border-radius:14px;background:#a3e635;color:#141c05;font-weight:600;text-decoration:none}a:hover{background:#b3ef4d}a:focus-visible{outline:2px solid #f2f5ec;outline-offset:2px}</style></head>
 <body><main><h1>This view has expired</h1><p>A view of an artifact copy works for one hour, and ends when APAD restarts.</p><p>Open APAD, then the copy again from APAD menu → Artifacts.</p><a href="/">Open APAD</a></main></body></html>\n`;
 function serveView(req: Request, url: URL): Response {
   const VIEW_HEADERS = viewHeaders(url);

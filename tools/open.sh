@@ -21,7 +21,7 @@ gui() { # gui <info|error|question> <title> <text> → for question: exit status
   prepare_launch
   local page="${STATE}/launch-message.html"
   [ -w "$STATE" ] || page="${TMPDIR:-/tmp}/apad-launch-message.html"
-  printf '<!doctype html><meta charset="utf-8"><title>APAD</title><body style="font:16px system-ui;max-width:42em;margin:3em auto;padding:0 1em;background:#070b12;color:#eef2f7;color-scheme:dark"><h1>%s</h1><p>%s</p></body>\n' \
+  printf '<!doctype html><meta charset="utf-8"><title>APAD</title><body style="font:14px/20px system-ui,sans-serif;max-width:560px;margin:48px auto;padding:0 20px;background:#0a0c09;color:#f2f5ec;color-scheme:dark"><h1>%s</h1><p>%s</p></body>\n' \
     "$(printf '%s' "$title" | sed 's/&/\&amp;/g;s/</\&lt;/g')" "$(printf '%s' "$text" | sed 's/&/\&amp;/g;s/</\&lt;/g;s/$/<br>/')" > "$page"
   for c in "xdg-open" "gio open" "kioclient5 exec" "kioclient exec"; do
     command -v "${c%% *}" >/dev/null 2>&1 || continue

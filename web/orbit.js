@@ -33,10 +33,12 @@ window.apadOrbit = (() => {
     systems: [["Make it one change", "Coordinator"], ["Run on every system", "Scripts"], ["Add it", "Coordinator"]], release: [["A last short check", "Scripts"], ["Pack and publish", "Release"], ["Check the download", "Release"]],
     hub: [["Is it real?", "Coordinator"], ["Who can fix it?", "Coordinator"], ["Send it there", "Coordinator"]], you: [["Only what is yours to decide", "You"]],
   };
-  const HUE = { Product: "#ffb38a", Architect: "#8fb8ff", Designer: "#ff9fce", Backend: "#ffc46b", Frontend: "#f7e36a", Docs: "#c9d3e2", Scripts: "#a3b1c6", Reviewer: "#d3a6ff", QA: "#7fe0d0", UX: "#ff8fb1", Release: "#9ee37d" };
+  // from teal over blue to pink: amber, red and green say how a task stands, never who works
+  const HUE = { Product: "#7fd6f5", Architect: "#8fb8ff", Designer: "#ff9fdf", Backend: "#b5a8ff", Frontend: "#eca4ff", Docs: "#c9d3e2", Scripts: "#a3b1c6", Reviewer: "#d3a6ff", QA: "#6fdccb", UX: "#f7c6ee", Release: "#c0eff0" };
   const RING = ["idea", "outcome", "design", "mockup", "build", "docs", "checks", "review", "use", "looks", "words", "systems", "release", "done"], ASK = ["checks", "review", "use", "looks", "words", "systems"];
   const ROUND = ["idea>outcome", "outcome>design", "design>mockup", "mockup>backend", "mockup>frontend", "backend>docs", "frontend>docs", "docs>checks", "checks>review", "review>use", "use>looks", "looks>words", "words>systems", "systems>release", "release>done", "done>idea"];
   const SHORT = ["backend>frontend", "outcome>backend", "outcome>frontend", "design>backend", "design>frontend", "use>systems"], FAINT = new Set([...SHORT, "done>idea", "mockup>you", "you>hub", "hub>you"]);
+  const ORDER = (k) => RING.indexOf(k === "backend" || k === "frontend" ? "build" : k);
   const VISITED = Object.keys(STATION).filter((k) => !["idea", "done", "hub", "you"].includes(k));
 
   // ---- words ----
@@ -65,10 +67,10 @@ window.apadOrbit = (() => {
     const w = tall ? 58 : 74, h = tall ? 33 : 35;
     RING.forEach((k, i) => {
       const u = at((i + 0.5) / RING.length), end = k === "idea" || k === "done";
-      if (k === "build") { n.backend = { ...u, x: u.x - (tall ? 0 : 6), y: u.y - (tall ? 32 : 44), w, h }; n.frontend = { ...u, x: u.x - (tall ? 0 : 22), y: u.y + (tall ? 46 : 50), w, h }; }
-      else n[k] = { ...u, w: end ? 36 : ASK.includes(k) ? w + (tall ? 6 : 8) : w, h: end ? 18 : h };
+      if (k === "build") { n.backend = { ...u, x: u.x - (tall ? 0 : 6), y: u.y - (tall ? 32 : 44), w, h }; n.frontend = { ...u, x: u.x + (tall ? 0 : 4), y: u.y + (tall ? 46 : 50), w, h }; }
+      else n[k] = { ...u, w: end ? 36 : ASK.includes(k) ? w + (tall ? 6 : 8) : w, h: end ? 18 : ASK.includes(k) ? h + 4 : h }; // a question's station holds four lines
     });
-    if (tall) { n.mockup.x -= 5; n.mockup.y -= 22; n.words.y += 17; n.backend.w = 66; n.backend.x += 8; n.frontend.x -= 28; for (const k of ["checks", "review", "use"]) n[k].x -= 3; } else n.backend.w = 78; // clear of their neighbours, and room for letters a tenth wider than here
+    if (tall) { n.mockup.x -= 7; n.mockup.y -= 22; n.words.y += 17; n.backend.w = 67; n.backend.x += 8; n.frontend.x -= 28; for (const k of ["checks", "review", "use"]) n[k].x -= 5; } else n.backend.w = 78; // clear of their neighbours, and room for letters a tenth wider than here
     n.hub = { x: cx, y: cy + (tall ? 30 : 22), w: tall ? 52 : 72, h: tall ? 52 : 72, round: true }; n.you = { x: tall ? 140 : cx - 182, y: tall ? cy - 158 : cy - 34, w: 27, h: 27, round: true };
     /** a curve as its points 2 units apart, so that a frame of the flight only looks them up */
     const way = (q, a, b, c, d) => {
@@ -85,10 +87,14 @@ window.apadOrbit = (() => {
     const BOW = tall ? [0.5, 0.2, -0.16, 0.12, -0.12, 0.3] : [0.45, 0.44, 0.3, 0.5, 0.34, 0.34]; SHORT.forEach((q, i) => bow(q, BOW[i]));
     for (const k of ASK) bow(`${k}>hub`, tall ? -0.12 : -0.16);
     for (const [q, t, d] of [["hub>backend", -0.2, -0.3], ["hub>frontend", 0.16, 0.2], ["hub>docs", 0.24, 0.3], ["mockup>you", 0.1, -0.22], ["you>hub", 0.22, -0.3], ["hub>you", 0.22, -0.3]]) bow(q, tall ? t : d);
-    if (tall) for (const [k, b, c, dy] of [["backend", [172, 330], [158, 118], 18], ["frontend", [222, 400], [196, 200], 10], ["docs", [264, 440], [240, 312], 12]]) { const h = n.hub, s = n[k]; way(`hub>${k}`, [h.x, h.y], b, c, [s.x - s.w, s.y + dy]); } // free of the stations below: they end at the left edge
+    if (tall) for (const [k, b, c, dy] of [["backend", [172, 330], [158, 118], 18], ["frontend", [222, 400], [196, 200], 10], ["docs", [258, 440], [236, 312], 12]]) { const h = n.hub, s = n[k]; way(`hub>${k}`, [h.x, h.y], b, c, [s.x - s.w, s.y + dy]); } // free of the stations below: they end at the left edge
     if (tall) { // around Screens, never behind it: it would look as if the task had been there
       way("backend>docs", [n.backend.x, n.backend.y], [374, n.backend.y + 30], [378, n.docs.y - 34], [n.docs.x, n.docs.y]);
       way("outcome>backend", [n.outcome.x, n.outcome.y], [150, n.outcome.y - 20], [150, n.backend.y + 10], [n.backend.x, n.backend.y]);
+    }
+    else { // the same across: past the mockup above it, the longer ones up between it and Screens
+      const { outcome: o, design: d, backend: b, hub: h } = n;
+      way("design>backend", [d.x, d.y], [d.x + 50, d.y - 105], [b.x - 160, b.y - 65], [b.x, b.y]); way("outcome>backend", [o.x, o.y], [o.x + 190, o.y + 130], [b.x - 170, b.y + 250], [b.x - 60, b.y]); way("hub>backend", [h.x, h.y], [h.x + 30, h.y - 160], [b.x - 105, b.y + 160], [b.x - 50, b.y]);
     }
     const drawn = Object.keys(ways); // the others are there only for a task that went that way
     for (const k of VISITED) for (const q of [`${k}>hub`, `hub>${k}`]) if (!ways[q]) bow(q, tall ? 0.14 : 0.2);
@@ -96,20 +102,21 @@ window.apadOrbit = (() => {
     // labels and the rocket's places stand where nothing else is
     const taken = Object.values(n).map((s) => [s.x - s.w - 2, s.y - s.h - 2, s.x + s.w + 2, s.y + s.h + 2]);
     const free = (b, also = []) => b[0] >= 2 && b[1] >= 2 && b[2] <= W - 2 && b[3] <= H - 2 && ![...taken, ...also].some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1]);
-    const labels = [], label = (text, kind, wide, spots) => { for (const [x, y] of spots) { const b = [x - wide / 2 - 3, y - 13, x + wide / 2 + 3, y + 6]; if (!free(b)) continue; taken.push(b); labels.push({ text, kind, x, y }); return; } };
-    for (const k of ASK) { const p = ways[`${k}>hub`].pts, s = []; for (let i = 0; i < p.length; i++) for (const dx of tall ? [0, -12, 12] : [12, -12, 0]) s.push([p[i][0] + dx, p[i][1] + 4]); label("no", "no", 16, s); }
+    const labels = [], label = (text, kind, wide, spots) => { for (const [x, y] of spots) { const b = [x - wide / 2 - 4, y - 14, x + wide / 2 + 4, y + 6]; if (!free(b)) continue; taken.push(b); labels.push({ text, kind, x, y, box: b }); return; } };
+    for (const k of ASK) { const p = ways[`${k}>hub`].pts, s = []; for (let i = 0; i < p.length; i++) for (const dx of tall ? [0, -12, 12] : [12, -12, 0]) s.push([p[i][0] + dx, p[i][1] + 4]); label("no", "no", 18, s); }
     const along = (q) => { const p = ways[q].pts, s = []; for (let i = 0; i < 40; i++) for (const dy of [4, -9, 17]) s.push([p[Math.round(p.length * (0.5 + (i % 2 ? -1 : 1) * i * 0.008))][0], p[Math.round(p.length * (0.5 + (i % 2 ? -1 : 1) * i * 0.008))][1] + dy]); return s; };
-    if (!tall) { label("no new screen", "hint", 84, along("design>frontend")); label("no screen changed", "hint", 108, along("use>systems")); label("only what is yours to decide", "hint", 172, [[n.you.x - 8, n.you.y + 47], [n.you.x - 40, n.you.y + 47]]); }
-    const size = tall ? 1.3 : 1.6, spots = {}, parked = [];
+    if (!tall) { label("no new screen", "hint", 94, along("design>frontend")); label("no screen changed", "hint", 122, along("use>systems")); label("only what is yours to decide", "hint", 184, [[n.you.x - 8, n.you.y + 47], [n.you.x - 40, n.you.y + 47]]); }
+    for (const q in ways) { const { pts, cut } = ways[q], v = pts[Math.max(0, cut - 3)]; ways[q].head = [v[0], v[1], 8]; } // its arrow's head lies in this circle
+    const size = tall ? 1.3 : 1.6, spots = {}, parked = [], tips = drawn.map((q) => ways[q].head), bare = (b) => !tips.some(([x, y, r]) => x + r > b[0] && x - r < b[2] && y + r > b[1] && y - r < b[3]);
     for (const k in n) {
       if (k === "idea" || k === "hub") continue;
       const s = n[k], up = k === "done", [l, r, t, b] = up ? [10.5, 10.5, 15, 11] : [23, 15, 10.5, 10.5], c = [];
-      for (const dx of [0, s.w * 0.4, -s.w * 0.4]) c.push([s.x + dx + (l - r) / 2 * size, s.y - s.h - b * size - 3], [s.x + dx + (l - r) / 2 * size, s.y + s.h + t * size + 3]);
+      for (const y of [s.y - s.h - b * size - 3, s.y + s.h + t * size + 3]) for (const dx of [0, 0.3, -0.3, 0.6, -0.6, ...(s.round ? [-0.9] : [])].map((f) => f * s.w)) c.push([s.x + dx + (l - r) / 2 * size, y]);
       for (const dy of [0, s.h * 0.6, -s.h * 0.6]) c.push([s.x - s.w - r * size - 3, s.y + dy], [s.x + s.w + l * size + 3, s.y + dy]);
-      const box = ([x, y]) => [x - l * size, y - t * size, x + r * size, y + b * size], best = c.find((p) => free(box(p), k === "frontend" ? parked : [])) || c[0];
+      const box = ([x, y]) => [x - l * size, y - t * size, x + r * size, y + b * size], open = c.filter((p) => free(box(p), k === "frontend" ? parked : [])), best = open.find((p) => bare(box(p))) || open[0] || c[0]; // on the head of an arrow only where no other place is
       spots[k] = { x: best[0], y: best[1], deg: up ? -90 : 0 }; if (k === "backend") parked.push(box(best));
     }
-    return { n, ways, drawn, labels, spots, size, W, H };
+    return { n, ways, drawn, labels, spots, size, box: tall ? `-4 0 ${W + 10} ${H}` : `0 -14 ${W} ${H - 8}` }; // the same margin on both sides, with room for the ring round a station in focus; above, for the smoke past the mockup
   }
   const forms = {}, form = (tall) => forms[tall] ||= layout(tall), one = (v) => +v.toFixed(1);
 
@@ -144,16 +151,18 @@ window.apadOrbit = (() => {
   // ---- smoke ----
   const ROCKETS = 6; // side by side at most
   const size = (m) => 3 + 13 * Math.min(1, Math.log(1 + m) / Math.log(301)), radius = (m) => 1.5 + size(m) * 0.9;
-  const WHITE = ["#56647b", "#b4c0d2", "#f3f6fb"], RED = ["#7a3f40", "#d98d86", "#ffd3cd"];
+  const WHITE = ["#292e25", "#494d44", "#5d605a"], RED = ["#3b241d", "#6b3d30", "#834f40"], OVER = ["#271d17", "#40291f", "#4c332a"]; // quiet: the way behind is never louder than where the task is; OVER: half as red, for a problem that is fixed
   const ring = (x, y, r) => `M${one(x - r)} ${one(y)}a${one(r)} ${one(r)} 0 1 0 ${one(2 * r)} 0a${one(r)} ${one(r)} 0 1 0 ${one(-2 * r)} 0`;
   /** Puffs along a way up to `d`: their shade, their body, their light. `step`: the size that sets their places, so that a
-   *  growing cloud swells where it is; while it flies the newest puffs are still small. */
-  function puffs({ q, pts }, d, R, step, flying) {
-    const seed = q.length * 7 + q.charCodeAt(0) + q.charCodeAt(q.length - 1) * 3, rnd = (i) => { const v = Math.sin(i * 127.1 + seed * 311.7) * 43758.5; return v - Math.floor(v); }; let a = "", b = "", c = "";
+   *  growing cloud swells where it is; while it flies the newest puffs are still small. `clear`: how far a point is from what
+   *  must stay readable, labels and heads of arrows; a puff beside one is smaller, one that would be a crumb is left out. */
+  function puffs({ q, pts }, d, R, step, flying, clear) {
+    const seed = q.length * 7 + q.charCodeAt(0) + q.charCodeAt(q.length - 1) * 3, rnd = (i) => { const v = Math.sin(i * 127.1 + seed * 311.7) * 43758.5; return v - Math.floor(v); }; const l = []; let a = "", b = "", c = "";
     for (let i = 0, t = step * 0.2; t <= d; i++, t += step * 0.52) {
-      const u = pts[Math.min(pts.length - 1, Math.round(t / 2))], g = flying ? Math.min(1, 0.3 + (d - t) / 90) : 1, k = rnd(i), z = R * (0.62 + 0.62 * k * k) * g, x = u[0] + (rnd(i + 50) - 0.5) * R * 0.95, y = u[1] + (rnd(i + 90) - 0.5) * R * 0.95;
-      a += ring(x, y + z * 0.1, z * 1.32); b += ring(x, y, z); if (i % 2) c += ring(x - z * 0.14, y - z * 0.24, z * 0.62);
+      const u = pts[Math.min(pts.length - 1, Math.round(t / 2))], g = flying ? Math.min(1, 0.3 + (d - t) / 90) : 1, k = rnd(i), x = u[0] + (rnd(i + 50) - 0.5) * R * 0.95, y = u[1] + (rnd(i + 90) - 0.5) * R * 0.95, room = (clear(x, y) - 1) / 1.42, z = Math.min(R * (0.62 + 0.62 * k * k) * g, room); if (room < Math.max(1, R * 0.5)) continue;
+      l.push([i, x, y, z]);
     }
+    l.forEach(([i, x, y, z], j) => { if (l.length > 1 && l[j - 1]?.[0] !== i - 1 && l[j + 1]?.[0] !== i + 1) return; a += ring(x, y + z * 0.1, z * 1.32); b += ring(x, y, z); if (i % 2) c += ring(x - z * 0.14, y - z * 0.24, z * 0.62); }); // one alone between two gaps is no smoke
     return [a, b, c];
   }
   const line = ({ pts }, d) => { let s = ""; for (let i = 0; i * 2 <= d && i < pts.length; i += 4) s += `${s ? "L" : "M"}${one(pts[i][0])} ${one(pts[i][1])}`; return s; };
@@ -166,17 +175,21 @@ window.apadOrbit = (() => {
     const c = (sx, sy) => [`${x + sx * (w - 18)} ${y + sy * h}`, `${x + sx * (w - 12)} ${y + sy * h} ${x + sx * (w - 9)} ${y + sy * (h - 5)}`], side = (sx, sy) => `L${x + sx * (w - 1)} ${y + sy * 5}Q${x + sx * (w + 1)} ${y} ${x + sx * (w - 1)} ${y - sy * 5}L${x + sx * (w - 9)} ${y - sy * (h - 5)}Q${x + sx * (w - 12)} ${y - sy * h} ${x + sx * (w - 18)} ${y - sy * h}`; // six sides, soft corners
     return [S("path", { class: "sh", d: `M${c(-1, -1)[0]}H${x + w - 18}Q${c(1, -1)[1]}${side(1, -1)}H${x - w + 18}Q${c(-1, 1)[1]}${side(-1, 1)}Z` })];
   }
+  /** round the station chosen or in focus: a ring that stands off from it, so that it is not taken for the one that says "now" */
+  const ringed = (parts) => parts.flatMap((e) => { if (e.getAttribute("class") !== "sh") return [e]; const [a, b] = ["ring", "gap"].map((c) => { const x = e.cloneNode(); x.setAttribute("class", c); return x; }); return [a, b, e]; });
   function rocket() {
     const flame = S("g", { class: "fire" }, S("circle", { class: "pulse", r: 15 }), S("path", { class: "flame", d: "M-9-3.6C-17-3-20 0-23 0C-20 0-17 3-9 3.6Z" }), S("path", { class: "flame hot", d: "M-9-1.8C-13-1.6-15 0-16 0C-15 0-13 1.6-9 1.8Z" }));
-    return S("g", { class: "rocket", "aria-hidden": "true" }, flame, S("path", { class: "fin", d: "M-5-5L-11-10.5L-9.5-3.5ZM-5 5L-11 10.5L-9.5 3.5Z" }), S("path", { fill: "#f4f7fb", d: "M15 0C10-6.5 0-7-9.5-4.5V4.5C0 7 10 6.5 15 0Z" }), S("path", { fill: "#b9c6d8", d: "M15 0C10 6.5 0 7-9.5 4.5V1.2C0 3 9 2.6 15 0Z" }), S("circle", { cx: 4, r: 2.7, fill: "#2f6fd6", stroke: "#0f1622" }));
+    return S("g", { class: "rocket", "aria-hidden": "true" }, flame, S("path", { class: "fin", d: "M-5-5L-11-10.5L-9.5-3.5ZM-5 5L-11 10.5L-9.5 3.5Z" }), S("path", { fill: "#f2f5ec", d: "M15 0C10-6.5 0-7-9.5-4.5V4.5C0 7 10 6.5 15 0Z" }), S("path", { fill: "#b4baab", d: "M15 0C10 6.5 0 7-9.5 4.5V1.2C0 3 9 2.6 15 0Z" }), S("circle", { cx: 4, r: 2.7, fill: "#2f6fd6", stroke: "#131611" }));
   }
 
   /** One drawing in `svg`. o: pick(station) = one was chosen, tick() = time went on, now() = the server's clock */
   function chart(svg, o) {
     const calm = matchMedia("(prefers-reduced-motion: reduce)"), off = new AbortController(), now = o.now || Date.now;
-    let task = null, came = 0, passed = new Set(), list = [], tall = null, L = null, at = 0, pos = 0, frame = 0, timer = 0, picked = "", put = null;
+    let task = null, came = 0, passed = new Set(), list = [], tall = null, L = null, at = 0, pos = 0, frame = 0, timer = 0, picked = "", put = null, keep = null;
     /** a step that runs, but gave no sign for long: each one of those side by side for itself */
     const silent = (v) => v.result === "running" && (!!v.quiet || (!!task.now && !!task.now.quiet && v.station === task.now.station)), works = (v) => v.result === "running" && !!task.now && task.now.state === "running" && !silent(v);
+    /** left out and the record proves that the change does not need it; the station says "skipped" either way, its panel which of the two */
+    const skipped = (k) => passed.has(k) && Array.isArray(task.due) && !task.due.includes(k) && ["design", "docs", "checks", "review", "use", "looks", "words", "release"].includes(k);
     /** no step that runs at this station gives signs */
     const mute = (k) => { const at_ = list.filter((l) => l.to === k && l.visit && l.visit.result === "running"); return at_.length ? at_.every((l) => silent(l.visit)) : !!task.now.quiet && k === task.now.station; };
     /** the minutes of a visit; one that runs goes on counting */
@@ -189,14 +202,14 @@ window.apadOrbit = (() => {
 
     // ---- what stays while the rocket flies ----
     function build() {
-      L = form(tall); svg.replaceChildren(); svg.setAttribute("viewBox", `0 0 ${L.W} ${L.H}`); svg.classList.toggle("tall", tall);
+      L = form(tall); svg.replaceChildren(); svg.setAttribute("viewBox", L.box); svg.classList.toggle("tall", tall);
       const id = `${svg.id || "orbit"}-arrow`, wires = S("g"), smoke = S("g", { class: "smoke" }), arrows = S("g"), labels = S("g"), nodes = S("g"), rockets = S("g");
       svg.append(S("defs", {}, S("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: "auto" }, S("path", { class: "tip", d: "M0 0L10 5L0 10Z" }))), wires, smoke, arrows, labels, nodes, rockets);
       put = { wires, smoke, arrows, rockets, id, ways: {}, nodes: {}, fleet: [], wired: new Set() };
       for (const q of L.drawn) wire(q);
-      for (const l of L.labels) labels.append(S("text", { class: `way ${l.kind}`, x: one(l.x), y: one(l.y) }, l.text));
+      for (const l of L.labels) labels.append(S("rect", { class: "patch", x: one(l.box[0]), y: one(l.box[1]), width: one(l.box[2] - l.box[0]), height: one(l.box[3] - l.box[1]), rx: 5 }), S("text", { class: `way ${l.kind}`, x: one(l.x), y: one(l.y) }, l.text));
       for (const k of ["idea", ...VISITED, "done", "hub", "you"]) {
-        const rows = [S("text", {}), S("text", { class: "who" }), S("text", { class: "sub" }), S("text", { class: "note" })], g = S("g", { class: "node", "data-n": k, tabindex: 0, role: "button" }, ...shape(k, L.n[k]), ...rows); nodes.append(g); put.nodes[k] = { g, rows };
+        const rows = [S("text", {}), S("text", { class: "who" }), S("text", { class: "sub" }), S("text", { class: "note" })], g = S("g", { class: "node", "data-n": k, tabindex: 0, role: "button" }, ...ringed(shape(k, L.n[k])), ...rows); nodes.append(g); put.nodes[k] = { g, rows };
       }
     }
     function wire(q, faint) {
@@ -207,38 +220,43 @@ window.apadOrbit = (() => {
     function trail(q) {
       if (put.ways[q]) return put.ways[q]; wire(q);
       const set = () => ({ puffs: [0.5, 0.92, 0.72].map((a) => S("path", { "fill-opacity": a })), line: S("path", { class: "unknown" }), full: false }), lies = set(), adds = set(), g = S("g", { "data-way": q }, ...lies.puffs, lies.line, ...adds.puffs, adds.line); put.smoke.append(g);
-      return put.ways[q] = { g, lies, adds, sum: 0, timed: false, flown: false, red: false, step: 0 };
+      return put.ways[q] = { g, lies, adds, sum: 0, timed: false, flown: false, red: false, open: false, step: 0 };
     }
-    function blow(q, set, d, m, red, step, flying) { // m null = the time is not known
-      const w = L.ways[q], p = m === null ? ["", "", ""] : puffs(w, d, radius(m), step, flying); p.forEach((s, i) => { set.puffs[i].setAttribute("d", s); set.puffs[i].setAttribute("fill", (red ? RED : WHITE)[i]); });
-      set.line.setAttribute("d", m === null ? line(w, d) : ""); set.line.classList.toggle("bad", red);
+    /** how far a point is from the labels and from the heads of all arrows, those of this task's own ways too */
+    function clearOf(x, y) {
+      keep ||= { heads: [...new Set([...L.drawn, ...list.flatMap((l) => l.ways)])].map((q) => L.ways[q].head), boxes: L.labels.map((l) => l.box) }; let far = Infinity;
+      for (const h of keep.heads) far = Math.min(far, Math.hypot(x - h[0], y - h[1]) - h[2]); for (const b of keep.boxes) far = Math.min(far, Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - y, 0, y - b[3]))); return far;
+    }
+    function blow(q, set, d, m, shade, step, flying) { // m null = the time is not known
+      const w = L.ways[q], p = m === null ? ["", "", ""] : puffs(w, d, radius(m), step, flying, clearOf); p.forEach((s, i) => { set.puffs[i].setAttribute("d", s); set.puffs[i].setAttribute("fill", shade[i]); });
+      set.line.setAttribute("d", m === null ? line(w, d) : ""); set.line.classList.toggle("bad", shade !== WHITE);
     }
     const clear = (set) => { if (set.on) { for (const e of [...set.puffs, set.line]) e.setAttribute("d", ""); set.on = set.full = false; } };
-    function lie(q) { const t = trail(q); if (!t.flown) return; const m = t.timed ? t.sum : null; if (m !== null) { t.step ||= radius(m); t.g.dataset.size = size(m).toFixed(1); } t.g.classList.toggle("red", t.red); blow(q, t.lies, L.ways[q].len, m, t.red, t.step, false); t.lies.on = true; }
+    function lie(q) { const t = trail(q); if (!t.flown) return; const over = t.red && !t.open, m = !t.timed ? null : over ? 0 : t.sum; if (m !== null) { t.step ||= radius(m); t.g.dataset.size = size(m).toFixed(1); } t.g.classList.toggle("red", t.red); t.g.classList.toggle("over", over); blow(q, t.lies, L.ways[q].len, m, !t.red ? WHITE : over ? OVER : RED, t.step, false); t.lies.on = true; }
 
     // ---- stations ----
     function station(k, cls) {
       const { g, rows } = put.nodes[k], s = L.n[k], here = list.slice(0, at).filter((l) => l.to === k && l.visit).map((l) => l.visit), last = here[here.length - 1], role = last ? roleOf(last) : STATION[k][1];
       const hush = !!last && last.result === "running" && !!task.now && task.now.state === "running" && mute(k), times = hush ? [] : here.map(minutes).filter((m) => m !== null), often = here.length > 1 ? `${here.length}×` : "", time = here.length ? [times.length ? spent(times.reduce((a, m) => a + m, 0)) : often || hush ? "" : "not timed", often].filter(Boolean).join(" · ") : k === "hub" ? "sends it on" : "";
       const state = cls || (k === "done" || !last ? (passed.has(k) && !last ? "past" : "") : last.result === "pass" ? "ok" : last.result === "fail" ? "back" : last.result === "stopped" ? "halt" : "been");
-      const texts = [STATION[k][0], role || "", time, { back: "found a problem", next: "next", unsure: "end not known", mute: "no sign" }[state] || ""], shown = texts.filter(Boolean).length, high = shown > 3 ? 16 : 18; let i = 0; // what a problem says stands in the middle of a six-sided one, where it is widest
-      for (const r of [0, 1, 3, 2]) { const e = rows[r]; if (e.textContent !== texts[r]) e.textContent = texts[r]; if (!texts[r]) continue; e.setAttribute("x", one(s.x)); e.setAttribute("y", one(s.y + (shown > 3 ? 5.5 : 4.5) + (i++ - (shown - 1) / 2) * high)); } rows[0].classList.toggle("tight", tall && texts[0].length > 15); rows[2].classList.toggle("tight", tall && ASK.includes(k) && time.length > 14); rows[3].classList.toggle("tight", tall && texts[3].length > 13); if (role) rows[1].style.fill = HUE[role] || "var(--fg2)";
+      const texts = [STATION[k][0], role || "", time, { back: "found a problem", next: "next", unsure: "end not known", mute: "no sign", past: "skipped" }[state] || ""], shown = texts.filter(Boolean).length, high = shown < 4 ? 18 : s.h > 36 ? 16 : 15; let i = 0; // what a problem says stands in the middle of a six-sided one, where it is widest
+      for (const r of [0, 1, 3, 2]) { const e = rows[r]; if (e.textContent !== texts[r]) e.textContent = texts[r]; if (!texts[r]) continue; e.setAttribute("x", one(s.x)); e.setAttribute("y", one(s.y + (shown > 3 ? 5.5 : 4.5) + (i++ - (shown - 1) / 2) * high)); } rows[2].classList.toggle("tight", tall && ASK.includes(k) && time.length > 14); rows[3].classList.toggle("tight", tall && texts[3].length > 13); if (role) rows[1].style.setProperty("--role", HUE[role] || "var(--fg2)");
       g.setAttribute("class", `node${state ? ` ${state}` : ""}${picked === k ? " pick" : ""}`); g.setAttribute("aria-pressed", String(picked === k));
       const said = here.length ? [here.length > 1 ? `${here.length} times` : "", times.length ? spent(times.reduce((a, m) => a + m, 0)) : hush ? "" : "time not recorded", { pass: "done", fail: "found a problem", running: cls === "wait" || cls === "mute" ? "" : "now", stopped: "stopped" }[last.result] ?? "result not recorded"] : [];
-      g.setAttribute("aria-label", [nameOf(k), role, ...said, { wait: "waiting", mute: "no sign for a while", next: "next", past: "passed by" }[state] || ""].filter(Boolean).join(", "));
+      g.setAttribute("aria-label", [nameOf(k), role, ...said, { wait: "waiting", mute: "no sign for a while", next: "next", past: "skipped" }[state] || ""].filter(Boolean).join(", "));
     }
     /** how a station stands once the rocket has arrived */
     const standing = (k) => (at < list.length || frame ? "" : stands(k));
     function stands(k) {
       const n = task && task.now; if (!n) return "";
-      if (k === "done") return n.state === "done" && task.state !== "off" ? "ok" : ""; if (k === "you") return task.state === "waiting" || task.state === "working" ? "cur" : ""; // `now` waits between two steps too
+      if (k === "done") return n.state === "done" && task.state !== "off" ? "ok" : ""; if (k === "you") return task.state === "waiting" ? "need" : task.state === "working" ? "cur" : ""; // `now` waits between two steps too
       if (n.state === "running" && (k === n.station || list.some((l) => l.to === k && l.visit && l.visit.result === "running"))) return mute(k) ? "mute" : "cur";
       if (n.state === "waiting") { if (task.state !== "waiting") return k === n.next ? "next" : ""; const l = list.findLast((x) => x.to === k && x.visit); return k === n.station && l && l.visit.result === "running" ? "wait" : ""; } // a step whose session asks waits too
       return k !== n.station ? "" : n.state === "stopped" ? "halt" : n.state === "unknown" ? "unsure" : "";
     }
-    /** what is drawn in amber once the rocket has arrived: "now", "you", "mute" (no sign), "halt" (stopped) */
-    function ambers() {
-      const out = new Set(); if (task) for (const k in STATION) { const s = stands(k), last = list.findLast((l) => l.to === k && l.visit); if (s === "cur") out.add(k === "you" && task.state === "waiting" ? "you" : "now"); else if (s === "mute" || s === "halt") out.add(s); else if (!s && last && last.visit.result === "stopped") out.add("halt"); }
+    /** the rings drawn once the rocket has arrived: light for "now"; amber for "you" (it waits), and dashed for "mute" (no sign), "halt" (stopped) */
+    function rings() {
+      const out = new Set(); if (task) for (const k in STATION) { const s = stands(k), last = list.findLast((l) => l.to === k && l.visit); if (s === "cur") out.add("now"); else if (s === "need") out.add("you"); else if (s === "mute" || s === "halt") out.add(s); else if (!s && last && last.visit.result === "stopped") out.add("halt"); }
       return out;
     }
     const stations = () => { for (const k in put.nodes) station(k, standing(k)); };
@@ -258,11 +276,14 @@ window.apadOrbit = (() => {
     }
 
     // ---- the flight: `at` legs lie there, `pos` is where the rocket is ----
+    /** a problem on its way to a fix that has not ended: its smoke is red in full. The smoke of one that is fixed is thin (the smallest there is) and half as red */
+    const fixing = (l) => l.red && (l.visit.result === "running" || (l.visit.result !== "pass" && l === list.findLast((x) => x.visit)));
     const blows = (l) => !!l.visit || l.to === "done", lasts = (l) => (l.visit ? minutes(l.visit) : 0); // the last stretch is no step: the smallest smoke; to “You” it only glides
     /** a leg lies there; `lay` false: its smoke is laid later, once for all legs of its way (`legsTo`) */
     function commit(l, lay = true) {
       for (const q of l.ways) for (const k of q.split(">")) if (k !== l.to && VISITED.includes(k) && !list.some((x) => x.visit && x.to === k)) passed.add(k);
-      const m = lasts(l), on = blows(l); for (const q of l.ways) if (on) { const t = trail(q), first = !t.flown; t.flown = true; t.red ||= l.red; if (m !== null && (l.visit || first)) { t.sum += m; t.timed = true; } } else wire(q, true); at++; if (on) for (const q of l.ways) { const t = trail(q); t.step = 0; clear(t.adds); if (lay) lie(q); } }
+      for (const k of VISITED) if (ORDER(k) < ORDER(l.to) && !list.some((x) => x.visit && x.to === k)) passed.add(k); // those a shorter way leads around too
+      const m = lasts(l), on = blows(l); for (const q of l.ways) if (on) { const t = trail(q), first = !t.flown; t.flown = true; t.red ||= l.red; t.open ||= fixing(l); if (m !== null && (l.visit || first)) { t.sum += m; t.timed = true; } } else wire(q, true); at++; if (on) for (const q of l.ways) { const t = trail(q); t.step = 0; clear(t.adds); if (lay) lie(q); } }
     function legsTo(n) { const q = new Set(list.slice(at, n).filter(blows).flatMap((l) => l.ways)); while (at < n) commit(list[at], false); for (const w of q) lie(w); }
     function draw() {
       const upto = Math.min(list.length, Math.floor(pos)); while (at < upto) { const l = list[at]; commit(l); station(l.to, ""); }
@@ -271,12 +292,12 @@ window.apadOrbit = (() => {
       for (const q of l.ways) {
         const w = L.ways[q], t = trail(q), d = Math.min(need, w.len); if (need <= 0) break; need -= w.len;
         const c = Math.min(w.pts.length - 1, Math.round(d / 2)), u = w.pts[c], v = w.pts[Math.max(0, c - 2)], x = w.pts[Math.min(w.pts.length - 1, c + 2)]; r = { x: u[0], y: u[1], deg: Math.atan2(x[1] - v[1], x[0] - v[0]) * 180 / Math.PI };
-        if (t.adds.full || !blows(l)) continue; const sum = m === null || (!l.visit && t.flown) ? (t.timed ? t.sum : null) : t.sum + m; blow(q, t.adds, d, sum, l.red || t.red, sum === null ? 0 : radius(sum), d < w.len); t.adds.on = true; t.adds.full = d >= w.len;
+        if (t.adds.full || !blows(l)) continue; const red = l.red || t.red, over = red && !t.open && !fixing(l), all_ = m === null || (!l.visit && t.flown) ? (t.timed ? t.sum : null) : t.sum + m, sum = over && all_ !== null ? 0 : all_; blow(q, t.adds, d, sum, !red ? WHITE : over ? OVER : RED, sum === null ? 0 : radius(sum), d < w.len); t.adds.on = true; t.adds.full = d >= w.len;
       }
       fleet([{ ...r, on: blows(l) }, ...besides(l).map((k) => ({ ...L.spots[k], on: !mute(k), still: true }))]);
     }
     /** drawn anew up to `pos`, for new data or the other shape */
-    function redraw() { at = 0; passed = new Set(); for (const q in put.ways) { put.ways[q].g.remove(); } put.ways = {}; legsTo(Math.min(list.length, Math.floor(pos))); stations(); if (frame) draw(); else rest(); }
+    function redraw() { keep = null; at = 0; passed = new Set(); for (const q in put.ways) { put.ways[q].g.remove(); } put.ways = {}; legsTo(Math.min(list.length, Math.floor(pos))); stations(); if (frame) draw(); else rest(); }
     function land() { cancelAnimationFrame(frame); frame = 0; svg.classList.remove("flying"); pos = list.length; legsTo(list.length); stations(); rest(); }
     function fly(from = 0) {
       cancelAnimationFrame(frame); frame = 0; if (calm.matches || !list.length || from >= list.length) { pos = list.length; redraw(); return; }
@@ -295,7 +316,7 @@ window.apadOrbit = (() => {
     const hit = (e) => { const g = e.target.closest("[data-n]"); if (g) o.pick(picked === g.dataset.n ? "" : g.dataset.n); };
     svg.addEventListener("click", hit, { signal: off.signal }); svg.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && !e.repeat) { e.preventDefault(); hit(e); } }, { signal: off.signal });
     calm.addEventListener("change", () => { if (calm.matches && frame) land(); }, { signal: off.signal });
-    const fit = (wide) => { const t = wide < 1000; if (!wide || t === tall) return; tall = t; build(); redraw(); }, seen = new ResizeObserver((e) => fit(e[0].contentRect.width));
+    const fit = (wide) => { const t = wide < 1000; if (!wide || t === tall) return false; tall = t; build(); redraw(); return true; }, seen = new ResizeObserver((e) => { if (fit(e[0].contentRect.width) && o.tick) o.tick(); }); // the other form: its stations stand elsewhere
     timer = setInterval(grow, 2000);
     return {
       /** Shows a task, null = the pipeline alone; `flying`: from its start, else only what came since the last answer. */
@@ -304,7 +325,7 @@ window.apadOrbit = (() => {
         if (!had || (again && list.length > had)) fly(had); else if (frame) { pos = Math.min(pos, list.length); redraw(); } else { pos = list.length; redraw(); }
         if (seen) seen.observe(svg.parentNode);
       },
-      choose, fly: () => fly(), stop: () => { if (frame) land(); }, ambers, silent, minutes, legs: () => list, passed: (k) => passed.has(k), unknown: () => list.some((l) => l.visit && minutes(l.visit) === null && l.ways.length > 0),
+      choose, fly: () => fly(), stop: () => { if (frame) land(); }, rings, silent, minutes, legs: () => list, passed: (k) => passed.has(k), skipped, unknown: () => list.some((l) => l.visit && minutes(l.visit) === null && l.ways.length > 0),
       end() { cancelAnimationFrame(frame); clearInterval(timer); seen.disconnect(); off.abort(); },
     };
   }

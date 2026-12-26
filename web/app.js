@@ -6,6 +6,8 @@
   // The browser says "closed" of a dialog only with its next frame. One that is open again by then is a new question: the late word is not about it
   document.addEventListener("close", (e) => { if (e.target instanceof HTMLDialogElement && e.target.open) e.stopImmediatePropagation(); }, true);
   const enc = new TextEncoder();
+  /** Every time of day on the page, as the person's own language writes it; `day`: with it, the parts of the date (DAY: all of them) */
+  const DAY = { year: "numeric", month: "short", day: "numeric" }, clock = (t, day) => new Date(t).toLocaleString(undefined, { ...day, hour: "numeric", minute: "2-digit" });
 
   // ---- token: ?token= once, then localStorage — stored only once the server accepted it ----
   let token = "", tokenSaved = false;
@@ -18,11 +20,14 @@
     history.replaceState(null, "", location.pathname + (qs.toString() ? "?" + qs : "") + location.hash);
   }
 
+  /** Is the page surely on the computer that runs APAD, where a double-click opens it signed in? Decides the words of the locked page and nothing else */
+  const onComputer = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && !matchMedia("(max-width: 720px), (pointer: coarse)").matches;
   function showLogin(msg) {
+    const here = onComputer(); $("login-here").hidden = !here; $("login-lead").hidden = $("login-else").hidden = here;
     $("login").hidden = false;
     let changed = false; try { changed = localStorage.getItem("apad.tokenChanged") === "1"; } catch {}
     // QC-13: after a restart that changed the token, say so and where the new login URL is
-    $("login-error").textContent = changed ? "The password for this page changed with the restart. Double-click APAD in the APAD folder, or type the new one." : msg || "";
+    $("login-error").textContent = changed ? `The password for this page changed with the restart. ${here ? "Double-click APAD in the APAD folder, or type the new one" : "Type the new one"}.` : msg || "";
     $("login-token").focus();
   }
   $("login-form").addEventListener("submit", (e) => {
@@ -90,6 +95,7 @@
   }
 
   // ---- terminal ----
+  const pageGround = () => { const c = getComputedStyle(document.documentElement).getPropertyValue("--page").trim(); return { background: c, cursorAccent: c }; };
   const term = new Terminal({
     allowProposedApi: true, // unicode11
     cursorBlink: false,
@@ -97,11 +103,11 @@
     fontSize: matchMedia("(max-width: 720px)").matches ? 12 : 14,
     scrollback: 10000,
     theme: {
-      background: "#070b12", foreground: "#d6dde6", cursor: "#d6dde6", cursorAccent: "#070b12", // D3a: the page's background; content colours unchanged
-      selectionBackground: "#3b4a63",
+      ...pageGround(), foreground: "#d6dde6", cursor: "#d6dde6", // D3a: the page it lies on; content colours unchanged but brightBlack, which was too dark to read
+      selectionBackground: "#41473b", selectionForeground: "#f2f5ec",
       black: "#1c2128", red: "#ff7b72", green: "#3fb950", yellow: "#d29922", blue: "#58a6ff",
       magenta: "#bc8cff", cyan: "#39c5cf", white: "#b1bac4",
-      brightBlack: "#6e7681", brightRed: "#ffa198", brightGreen: "#56d364", brightYellow: "#e3b341",
+      brightBlack: "#858c7c", brightRed: "#ffa198", brightGreen: "#56d364", brightYellow: "#e3b341",
       brightBlue: "#79c0ff", brightMagenta: "#d2a8ff", brightCyan: "#56d4dd", brightWhite: "#f0f6fc",
     },
   });
@@ -122,6 +128,7 @@
       term.loadAddon(gl);
     } catch { /* DOM renderer fallback */ }
   }
+  matchMedia("(max-width: 720px)").addEventListener("change", () => { term.options.theme = { ...term.options.theme, ...pageGround() }; }); // a phone's page has another ground
   window.apad = { term }; // console/debug handle
 
   let ws = null, current = null, wantOpen = false, retry = null;
@@ -442,7 +449,7 @@
     try { await navigator.clipboard.writeText(t); } catch { if (!document.execCommand("copy")) { say("This browser did not allow copying: use its own Copy"); return; } }
     closeSelect();
     const k = $("keys").querySelector('[data-k="select"]'), was = k.textContent; // a short ✓ where the finger is
-    k.textContent = "\u2713"; k.title = `Copied ${t.length} characters`; setTimeout(() => { k.textContent = was; k.title = "Select and copy text (or press and hold on the terminal)"; }, 1500);
+    k.innerHTML = ic("tick"); k.title = `Copied ${t.length} characters`; setTimeout(() => { k.textContent = was; k.title = "Select and copy text (or press and hold on the terminal)"; }, 1500);
   }
   function closeSelect() { const v = $("selview"); if (!v || v.hidden) return; v.hidden = true; document.body.classList.remove("selecting"); $("keys").querySelector('[data-k="select"]').classList.remove("on"); getSelection().removeAllRanges(); if (selWasFocused) term.focus(); }
   window.apad.openSelect = openSelect; window.apad.closeSelect = closeSelect;
@@ -504,8 +511,9 @@
   applyKeys();
 
   // ---- banner (ended / interrupted / reconnecting) ----
-  function banner(text, action) {
-    const b = $("banner");
+  /** `bad`: APAD itself does not answer, in the red it is said in everywhere */
+  function banner(text, action, bad) {
+    const b = $("banner"); b.classList.toggle("n-bad", !!bad);
     b.replaceChildren();
     if (!text) { b.hidden = true; return; }
     const span = document.createElement("span"); span.textContent = text; b.append(span);
@@ -543,16 +551,16 @@
   /** the project, then the session's own name when it has one: the same order in the sidebar and in the bar */
   const fullTitle = (s, sep = " — ") => [s.name, s.label !== s.name && s.label].filter(Boolean).join(sep);
   // ---- D95-D97: the session's chips (Remote Control, git, other sessions); a tap says more, with what can be done ----
-  function chip(id, show, text, cls, title, run) {
+  function chip(id, show, text, cls, title, run, sign) {
     const c = $(id); c.hidden = !show; if (!show) return;
-    c.textContent = text; c.className = "chip" + (cls ? " " + cls : ""); c.title = title; c.setAttribute("aria-label", title); c.onclick = run;
+    c.textContent = text; if (sign) c.insertAdjacentHTML("afterbegin", `${ic(sign, 1)} `); c.className = "chip" + (cls ? " " + cls : ""); c.title = title; c.setAttribute("aria-label", title); c.onclick = run;
   }
   // a phone's bar has room for one chip: the one that matters most; with more of them a tap shows them all
   const CHIPS = ["gs-chip", "par-chip", "git-chip", "rc-chip"];
   function foldChips() {
     const up = CHIPS.map($).filter((c) => !c.hidden), top = up.find((c) => c.id === "gs-chip" || c.classList.contains("warn")) || up[0], all = $("all-chip");
     all.hidden = !top; if (!top) { document.body.classList.remove("chips-open"); return; }
-    all.className = `chip${top.classList.contains("warn") || top.id === "gs-chip" ? " warn" : top.classList.contains("ok") ? " ok" : ""}`; all.innerHTML = `${top.innerHTML.replace(" ▸", "")}${up.length > 1 ? " ▾" : ""}`;
+    all.className = `chip${top.classList.contains("warn") || top.id === "gs-chip" ? " warn" : top.classList.contains("ok") ? " ok" : ""}`; all.innerHTML = `${top.id === "gs-chip" ? top.innerHTML.replace(/ <svg[^]*$/, "") : top.innerHTML}${up.length > 1 ? ` ${ic("down", 1)}` : ""}`;
     all.setAttribute("aria-label", up.length > 1 ? `${top.textContent} and ${up.length - 1} more about this session` : top.getAttribute("aria-label") || top.textContent);
     all.onclick = (e) => { if (up.length < 2) { top.click(); return; } e.stopPropagation(); all.setAttribute("aria-expanded", String(document.body.classList.toggle("chips-open"))); };
   }
@@ -674,14 +682,14 @@
     return [`You are signed in to GitHub as ${esc(n.now)}. APAD still uses the saved token${n.was && n.was.toLowerCase() !== n.now.toLowerCase() ? ` of ${esc(n.was)}, another account` : ""}.`, [use(USE_SIGN_IN), { label: "Keep the token", quiet: true, run: seen }]];
   }
   /** the choice between two accounts as a note on the start page: topnote's arguments; `not`: the button that leaves it open */
-  function choiceNote(not) { const c = accountChoice(); return c && [safeNote(`<p class="safe-moved">${c.html}</p>${c.goes ? ` <p>${c.goes}</p>` : ""}`), [{ label: c.yes, run: () => c.run() }, { ...backTo(c.back), quiet: true }, not], "warn"]; }
+  function choiceNote(not) { const c = accountChoice(); return c && [safeNote(`<p class="safe-moved">${c.html}</p>${c.goes ? ` <p>${c.goes}</p>` : ""}`), [{ label: c.yes, run: () => c.run() }, { ...backTo(c.back), quiet: true }, not], "warn", "Which GitHub account?"]; }
   // the one GitHub sign-in; without the GitHub tools: getting them (Windows), else the page with the other way
   /** `as`: the account to sign in as, where it is to be a certain one */
   async function goGitHub(as) { if (!info.ghCli && !tasks.length) await loadTasks(); if (info.ghCli) confirmTask("gh-login", typeof as === "string" ? as : ""); else if (tasks.some((t) => t.id === "install-gh")) confirmTask("install-gh"); else openMenu("signin"); }
   function renderCopy(c) {
     const el = $("launch-copy"); el.hidden = !c; el.replaceChildren(); if (!c) { onlyHere = false; return; }
-    const time = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), last = c.at ? `, last copy ${new Date(c.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
-    const word = { ok: `up to date, branch ${c.branch} (${time(c.at)}).`, working: c.url ? "new commits are being sent." : "being made.", stopped: `stopped for this project${last}.`, off: `switched off${last}.` }[c.state] || (c.needs || c.signin ? "waits for you." : "waits, APAD tries again by itself.");
+    const last = c.at ? `, last copy ${clock(c.at, DAY)}` : "";
+    const word = { ok: `up to date, branch ${c.branch} (${clock(c.at)}).`, working: c.url ? "new commits are being sent." : "being made.", stopped: `stopped for this project${last}.`, off: `switched off${last}.` }[c.state] || (c.needs || c.signin ? "waits for you." : "waits, APAD tries again by itself.");
     const only = c.state === "off" && !c.at, pick = c.state === "waits" && accountChoice(["backup"]) ? accountChoice() : null; if (only !== onlyHere) { onlyHere = only; if (launchGitView && pkey(launchGitView.path) === pkey(c.path)) renderLaunchGit(launchGitView); }
     if (pick) { el.append("Private copy on GitHub: waits for you. ", choiceEl(pick, (why) => { $("launch-err").textContent = why; if (!why && launchProject) loadCopy(launchProject); })); return; }
     const acts = nEl("span", "ln-acts"); // the buttons, on a line of their own
@@ -706,7 +714,7 @@
   const loadGate = (p) => api("/api/gate?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderGate(r.gate); }).catch(() => {});
   function renderGate(v) {
     const el = $("launch-gate"); el.hidden = !v; el.replaceChildren(); if (!v) return; const part = v.state === "partly", on = part || v.state === "on";
-    const when = v.at ? new Date(v.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+    const when = v.at ? clock(v.at, DAY) : "";
     const test = { passes: `passes (${when}).`, fails: `fails (${when}).`, changed: `passed on ${when}, but files changed since.`, never: "never run.", none: "none yet. Until there is one, the main branch takes any code." }[v.test];
     el.append(on ? `Self-test: ${test}${v.branch ? ` The latest work is on the branch ${v.branch}, not on ${v.main} yet.` : ""}${part ? ` ${partly(v.missing || [])}` : ""}` : v.state === "own" ? "Safety checks off: this project has checks of its own." : `Safety checks off: ${v.why || "changes are not checked"}.`); if (v.state === "own") return;
     const acts = nEl("span", "ln-acts"); el.append(" ", acts); if (on && v.test === "fails") acts.append(askLine("Ask Claude to fix it", "The last run of this project's self-test failed. Its command is in agent/TOOLS.md. Run it with git selftest, find the cause and fix it without making the test weaker. Run it again until it passes, save the work in the project's history, and tell me in plain words what was wrong."));
@@ -801,7 +809,7 @@
       let account = ""; // the one the text names: the yes is for that one, whatever this page learned meanwhile
       let was = ""; // that account, once the server said that it is another one now
       const d = $("safe"), back = $("safe-back"), draw = (why = "") => {
-        account = info.safety.login; const m = safeMoved(parts, was), b = m && backTo(m.back); $("safe-title").textContent = parts.length === 1 ? SAFE_TITLE[parts[0]] : "Keep my work safe?";
+        account = info.safety.login; const m = safeMoved(parts, was), b = m && backTo(m.back); $("safe-title").textContent = m && account ? `${keepIn(parts, account)}?` : parts.length === 1 ? SAFE_TITLE[parts[0]] : "Keep my work safe?";
         $("safe-err").innerHTML = m ? m.html : esc(why); $("safe-err").className = m ? "safe-moved" : "err"; $("safe-yes").textContent = m && account ? keepIn(parts, account) : "Yes, turn on";
         back.hidden = !b; back.textContent = b ? b.label : ""; back.onclick = () => { end(false); b.run(); };
         $("safe-text").innerHTML = safeText(parts, more); for (const b of d.querySelectorAll("[data-stopped]")) b.onclick = () => { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(b.dataset.stopped)); if (!p) return; end(false); if ($("menu").open) $("menu").close(); if ($("launch").open) $("launch").close(); openLaunch(p); }; };
@@ -817,8 +825,8 @@
   /** the question on the start page: topnote's arguments */
   function safeQuestion(parts) {
     const account = info.safety.login, m = safeMoved(parts, safeWas), said = m ? m.html : esc(safeWhy), back = m && backTo(m.back), again = (p) => info.safety.parts[p].again !== undefined, had = parts.some(again), all = m && account && parts.every(again); // all of it was on: then only what changed is said
-    return [safeNote(`<b class="safe-h">Keep my work safe?</b> ${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account, m.back)}</p>` : `${safeText(parts)}${had && m && account ? ` <p>${!m.back && parts.includes("backup") ? `New work in projects whose private copy is in ${esc(account)} already goes there too. ` : ""}${leftIn(m.back)}</p>` : ""}`}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account, !all) }, ...(back ? [{ ...back, quiet: true }] : []),
-      { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts, account)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined];
+    return [safeNote(`${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account, m.back)}</p>` : `${safeText(parts)}${had && m && account ? ` <p>${!m.back && parts.includes("backup") ? `New work in projects whose private copy is in ${esc(account)} already goes there too. ` : ""}${leftIn(m.back)}</p>` : ""}`}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account, !all) }, ...(back ? [{ ...back, quiet: true }] : []),
+      { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts, account)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined, m && account ? `${keepIn(parts, account)}?` : "Keep my work safe?"];
   }
   let safeRead = ""; // the result whose button was pressed, while the server is told: what it says meanwhile still holds that one, and does not bring it back
   /** what the start page says of the last yes: topnote's arguments, or null */
@@ -827,7 +835,7 @@
     const seen = async () => { safeRead = JSON.stringify(r); setInfo(info); let now; try { now = (await api("/api/safety", { method: "POST", body: JSON.stringify({ answer: "seen" }) })).safety; } catch {} safeRead = ""; setInfo({ ...info, safety: now || { ...info.safety, result: null } }); }, ok = { label: "OK", quiet: true, run: seen };
     const n = r.copied || 0, copies = n ? `${n === 1 ? "1 project has" : `${n} projects have`} a private copy on GitHub` : "", rest = ["notes", "pages", "gate"].filter((p) => (r.on || []).includes(p)).map((p) => ({ notes: "private notes", pages: "published pages", gate: "safety checks" }[p]));
     const list = rest.length > 1 ? `${rest.slice(0, -1).join(", ")} and ${rest[rest.length - 1]}` : rest[0] || "", good = [copies, list && `${list} are on`, !n && (r.on || []).includes("backup") && "private copies are on"].filter(Boolean).join("; ");
-    if (r.kind === "signin") return ["Almost done: sign in to GitHub once and APAD starts.", [{ label: "Sign in to GitHub…", run: goGitHub }, { label: "Later", quiet: true, run: seen }], "warn"];
+    if (r.kind === "signin") return ["Sign in to GitHub once and APAD starts.", [{ label: "Sign in to GitHub…", run: goGitHub }, { label: "Later", quiet: true, run: seen }], "warn", "Almost done"];
     if (r.kind === "account") return choiceNote({ label: "Later", quiet: true, run: seen }) || ["Your yes is kept. APAD could not ask GitHub whose the sign-in is, and tries again by itself.", [ok]];
     if (r.kind === "offline") return ["GitHub cannot be reached right now. APAD keeps trying; you need do nothing.", [ok]];
     if (r.kind === "working") return ["Thank you. APAD is making the copies now; this page says when it is done.", [ok]];
@@ -845,12 +853,13 @@
     const s = info.safety, nav = $("nav-safety"); $("nav-safety-go").hidden = !s; if (!s) return;
     const on = SAFE_UI.filter(([p]) => safeOn(p)).map(([p]) => p), hub = on.some((p) => p !== "gate"), off = SAFE_UI.map(([p]) => p).filter((p) => !on.includes(p)), held = on.filter((p) => s.parts[p].again !== undefined);
     const holds = on.map(safeHold).filter(Boolean), need = holds.filter((h) => h[1]), away = hubAway();
-    nav.textContent = held.length ? `${held.length} of 4 on hold` : need.length ? `${need.length} of 4 needs you` : (on.length === 4 ? "all on" : on.length ? `${on.length} of 4 on` : "off") + (holds.length && (s.sign !== "ok" || away) ? `, ${holds[0][0]}` : "");
-    nav.className = need.length && !held.length ? "notes-bad" : holds.length ? "notes-warn" : ""; nNavWord();
-    const c = hub ? accountChoice() : null, now = JSON.stringify([s, info.githubSaved, info.githubWaits, SAFE_UI.map(([p]) => safeHold(p)), away]); if (now === safeDrawn) return; safeDrawn = now; const had = document.activeElement && document.activeElement.id, box = $("safety-rows"); box.replaceChildren();
+    const c = hub ? accountChoice() : null; // the card then says it once; the menu only that it needs the user
+    nav.textContent = held.length ? `${held.length} of 4 on hold` : need.length ? `${need.length} of 4 needs you` : (on.length === 4 ? "all on" : on.length ? `${on.length} of 4 on` : "off") + (holds.length && (s.sign !== "ok" || away) ? `, ${c ? "needs you" : holds[0][0]}` : "");
+    nav.className = need.length && !held.length ? "notes-bad" : held.length || s.sign !== "ok" && holds.length ? "notes-warn" : ""; nNavWord();
+    const now = JSON.stringify([s, info.githubSaved, info.githubWaits, SAFE_UI.map(([p]) => safeHold(p)), away]); if (now === safeDrawn) return; safeDrawn = now; const had = document.activeElement && document.activeElement.id, box = $("safety-rows"); box.replaceChildren();
     const err = (why) => { if (!why) return; const e = document.createElement("p"); e.className = "err"; e.setAttribute("role", "alert"); e.textContent = why; box.append(e); };
     const again = async (parts) => { let why = ""; await safeLater(parts, (m) => { why = m; }); safeDrawn = ""; renderSafety(); err(why); };
-    if (c) { const l = choiceEl(c, (why) => { yesBad = why; safeDrawn = ""; renderSafety(); }); l.classList.add("art-note"); l.setAttribute("role", "status"); box.append(l); } // the switches stay as they are; nothing goes until the user says which account
+    if (c) { const l = choiceEl(c, (why) => { yesBad = why; safeDrawn = ""; renderSafety(); }); l.classList.add("art-note"); l.setAttribute("role", "status"); l.id = "safe-choice"; box.append(l); } // the switches stay as they are; nothing goes until the user says which account
     else if (hub && s.sign !== "ok") { const l = document.createElement("p"); l.className = "set-lacks"; l.setAttribute("role", "status"); l.append(nEl("span", "", "APAD needs your GitHub sign-in for this."), " ", signInGitHub()); box.append(l); }
     else if (hub && away) { const l = nEl("p", "art-note", "GitHub cannot be reached right now. APAD keeps trying; you need do nothing."); l.setAttribute("role", "status"); box.append(l); }
     else if (hub && s.login) { const l = document.createElement("p"); l.className = "safe-where"; l.append("Kept in your GitHub account ", nEl("b", "", s.login), "."); box.append(l); }
@@ -860,7 +869,7 @@
         let why = ""; const ok = want ? await safeLater([p], (m) => { why = m; }) : await safeAnswer("off", [p], "", (m) => { why = m; }); if (why) throw new Error(why);
         safeDrawn = ""; renderSafety(); const said = $(`safe-${p}`).closest(".set-row").querySelector(".set-ok"); if (safeHold(p)) return ""; said.textContent = !ok ? "" : want ? "On" : p === "gate" ? "Off" : "Off. What is on GitHub stays there."; said.classList.toggle("off", !want); return said.textContent;
       });
-      const hold = safeHold(p); if (hold) { const w = row.querySelector(".set-ok"); w.textContent = hold[0]; w.id = `safe-${p}-hold`; w.className = `set-ok wait${hold[1] ? " bad" : ""}`; row.classList.add("wait"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-${p}-hold`); }
+      const hold = safeHold(p); if (hold && c && (hold[0] === N_CHOOSE || x.again !== undefined)) { row.classList.add("wait", "asked"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-choice`); } else if (hold) { const w = row.querySelector(".set-ok"); w.textContent = hold[0]; w.id = `safe-${p}-hold`; w.className = `set-ok wait${hold[1] ? " bad" : ""}`; row.classList.add("wait"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-${p}-hold`); }
       if (p === "gate" && x.some && !x.on) { const m = document.createElement("div"); m.className = "set-act"; m.append(nEl("small", "", "On only in the projects made with APAD."), btn("banner-act quiet", "Turn off there too", "Safety checks: off in every project", async () => { await safeAnswer("off", ["gate"]); renderSafety(); })); row.append(m); }
       if (p === "notes") { const m = document.createElement("div"); m.className = "set-act"; m.append(btn("banner-act quiet", "Open Private notes", "The page Private notes", () => menuGo("notes"))); row.append(m); }
       box.append(row);
@@ -887,16 +896,16 @@
   }
   function renderParallel() {
     const s = current && current.running && current.mode !== "task" ? current : null, o = s ? othersFor(s.path, s.id) : null, L = o ? othersLines(o) : [];
-    chip("par-chip", !!o && o.n > 0, o ? `⚠ ${o.n}` : "", "warn", L.map((x) => x.text).join(" "), () => {
+    chip("par-chip", !!o && o.n > 0, o ? String(o.n) : "", "warn", L.map((x) => x.text).join(" "), () => {
       const first = L.find((x) => x.open);
       actionTopnote(L.map((x) => esc(x.text)).join("<br>"), [...(first ? [{ label: "Open it", run: () => attach(first.open) }] : []), ...(o.moved ? gitActions(gitStates.get(pkey(s.path))).filter((a) => a.label === "Get newer code") : [])]);
-    });
+    }, "warn");
     if ($("launch").open && launchProject) renderLaunchOthers(launchProject);
   }
   function renderLaunchOthers(p) {
     const el = $("launch-others"), L = othersLines(othersFor(p.path, null));
     el.hidden = !L.length; el.replaceChildren();
-    for (const x of L) { const r = document.createElement("p"); r.className = "warn-line"; r.textContent = "⚠ " + x.text; if (x.open) r.append(" ", btn("banner-act", "Open it", "Show that session instead of starting another", () => { $("launch").close(); attach(x.open); })); el.append(r); }
+    for (const x of L) { const r = document.createElement("p"); r.className = "warn-line"; r.textContent = x.text; r.insertAdjacentHTML("afterbegin", `${ic("warn", 1)} `); if (x.open) r.append(" ", btn("banner-act", "Open it", "Show that session instead of starting another", () => { $("launch").close(); attach(x.open); })); el.append(r); }
   }
   function setCurrentTitle() {
     if (!current || !current.running) showCode(""); // also where the last of its output came after its end
@@ -986,7 +995,7 @@
       if (!wantOpen) return;
       // QA-02: a dead connection never looks live — dim the terminal and say so
       stale(true);
-      banner(e.code === 4404 ? "session no longer exists" : "APAD is not answering. This page keeps trying.");
+      banner(e.code === 4404 ? "session no longer exists" : "APAD is not answering. This page keeps trying.", undefined, e.code !== 4404);
       clearTimeout(retry);
       if (e.code === 4404) { wantOpen = false; return; }
       retry = setTimeout(async () => {
@@ -1032,6 +1041,8 @@
     if (title) { b.title = title; b.setAttribute("aria-label", title); }
     b.onclick = onclick; return b;
   }
+  /** a drawn sign of the set in index.html; `s`: small, beside text */
+  const ic = (name, s) => `<svg class="ic${s ? " s" : ""}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const pct = (n) => (n == null ? "–" : `${Math.round(n)}%`);
   const level = (n) => (n == null ? "" : n >= 100 ? " bad" : n >= 75 ? " warn" : ""); // red only when reached
@@ -1061,9 +1072,9 @@
     const name = `<b class="m-name${label.replace(/<.*/, "").length > 8 ? " m-long" : ""}">${label}</b>`; // m-long: folded on a phone, a long name is cut before the reset time
     if (!x) return `<span class="meter m-none" title="${esc(full)}: not reported">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span></span>`;
     const left = x.resetsAt ? x.resetsAt - now() : null;
-    if (left !== null && left <= 0) return `<span class="meter m-none" title="${esc(full)}: renewed at ${new Date(x.resetsAt).toLocaleString()}; fresh numbers are on their way">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span><small class="m-reset">window reset · new number soon</small></span>`;
+    if (left !== null && left <= 0) return `<span class="meter m-none" title="${esc(full)}: renewed at ${clock(x.resetsAt, DAY)}; fresh numbers are on their way">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span><small class="m-reset">window reset · new number soon</small></span>`;
     if (!(x.pct >= 0 && x.pct <= 1000) || (left !== null && left > span * 1.1)) return `<span class="meter warn" title="${esc(full)}: implausible value from Claude Code (${esc(String(x.pct))}%)">${name}<span class="m-bar"><i></i></span><span class="m-pct">?</span></span>`;
-    const lim = x.pct >= 100, lv = lim ? " bad" : level(x.pct), flag = lim || x.pct >= 75 ? `<span class="m-flag" aria-hidden="true">!</span>` : "", at = x.resetsAt ? new Date(x.resetsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    const lim = x.pct >= 100, lv = lim ? " bad" : level(x.pct), flag = lim || x.pct >= 75 ? `<span class="m-flag" aria-hidden="true">!</span>` : "", at = x.resetsAt ? clock(x.resetsAt, { weekday: "short" }) : "";
     // the time into the window as Claude Code said it (D71): only while that is recent, and not once the limit is reached
     const into = !lim && !oldData && left !== null && x.into && now() - x.into.at < 15 * 60e3 ? esc(x.into.text) : "";
     const tip = `${full}: ${Math.round(x.pct)}% used${lim ? " — limit reached" : ""}${into ? `, time into the window: ${x.into.text}` : ""}${at ? `, resets ${at} (in ${dur(left)})` : ""}`;
@@ -1080,7 +1091,7 @@
     const tipOf = () => noplan ? `${nat.why || ""}. Numbers come from Claude Code sessions on this computer when there are any. Click to ask again.` : why ? `${why}: ${nat.why || "no reason given"}. Click to ask Claude Code again (no model request, free).` : "Ask Claude Code for fresh numbers (no model request, free)";
     // on a phone the sign is drawn: as a letter its size is that of whichever font the system has it in, and it ran into the text (Windows)
     const SIGN = `<svg class="u-ph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6l2.5 2.5M20.5 3.5v5h-5"/></svg>`;
-    const refresh = (label, cls, spoken) => `<button type="button" class="u-upd${cls}" data-refresh aria-label="${esc(spoken)}" title="${esc(tipOf())}"><span class="u-sign" aria-hidden="true"><span class="u-ul">&#8635;</span>${SIGN}</span><span class="u-lbl"> ${label}</span></button>`;
+    const refresh = (label, cls, spoken) => `<button type="button" class="u-upd${cls}" data-refresh aria-label="${esc(spoken)}" title="${esc(tipOf())}"><span class="u-sign" aria-hidden="true"><span class="u-ul">${ic("again", 1)}</span>${SIGN}</span><span class="u-lbl"> ${label}</span></button>`;
     const help = `<button type="button" class="u-upd u-help" data-help title="What to do when it keeps failing">Still failing?</button>`;
     const noplan = nat.state === "noplan"; // D74b: this sign-in has no plan view — said plainly, not an error to retry
     const why = noplan ? "this sign-in doesn't report plan usage" : nat.state === "unavailable" ? "couldn't read Claude Code's answer" : nat.state === "failed" ? (/did not answer/.test(nat.why || "") ? "Claude Code did not answer" : "couldn't ask Claude Code") : "";
@@ -1101,10 +1112,10 @@
       const offline = document.body.classList.contains("offline"), ago = (ms, f) => (ms < 60000 ? "just now" : `${f(ms)} ago`), shown = offline ? Math.max(age, 60000) : age;
       // the button's text: whole (.u-ul) where there is room, on a phone (.u-ph) the age in its largest unit, which its fixed width holds
       const from = why && a.from !== "native" ? `from ${a.from === "machine" ? "a Claude Code session" : "an APAD session"}, ` : "updated "; // D74c: Claude Code's /usage failing → say where these numbers came from (not "updated")
-      const whole = offline ? `APAD is not answering · numbers from ${ago(shown, dur)}` : busy ? "updating…" : old ? "Try again" : from + ago(age, dur); // old: the age is already said first
+      const whole = offline ? `numbers from ${ago(shown, dur)}` : busy ? "updating…" : old ? "Try again" : from + ago(age, dur); // old: the age is already said first
       const brief = busy && !offline ? "asking…" : ago(shown, durShort), ageTxt = `<span class="u-ul">${whole}</span><span class="u-ph">${brief}</span>`;
-      const note = offline ? "APAD is not answering" : why && !busy ? why : "";
-      const until = (x) => `${new Date(x.resetsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}<span class="u-xl"> (in ${dur(x.resetsAt - now())})</span>`;
+      const note = offline ? "" : why && !busy ? why : "";
+      const until = (x) => `${clock(x.resetsAt, { weekday: "short" })}<span class="u-xl"> (in ${dur(x.resetsAt - now())})</span>`;
       const hit = (x) => x && x.pct >= 100 && x.resetsAt && x.resetsAt > now();
       const near = (x) => x && x.pct >= 90 && x.pct < 100 && x.resetsAt && x.resetsAt > now();
       const lim = old ? [] : [hit(a.fiveHour) && `5-hour limit reached — Claude Code can't answer until ${until(a.fiveHour)}`,
@@ -1242,29 +1253,29 @@
     for (const s of open.length > COLLAPSE && !sessionsExpanded ? open.filter((s, i) => i < SHOW || waits(s) || isCurrent(s)) : open) row(s);
     if (open.length > COLLAPSE) more(sessionsExpanded ? "show fewer" : `show all ${open.length} sessions`, sessionsExpanded, () => { sessionsExpanded = !sessionsExpanded; renderSessions(); });
     // the ended ones are one line until it is pressed; the one on screen always has its row
-    if (ended.length) more(`${endedOpen ? "▾" : "▸"} ${ended.length} ended`, endedOpen, () => { endedOpen = !endedOpen; renderSessions(); });
+    if (ended.length) more(`${ic(endedOpen ? "down" : "go", 1)} ${ended.length} ended`, endedOpen, () => { endedOpen = !endedOpen; renderSessions(); });
     for (const s of ended) if (endedOpen || isCurrent(s)) row(s);
     // every row is the same three lines: the project and the session's own name; the state; the time and the numbers
     function row(s) {
       const l = li((isCurrent(s) ? "active " : "") + "sess");
       l.dataset.sid = s.id;
-      const t = new Date(s.startedAt), turn = turnOf(s), own = s.label && s.label !== s.name ? s.label : "";
-      const tip = `${fullTitle(s)}\n${s.path}\nstarted ${t.toLocaleString()}${s.endedAt ? `\n${s.state} ${new Date(s.endedAt).toLocaleString()}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
+      const turn = turnOf(s), own = s.label && s.label !== s.name ? s.label : "";
+      const tip = `${fullTitle(s)}\n${s.path}\nstarted ${clock(s.startedAt, DAY)}${s.endedAt ? `\n${s.state} ${clock(s.endedAt, DAY)}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
       const top = `<span class="dot ${esc(s.state)}${turn ? ` turn-${turn.kind}` : ""}"></span><span class="nm">${esc(s.name)}</span>${own ? ` <span class="own">${esc(own)}</span>` : ""}`;
       const sb = btn("item", `<span class="s-top">${top}</span><small>${rowLine(s)}</small>`, tip, () => attach(s));
       sb.setAttribute("aria-label", `${fullTitle(s, ", ")} — ${turn ? turn.text : s.state}`); // accessible name = project, name (QB-10)
       const acts = document.createElement("span"); acts.className = "acts";
       l.append(sb, acts);
-      acts.append(btn("act", "&#9998;&#xFE0E;", "Rename session", async () => {
+      acts.append(btn("act", ic("edit"), "Rename session", async () => {
         const label = prompt("Session label — leave empty and OK to clear it (then only the project's name is shown)", s.label || "");
         if (label === null) return;
         try { await api(`/api/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ label }) }); } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
       }));
-      if (s.canResume) acts.append(btn("act", "&#8635;", "Resume this conversation (claude --resume)", () => resumeSession(s)));
-      acts.append(btn("act", "&times;", s.running ? "Kill session" : "Dismiss session", async () => {
+      if (s.canResume) acts.append(btn("act", ic("again"), "Resume this conversation (claude --resume)", () => resumeSession(s)));
+      acts.append(btn("act", ic("x"), s.running ? "Kill session" : "Dismiss session", async () => {
         if (s.running) {
           // kill keeps the entry (ended, final screen viewable); a second × dismisses it
-          if (!(await ask(`Close the running session "${sessionTitle(s)}"? Claude Code stops in it; once it has answered, the conversation can be continued later with Resume.`, "Close the session", true))) return;
+          if (!(await ask(`Close the running session "${sessionTitle(s)}"?\nClaude Code stops in it; once it has answered, the conversation can be continued later with Resume.`, "Close the session", true))) return;
           try { await api(`/api/sessions/${s.id}/kill`, { method: "POST" }); } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
           return;
         }
@@ -1281,7 +1292,7 @@
     const turn = turnOf(s), su = usage && usage.sessions[s.id];
     const nums = su ? [su.ctxPct != null && `${pct(su.ctxPct)} context`, su.costUsd != null && money(su.costUsd)].filter(Boolean).join(" · ") : "";
     const state = turn ? `<span class="turn-${turn.kind}">${turn.text}</span>` : `<span class="st-${esc(s.state)}">${s.state === "live" ? "running" : esc((s.state === "ended" && s.endReason) || s.state)}</span>`;
-    const bits = [today ? e.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : e.toLocaleDateString([], { month: "short", day: "numeric" })];
+    const bits = [today ? clock(e) : e.toLocaleDateString([], { month: "short", day: "numeric" })];
     if (nums) bits.push(`<span class="mini" title="context used · cost (${billingNote()})">${nums}</span>`);
     return `<span class="s-state">${state}</span><span class="s-nums">${bits.join(" · ")}</span>`;
   }
@@ -1366,13 +1377,13 @@
         // only exceptions are marked: nothing where all is well
         const rs = rulesOf(p.path), cat = rulesCat(rs), due = cat === "ok" || (!!rs && !!CAT[cat].chip);
         if (!!p.brain !== !!p.claudeMd && !due) meta += `<span class="tag" title="Partly set up for Claude: it has ${p.claudeMd ? "its instructions (CLAUDE.md) but no notes folder (agent/)" : "a notes folder (agent/) but no instructions (CLAUDE.md)"}. Click the project to finish it.">partly set up</span>`;
-        if (n) meta += `<span class="live" title="${n} live session(s)">● ${n}</span>`;
+        if (n) meta += `<span class="live" title="${n} live session(s)"><span class="dot"></span>${n}</span>`;
         const ib = btn("item", `<span class="nm">${esc(p.name)}</span> ${meta}`, `${p.path} — click for launch options${p.git ? `\nbranch ${p.git.branch || "?"}: ${p.git.dirty ? "changes not saved to the project's history yet" : p.git.dirty === false ? "every change saved to the history" : "checking for changes…"}` : ""}`, () => openLaunch(p));
         l.dataset.git = !p.git ? "none" : p.git.dirty ? "changes" : p.git.dirty === false ? "saved" : "checking";
         ib.setAttribute("aria-label", p.name); // accessible name = project name (QA-06)
         l.append(ib);
         l.append(btn("act work-go", "Work", `Work in ${p.name}: what is planned, in progress and done`, () => openWork(p)));
-        l.append(btn("act", "+", "New Claude Code session in " + p.name, () => startSession(p)));
+        l.append(btn("act", ic("plus"), "New Claude Code session in " + p.name, () => startSession(p)));
         if (copyOf(p) && copyOf(p).needs) l.append(copyRow(p)); // D132
         if (p.git && p.git.fails) l.append(gateRow(p)); // D134
         rulesRowParts(p, l); // D124: the rules chip, or the quiet line after an automatic update
@@ -1410,7 +1421,11 @@
   let work = null; // { p, board, at, err, gone, plans, more, busy, again, drawn, top, wk, path, view }
   let workAway = null; // the same, left for a session that was opened from it: the browser's Back leads to it again
   const workNew = (p) => ({ p, board: null, at: 0, err: "", gone: false, plans: false, more: new Set(), busy: false, again: false, drawn: "", top: 0, wk: "", path: [], view: null });
-  function openWork(p) { workOpen(workNew(p)); drawWork(); $("work-back").focus(); workTrail(); askWork(); }
+  function openWork(p) { workOpen(workNew(p)); drawWork(); workFocus(); workTrail(); askWork(); }
+  /** the focus where the reading begins, the page's first line, or on `e`. A ring shows there only while the keyboard is used (`keys`) */
+  const workFocus = (e) => (e || $("work-body").querySelector(".work-line") || $("work-title")).focus({ preventScroll: true });
+  document.addEventListener("keydown", (e) => { if (!["Shift", "Control", "Alt", "Meta"].includes(e.key)) $("work").classList.add("keys"); }, true); document.addEventListener("pointerdown", () => $("work").classList.remove("keys"), true);
+  const workLine = (e) => { e.tabIndex = -1; e.dataset.wk = "line"; return e; };
   function workOpen(w) {
     if (work) leaveTask();
     workAway = null; work = w; w.drawn = ""; $("work-body").replaceChildren(); $("work-title").textContent = `Work in ${w.p.name}`;
@@ -1422,7 +1437,7 @@
     for (const t of w.path) t.back = true; // one that is gone by now: the board
     workOpen(w); if (w.path.length) { showTask(); return; }
     w.err = ""; drawWork();
-    $("work-scroll").scrollTop = w.top; ([...$("work-body").querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === w.wk) || $("work-back")).focus({ preventScroll: true }); workTrail(); askWork();
+    $("work-scroll").scrollTop = w.top; workFocus([...$("work-body").querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === w.wk)); workTrail(); askWork();
   }
   /** tells the server which project this page shows: it looks for changes there for as long (D139 d); a new connection knows nothing */
   function workShown() { if (events && events.readyState === WebSocket.OPEN) events.send(JSON.stringify({ type: "work", path: work ? work.p.path : "" })); }
@@ -1434,17 +1449,17 @@
       const a = await api("/api/work?path=" + encodeURIComponent(w.p.path) + (t ? "&task=" + encodeURIComponent(t.id) : ""));
       w.from = a.from || null; if (!t) w.board = a.work; else if (a.task) t.one = a.task; else throw new Error("APAD's answer does not hold this task."); if (t) t.back = false;
       (t || w).at = Date.now();
-    } catch (e) { if (e.message === "unauthorized") { if (work === w) $("work").close(); return; } err = e.message; gone = e.status === 403; if (e.status === 404 && t && t.back && work === w && w.path.at(-1) === t) { w.busy = w.again = false; leaveTask(); w.path = []; w.plans = false; $("work-body").replaceChildren(); drawWork(); $("work-back").focus(); workTrail(); askWork(); return; } }
+    } catch (e) { if (e.message === "unauthorized") { if (work === w) $("work").close(); return; } err = e.message; gone = e.status === 403; if (e.status === 404 && t && t.back && work === w && w.path.at(-1) === t) { w.busy = w.again = false; leaveTask(); w.path = []; w.plans = false; $("work-body").replaceChildren(); drawWork(); workFocus(); workTrail(); askWork(); return; } }
     w.busy = false; if (work !== w) return;
-    if (gone) { leaveTask(); w.board = null; w.path = []; w.plans = false; w.gone = true; w.err = err; $("work-body").replaceChildren(); drawWork(); if (!$("work").contains(document.activeElement)) $("work-back").focus(); workTrail(); return; } // nothing of it stands any more: neither the board nor a task
+    if (gone) { leaveTask(); w.board = null; w.path = []; w.plans = false; w.gone = true; w.err = err; $("work-body").replaceChildren(); drawWork(); if (!$("work").contains(document.activeElement)) workFocus(); workTrail(); return; } // nothing of it stands any more: neither the board nor a task
     w.gone = false;
     if (w.path.at(-1) === t) { w.err = err; drawWork(); } else w.again = true; // another page is open by now
     if (w.again) { w.again = false; askWork(); }
   }
   /** since when a card is as it is, in words; "" = not known */
   function workWhen(c) {
-    if (c.at === null) return "";
-    const d = new Date(c.at), days = Math.round((new Date(now()).setHours(0, 0, 0, 0) - new Date(c.at).setHours(0, 0, 0, 0)) / 86400e3), ses = c.kind === "session" || c.state === "working", noted = c.byFile ? "file changed " : c.kind === "task" && !ses && c.state !== "done" && c.state !== "off" ? "noted " : "";
+    if (c.at === null || c.byFile) return ""; // the time of a file is not the day it was done
+    const d = new Date(c.at), days = Math.round((new Date(now()).setHours(0, 0, 0, 0) - new Date(c.at).setHours(0, 0, 0, 0)) / 86400e3), ses = c.kind === "session" || c.state === "working", noted = c.kind === "task" && !ses && c.state !== "done" && c.state !== "off" ? "noted " : "";
     const date = d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
     if (days > 14 || days < 0) return noted + date;
     if (c.day) return noted + (days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`);
@@ -1461,20 +1476,20 @@
     return said && `${said}: newer steps may be missing.`;
   }
   function workFrom() { const w = work, t = w.path.at(-1), e = $("work-from"), say = (t ? !t.how && t.one : w.board) ? workBehind(w.from) : ""; e.hidden = !say; if (e.textContent !== say) e.textContent = say; }
-  /** `say`: the card's sentence too; a heading that says the same already needs none. `first`: its place among what waits for
-   *  the user, from 0; each of those has its button, the first one the page's most visible */
+  /** `say`: the card's sentence too; a heading that says the same already needs none. What opens has the chevron, and nothing else has.
+   *  `first`: its place among what waits for the user, from 0; each of those has its button below its text, the first one the page's most visible */
   function workCard(c, say, first) {
     const waits = first !== undefined, name = c.kind === "session" && c.title === work.p.name ? "Unnamed session" : c.title, when = workWhen(c), at = when && wEl("span", "work-at", when); if (at) at._card = c;
     const one = /^[^.!?]*\.$/.test(c.text) ? c.text.slice(0, -1) : c.text; // one sentence with a time after it needs no full stop
     const small = (say || at) && wEl("small", "", say && wEl("span", c.state === "waiting" ? "work-need" : "", one), say && at && (c.text === "Idle." ? " " : " · "), at), text = wEl("span", "work-t", wEl("b", "", name), small);
     if (c.kind === "task" && c.id) { // the task's own page, and beside it what answers its question, or the session that has it
-      const go = btn("work-in", "", "", () => openTask(c)), to = waits && workNeed(c), open = to ? btn("work-open", "", to.tip, to.run) : c.session && btn("work-open", "", "", () => workSession(c.session));
-      if (open) { open.textContent = to ? to.say : "Open"; open.setAttribute("aria-label", to ? to.name : `Open the session of ${name}`); if (!to || !to.list) open.dataset.live = ""; open.dataset.wk = `answer ${c.id}`; open.classList.toggle("primary", first === 0); }
+      const go = btn("work-in", "", "", () => openTask(c)), to = waits && workNeed(c), open = to && btn("work-open", "", to.tip, to.run);
+      if (open) { open.textContent = to.say; open.setAttribute("aria-label", to.name); if (!to.list) open.dataset.live = ""; open.dataset.wk = `answer ${c.id}`; open.classList.toggle("primary", first === 0); }
       go.dataset.wk = `task ${c.id}`; go.append(text); return wEl("div", `work-card work-task${to ? " work-ask" : ""}`, go, open);
     }
     if (!c.session) return wEl("div", "work-card", text);
-    const b = btn("work-card", "", "", () => workSession(c.session));
-    b.dataset.wk = `${waits ? "wait" : "col"} ${c.session}`; b.dataset.live = ""; b.append(text, wEl("span", `work-open${first === 0 ? " primary" : ""}`, "Open")); return b;
+    const b = btn(waits ? "work-card work-ask" : "work-in", "", "", () => workSession(c.session)); b.dataset.wk = `${waits ? "wait" : "col"} ${c.session}`; b.dataset.live = ""; b.append(text);
+    if (!waits) return wEl("div", "work-card work-task", b); b.append(wEl("span", `work-open${first === 0 ? " primary" : ""}`, ANSWER_THERE)); return b;
   }
   const workGone = () => document.body.classList.contains("offline"), workShut = () => { $("work").close(); if ($("launch").open) $("launch").close(); };
   /** closed for a session: the browser's Back returns to where one was */
@@ -1520,46 +1535,51 @@
   function workPlans(on) {
     const w = work, s = $("work-scroll"); if (on) w.top = s.scrollTop;
     w.plans = on; drawWork(); s.scrollTop = on ? 0 : w.top;
-    ((!on && $("work-body").querySelector("[data-wk=plans]")) || $("work-back")).focus({ preventScroll: true }); workTrail();
+    workFocus(!on && $("work-body").querySelector("[data-wk=plans]")); workTrail();
   }
+  const oneList = matchMedia("(max-width: 720px)"); oneList.addEventListener("change", () => { if (work && $("work").open) drawWork(); });
   function drawWork() {
     const w = work, t = w.path.at(-1), b = w.board, has = t ? t.how || t.one : b, body = $("work-body"), from = w.path.at(-2);
-    $("work-loading").hidden = !!has || !!w.err; $("work-err").hidden = !w.err; $("work-err-text").textContent = w.err && w.gone ? "This project is not here any more: its folder was moved, renamed or deleted, or it is in none of the projects folders in Settings." : w.err ? `${t ? "This task" : "The work of this project"} could not be read. ${w.err}` : ""; $("work-leave").hidden = !w.err || !w.gone; $("work-err").classList.toggle("over", !!has); $("work-settings").hidden = !w.gone;
-    $("work-offline").hidden = !has || !!(t && t.how); $("work-offline").textContent = has ? `APAD is not answering. This is how it stood at ${workClock((t || w).at)}. Trying again by itself.` : "";
+    $("work-loading").hidden = !!has || !!w.err; $("work-err").hidden = !w.err; const cut = w.err === NOT_ANSWERING; $("work-err-head").hidden = !cut; $("work-err-text").textContent = w.err && w.gone ? "This project is not here any more: its folder was moved, renamed or deleted, or it is in none of the projects folders in Settings." : w.err ? `${cut ? "This page keeps trying. " : ""}${t ? "This task" : "The work of this project"} could not be read${cut ? " yet." : `. ${w.err}`}` : ""; $("work-err").classList.toggle("over", !!has); $("work-settings").hidden = !w.gone;
+    $("work-offline").hidden = !has || !!(t && t.how); $("work-offline-text").textContent = has ? `This page keeps trying. What you see is how it stood at ${clock((t || w).at)}.` : "";
     workFrom(); $("work-back").setAttribute("aria-label", from ? `Back to ${from.title}` : t ? `Back to ${w.plans ? "the list of plans" : "the board"}` : w.plans ? "Back to the board" : "Back");
     if (t) { if (t.how) drawHow(t); else drawTask(t); return; }
-    const sign = JSON.stringify([b, w.plans, [...w.more]]); if (w.drawn === sign) { workAges(); return; } w.drawn = sign;
+    const sign = JSON.stringify([b, w.plans, [...w.more], oneList.matches]); if (w.drawn === sign) { workAges(); return; } w.drawn = sign;
     const had = body.contains(document.activeElement) && document.activeElement.dataset.wk, top = $("work-scroll").scrollTop; body.replaceChildren();
     if (!b) return;
     // the user's own wishes first, in the column and in the list
     const mine = b.planned.filter((c) => c.by === "user"), tasks = b.planned.filter((c) => c.by === null), ideas = b.planned.filter((c) => c.by === "claude"), plans = [...mine, ...tasks, ...ideas], open = (l) => l.filter((c) => c.state !== "waiting"); // what waits stands in its strip
     if (w.plans) {
-      body.append(wEl("h3", "work-line", "Planned"));
+      body.append(workLine(wEl("h3", "work-line", "Planned")));
       for (const [head, l] of [["You asked for", mine], ["Ready to start", tasks], ["Suggested by Claude", ideas]]) if (l.length) body.append(wEl("section", "work-plans", wEl("h4", "", `${head} (${l.length})`),
-        wEl("ul", "", ...l.map((c) => wEl("li", "", c.kind === "task" && c.id ? planTask(c) : wEl("b", "", c.title), c.more && wEl("small", "", c.more), c.state === "waiting" && wEl("small", "work-need", "Waits for you"))))));
+        wEl("ul", "", ...l.map((c) => wEl("li", "", ...planRow(c))))));
       if (!plans.length) body.append(wEl("p", "dim", "Nothing is planned any more."));
     } else {
       const act = (text, cls, title, run) => { const x = btn(`work-open${cls}`, "", title, run); x.textContent = text; x.dataset.live = ""; x.dataset.wk = `do ${text}`; return x; }, lost = b.notes.filter((n) => !n.left), left = b.notes.filter((n) => n.left), noteList = (l) => l.map((n) => wEl("li", "", n.title && wEl("b", "", `${n.title}: `), n.text));
-      body.append(wEl("h3", "work-line", b.line));
+      body.append(workLine(wEl("h3", "work-line", ...b.line.split(/(?<=\.) /).flatMap((s, i) => [...(i ? [" "] : []), wEl("span", "", s)])))); // a line breaks between two sentences first
       if (b.empty) body.append(wEl("div", "work-begin", wEl("p", "", "To begin, start a session and tell Claude what you would like to have."), act("Start a session", " primary", "", () => workStart())));
       if (lost.length) body.append(wEl("div", "art-note work-lost", wEl("b", "", `${plural(lost.length, "thing")} could not be shown`), wEl("ul", "", ...noteList(lost)),
         wEl("p", "", `${b.planned.length || b.progress.length || b.done.length ? "Everything else is here. " : ""}Claude can find out why and put it right with you.`), act("Ask Claude to look at it", "", ASKS, () => workStart("On APAD's Work page some of this project's work could not be shown. It reads the files in agent/tasks/, the list agent/ideas/BACKLOG.md and the project's git history. Find out what is wrong (a file that is too large, not a text file, or a link to somewhere else), tell me in plain words what you would change, and change it only after I agree."))));
-      if (b.waiting.length) body.append(wEl("section", "work-wait", wEl("h4", "", `Waiting for you (${b.waiting.length})`), workRows("waiting", b.waiting, 6, () => true, true)));
-      const cols = [];
-      if (plans.length) { const l = open(plans).slice(0, WORK_PLANS), box = wEl("div", "work-rows", ...l.map((c) => workCard(c, false)));
+      if (b.waiting.length) body.append(wEl("section", "work-wait", wEl("h4", "", "Waiting for you"), workRows("waiting", b.waiting, 6, () => true, true)));
+      const cols = [], counted = /; \d+ planned\.$/.test(b.line); // a number that the first line has said stands in no heading
+      if (open(plans).length) { const l = open(plans).slice(0, WORK_PLANS), box = wEl("div", "work-rows", ...l.map((c) => workCard(c, false)));
         if (plans.length > l.length || plans.some((c) => c.more)) { const all = btn("work-all", "", "", () => workPlans(true)); all.dataset.wk = "plans"; all.textContent = plans.length === 1 ? "More about it" : "See the whole list"; box.append(all); }
-        cols.push([["Planned", open(plans).length, box]]); }
-      if (open(b.progress).length) cols.push([["In progress", open(b.progress).length, workRows("progress", open(b.progress), WORK_ROWS, () => true)]]);
+        cols.push([["Planned", counted ? 0 : open(plans).length, box]]); }
+      if (open(b.progress).length) cols.push([["In progress", 0, workRows("progress", open(b.progress), WORK_ROWS, (c) => !/^In progress\b/.test(c.text))]]);
+      if (oneList.matches) cols.reverse(); // one below the other: what goes on now before what comes later
       const off = b.done.filter((c) => c.state === "off"), done = open(b.done).filter((c) => c.state !== "off"), last = []; // what was dropped was not done
-      if (done.length) last.push(["Done", done.length, workRows("done", done, WORK_ROWS, () => false)]); if (off.length) last.push(["Dropped, not done", off.length, workRows("off", off, WORK_PLANS, () => false)]); if (last.length) cols.push(last);
-      if (cols.length) { const grid = wEl("div", "work-cols", ...cols.map((col) => wEl("div", "", ...col.map(([head, n, box]) => wEl("section", "", wEl("h4", "", `${head} (${n})`), box))))); grid.style.setProperty("--n", cols.length); body.append(grid); }
+      if (done.length) last.push(["Done", done.length, workRows("done", done, WORK_ROWS, () => false), "work-over"]); if (off.length) last.push(["Dropped, not done", off.length, workRows("off", off, WORK_PLANS, () => false), "work-over"]); if (last.length) cols.push(last);
+      if (cols.length) { const grid = wEl("div", "work-cols", ...cols.map((col) => wEl("div", "", ...col.map(([head, n, box, cls]) => wEl("section", cls || "", wEl("h4", "", n ? `${head} (${n})` : head), box))))); grid.style.setProperty("--n", cols.length); body.append(grid); }
       if (left.length) body.append(wEl("ul", "work-notes", ...noteList(left)));
     }
     workLive(); $("work-scroll").scrollTop = top;
-    if (had) ([...body.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had) || $("work-back")).focus({ preventScroll: true });
+    if (had) workFocus([...body.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had));
   }
-  const workClock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const planTask = (c) => { const b = btn("work-plan", "", "", () => openTask(c)); b.dataset.wk = `task ${c.id}`; b.textContent = c.title; return b; };
+  /** a line of the whole list: what it brings below its title; a task opens its page, a wish has none */
+  const planRow = (c) => {
+    const kids = [wEl("b", "", c.title), c.more && wEl("small", "", c.more), c.state === "waiting" && wEl("small", "work-need", "Waits for you")]; if (c.kind !== "task" || !c.id) return kids;
+    const b = btn("work-in", "", "", () => openTask(c)); b.dataset.wk = `task ${c.id}`; b.append(wEl("span", "work-t", ...kids)); return [wEl("div", "work-card work-task", b)];
+  };
 
   // ---- D139 (e) one task's page: where it is and who has it, its way as an orbit (web/orbit.js), what happened at the
   // station chosen, its smaller tasks, every step in words ----
@@ -1578,13 +1598,13 @@
   }
   function showTask() {
     const t = work.path.at(-1); work.err = ""; $("work-body").replaceChildren(); drawWork();
-    const back = work.view && t.seen, at = back && t.wk && [...$("work-body").querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === t.wk); $("work-scroll").scrollTop = back ? t.top : 0; (at || $("work-back")).focus({ preventScroll: true }); workTrail(); askWork();
+    const back = work.view && t.seen, at = back && t.wk && [...$("work-body").querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === t.wk); $("work-scroll").scrollTop = back ? t.top : 0; workFocus(at); workTrail(); askWork();
   }
   function workBack() {
     const w = work; leaveTask(); const was = w.path.pop(); if (!was) { if (w.plans) workPlans(false); return; }
     if (w.path.length) { showTask(); return; }
     w.err = ""; $("work-body").replaceChildren(); drawWork(); $("work-scroll").scrollTop = w.top;
-    ([...$("work-body").querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === `task ${was.id}`) || $("work-back")).focus({ preventScroll: true }); workTrail(); askWork();
+    workFocus([...$("work-body").querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === `task ${was.id}`)); workTrail(); askWork();
   }
   // the browser's own Back (a phone's too): one entry for each page deep. What is open decides, the entries only follow it
   let workAt = (history.state && history.state.work) || 0, workGoing = false; // the entry the browser is at; a step of ours that has not arrived
@@ -1606,22 +1626,22 @@
   }
   addEventListener("popstate", (e) => { const ours = workGoing; workAt = (e.state && e.state.work) || 0; workGoing = true; if (!ours && workAway) { if (workAt && workAt <= pagesOf(workAway)) workReturn(workAway); else if (!workAt) workAway = null; } if (!ours) while (workDeep() > workAt) workUp(); workGoing = false; workTrail(); }); // Forward leads nowhere: it is taken back
   /** a moment as day and time of day */
-  const workSince = (t) => { const d = new Date(t), days = Math.round((new Date(now()).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400e3); return `${days === 0 ? "today" : days === 1 ? "yesterday" : `${d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })},`} ${workClock(t)}`; };
+  const workSince = (t) => { const d = new Date(t), days = Math.round((new Date(now()).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400e3); return `${days === 0 ? "today" : days === 1 ? "yesterday" : `${d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })},`} ${clock(t)}`; };
   const workMoment = (t) => { const s = workSince(t); return /^today /.test(s) ? s.replace("today", "at") : /^yesterday /.test(s) ? s.replace("yesterday", "yesterday at") : `on ${s}`; };
   const orbitFor = (t) => Number.isFinite(t) ? apadOrbit.spent(Math.max(0, now() - t) / 60e3) : "";
   /** where the task is and who has it. What the server says stands for itself where the record does not say it better */
   function taskWhere(one) {
     const n = one.now, st = n && Object.hasOwn(STATION, n.station) ? STATION[n.station] : null, text = String(one.text || ""), visits = Array.isArray(one.visits) ? one.visits : [], whole = (t) => wEl("span", "work-at", t), rounds = one.tries > 1 ? whole(`${TRY[one.tries] || `${one.tries}th`} round`) : "", since = n && orbitFor(n.since) && whole(`for ${orbitFor(n.since)}`), there = n && n.on && whole(`on ${n.on}`); // another device works on it
-    const rest = text.replace(/\.$/, ""), dots = (...l) => l.filter(Boolean).flatMap((x, i) => (i ? [" · ", x] : [x])), who = (list) => [...new Set(list)].flatMap((r, i) => { const e = wEl("b", "work-role", r); e.style.color = apadOrbit.HUE[r] || ""; return i ? [" and ", e] : [e]; });
-    if (one.state === "waiting") return dots(wEl("b", "now", "Waits for you"), rest, since);
+    const rest = text.replace(/\.$/, "").replace(/, steps not recorded$/, ""), /* the line in the drawing's place says that */ dots = (...l) => l.filter(Boolean).flatMap((x, i) => (i ? [" · ", x] : [x])), who = (list) => [...new Set(list)].flatMap((r, i) => { const e = wEl("b", "work-role", r); e.style.setProperty("--role", apadOrbit.HUE[r] || "inherit"); return i ? [" and ", e] : [e]; });
+    if (one.state === "waiting") return dots(wEl("b", "need", "Waits for you"), rest, since);
     if (one.state === "working") return dots(wEl("b", "now", rest), since);
-    if (n && n.quiet && one.state !== "off") return [wEl("b", "now", `It may have stopped: no sign for ${orbitFor(n.sign) || "more than 15 min"}.`)]; // never "for 3 h", as if it went on
+    if (n && n.quiet && one.state !== "off") return [wEl("b", "need", `It may have stopped: no sign for ${orbitFor(n.sign) || "more than 15 min"}.`)]; // never "for 3 h", as if it went on
     if (!n || !st || !st[1] || one.state === "off") return dots(n && n.state === "done" && one.state !== "off" ? wEl("b", "ok", rest || "Done") : rest, n && n.byFile && Number.isFinite(n.since) && whole(`its file was changed ${workSince(n.since)}`));
     const last = visits.filter((v) => v && v.station === n.station).at(-1), at = who([...visits.filter((v) => v && v.result === "running" && !v.quiet && Object.hasOwn(STATION, v.station) && STATION[v.station][1]), ...(last ? [last] : [{ station: n.station }])].map(apadOrbit.roleOf));
     if (n.state === "done") { const all = visits.map((v) => v && v.minutes); return dots(wEl("b", "ok", "Done"), Number.isFinite(n.since) && whole(workSince(n.since)), !one.cut && all.every((m) => Number.isFinite(m)) && whole(`${apadOrbit.spent(all.reduce((a, m) => a + m, 0))} in all`)); }
     if (n.state === "waiting") return dots(rest, `waiting${Object.hasOwn(STATION, n.next) ? ` for ${STATION[n.next][3]}` : ""}${Number.isFinite(n.since) ? ` for ${orbitFor(n.since)}` : ""}`, rounds); // between two steps
     if (n.state === "unknown") return dots(rest, rounds); // the work may still go on: only what the server says
-    if (n.state === "stopped") return dots(wEl("b", "now", `Stopped${Number.isFinite(n.since) ? ` ${workMoment(n.since)}` : ""} during ${st[3]}`), wEl("span", "", ...at), last && last.why, rounds);
+    if (n.state === "stopped") return dots(wEl("b", "need", `Stopped${Number.isFinite(n.since) ? ` ${workMoment(n.since)}` : ""} during ${st[3]}`), wEl("span", "", ...at), last && last.why, rounds);
     const fix = / is fixing what [^:]* found(?=[:.]|$)/.exec(rest), cut = fix ? fix.index + fix[0].length : rest.length; // the server says who fixes what: its reason stands beside it
     if (fix) return dots(wEl("span", "", wEl("b", "now", rest.slice(0, cut)), rest.slice(cut)), since, rounds);
     return dots(wEl("b", "now", st[2]), wEl("span", "", ...at), there, since, rounds);
@@ -1635,20 +1655,20 @@
     let v = w.view; const fresh = !v;
     if (fresh) {
       v = w.view = { pick: "", parts: "", map: null, el: {} }; const E = v.el;
-      E.title = wEl("h3", "work-line"); E.where = wEl("p", "work-where"); E.now = wEl("div", "work-now", E.where); E.small = wEl("div", "work-small", wEl("span", "now"), btn("work-open", "", "", () => { const to = workNeed({ title: t.title, below: t.one.below, belowCount: t.one.belowCount }); if (to.list) toParts(); else to.run(); }));E.act = wEl("div", "work-act"); E.key = wEl("p", "dim work-key"); E.more = wEl("p", "dim work-more"); E.kin = wEl("div", "work-kin"); E.notes = wEl("ul", "work-notes"); E.map = wEl("div", "work-map"); E.say = wEl("div", "work-say"); E.say.setAttribute("role", "status"); E.none = wEl("p", "dim", "The steps of this task are not recorded, so there is no way to draw."); E.none.classList.add("work-none"); E.parts = wEl("section", "work-parts"); E.steps = wEl("ol", "work-steps");
+      E.title = workLine(wEl("h3", "work-line")); E.where = wEl("p", "work-where"); E.now = wEl("div", "work-now", E.where); E.small = wEl("div", "work-small", wEl("span", "need"), btn("work-open", "", "", () => { const to = workNeed({ title: t.title, below: t.one.below, belowCount: t.one.belowCount }); if (to.list) toParts(); else to.run(); }));E.act = wEl("div", "work-act"); E.key = wEl("p", "dim work-key"); E.signs = wEl("details", "work-fold work-signs", wEl("summary", "", "What the signs mean"), E.key); E.more = wEl("p", "dim work-more"); E.kin = wEl("div", "work-kin"); E.notes = wEl("ul", "work-notes"); E.map = wEl("div", "work-map"); E.say = wEl("div", "work-say"); E.say.setAttribute("role", "status"); E.none = wEl("p", "dim", "The steps of this task are not recorded, so there is no way to draw."); E.none.classList.add("work-none"); E.parts = wEl("section", "work-parts"); E.steps = wEl("ol", "work-steps");
       E.again = btn("work-all work-again", "", "", () => { pickStation(""); v.map.fly(); }); E.again.textContent = "Replay"; E.again.setAttribute("aria-label", "Replay the way of this task"); if (!matchMedia("(prefers-reduced-motion: reduce)").matches) E.now.append(E.again);
       E.session = btn("work-open primary", "", "", () => workSession(taskSession(t.one))); E.session.dataset.live = ""; E.session.dataset.wk = "session";
       E.answer = btn("work-open primary", "", ASKS, () => workAnswer({ id: t.id, title: t.title, sum: t.one.sum })); E.answer.textContent = ANSWER; E.answer.dataset.live = ""; E.answer.dataset.wk = "answer";
       E.goon = btn("work-open primary", "", ASKS, () => workGoOn({ id: t.id, title: t.title, sum: t.one.sum }, !!t.one.now && t.one.now.state === "stopped")); E.goon.dataset.live = ""; E.goon.dataset.wk = "go on";
       E.how = btn("work-all", "", "", () => openHow(null)); E.how.textContent = HOW; E.how.dataset.wk = "how"; E.again.dataset.wk = "again";
       E.fold = wEl("details", "work-fold", wEl("summary", "", "Every step so far"), E.steps); E.fold.addEventListener("toggle", taskSteps);
-      body.replaceChildren(E.title, E.now, E.act, E.small, E.more, E.kin, E.none, E.key, E.map, E.say, wEl("div", "work-kin", E.how), E.parts, E.fold, E.notes);
+      body.replaceChildren(E.title, E.now, E.act, E.small, E.kin, E.more, E.none, E.map, E.say, E.signs, wEl("div", "work-kin", E.how), E.parts, E.fold, E.notes);
     }
     const E = v.el, legs = apadOrbit.legs(one); t.title = one.title || t.title; E.title.textContent = t.title; E.more.textContent = one.more ? `What it is for: ${one.more}` : ""; E.more.hidden = !one.more;
-    E.none.hidden = legs.length > 0; for (const e of [E.key, E.map, E.say, E.fold, E.again]) e.hidden = !legs.length;
+    E.none.hidden = legs.length > 0; for (const e of [E.signs, E.map, E.say, E.fold, E.again]) e.hidden = !legs.length;
     const asks = one.state === "waiting", halted = !asks && !!one.now && one.now.state === "stopped" && one.state !== "off", quiet = taskSilent(one).length > 0 || (!asks && !!one.now && !!one.now.quiet && one.state !== "off"), unsure = quiet || (!asks && !!one.now && one.now.state === "unknown" && !one.now.on && one.state !== "off"); // how a step on another device ended no session here can say
-    E.session.textContent = asks ? ANSWER_THERE : quiet ? "Look into the session" : "Open the session"; E.goon.textContent = halted ? "Go on in a session" : quiet ? "Open a session" : "Ask Claude how it ended"; const main = taskSession(one) ? E.session : asks ? E.answer : halted || unsure ? E.goon : null; if (E.act.firstChild !== main) { const at = E.act.contains(document.activeElement); E.act.replaceChildren(...(main ? [main] : [])); if (at) (main || $("work-back")).focus({ preventScroll: true }); } E.act.hidden = !main;
-    const need = Array.isArray(one.below) ? one.below : [], [said, press] = E.small.children; for (const b of [E.session, E.answer, E.goon]) b.classList.toggle("primary", asks || !need.length); /* what waits for the user is the one green button */ if (!need.length && press === document.activeElement) $("work-back").focus({ preventScroll: true }); E.small.hidden = !need.length;
+    E.session.textContent = asks ? ANSWER_THERE : quiet ? "Look into the session" : "Open the session"; E.goon.textContent = halted ? "Go on in a session" : quiet ? "Open a session" : "Ask Claude how it ended"; const main = taskSession(one) ? E.session : asks ? E.answer : halted || unsure ? E.goon : null; if (E.act.firstChild !== main) { const at = E.act.contains(document.activeElement); E.act.replaceChildren(...(main ? [main] : [])); if (at) workFocus(main); } E.act.hidden = !main;
+    const need = Array.isArray(one.below) ? one.below : [], [said, press] = E.small.children; for (const b of [E.session, E.answer, E.goon]) b.classList.toggle("primary", asks || !need.length); /* what waits for the user is the one green button */ if (!need.length && press === document.activeElement) workFocus(); E.small.hidden = !need.length;
     if (need.length) { // its smaller tasks that wait
       const n = smallOnes(one), to = workNeed({ title: t.title, below: need, belowCount: n }), text = n === 1 ? `1 smaller task waits for you: ${need[0].text}` : `${n} smaller tasks wait for you`; if (said.textContent !== text) said.textContent = text;
       press.textContent = to.say; press.title = to.tip; press.setAttribute("aria-label", to.name); press.dataset.wk = "small"; press.classList.toggle("primary", !asks); if (to.list) { delete press.dataset.live; press.removeAttribute("aria-disabled"); } else press.dataset.live = "";
@@ -1658,7 +1678,7 @@
     const parts = JSON.stringify(one.parts || []);
     if (v.parts !== parts) {
       const had = E.parts.contains(document.activeElement) && document.activeElement.dataset.wk; v.parts = parts; const l = Array.isArray(one.parts) ? one.parts : []; E.parts.hidden = !l.length;
-      E.parts.replaceChildren(wEl("h4", "", "Smaller tasks"), partRows(one)); if (had) ([...E.parts.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had) || $("work-back")).focus({ preventScroll: true });
+      E.parts.replaceChildren(wEl("h4", "", "Smaller tasks"), partRows(one)); if (had) workFocus([...E.parts.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had));
     }
     const notes = Array.isArray(one.notes) ? one.notes : []; E.notes.replaceChildren(...notes.map((n) => wEl("li", "", n.title && wEl("b", "", `${n.title}: `), n.text))); E.notes.hidden = !notes.length;
     if (legs.length) {
@@ -1686,14 +1706,14 @@
     const w = work; if (w.view) return; const v = w.view = { pick: t.pick || "", map: null, el: {} }, E = v.el, svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), level = w.path.filter((x) => x.how).length;
     E.map = wEl("div", "work-map", svg); E.say = wEl("div", "work-say"); E.say.setAttribute("role", "status");
     svg.id = "work-orbit"; svg.setAttribute("role", "group"); svg.setAttribute("aria-label", "The stations of a task, in the order of the work. Choose one to get the smaller steps inside it as a list.");
-    $("work-body").replaceChildren(...[wEl("h3", "work-line", HOW), t.from && wEl("p", "work-where", `A smaller task inside “${stationName(t.from)}” · level ${level}`),
+    $("work-body").replaceChildren(...[workLine(wEl("h3", "work-line", HOW)), t.from && wEl("p", "work-where", `A smaller task inside “${stationName(t.from)}” · level ${level}`),
       wEl("p", "dim work-more", `${t.from ? "It goes the same way as the whole task. " : "Every station has its own role. "}A no goes to the coordinator, who sends the task to whoever can fix it. Dotted ways are only for some tasks. Choose a station to see the smaller steps inside it.`), E.map, E.say].filter(Boolean));
-    v.map = apadOrbit.chart(svg, { pick: pickStation, now }); v.map.show(null); v.map.choose(v.pick); howTold(v);
+    v.map = apadOrbit.chart(svg, { pick: pickStation, tick: taskTold, now }); v.map.show(null); v.map.choose(v.pick); howTold(v);
   }
   function howTold(v) {
     const k = v.pick, steps = apadOrbit.INSIDE[k];
     const list = steps && wEl("ol", "work-inside", ...steps.map(([step, who]) => { if (!who) { const b = btn("work-all", "", "The whole drawing again, for a smaller task", () => openHow(k)); b.textContent = step; b.dataset.wk = "deeper"; return wEl("li", "", b); }
-      const r = wEl("small", "work-role", who); r.style.color = apadOrbit.HUE[who] || ""; return wEl("li", "", wEl("span", "", step, r)); })); if (list) list.setAttribute("role", "list"); // without its numbers some screen readers no longer call it one
+      const r = wEl("small", "work-role", who); r.style.setProperty("--role", apadOrbit.HUE[who] || "inherit"); return wEl("li", "", wEl("span", "", step, r)); })); if (list) list.setAttribute("role", "list"); // without its numbers some screen readers no longer call it one
     sayBox(v, k && `Inside “${stationName(k)}”`, !k ? [] : [stationDoes(k), list || wEl("div", "dim", k === "idea" ? "Here a task begins: with a wish of yours, or an idea of Claude's." : "Here a task ends, and the next idea can begin.")].filter(Boolean));
   }
   /** what a station tells: its head with Close, and below it `say` */
@@ -1708,14 +1728,14 @@
   /** all that goes on with the time: where it is, the station chosen, the steps */
   function taskTold() {
     const w = work, v = w && w.view, t = w && w.path.at(-1); if (v && t && t.how) { howTold(v); return; } if (!v || !t || !t.one) return;
-    setKids(v.el.where, [...taskWhere(t.one), ...taskSilent(t.one).map((x) => wEl("b", "now work-beside", `${apadOrbit.roleOf(x)} may have stopped: no sign for ${orbitFor(x.sign) || "more than 15 min"}.`))]); if (!v.map) return;
-    const k = v.pick, legs = v.map.legs(), seen = legs.filter((l) => l.visit), told = (l, head) => wEl("div", "", wEl("b", { pass: "ok", fail: "bad", running: "now", stopped: "now" }[l.visit.result] || "dim", `${head}${resultWord(l.visit)}`), ` · ${apadOrbit.spent(v.map.minutes(l.visit))}`, l.visit.why && ` · ${l.visit.why}`);
+    setKids(v.el.where, [...taskWhere(t.one), ...taskSilent(t.one).map((x) => wEl("b", "need work-beside", `${apadOrbit.roleOf(x)} may have stopped: no sign for ${orbitFor(x.sign) || "more than 15 min"}.`))]); if (!v.map) return;
+    const k = v.pick, legs = v.map.legs(), seen = legs.filter((l) => l.visit), told = (l, head) => wEl("div", "", wEl("b", resultLook(l.visit), `${head}${resultWord(l.visit)}`), ` · ${apadOrbit.spent(v.map.minutes(l.visit))}`, l.visit.why && ` · ${l.visit.why}`);
     let say = [], head = "";
     if (k) {
       const s = STATION[k], here = seen.filter((l) => l.to === k); head = [stationName(k), s[1]].filter(Boolean).join(" · ");
       if (k === "hub") say = seen.flatMap((l) => l.fixes.map((i) => wEl("div", "", `${apadOrbit.roleOf(seen[i].visit)} found a problem${seen[i].visit.why ? `: ${seen[i].visit.why.replace(/\.$/, "")}` : ""}. Sent to ${apadOrbit.roleOf(l.visit)}.`)));
-      else if (k === "you") say = t.one.state === "waiting" || t.one.state === "working" ? [wEl("div", "now", t.one.text)] : [];
-      else if (k === "idea") say = seen.length && Number.isFinite(seen[0].visit.at) ? [wEl("div", "", `Taken up ${new Date(seen[0].visit.at).toLocaleDateString([], { month: "short", day: "numeric" })}, ${workClock(seen[0].visit.at)}.`)] : [];
+      else if (k === "you") say = t.one.state === "waiting" || t.one.state === "working" ? [wEl("div", t.one.state === "waiting" ? "need" : "now", t.one.text)] : [];
+      else if (k === "idea") say = seen.length && Number.isFinite(seen[0].visit.at) ? [wEl("div", "", `Taken up ${new Date(seen[0].visit.at).toLocaleDateString([], { month: "short", day: "numeric" })}, ${clock(seen[0].visit.at)}.`)] : [];
       else if (k === "done") say = legs.at(-1).to !== "done" ? [] : [wEl("div", "", t.one.text || "Done.")];
       else {
         const times = here.map((l) => v.map.minutes(l.visit)), bad = here.filter((l) => l.visit.result === "fail").length, sum = here.length > 1 && [`${here.length} visits`, !t.one.cut && times.every((m) => m !== null) && `${apadOrbit.spent(times.reduce((a, m) => a + m, 0))} in all`, bad && `${bad} ${bad === 1 ? "problem" : "problems"} found`].filter(Boolean).join(", ");
@@ -1725,27 +1745,27 @@
       const does = stationDoes(k); if (does) say.unshift(does);
       if ((k === "backend" || k === "frontend") && Array.isArray(t.one.parts) && t.one.parts.length) { const b = btn("work-all", "", "", toParts); b.textContent = `${plural(t.one.parts.length, "smaller task")}, below`; b.dataset.wk = "parts"; say.push(wEl("div", "", b)); } // both build them
     }
-    const lastAt = new Map(seen.map((l) => [l.to, l.visit.result])), red = [...lastAt.values()].includes("fail"), amber = v.map.ambers(), dashed = [amber.has("halt") && "stopped", amber.has("mute") && "no sign for a while"].filter(Boolean).join(", or "), key = ["The rocket is where the task is; bigger clouds mean a longer step.", "Green: done.", amber.has("now") && "Amber: now.", amber.has("you") && "Amber: it waits for you.", dashed && `Amber, dashed: ${dashed}.`, seen.some((l) => l.red) && "Red smoke: a problem on its way to whoever fixes it.", red && "Red station: a problem was found there.", v.map.unknown() && "A dashed line: its time is not recorded.", "Dotted ways are only for some tasks.", "Choose a station to see more."].filter(Boolean).join(" ");
+    const lastAt = new Map(seen.map((l) => [l.to, l.visit.result])), red = [...lastAt.values()].includes("fail"), rings = v.map.rings(), dashed = [rings.has("halt") && "stopped", rings.has("mute") && "no sign for a while"].filter(Boolean).join(", or "), key = ["The rocket is where the task is; bigger clouds mean a longer step.", "Green: done.", rings.has("now") && "Light ring: now.", rings.has("you") && "Amber: it waits for you.", dashed && `Amber, dashed: ${dashed}.`, seen.some((l) => l.red) && "Red smoke: a problem on its way to whoever fixes it; thin and faint once it is fixed.", red && "Red station: a problem was found there.", v.map.unknown() && "A dashed line: its time is not recorded.", "Dotted ways are only for some tasks.", "Choose a station to see more."].filter(Boolean).join(" ");
     if (v.el.key.textContent !== key) v.el.key.textContent = key;
     sayBox(v, head, say); taskSteps();
   }
-  /** why there is nothing to tell of a station; "skipped" only where the record names what the change needs */
+  /** why there is nothing to tell of a station: only here it says whether the record names that the change does not need it */
   function passedBy(one, k, by) {
     if (one.now && one.now.next === k) return "This comes next."; if (!by) return "This task has not been here.";
-    return Array.isArray(one.due) && !one.due.includes(k) && ["design", "docs", "checks", "review", "use", "looks", "words", "release"].includes(k) ? "Skipped: this change does not need it." : "Passed by: no stop recorded here.";
+    return work.view.map.skipped(k) ? "Skipped: this change does not need it." : "Skipped: no stop recorded here.";
   }
+  const resultLook = (x) => ({ pass: "ok", fail: "bad", running: work.view.map.silent(x) ? "need" : "now", stopped: "need" }[x.result] || "dim"); // amber only for what waits or stopped
   const resultWord = (x) => (work.view.map.silent(x) ? "no sign for a while" : x.on ? (x.result ? `${RESULT[x.result]}, on ${x.on}` : `ran ${x.on === "this computer" ? "in another copy of this project" : `on ${x.on}`}; ending not known here`) : RESULT[x.result] || "result not recorded");
   function taskSteps() {
     const v = work && work.view; if (!v || !v.map || !v.el.fold.open) return;
     setKids(v.el.steps, v.map.legs().filter((l) => l.visit).map((l) => { const x = l.visit, wait = Number.isFinite(x.waited) && x.waited >= 15 ? `began ${apadOrbit.spent(x.waited)} after the step before` : "";
-      return wEl("li", "", wEl("span", { pass: "ok", fail: "bad", running: "now", stopped: "now" }[x.result] || "dim", `${stationName(l.to)} · ${apadOrbit.roleOf(x)}: ${resultWord(x)}`), wEl("small", "", [apadOrbit.spent(v.map.minutes(x)), x.why, wait].filter(Boolean).join(" · "))); }));
+      return wEl("li", "", wEl("span", resultLook(x), `${stationName(l.to)} · ${apadOrbit.roleOf(x)}: ${resultWord(x)}`), wEl("small", "", [apadOrbit.spent(v.map.minutes(x)), x.why, wait].filter(Boolean).join(" · "))); }));
   }
   $("launch-work").onclick = () => openWork(launchProject);
   const workIn = () => work && (work.plans || work.path.length > 0);
   $("work-back").onclick = workUp;
   $("work-body").addEventListener("click", (e) => { const b = e.target.closest("button[data-wk]"); if (b && document.activeElement !== b) b.focus({ preventScroll: true }); }, true); // Safari gives a pressed button no focus: Back returns to it
-  $("work-retry").onclick = () => { $("work-back").focus(); work.err = ""; drawWork(); askWork(); };
-  $("work-leave").onclick = () => workShut();
+  $("work-retry").onclick = () => { workFocus(); work.err = ""; drawWork(); askWork(); };
   $("work-settings").onclick = () => { workShut(); openMenu("settings"); };
   /** Escape first closes what a chosen station tells */
   const workPanel = () => !!(work && work.view && work.view.pick) && (shutStation(), true);
@@ -1794,7 +1814,7 @@
       if (!from) { ul.replaceChildren(); launchNoPast = !r.conversations.length; launchButtons(); if (launchNoPast) { const l = li("empty"); l.textContent = "No earlier conversations in this project yet."; ul.append(l); } }
       for (const c of r.conversations) {
         const l = li();
-        const d = new Date(c.mtime).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+        const d = clock(c.mtime, { month: "short", day: "numeric" });
         l.append(btn("item", `${esc(c.title || c.id.slice(0, 8))} <small>${d}</small>`, "claude --resume " + c.id, () => launch("resume", c.id)));
         ul.append(l);
       }
@@ -1849,10 +1869,10 @@
   let actionNote = null;
   const actionNoteButtons = () => [...actionNote.actions.map((a) => ({ ...a, run: () => { actionNote = null; a.run(); } })), { label: "Hide", quiet: true, run: () => { actionNote = null; setInfo(info); } }];
   function actionTopnote(html, actions) { actionNote = { html, actions: actions || [] }; topnote(html, actionNoteButtons()); }
-  function topnote(html, actions, kind) { note($("topnote"), html, actions, kind); }
-  function note(n, html, actions, kind, head) { // kind: "bad" (an error, offline) or "warn" sets the border (D3a)
+  function topnote(html, actions, kind, head) { note($("topnote"), html, actions, kind, head); }
+  function note(n, html, actions, kind, head) { // kind: "bad" (it failed) or "warn" (the person is needed) sets the ground, `head` says what it is (D3a)
     if (!html) { n.hidden = true; n.replaceChildren(); placeNotes(); return; }
-    n.innerHTML = `${head ? `<b class="un-h">${esc(head)}</b>` : ""}<span>${html}</span>`; n.className = kind ? "n-" + kind : "";
+    n.innerHTML = `${head ? `<b class="un-h">${esc(head)}</b> ` : ""}<span>${html}</span>`; n.className = kind ? "n-" + kind : "";
     for (const a of actions || []) n.append(btn("banner-act" + (a.quiet ? " quiet" : ""), esc(a.label), a.label, a.run));
     n.hidden = false;
     placeNotes();
@@ -1912,18 +1932,18 @@
     if (!signedIn && c.state !== "hangs") step(si.state === "expired" ? "Sign in again" : "Sign in to Claude", !installed ? "Then sign in to Claude." : si.state === "expired" ? "Your Claude sign-in has run out." : si.state === "none" ? "You are not signed in to Claude yet." : `APAD could not check the sign-in (${si.note || "Claude Code gave no clear answer"}).`,
       !installed ? [] : si.state === "unknown" ? [...signIn, ["I am signed in", () => { try { localStorage.setItem("apad-assume-signed-in", "1"); } catch {} renderGetStarted(); }]] : signIn);
     if (c.onboardingPending && ["token", "api_key"].includes(si.state)) step("Skip Claude's first questions", "Claude Code would ask for a theme and a sign-in in every session, although you are signed in.", [["Skip them", async () => { if (!(await ask("Skip Claude Code's first questions? APAD notes in Claude Code's own settings that they were answered, and keeps a copy of that file.", "Skip them"))) return;
-        try { const r = await api("/api/claude/skip-onboarding", { method: "POST" }); if (await ask(`Done.${r.backup ? " A backup was kept." : " (The file did not exist before.)"} Undo it now?`, "Undo")) { const u = await api("/api/claude/skip-onboarding/undo", { method: "POST" }); alert(`Restored: ${u.restored}`); } } catch (e) { alert(e.message); } }]]);
+        try { const r = await api("/api/claude/skip-onboarding", { method: "POST" }); if (await ask(`Undo it again? Claude's first questions are skipped now.${r.backup ? " A backup was kept." : " (The file did not exist before.)"}`, "Undo")) { const u = await api("/api/claude/skip-onboarding/undo", { method: "POST" }); alert(`Restored: ${u.restored}`); } } catch (e) { alert(e.message); } }]]);
     if (c.configDirIssue) step("Claude's sign-in is missing", / does not exist$/.test(c.configDirIssue) ? "The folder where Claude keeps its sign-in is gone." : `${c.configDirIssue.replace(/^t/, "T")}.`, [[/ does not exist$/.test(c.configDirIssue) ? "Make a new one" : "Try again", async () => { try { await api("/api/claude/config-dir", { method: "POST" }); } catch (e) { alert(e.message); } }], ["Settings", () => openMenu("settings")]]);
     if (info.firstLaunch) step("Choose your project folders", "Choose where your projects are.", [["Settings", () => openMenu("settings")]]);
     h.textContent = gsTitle = gsTitle || "Claude Code works in part";
     for (const r of c.reduced || []) { const l = li("gs-note"); l.textContent = "• " + r; ul.append(l); }
     if (installed && (c.reduced || []).length) { const l = li("gs-note"); l.append(covExcept("only when the installed Claude Code lacks options APAD uses (a reduced Claude Code)", btn("fix", "Update Claude Code…", "Update Claude Code", () => confirmTask("install-claude")))); ul.append(l); }
     if (!ul.children.length) { g.hidden = true; placeNotes(); return; }
-    g.append(btn("act", "&times;", "Hide (comes back when something changes)", () => { getStartedDismissed = JSON.stringify([c.state, (c.signIn || {}).state, c.reduced]); g.hidden = true; }));
+    g.append(btn("act", ic("x"), "Hide (comes back when something changes)", () => { getStartedDismissed = JSON.stringify([c.state, (c.signIn || {}).state, c.reduced]); g.hidden = true; }));
     // QG-01/QG-16: never over a running session — it folds into a chip in the top strip (the terminal keeps every row)
     if (current && current.running && !gsOpen) {
       g.hidden = true;
-      chip.textContent = `${gsTitle} ▸`;
+      chip.innerHTML = `${esc(gsTitle)} ${ic("go", 1)}`;
       chip.onclick = () => { gsOpen = true; renderGetStarted(); };
       chip.hidden = false;
       return;
@@ -1951,21 +1971,21 @@
     else if (updNoteUp()) {
       if (actionNote) topnote(actionNote.html, actionNoteButtons()); else topnote("");
     } else if (info.restartFailed) {
-      topnote(esc(info.restartFailed), toSettings(info.restartFailed), "bad");
+      topnote(esc(info.restartFailed.replace(/^APAD could not restart[.:]\s*(.)/, (_, x) => x.toUpperCase())), toSettings(info.restartFailed), "bad", "APAD could not restart");
     } else if (info.safe) {
       // QC-11: safe mode — defaults, loopback, generated token; repair the file with the helper
       topnote(info.configErrors && info.configErrors.length
-        ? `<b>Safe mode</b> on ${esc(info.address || "")} — your settings have errors (${esc(info.configErrors.join("; "))}); running with defaults (valid port kept) on this computer only.`
-        : "<b>Safe mode</b> — your settings are valid now; restart to use them.",
-        info.configErrors && info.configErrors.length ? [{ label: "Open Settings", run: () => openMenu("settings") }, { label: "Settings helper", quiet: true, run: openHelper }] : [{ label: "Restart APAD", run: restartApad }], "warn");
+        ? `On ${esc(info.address || "")}: your settings have errors (${esc(info.configErrors.join("; "))}); running with defaults (valid port kept) on this computer only.`
+        : "Your settings are valid now; restart to use them.",
+        info.configErrors && info.configErrors.length ? [{ label: "Open Settings", run: () => openMenu("settings") }, { label: "Settings helper", quiet: true, run: openHelper }] : [{ label: "Restart APAD", run: restartApad }], "warn", "Safe mode");
     } else if (info.configErrors && info.configErrors.length) {
-      topnote(`Your settings have errors — still running with the previous settings: ${esc(info.configErrors.join("; "))}`, [{ label: "Open Settings", run: () => openMenu("settings") }, { label: "Settings helper", quiet: true, run: openHelper }], "bad");
+      topnote(`APAD still runs with the previous settings. ${esc(info.configErrors.join("; "))}`, [{ label: "Open Settings", run: () => openMenu("settings") }, { label: "Settings helper", quiet: true, run: openHelper }], "bad", "Your settings have errors");
     } else if (info.restartNeeded && info.restartNeeded.length) {
-      topnote(`Settings changed. A restart is needed for: ${esc(info.restartNeeded.map((k) => ({ access_token: "the password for this page", bind: "who can open this page" }[k] || `the ${k}`)).join(", "))}.`, [{ label: "Restart APAD", run: restartApad }], "warn");
+      topnote(`Settings changed: ${esc(info.restartNeeded.map((k) => ({ access_token: "the password for this page", bind: "who can open this page" }[k] || `the ${k}`)).join(", "))}.`, [{ label: "Restart APAD", run: restartApad }], "warn", "A restart is needed");
     } else if (actionNote) {
       topnote(actionNote.html, actionNoteButtons());
     } else if (githubNote()) {
-      topnote(...githubNote(), ["ask", "switch"].includes(info.githubNote.kind) ? "warn" : undefined);
+      topnote(...githubNote());
     } else if (info.claude && info.claude.hud && info.claude.hud.running && !hudBannerHidden) {
       topnote("Installing Claude HUD (the status bar that shows your usage) for your Claude Code…", [{ label: "Watch", run: watchHud }, { label: "Hide", quiet: true, run: () => { hudBannerHidden = true; setInfo(info); } }]);
     } else if (info.claude && info.claude.hud && info.claude.hud.installedNote && info.claude.hud.state === "ok") {
@@ -2025,7 +2045,7 @@
     const live = lastSessions.filter((s) => s.running).length;
     if (!(await ask(`Restart APAD now?${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""}`, "Restart APAD"))) return;
     try { restartUnderWay(await api("/api/restart", { method: "POST" })); }
-    catch (e) { if (e.message !== "unauthorized" && !restarting) topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }], "bad"); } // QC-01: refused → portal keeps running
+    catch (e) { if (e.message !== "unauthorized" && !restarting) topnote(esc(e.message), [{ label: "OK", quiet: true, run: () => setInfo(info) }], "bad", "APAD did not restart"); } // QC-01: refused → portal keeps running
   }
   /** Every open page says the same and waits the same way. `r`: the answer to the page that asked, or what the server
    *  tells every page right before it goes, whichever comes first. */
@@ -2324,7 +2344,7 @@
       const d = document.createElement("div"); d.className = "rules-done";
       d.append(btn("rd-what", `Rules updated ${agoText(e.last.at)} (${filesN(e.last.files.length)})`, "Shows what changed, with Undo", () => openRules(p.path, "last")),
         btn("rd-undo", "Undo", "Puts the rules files back as they were before this update (asks first)", () => rulesUndo(e)),
-        btn("rd-x", "&times;", "Hide this note", () => { try { localStorage.setItem(doneKey(e), e.last.at); } catch {} renderProjects(); }));
+        btn("rd-x", ic("x", 1), "Hide this note", () => { try { localStorage.setItem(doneKey(e), e.last.at); } catch {} renderProjects(); }));
       l.append(d);
     }
     return false;
@@ -2648,7 +2668,7 @@
   async function rulesUndo(e) {
     const l = e.last; if (!l) return;
     const n = l.files.length, git = !!l.commit;
-    const ok = await ask(`Undo the rules update of ${e.name}? APAD puts back ${n === 1 ? `the file ${l.files[0].path}` : `the ${n} files it changed`} as ${n === 1 ? "it was" : "they were"} before (${l.files.map((f) => f.path).slice(0, 4).join(", ")}${n > 4 ? ", …" : ""})${git ? " and records that as a new commit in the project's history (nothing is removed from it)" : ""}. A file you changed since then stays as you have it. APAD then does not make this update again by itself.`, "Undo the update", false, true);
+    const ok = await ask(`Undo the rules update of ${e.name}?\nAPAD puts back ${n === 1 ? `the file ${l.files[0].path}` : `the ${n} files it changed`} as ${n === 1 ? "it was" : "they were"} before (${l.files.map((f) => f.path).slice(0, 4).join(", ")}${n > 4 ? ", …" : ""})${git ? " and records that as a new commit in the project's history (nothing is removed from it)" : ""}. A file you changed since then stays as you have it. APAD then does not make this update again by itself.`, "Undo the update", false, true);
     if (!ok) return;
     // asked from the row: the answer opens the dialog; asked from the dialog: it is shown there while that one is open
     const was = $("rules").open, view = rulesView, gone = () => ($("rules").open ? !was || rulesView !== view : was);
@@ -2667,7 +2687,7 @@
   // a phone's start screen, where the sidebar with the rows is closed: how many projects need the user
   function rulesDue(due) {
     const need = due.length === 1 ? "needs" : "need";
-    return `⚠ ${plural(due.length, "project")} ${need} ${due.every((e) => rulesCat(e) === "choice") ? "a choice" : "you"}: show me`;
+    return `${plural(due.length, "project")} ${need} ${due.every((e) => rulesCat(e) === "choice") ? "a choice" : "you"}`;
   }
 
   // "set up" in the list is wider: the project has instructions and notes of its own
@@ -2879,7 +2899,7 @@
     const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", due = rulesNeed(), need = due.length, held = [...rulesBy.values()].filter((e) => ["unsaved", "waiting", "undone"].includes(rulesCat(e))).length;
     const text = st === "missing" || st === "no-git" ? PB_TAG[st] : !rulesLoaded ? "checking…" : need ? `${need} need${need === 1 ? "s" : ""} you` : held ? `${held} waiting` : "up to date";
     $("pb-state").textContent = text; $("pb-state").className = "tag " + (st === "missing" ? "pb-missing" : due.some((e) => rulesCat(e) === "choice") ? "pb-uncommitted" : need || held ? "" : st === "no-git" ? "pb-no-git" : "pb-clean");
-    $("nav-playbook").textContent = text;
+    $("nav-playbook").textContent = text; $("nav-playbook").className = st === "missing" ? "notes-bad" : rulesLoaded && need ? "notes-warn" : "";
   }
   function renderPbPage() {
     const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", n = (pb.changed || []).length;
@@ -2952,9 +2972,11 @@
   }
   async function loadTasks() { try { tasks = (await api("/api/tasks")).tasks; } catch {} }
   // a short, plain message for a dialog — a proper focused modal, never the browser's own box
+  // The question is its title: the sentence that ends at the first "?" (what is said before it stands first below), or up to a line's end where the question holds a name (which may have a sign of its own)
   function ask(text, yes = "OK", danger = false, neutral = false) {
     return new Promise((done) => {
-      const d = $("ask"); $("ask-text").textContent = text; $("ask-yes").textContent = yes; $("ask-yes").className = neutral ? "" : danger ? "primary danger" : "primary";
+      const at = text.includes("\n") ? text.indexOf("\n") : text.indexOf("?") + 1 || text.length, from = text.includes("\n") ? 0 : text.lastIndexOf(". ", at) + 1, rest = `${text.slice(0, from)}${text.slice(at)}`.trim();
+      const d = $("ask"); $("ask-title").textContent = text.slice(from, at).trim(); $("ask-text").textContent = rest; $("ask-text").hidden = !rest; $("ask-yes").textContent = yes; $("ask-yes").className = neutral ? "" : danger ? "danger" : "primary";
       const end = (v) => { d.onclose = null; if (d.open) d.close(); done(v); };
       $("ask-yes").onclick = () => end(true); $("ask-no").onclick = () => end(false); d.onclose = () => end(false);
       d.showModal(); (danger ? $("ask-no") : $("ask-yes")).focus();
@@ -2973,8 +2995,8 @@
     const parts = r.path ? r.path.split(/[\\/]+/).filter(Boolean) : [];
     $("browse-where").textContent = r.path ? "In: " + (parts.length > 3 ? "… › " : "") + parts.slice(-3).join(" › ") : "This computer"; $("browse-where").title = r.path || "";
     const row = (label, cls, go) => { const l = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = "b-row " + cls; b.textContent = label; b.onclick = go; l.append(b); ul.append(l); };
-    if (r.parent !== null && r.parent !== undefined) row("↑ Up one folder", "b-up", () => browseTo(r.parent, r.parent === ""));
-    if (r.path && r.home && r.path !== r.home) row("⌂ My home folder", "b-up", () => browseTo(r.home));
+    if (r.parent !== null && r.parent !== undefined) row("Up one folder", "b-up", () => browseTo(r.parent, r.parent === ""));
+    if (r.path && r.home && r.path !== r.home) row("My home folder", "b-up", () => browseTo(r.home));
     for (const d of r.dirs) row(d.name, "b-dir", () => browseTo(d.path));
     if (!r.dirs.length) { const l = document.createElement("li"); l.className = "empty"; l.textContent = "no folders in here"; ul.append(l); }
     if (r.more) $("browse-msg").textContent = `${r.more} more folders are not listed; type the folder's name into the field instead.`;
@@ -3131,14 +3153,16 @@
   const ART_COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/, ART_FOLDER = /^(artifacts|docs)\/[a-z0-9-]{1,50}--[0-9a-f]{8,32}$/;
   // today: the time; this year: day and time; else the day with its year
   const artWhen = (iso) => { const d = new Date(iso); if (isNaN(d)) return "date unknown"; const n = new Date();
-    if (d.toDateString() === n.toDateString()) return `today ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
-    return d.getFullYear() === n.getFullYear() ? d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString(undefined, { dateStyle: "medium" }); };
+    if (d.toDateString() === n.toDateString()) return `today ${clock(d)}`;
+    return d.getFullYear() === n.getFullYear() ? clock(d, { month: "short", day: "numeric" }) : d.toLocaleDateString(undefined, { dateStyle: "medium" }); };
   const artName = (folder) => String(folder).replace(/^.*\/|--[0-9a-f]+$/g, "").replace(/-/g, " ") || "artifact";
   // from the list: the server's link (the version GitHub has); from a link that names a commit (sent when the link was
   // given): the GitHub file of that very commit
   const artGithub = (a, fromMenu) => { const g = a.github; if (!g) return ""; const m = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/blob\/[0-9a-f]+\/(.+)$/.exec(g); return !fromMenu && m && ART_COMMIT.test(a.commit || "") ? `${m[1]}/blob/${a.commit}/${m[2]}` : g; };
   // a failed call in plain words: no answer at all (APAD stopped, the network dropped) or the server's own sentence
-  const artWhy = (e) => (e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(e.message) ? "APAD may have stopped, or the connection to it dropped." : e.message);
+  const artWhy = (e) => (e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(e.message) ? "APAD is not answering." : e.message);
+  /** why a page of the menu shows nothing: an APAD that does not answer is said first, as everywhere */
+  const notLoaded = (what, e) => { const why = artWhy(e), l = [`${what} could not be loaded.`, why]; return (why === "APAD is not answering." ? l.reverse() : l).join(" "); };
   let artFromMenu = false, artGen = 0, artPending = null, artListGen = 0;
   async function loadArtifacts() {
     const ul = $("art-list"), msg = $("art-msg"), wait = li("empty"), gen = ++artListGen; // only the newest load fills the list
@@ -3146,7 +3170,7 @@
     let r;
     try { r = await api("/api/artifacts"); } catch (e) {
       if (gen !== artListGen) return; ul.replaceChildren();
-      if (e.message !== "unauthorized") { $("art-err-text").textContent = `The list could not be loaded. ${artWhy(e)}`; $("art-err").hidden = false; }
+      if (e.message !== "unauthorized") { $("art-err-text").textContent = notLoaded("The list", e); $("art-err").hidden = false; }
       return;
     }
     if (gen !== artListGen) return;
@@ -3164,7 +3188,7 @@
       // a copy GitHub lacks gets a badge (with a sign-in: sent later; without: kept here, said once above the list)
       const there = pick && a.github ? (/^https:\/\/github\.com\/([^/]+)\//.exec(a.github) || [])[1] || "" : ""; // the first account has it too
       const badge = there ? `<span class="art-badge local">${a.sent ? "Also in" : "An older version is in"} ${esc(there)}</span>` : a.sent ? "" : !send && a.github ? `<span class="art-badge local">Newest version on this computer only</span>` : !send ? `<span class="art-badge local">On this computer only</span>` : a.github ? `<span class="art-badge">Newest version not on GitHub yet</span>` : `<span class="art-badge">Not on GitHub yet</span>`;
-      b.innerHTML = `<span class="art-t">${esc(a.title || artName(a.folder))}</span><small>${a.kind === "doc" ? "Doc" : "Page"} · ${v} · ${esc(artWhen(a.updated))}</small>${badge}`;
+      b.innerHTML = `<span class="art-t">${esc(a.title || artName(a.folder))}</span><small>${a.kind === "doc" ? "Doc · " : ""}${v} · ${esc(artWhen(a.updated))}</small>${badge}`;
       b.setAttribute("aria-label", `Open ${a.title || artName(a.folder)}${there ? ` (${a.sent ? "also" : "an older version"} in ${there})` : a.sent ? "" : !send ? " (on this computer only)" : " (not on GitHub yet)"}`);
       b.onclick = () => openArtifact(a, true);
       l.append(b); ul.append(l);
@@ -3221,7 +3245,7 @@
     } catch (e) {
       if (e.message === "unauthorized" || (nav && menuPage === "notes") || seq !== nSeq) return;
       if (e.status === 404) { nFound(); notes = { available: false, projects: [], devices: [] }; return nDraw(); } // an APAD without this page
-      $("notes-err-text").textContent = `The page could not be loaded. ${artWhy(e)}`; $("notes-err").hidden = false; nLost = true; nDraw();
+      $("notes-err-text").textContent = notLoaded("The page", e); $("notes-err").hidden = false; nLost = true; nDraw();
     }
   }
   $("notes-retry").onclick = () => loadNotes();
@@ -3254,11 +3278,11 @@
 
   const N_NOSIGN = "waiting for your GitHub sign-in", N_CHOOSE = "waiting until you choose the GitHub account", nOther = () => !!(info.githubWaits && info.githubWaits.now), nHeld = () => !!info.safety && info.safety.parts.notes.again !== undefined;
   /** the menu's word while they are not on, and its colour: off, or a yes that waits (D138). What APAD tries again by itself does not need the user */
-  const nIdle = (n) => (!n.want ? ["off", ""] : nHeld() ? ["on hold", "notes-warn"] : nOther() ? [N_CHOOSE, "notes-warn"] : n.signin === "none" ? [N_NOSIGN, "notes-warn"] : !n.why ? ["starting", ""] : n.cause === "offline" ? ["waiting for GitHub", "notes-warn"] : n.cause && n.cause !== "git" ? ["needs you", "notes-bad"] : ["trying again", "notes-warn"]);
+  const nIdle = (n) => (!n.want ? ["off", ""] : nHeld() ? ["on hold", "notes-warn"] : nOther() ? ["needs you", "notes-warn"] : n.signin === "none" ? [N_NOSIGN, "notes-warn"] : !n.why ? ["starting", ""] : n.cause === "offline" ? ["waiting for GitHub", "notes-warn"] : n.cause && n.cause !== "git" ? ["needs you", "notes-bad"] : ["trying again", "notes-warn"]);
   const N_STOPPED = "stopped for now", nHalted = (n = notes) => !!n.trouble && n.trouble.kind !== "offline"; // a trouble that stops everything
   function nNavWord() {
     const n = notes || nLast, s = $("nav-notes"); if (!n || !n.available || nLost) return; const t = n.on && n.trouble;
-    [s.textContent, s.className] = info.safe && (n.on || n.want) ? ["paused in safe mode", "notes-warn"] : !n.on ? nIdle(n) : !t ? ["on", ""] : t.kind === "offline" ? ["waiting for GitHub", "notes-warn"] : t.kind === "account" ? ["on hold", "notes-warn"] : [N_STOPPED, "notes-bad"];
+    [s.textContent, s.className] = info.safe && (n.on || n.want) ? ["paused in safe mode", "notes-warn"] : !n.on ? nIdle(n) : !t ? ["on", ""] : t.kind === "offline" ? ["waiting for GitHub", ""] : t.kind === "account" ? ["on hold", "notes-warn"] : [N_STOPPED, "notes-bad"];
   }
   function nNav() { renderSafety(); // its switch says when they are stopped
     const s = $("nav-notes");
@@ -3320,7 +3344,7 @@
     if (pick) return [lead, nBox("", ...nChoice(pick, "want", async () => { nUi.err = null; nUi.busy = "want"; nDraw(); await pick.run((why, other) => { if (!other) nUi.err = { k: "want", text: why }; }); nUi.busy = null; nDraw("want"); }))];
     if (notes.signin === "none") return [lead, nBox("", nEl("p", "", "Your yes is kept. Private notes start by themselves once APAD has your GitHub sign-in."), nRow(nBtn("Sign in to GitHub…", { k: "signin", main: true }, () => goGitHub())))];
     if (!notes.why) return [lead, nEl("p", "", "Your yes is kept. APAD is turning private notes on.")];
-    return [lead, nBox(nIdle(notes)[1] === "notes-bad" ? "art-bad" : "", nEl("p", "", nEl("b", "", notes.why)), nEl("p", "", pub ? N_HELP.public() : `Your yes is kept, and APAD tries again by itself${notes.next ? ` at about ${new Date(notes.next).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}.`), nErr("want"), nRow(pub ? nGithub("Open the repository on GitHub", "primary") : null, nBtn(pub ? "Check again" : "Try again", { k: "want", main: !pub, post: true, wait: pub ? "Checking…" : "Trying…" }, async () => {
+    return [lead, nBox(nIdle(notes)[1] === "notes-bad" ? "art-bad" : "", nEl("p", "", nEl("b", "", notes.why)), nEl("p", "", pub ? N_HELP.public() : `Your yes is kept, and APAD tries again by itself${notes.next ? ` at about ${clock(notes.next)}` : ""}.`), nErr("want"), nRow(pub ? nGithub("Open the repository on GitHub", "primary") : null, nBtn(pub ? "Check again" : "Try again", { k: "want", main: !pub, post: true, wait: pub ? "Checking…" : "Trying…" }, async () => {
       nUi.err = null; nUi.busy = "want"; nDraw(); let no = false; await safeAnswer("yes", ["notes"], null, () => { no = true; }); nUi.busy = null; nDraw("want");
       if (no) { await safeLater(["notes"], (why) => { nUi.err = { k: "want", text: why }; }); nDraw("want"); } })))]; // not taken, for example as the account is another one now: the card says where the notes would go
   }
@@ -3408,7 +3432,7 @@
     const when = p.sent ? `sent ${artWhen(p.sent)}` : p.received ? `received ${artWhen(p.received)}` : "";
     const meta = nMeta(!p.notes && p.record ? "the record of its tasks" : `${nCount(p.notes, "note")}${out && p.record ? " and the record of its tasks" : ""}`, p.text ? nEl("span", p.state === "waiting" ? "notes-warn" : "", p.text) : out ? `not synced on ${nMe()}` : when, ...(out ? [] : nLeftLine(p)));
     if (p.state === "cannot") { const n = nEl("div", "notes-n", p.name); l.append(n, meta); return l; } // only a reason: nothing to open
-    const chev = nEl("span", "notes-chev", open ? "▾" : "▸"); chev.setAttribute("aria-hidden", "true");
+    const chev = nEl("span", "notes-chev"); chev.innerHTML = ic(open ? "down" : "go"); chev.setAttribute("aria-hidden", "true");
     const b = nBtn("", { k: `row:${k}`, cls: "notes-row" }, () => { nUi.open = open ? null : k; nDraw(`row:${k}`); });
     b.append(nEl("span", "notes-l", nEl("span", "notes-n", p.name), meta), chev); b.setAttribute("aria-expanded", String(open)); l.append(b);
     if (!open) return l;
@@ -3431,7 +3455,7 @@
     return [nEl("p", "m-lead", "Each project's working notes and the record of its tasks (task titles, which steps ran, how each ended and why), the same on all your devices. They never become part of the project itself."), nTrouble(), nHead(), nErr("sync"), ...(nHalted() ? [] : [nEvery(), nErr("every")]), nProjects(),
       nDevices(), nEl("div", "notes-end", notes.trouble && ["gone", "public", "taken", "account"].includes(notes.trouble.kind) ? null : nGithub(`${notes.repo ? notes.repo.name : ""} on GitHub`), nErr("off"),
         nRow(nBtn("Turn off private notes", { k: "off", post: true, wait: "Turning off…" }, async () => {
-          if (await ask(`Turn off private notes on ${nMe()}? The notes stay here. They are no longer sent or received. Projects you stopped stay stopped. Your other devices and the GitHub repository are not changed.`, "Turn off")) nPost("on", { on: false }, "off", () => { nReset(); nSay("Private notes are off."); nDraw("on"); }); else nDraw("off");
+          if (await ask(`Turn off private notes on ${nMe()}?\nThe notes stay here. They are no longer sent or received. Projects you stopped stay stopped. Your other devices and the GitHub repository are not changed.`, "Turn off")) nPost("on", { on: false }, "off", () => { nReset(); nSay("Private notes are off."); nDraw("on"); }); else nDraw("off");
         }), nEl("span", "dim", `Stops sending and receiving notes on ${nMe()}. The notes stay here.`)))];
   }
   function nDevices() {
@@ -3439,7 +3463,7 @@
     d.append(nEl("ul", "notes-list", ...notes.devices.map((x) => {
       const l = nEl("li", "notes-dev", nEl("div", "", nEl("div", "notes-n", x.me ? `${x.name} (this computer)` : x.name), nMeta(nSystem(x.system), `last seen ${nDay(x.seen)}`)));
       if (!x.me) l.append(nBtn("Remove", { k: `remove:${x.id}`, post: true, label: `Remove ${nDevice(x.id)} from the list` }, async () => {
-        if (await ask(`Remove ${nDevice(x.id)} from the list? Its notes and versions stay. If it syncs again, it is listed again.`, "Remove")) nPost("device", { remove: x.id }, `remove:${x.id}`, () => { nSay(`${x.name} is removed from the list.`); nDraw("devices"); }); else nDraw(`remove:${x.id}`);
+        if (await ask(`Remove ${nDevice(x.id)} from the list?\nIts notes and versions stay. If it syncs again, it is listed again.`, "Remove")) nPost("device", { remove: x.id }, `remove:${x.id}`, () => { nSay(`${x.name} is removed from the list.`); nDraw("devices"); }); else nDraw(`remove:${x.id}`);
       }));
       else if (nUi.rename === null) l.append(nBtn("Rename", { k: "rename", label: `Rename this computer (${x.name})` }, () => { nUi.rename = x.name; nDraw("newname"); }));
       else {
@@ -3479,6 +3503,7 @@
   const repIssue = (x, label) => x.issue && repHttps(x.issue.url) ? `<a class="rep-link" href="${esc(x.issue.url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
   const repWhen = (t) => artWhen(new Date(t));
   // the row's badge (HTML): what the state means now, in agreement with the lines at the top (off, not eligible, paused)
+  const REP_READY = "ready to send";
   function repBadge(x, r) {
     const on = r.mode === "ask" || r.mode === "auto", n = x.issue && x.issue.n, open = ["waiting", "ready", "signin", "queued", "opened"].includes(x.state) || (x.state === "held" && x.reason === "no-manifest");
     if (open && !on) return ["", "seen on this computer — nothing is sent"];
@@ -3497,7 +3522,7 @@
       case "held": return x.reason === "no-manifest" ? [" warn", "held: this copy could not be checked yet"] : ["", "held: not sure it comes from APAD"];
       case "privacy": return [" warn", "held by the privacy check"];
       case "signin": return [" warn", "waiting for a GitHub sign-in"];
-      case "ready": return ["", "ready to send"];
+      case "ready": return ["", REP_READY];
       case "waiting": return ["", "waiting for a repeat"];
       default: return ["", esc(x.stateText || x.state)];
     }
@@ -3516,7 +3541,7 @@
     let r;
     try { r = await api("/api/reports"); } catch (e) {
       if (gen !== repGen || e.message === "unauthorized") return;
-      $("rep-err-text").textContent = `The list could not be loaded: ${artWhy(e)}${rep ? " What is shown below is as it was last loaded." : ""}`; $("rep-err").hidden = false;
+      $("rep-err-text").textContent = `${notLoaded("The list", e)}${rep ? " What is shown below is as it was last loaded." : ""}`; $("rep-err").hidden = false;
       repStale = true; $("reports-sec").classList.toggle("rep-stale", !!rep); $("rep-loading").hidden = true; return;
     }
     if (gen !== repGen) return;
@@ -3551,10 +3576,10 @@
     for (const x of r.rows) {
       const l = li("rep-row"); l.dataset.sig = x.sig;
       const send = on && x.canSend && r.eligible !== false && !repNotOurs(x) && (r.mode === "ask" || !r.firstSendConfirmed || x.security || !r.signin || r.signin.kind === "none" || x.state === "signin" || x.state === "opened");
-      const done = REP_DONE.includes(x.state), [cls, badge] = repBadge(x, r), why = on ? repWhy(x) : "";
+      const done = REP_DONE.includes(x.state), [cls, state] = repBadge(x, r), badge = send && state === REP_READY ? "" : state /* its button says it */, why = on ? repWhy(x) : "";
       const open = repPv && repPv.sig === x.sig;
       const label = send ? "Review and send" : ["sent", "commented", "private", "fix-coming", "fixed"].includes(x.state) ? "Show what a report holds now" : "Show what a report would hold";
-      l.innerHTML = `<div class="rep-h"><span class="rep-t">${esc(repTitle(x))}</span><span class="rep-st${cls}">${badge}</span></div>`
+      l.innerHTML = `<div class="rep-h"><span class="rep-t">${esc(repTitle(x))}</span>${badge && `<span class="rep-st${cls}">${badge}</span>`}</div>`
         + `<small>${repPlace(x) ? `In ${esc(repPlace(x))} · s` : "S"}een ${esc(x.count)} ${x.count === 1 ? "time" : "times"} · last ${esc(repWhen(x.last))}</small>` + (why ? `<small class="rep-why">${esc(why)}</small>` : "")
         + `<div class="row"><button type="button" class="${send ? "rep-send" : "rep-show"}" aria-expanded="${open}">${open ? "Hide" : label}</button>${on && x.state === "dismissed" ? ` <button type="button" class="rep-undo">Undo</button>` : ""}</div>`;
       if (repNote && repNote.sig === x.sig) {
@@ -3639,7 +3664,7 @@
     await loadReports({ sig, sel: repPv ? ".rep-pv" : ".rep-show" });
   }
   async function repDismiss(x, scope) {
-    if (scope === "kind" && !(await ask(`Never send reports of this kind of problem ("${repTitle(x)}")? They stay listed here, marked as not sent.`, "Never send this kind of problem"))) return;
+    if (scope === "kind" && !(await ask(`Never send reports of this kind of problem ("${repTitle(x)}")?\nThey stay listed here, marked as not sent.`, "Never send this kind of problem"))) return;
     try { await api("/api/reports/dismiss", { method: "POST", body: JSON.stringify({ sig: x.sig, scope }) }); if (repPv && repPv.sig === x.sig) repPv = null; repNote = { sig: x.sig, text: scope === "kind" ? "Reports of this kind of problem are never sent." : "This one is never sent." }; }
     catch (e) { if (e.message === "unauthorized") return; repNote = { sig: x.sig, text: artWhy(e), err: true }; }
     await loadReports({ sig: x.sig, sel: ".rep-show" });
@@ -3704,9 +3729,10 @@
   $("rep-ne-update").onclick = () => menuGo("update");
   $("rep-retry").onclick = () => loadReports();
   // the view's message area: one sentence, optionally the Sign-in & secrets button
-  const artSay = (text, err = false, signin = false) => { const m = $("artview-msg"); m.className = err ? "av-msg err" : "av-msg"; $("artview-msg-text").textContent = text; $("artview-msg-act").hidden = !signin; m.hidden = !text; };
+  /** `act`: the button that helps: signin, again (Try again), list (all copies) */
+  const artSay = (text, err = false, act = "") => { const m = $("artview-msg"); m.className = err ? "av-msg art-note art-bad" : "av-msg"; $("artview-msg-text").textContent = text; $("artview-msg-act").hidden = !act; for (const k of ["signin", "again", "list"]) $(`artview-${k}`).hidden = k !== act; m.hidden = !text; };
   async function openArtifact(a, fromMenu) {
-    const gen = ++artGen, d = $("artview"), f = $("artview-frame"), gh = artGithub(a, fromMenu);
+    $("artview-again").onclick = () => openArtifact(a, fromMenu); const gen = ++artGen, d = $("artview"), f = $("artview-frame"), gh = artGithub(a, fromMenu);
     artFromMenu = fromMenu;
     $("artview-title").textContent = a.title || "Artifact"; // the list's title; a link this computer has no title for: "Artifact"
     f.hidden = true; f.onload = null; f.removeAttribute("src"); $("artview-tab").hidden = true; $("artview-tab").removeAttribute("href"); $("artview-note").hidden = true;
@@ -3714,7 +3740,7 @@
     artSay("Loading…");
     if (!d.open) d.showModal();
     $("artview-back").focus();
-    if (!(ART_COMMIT.test(a.commit || "") || a.commit === "latest") || !ART_FOLDER.test(a.folder || "")) { $("artview-title").textContent = "Link not complete"; artSay("This link to a copy is cut short. Open the copy from APAD menu → Artifacts.", true); return; }
+    if (!(ART_COMMIT.test(a.commit || "") || a.commit === "latest") || !ART_FOLDER.test(a.folder || "")) { $("artview-title").textContent = "Link not complete"; artSay("This link to a copy is cut short. Open the copy from the list.", true, "list"); return; }
     try {
       const r = await api("/api/artifacts/view", { method: "POST", body: JSON.stringify({ commit: a.commit, folder: a.folder }) });
       if (gen !== artGen || !d.open) return;
@@ -3727,11 +3753,11 @@
     } catch (e) {
       if (gen !== artGen) return;
       if (e.message === "unauthorized") { artPending = a; d.close(); return; } // the login comes first; the copy opens after it
-      if (e.status === 404) { $("artview-title").textContent = "Not found"; artSay(`APAD could not find this copy, on this computer or in your private GitHub repository.${e.body && e.body.github === false ? " APAD has no GitHub sign-in, so it could not look there." : ""}`, true, !!e.body && e.body.github === false); return; }
-      artSay(`The copy could not be opened. ${artWhy(e)}`, true);
+      if (e.status === 404) { $("artview-title").textContent = "Not found"; artSay(`APAD could not find this copy, on this computer or in your private GitHub repository.${e.body && e.body.github === false ? " APAD has no GitHub sign-in, so it could not look there." : ""}`, true, e.body && e.body.github === false ? "signin" : "again"); return; }
+      artSay(`The copy could not be opened. ${artWhy(e)}`, true, "again");
     }
   }
-  $("artview-signin").onclick = () => { $("artview").close(); openMenu("signin"); };
+  $("artview-list").onclick = () => { $("artview").close(); openMenu("artifacts"); }; $("artview-signin").onclick = () => { $("artview").close(); openMenu("signin"); };
   // closing stops the page (its scripts end with the frame's document)
   $("artview").addEventListener("close", () => { artGen++; const f = $("artview-frame"); f.removeAttribute("src"); f.hidden = true; });
   $("artview-back").onclick = () => { const back = !artFromMenu; $("artview").close(); if (back) openMenu("artifacts"); };
@@ -3761,7 +3787,7 @@
     try {
       const body = { target: $("daily-target").value };
       const c = await api("/api/daily", { method: "POST", body: JSON.stringify({ ...body, check: true }) });
-      if (!(await ask(`Create the daily APAD in ${c.target} and move your settings, sign-in and sessions there? This APAD stops while they move.${c.warnings.length ? " " + c.warnings.join(" ") : ""}`, "Create my daily APAD"))) { $("daily-msg").textContent = ""; return; }
+      if (!(await ask(`Create the daily APAD in ${c.target} and move your settings, sign-in and sessions there?\nThis APAD stops while they move.${c.warnings.length ? " " + c.warnings.join(" ") : ""}`, "Create my daily APAD"))) { $("daily-msg").textContent = ""; return; }
       const r = await api("/api/daily", { method: "POST", body: JSON.stringify(body) });
       $("daily-msg").textContent = `Your daily APAD is being set up in ${r.target}. This page stops working in a moment; the daily APAD opens in a new tab by itself.`;
     } catch (e) { $("daily-msg").textContent = e.message; $("daily-tests").hidden = !e.body?.runTests; } finally { $("daily-go").disabled = false; }
@@ -3789,7 +3815,7 @@
     try {
       const r = await (end || api("/api/copy", { method: "POST", body: JSON.stringify({ target: $("copy-target").value.trim() }) }));
       const parts = String(r.target).replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean), where2 = parts.slice(-2).join(" › ");
-      $("copy-msg").className = "m-done"; $("copy-msg").innerHTML = `<b>✓ The copy is ready</b> in ${esc(where2)} (${esc(r.files)} files).<br>It holds APAD only, nothing of yours. ${(() => { const miss = r.warnings.map((w) => /^The runtime for (\S+) is not in this APAD folder yet/.exec(w)).filter(Boolean).map((m) => m[1]); return miss.length ? `It starts on ${["Linux", "Windows"].filter((x) => !miss.includes(x)).join(" and ") || "neither system yet"}; on ${esc(miss.join(" and "))} it needs internet the first time it starts there.` : "It starts on Linux and Windows."; })()}<br>Next: give the folder to the other person. They double-click APAD (Linux) or Start APAD (Windows) in it and sign in with their own Claude account. On a USB stick, eject it in your file manager before you unplug it.${r.warnings.filter((w) => !/^The runtime for \S+ is not in this APAD folder yet/.test(w)).length ? "<br>" + esc(r.warnings.filter((w) => !/^The runtime for \S+ is not in this APAD folder yet/.test(w)).join(" ")) : ""}<div class="row"><button type="button" id="copy-open">Open the folder</button></div>`;
+      $("copy-msg").className = "m-done"; $("copy-msg").innerHTML = `<b>The copy is ready</b> in ${esc(where2)} (${esc(r.files)} files).<br>It holds APAD only, nothing of yours. ${(() => { const miss = r.warnings.map((w) => /^The runtime for (\S+) is not in this APAD folder yet/.exec(w)).filter(Boolean).map((m) => m[1]); return miss.length ? `It starts on ${["Linux", "Windows"].filter((x) => !miss.includes(x)).join(" and ") || "neither system yet"}; on ${esc(miss.join(" and "))} it needs internet the first time it starts there.` : "It starts on Linux and Windows."; })()}<br>Next: give the folder to the other person. They double-click APAD (Linux) or Start APAD (Windows) in it and sign in with their own Claude account. On a USB stick, eject it in your file manager before you unplug it.${r.warnings.filter((w) => !/^The runtime for \S+ is not in this APAD folder yet/.test(w)).length ? "<br>" + esc(r.warnings.filter((w) => !/^The runtime for \S+ is not in this APAD folder yet/.test(w)).join(" ")) : ""}<div class="row"><button type="button" id="copy-open">Open the folder</button></div>`;
       $("copy-open").onclick = async () => { try { await api("/api/copy/open", { method: "POST" }); } catch (e) { $("copy-where").textContent = e.message; } };
       $("copy-places").hidden = true;
       $("copy-msg").title = r.target; $("copy-go").textContent = "Make another copy"; $("copy-go").className = ""; $("copy-msg").scrollIntoView({ block: "nearest" });
@@ -3866,10 +3892,10 @@
       const n = bad + warn, tone = bad ? "h-sum-bad" : warn || slow ? "h-sum-warn" : "h-sum-ok"; // what is optional never counts: green when all that is needed works
       const late = !slow ? "" : `${slow === 1 ? "1 program is" : `${slow} programs are`} slow to answer. Nothing to install: choose Check again in a moment.`; // every slow row counts here, an optional one too, and none as "does not work"
       $("health-again").hidden = !slow;
-      $("health-sum").textContent = !n ? late || "✓ Everything needed works." : (n === 1 ? "1 thing does not work." : `${n} things do not work.`) + ([...ul.children].every((l) => l.dataset.slow || l.querySelector(".fix")) ? (n === 1 ? " Its fix is next to it." : " Each has its fix next to it.") : "") + (late && " " + late);
+      $("health-sum").textContent = !n ? late || "Everything needed works." : (n === 1 ? "1 thing does not work." : `${n} things do not work.`) + ([...ul.children].every((l) => l.dataset.slow || l.querySelector(".fix")) ? (n === 1 ? " It has a button to fix it." : " Each has a button to fix it.") : "") + (late && " " + late);
       $("health-sum").className = "m-lead " + tone; $("health-opt-box").hidden = !optUl.children.length;
       $("nav-health").textContent = [n && `${n} need${n > 1 ? "" : "s"} a look`, slow && `${slow} slow to answer`].filter(Boolean).join(", ") || "everything works";
-      $("nav-health").className = tone; healthAt = Date.now();
+      $("nav-health").className = bad ? "notes-bad" : warn ? "notes-warn" : ""; healthAt = Date.now();
       $("health-ok-sum").textContent = `Show the ${ok} check${ok === 1 ? "" : "s"} that passed`; $("health-ok-box").hidden = !ok;
     } catch (e) { ul.replaceChildren(); const l = li("h-fail"); l.textContent = e.message; ul.append(l); $("health-sum").textContent = "The health check could not run."; }
     finally { if (gen === healthGen) $("health-recheck").disabled = false; } // D100: no second run while one runs
@@ -3993,7 +4019,7 @@
     const q = undo ? `${updBack(c.last)}? APAD restarts.`
       : !s ? "" // nothing is ready any more: the server says why, without a question first
       : s.relation === "older" ? `${to ? `Version ${s.version}` : "The version that is ready"} is older than this APAD (${verName(c.version) || "no version number"}). Restart APAD now to go back to the older version?`
-      : s.relation === "same" ? `Version ${s.version} is the version this APAD already is. Restart APAD now to put its program files in again? That repairs them.`
+      : s.relation === "same" ? `Restart APAD now to put its program files in again? That repairs them. Version ${s.version} is the version this APAD already is.`
       : `Restart APAD now to update to ${to || "the new version"}?`;
     if (q && !(await ask(`${q}${live ? ` ${live} running session${live > 1 ? "s" : ""} will pause; you can resume ${live > 1 ? "them" : "it"} afterwards.` : ""}`, undo ? updBack(c.last) : goLabel(s)))) return;
     await sendUpdate(what, undo ? c.last && c.last.at : s ? s.id : undefined, to);
@@ -4033,10 +4059,10 @@
   function drawUpd() {
     const st = updState(), lead = $("upd-lead"), check = $("upd-check"), git = ["upd-go", "upd-stash", "upd-session"].some((i) => !$(i).hidden), at = updAsked ? updAsked.at : updTrouble && updTrouble.at;
     const time = st.time && at ? `${updTrouble ? "Last answer from GitHub" : "Checked"} ${agoWords(Date.now() - at)}` : "";
-    $("update-sec").dataset.state = st.key; if ($("upd-say").textContent !== `${st.say} ${time}`) $("upd-say").replaceChildren(newsMk("b", st.say), " ", newsMk("span", time)); /* read out only when it changed */ $("nav-update").textContent = st.menu || "get the newest APAD";
+    $("update-sec").dataset.state = st.key; if ($("upd-say").textContent !== `${st.say} ${time}`) $("upd-say").replaceChildren(newsMk("b", st.say), " ", newsMk("span", time)); /* read out only when it changed */ $("nav-update").textContent = st.menu || "get the newest APAD"; $("nav-update").className = /^the last update/.test(st.menu || "") ? "notes-bad" : "";
     $("upd-why").textContent = st.why || ""; $("upd-why").hidden = !st.why;
-    lead.hidden = !st.lead; if (st.lead) { lead.textContent = st.lead[0]; lead.onclick = st.rests ? null : st.lead[1]; lead.setAttribute("aria-disabled", String(!!st.rests)); lead.className = st.calm ? "" : "primary"; } // not `disabled`: the keyboard keeps its place
-    check.hidden = !st.check; check.textContent = updAsks ? "Checking…" : "Check for updates"; check.setAttribute("aria-disabled", String(updAsks)); check.className = st.ask && !git ? "primary" : "upd-quiet";
+    lead.hidden = !st.lead; if (st.lead) { lead.textContent = st.lead[0]; lead.onclick = st.rests ? null : st.lead[1]; lead.setAttribute("aria-disabled", String(!!st.rests)); lead.className = st.rests ? "busy" : st.calm ? "" : "primary"; } // not `disabled`: the keyboard keeps its place
+    check.hidden = !st.check; check.textContent = updAsks ? "Checking…" : "Check for updates"; check.setAttribute("aria-disabled", String(updAsks)); check.className = updAsks ? "busy" : st.ask && !git ? "primary" : "";
     $("upd-also").textContent = st.also || ""; $("upd-also").hidden = !st.also; $("upd-note").textContent = st.note || ""; $("upd-note").hidden = !st.note;
     $("upd-undo").hidden = !!st.still || !updCore || !updCore.canUndo; updHides = !!st.still && !st.news; drawNews();
   }
@@ -4284,11 +4310,12 @@
         if (updating && Date.now() - updating < 180000) { offlineHelp = setTimeout(help, 5000); return; } // an update is being put in place: that takes longer than a restart
         if (restarting && Date.now() - restarting < 900000) { offlineHelp = setTimeout(help, 5000); return; } // it ends when a server answers (the old one does when the new one fails); a quarter of an hour without either is a hang
         offlineNote = true;
-        topnote(`APAD is not answering. Still not back? On the computer that runs APAD: ${$("stopped-how").innerHTML.replace(/^To start it again, /, "")} Your sessions can be resumed after it starts.`, undefined, "bad"); }; offlineHelp = setTimeout(help, 15000); // QB-09: no live dots while unreachable; the strip says its numbers are old
+        const long = Date.now() - gone > 14000; // the way to start it again only where it does not come back by itself
+        topnote(`This page keeps trying.${long ? ` Still not back? On the computer that runs APAD: ${$("stopped-how").innerHTML.replace(/^To start it again, /, "")} Your sessions can be resumed after it starts.` : ""}`, undefined, "bad", "APAD is not answering"); $("gone-say").textContent = `APAD is not answering. This page keeps trying.${long ? ` Still not back? ${$("stopped-how").textContent}` : ""}`; if (!long) offlineHelp = setTimeout(help, 15000 - (Date.now() - gone)); }, gone = Date.now(); offlineHelp = setTimeout(help, 1500); // QB-09: said in this one place; all that stands beside it looks old
       clearTimeout(eventsRetry);
       if (!restarting) eventsRetry = setTimeout(() => refresh(), 2000); // a restart: the page is loaded again when a server answers
     };
-    sock.onopen = () => { clearTimeout(offlineHelp); if (offlineNote) { offlineNote = false; topnote(""); } $("strip").classList.remove("offline"); document.body.classList.remove("offline"); renderUsage(); workLive(); askWork(); };
+    sock.onopen = () => { clearTimeout(offlineHelp); if (offlineNote) { offlineNote = false; topnote(""); $("gone-say").textContent = "APAD answers again."; } $("strip").classList.remove("offline"); document.body.classList.remove("offline"); renderUsage(); workLive(); askWork(); };
   }
 
   $("refresh").onclick = refresh;
@@ -4322,9 +4349,13 @@
     }
     n.append(ul);
     if (toSettings) n.append(btn("n-fix", "Open Settings", "APAD menu → Settings: change or remove it", () => openMenu("settings")));
-    if (showRest && !persistent.length) n.append(btn("act", "&times;", "Dismiss warnings", () => { try { localStorage.setItem("apad.notice", key); } catch {} n.hidden = true; noticeShown(false); }));
+    if (showRest && !persistent.length) n.append(btn("act", ic("x"), "Dismiss warnings", () => { try { localStorage.setItem("apad.notice", key); } catch {} n.hidden = true; noticeShown(false); }));
     n.classList.toggle("persistent", !!persistent.length);
-    n.hidden = false; noticeShown(true); $("home-warn").textContent = `⚠ ${first ? `${missingText(first)}. ${FOLDER_DO}` : h.textContent}`; $("home-warn").onclick = first ? () => chooseFolder(first) : () => railTo("notice");
+    n.hidden = false; noticeShown(true); homeNote("home-warn", h.textContent, first ? missingText(first) : "", first ? FOLDER_DO : "Show me", first ? () => chooseFolder(first) : () => railTo("notice")); $("home-warn").classList.toggle("persistent", !!persistent.length);
+  }
+  /** A notice of the start page, built as the others: what it is, the words, its button */
+  function homeNote(id, head, text, does, run) {
+    const n = $(id), key = `${head}|${text}|${does}`; if (n.dataset.said !== key) { n.dataset.said = key; const b = nEl("b", "", head); n.replaceChildren(b, ...(text ? [nEl("p", "", text)] : []), btn("n-fix", does, "", () => n.run())); } n.run = run;
   }
   // a projects folder that is gone: one wording and one button wherever it shows (the server's: "projects folder not found: …")
   const FOLDER_DO = "Choose the folder…", missingText = (path) => `Projects folder not found: ${lastPart(path)}`;
@@ -4342,7 +4373,7 @@
   function noticeDot() {
     const due = rulesNeed(), on = warnShown || heldBack() || [...copies.values()].some((c) => c.needs) || lastProjects.projects.some((p) => p.git && p.git.fails) || due.length > 0 || lastSessions.some((s) => waits(s) && !(current && current.id === s.id));
     document.body.classList.toggle("has-notice", on);
-    $("home-pb").hidden = !due.length; $("home-pb").classList.toggle("calm", !due.some((e) => rulesCat(e) === "choice")); $("home-pb").textContent = due.length ? rulesDue(due) : "";
+    $("home-pb").hidden = !due.length; $("home-pb").classList.toggle("calm", !due.some((e) => rulesCat(e) === "choice")); if (due.length) homeNote("home-pb", rulesDue(due), "", "Show me", () => { if (due.length === 1) openRules(due[0].path); else railTo("projects", due[0]); });
     $("rail-toggle").setAttribute("aria-label", on ? "Toggle sidebar (something is waiting)" : "Toggle sidebar");
   }
   // `e`: the project whose row is brought into view, when the filter does not hide it
@@ -4351,7 +4382,6 @@
     const row = e && [...document.querySelectorAll("#projects li.proj")].find((x) => x.querySelector(".item").title.startsWith(e.path + " "));
     (row || $(id)).scrollIntoView({ block: "nearest" });
   };
-  $("home-pb").onclick = () => { const due = rulesNeed(); if (due.length === 1) openRules(due[0].path); else railTo("projects", due[0]); };
   $("rail-toggle").onclick = () => {
     const open = document.body.classList.toggle("rail-open");
     $("rail-toggle").setAttribute("aria-expanded", String(open));
