@@ -12,6 +12,8 @@ import { limit, testSwitch } from "./testswitch";
 /** The git program to run (tests: a recorder); default `git`. */
 export interface GitCtx { git?: string[]; /** options before the command, after APAD's own (a folder's guard, for calls that stay out of a repository inside it: gitsafe.mayRun) */ pre?: string[]; /** the guard's answer in `pre`, where it was made for one call */ made?: string[]; /** called when one of its calls was ended hard */ ended?: () => void }
 export interface G { code: number; /* a local git that was ended (a signal, the time limit) has 128, git's own number for a failure: 1 is an answer of several commands */ out: string; err: string; why: string; /** stdout's bytes (local calls) */ raw?: Uint8Array }
+/** No single note is larger; what is, is left out and named. */
+export const MAX_NOTE = 1024 * 1024;
 /** Every git call has an end. Local calls: LOCAL_MAX_MS, or the call's own `max`. Network calls (ls-remote, fetch, push, clone; any transport,
  *  a local folder too): no fixed time while git shows progress (`--progress`; any output counts), ended when it shows
  *  none for the stall limit (NET_STALL_S, the test switch APAD_TEST_NOTES_STALL_S), and at NET_MAX_MS in any case; http and
