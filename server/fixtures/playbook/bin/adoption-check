@@ -20,6 +20,8 @@ Last line, always exactly one:
   adoption-check: ERROR — <why>                                             exit 2: bad arguments, templates missing, crash
 A14: each top-level folder that holds tracked work files (as bin/stages counts them), and the root's own work
 files, must have a file agent/PIPELINE.md matches, so a stage map kept from the template is caught.
+STATUS.md, ideas/ and tasks/ are read where bin/state-folder says; in agent/ their pointer line is enough. When they lie in
+private notes that are not on this computer, the checks that need them (A2 A7, A8 of an unverified self-test) are SKIP.
 Review reports in agent/review/runs/ are never checked. It opens files and runs only `git status --porcelain`,
 `git check-ignore` and `git ls-files`; it writes nothing and runs no project code.
 Standard library only; Linux and Windows.
@@ -186,8 +188,25 @@ class Project:
                 if "<" in l and not is_heading(l):
                     self.fill.append((rel, pattern_of(l.strip()), re.findall(r"<[^<>]* [^<>]*>", l)))
 
+        # where the state lies, for a project that is a checkout's top; one in a folder below has its own agent/
+        self.lies, self.kept = "project", ""
+        if os.path.lexists(os.path.join(root, ".git")):
+            self.lies, self.kept = load_tool("state-folder").look(root)
+
     def lines(self, rel):
         return read_lines(os.path.join(self.root, rel))
+
+    def moved(self, rel):
+        """The path of a state file that lies in the private notes when they hold the state, else `rel` as it is."""
+        if self.lies != "private":
+            return rel
+        full = os.path.join(self.kept, *rel.split("/")[1:])
+        near = os.path.relpath(full, os.path.realpath(self.root)) if inside(self.root, full) else full
+        return near.replace(os.sep, "/")
+
+    def here(self):
+        if self.lies == "absent":
+            raise Skip(load_tool("state-folder").NOT_HERE)
 
     def need(self, rel):
         lines = self.lines(rel)
@@ -210,7 +229,8 @@ class Project:
     def a2(self):
         if self.new:
             raise Skip("adoption plan not needed with --new")
-        rel = "agent/tasks/adopt-playbook.md"
+        self.here()
+        rel = self.moved("agent/tasks/adopt-playbook.md")
         lines = self.lines(rel)
         if lines is None:
             raise Fail("survey the project and write the adoption plan to %s, then ask the user to approve "
@@ -291,7 +311,9 @@ class Project:
 
     def a6(self):
         for rel in COMPARED:
-            got, tpl = self.lines(rel), self.tpl[rel]
+            tpl = self.tpl[rel]
+            rel = self.moved(rel) if rel == "agent/STATUS.md" else rel
+            got = self.lines(rel)
             if got is not None and len(got) == len(tpl) and all(pattern_of(t).match(g) for t, g in zip(tpl, got)):
                 at = next((i + 1 for i, t in enumerate(tpl) if "<" in t and not is_heading(t)), 1)
                 raise Fail("%s is the untouched template: replace each `<…>` with this project's facts, or delete "
@@ -299,22 +321,31 @@ class Project:
         files = ["CLAUDE.md"]
         agent = os.path.join(self.root, "agent")
         for dp, dns, fns in os.walk(agent):
-            dns[:] = sorted(x for x in dns if os.path.join(dp, x) != os.path.join(agent, "review", "runs"))
+            dns[:] = sorted(x for x in dns if os.path.join(dp, x) != os.path.join(agent, "review", "runs")
+                            and not (self.lies == "private" and os.path.join(dp, x) == os.path.join(agent, "private")))
             files += sorted(os.path.relpath(os.path.join(dp, f), self.root).replace(os.sep, "/") for f in fns)
-        for rel in files:
+        files = [(rel, rel) for rel in files]
+        for dp, dns, fns in os.walk(self.kept) if self.lies == "private" else ():
+            dns[:] = sorted(x for x in dns if os.path.join(dp, x) not in (os.path.join(self.kept, "review", "runs"), os.path.join(self.kept, "record")))
+            rels = ["agent/" + os.path.relpath(os.path.join(dp, f), self.kept).replace(os.sep, "/") for f in sorted(fns)]
+            files += [(rel, self.moved(rel)) for rel in rels]
+        for named, rel in files:
             for i, l in enumerate(self.lines(rel) or []):
                 if is_heading(l):
                     continue
                 s = l.strip()
                 bad = PLACEHOLDER.search(s) or any(p.match(s) for _, p, _ in self.fill) or any(
-                    frag in s for trel, _, frags in self.fill if trel == rel for frag in frags)
+                    frag in s for trel, _, frags in self.fill if trel == named for frag in frags)
                 if bad:
                     raise Fail("replace this template fill-in line with facts from the project, or delete it",
                                "%s:%d" % (rel, i + 1))
         return "no template text is left"
 
     def a7(self):
-        rel = "agent/STATUS.md"
+        self.here()
+        rel = self.moved("agent/STATUS.md")
+        if rel != "agent/STATUS.md" and self.lines(rel) is None:
+            raise Fail("write %s, the state of this project: `Goal:`, `State:` and `Next:` lines" % rel, rel + ":1")
         lines = self.need(rel)
         for key in ("Goal:", "State", "Next:"):
             hit = [(i, l) for i, l in enumerate(lines) if l.startswith(key)]
@@ -336,10 +367,13 @@ class Project:
                     raise Fail("give the self-test line its command in backticks", where)
                 if VERIFIED.search(l):
                     return "the self-test command is verified"
-                if UNVERIFIED.search(l) and any("blocked:" in s.lower() for s in self.lines("agent/STATUS.md") or []):
-                    raise Blocked("self-test unverified; agent/STATUS.md says blocked")
+                if UNVERIFIED.search(l):
+                    self.here()
+                status = self.moved("agent/STATUS.md")
+                if UNVERIFIED.search(l) and any("blocked:" in s.lower() for s in self.lines(status) or []):
+                    raise Blocked("self-test unverified; %s says blocked" % status)
                 raise Fail("run the self-test command, see it work, then tag it `verified <date>`; if it cannot "
-                           "run, keep `unverified: <reason>` and write `blocked: <reason>` in agent/STATUS.md", where)
+                           "run, keep `unverified: <reason>` and write `blocked: <reason>` in %s" % status, where)
         raise Fail("add a `- self-test` line with the project's fast test command to %s" % rel, rel + ":1")
 
     def a9(self):
@@ -360,6 +394,8 @@ class Project:
                     rules.append((m.group(1) + m.group(2), squash(m.group(4) + " -> " + m.group(5))))
         agent = os.path.join(self.root, "agent")
         targets = ["CLAUDE.md", "AGENTS.md"] + sorted("agent/" + f for f in listdir(agent) if f.endswith(".md"))
+        if self.lies == "private":
+            targets += [self.moved("agent/" + f) for f in sorted(listdir(self.kept)) if f.endswith(".md")]
         for rel in targets:
             lines = self.lines(rel)
             if not lines:
@@ -379,7 +415,7 @@ class Project:
         ls = git(self.root, "ls-files", "-z")
         if ls is None or ls.returncode != 0:
             raise Skip("git ls-files does not run here")
-        st = load_stages()
+        st = load_tool("stages")   # work files are counted and the map is read exactly as it does
         work = [p for p in ls.stdout.split("\0") if p and st.is_work(self.root, p)]
         if not work:
             raise Skip("no tracked work files yet")
@@ -416,13 +452,18 @@ class Project:
         return "%s and agent/ are committed" % self.instr
 
 
-def load_stages():
-    """bin/stages as a module, so A14 counts work files and reads the map exactly as it does."""
+def inside(root, path):
+    top, full = (os.path.normcase(os.path.realpath(p)) for p in (root, path))
+    return full.startswith(top.rstrip(os.sep) + os.sep)
+
+
+def load_tool(name):
+    """Another tool of this folder as a module."""
     from importlib.machinery import SourceFileLoader
     from importlib.util import module_from_spec, spec_from_loader
     sys.dont_write_bytecode = True
-    loader = SourceFileLoader("stages_tool", os.path.join(PB, "bin", "stages"))
-    mod = module_from_spec(spec_from_loader("stages_tool", loader))
+    loader = SourceFileLoader(name + "_tool", os.path.join(PB, "bin", name))
+    mod = module_from_spec(spec_from_loader(name + "_tool", loader))
     loader.exec_module(mod)
     return mod
 

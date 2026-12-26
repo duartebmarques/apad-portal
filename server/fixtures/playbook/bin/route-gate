@@ -1270,6 +1270,24 @@ def message(row):
             f"Instead: {end(row['instead'])}")
 
 
+def quoted(path):
+    """A path for a command line that bash and PowerShell read alike."""
+    path = path.replace("\\", "/")
+    return path if re.match(r"[\w./:-]+$", path) else f'"{path}"'
+
+
+def interpreter():
+    """How a command that a message names starts this Python: by a name on PATH that is this very program, else by its
+    path. Windows often has no `python3`, or one that only opens a store page."""
+    import shutil
+    here = os.path.normcase(os.path.realpath(sys.executable))
+    for name in ("python3", "python"):
+        found = shutil.which(name)
+        if found and os.path.normcase(os.path.realpath(found)) == here:
+            return name
+    return quoted(sys.executable)
+
+
 def load_tool(name, keep=False):
     """Another tool of this folder as a module, leaving no compiled file behind unless told to `keep` it."""
     from importlib.machinery import SourceFileLoader
@@ -1657,7 +1675,7 @@ def untold(call, tool, inp, lines, fault):
     lone = ""
     if TASKLESS not in st["told"] and tool in ("Agent", "Task"):
         try:
-            lone = load_record().taskless(tool, inp, project_root(str(call.get("cwd") or "")))
+            lone = load_record().taskless(tool, inp, project_root(str(call.get("cwd") or "")), interpreter)
         except Exception as e:  # the routes are told all the same
             fault_record(e)
     st["told"] += todo + ([TASKLESS] if lone else []) + ([COORD] if coord else []) + ([GUARDS_REL] if broken else []) + ([HELPERS_REL] if unread else [])
@@ -1669,10 +1687,10 @@ def untold(call, tool, inp, lines, fault):
         prune(d)  # a new session: drop the state of sessions long gone
     said = []
     if broken:
-        said.append(f"{GUARDS_REL} {fault}: fix it (check: python3 {os.path.join(PLAYBOOK, 'bin', 'route-gate')} --rows <project "
+        said.append(f"{GUARDS_REL} {fault}: fix it (check: {interpreter()} {os.path.join(PLAYBOOK, 'bin', 'route-gate')} --rows <project "
                     "folder>). Its valid rows and every generic guard row stay in force. Told once per session: repeat the step.")
     if unread:
-        said.append(f"{HELPERS_REL} {unread}: fix it (check: python3 {os.path.join(PLAYBOOK, 'bin', 'route-gate')} --rows <project "
+        said.append(f"{HELPERS_REL} {unread}: fix it (check: {interpreter()} {os.path.join(PLAYBOOK, 'bin', 'route-gate')} --rows <project "
                     "folder>). Until then nothing it names is guarded. Told once per session: repeat the step.")
     if coord:
         said.append(COORD_LINE.format(profile=os.path.join(PLAYBOOK, "agents", "coordinator", "PROFILE.md"), dl=path_of(HELPERS[0])))
@@ -1680,7 +1698,7 @@ def untold(call, tool, inp, lines, fault):
         said.append(f"Playbook route for this step: read {', '.join(path_of(s) for s in todo)} first (once per session), "
                     "then repeat the step.")
         if HELPERS[0] in todo:
-            said.append(f"A role's brief: python3 {os.path.join(PLAYBOOK, 'bin', 'brief')} <role> <task file> prints it and "
+            said.append(f"A role's brief: {interpreter()} {os.path.join(PLAYBOOK, 'bin', 'brief')} <role> <task file> prints it and "
                         "names what is missing.")
     return "\n".join(said + ([lone] if lone else []))
 
