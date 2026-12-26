@@ -55,7 +55,7 @@ export type ProjectState = { project: string; name: string; id: string; group: "
 /** For the Work page: how old what it shows of other devices is, and which of them are stopped, by name. `asOf`, `at`, `stopped`: as in a project's state (asOf, news, stoppedOn). */
 export interface From { asOf?: string; /** its user stopped it on this computer */ stopped?: true; devices: { name: string; at: string | null; stopped?: true }[] }
 export interface NotesState { available: boolean; on: boolean; /** the yes is there, a sign-in to GitHub (or GitHub) is not */ want: boolean; /** what keeps that yes from going through, in words */ why: string | null; /** and its kind, where it is a trouble */ cause: Trouble["kind"] | null; /** when APAD tries that yes again by itself */ next: string | null; signin: "settings" | "cli" | "none"; account: string | null; repo: { name: string; url: string } | null; every: number; me: { id: string; name: string; system: string }; suggest: string;
-  devices: { id: string; name: string; system: string; seen: string; me: boolean }[]; running: boolean; last: string | null; trouble: Trouble | null; projects: ProjectState[] }
+  devices: { id: string; name: string; system: string; seen: string; me: boolean }[]; running: boolean; last: string | null; /** Claude's memory goes with the notes; false = the user left it out */ memory: boolean; trouble: Trouble | null; projects: ProjectState[] }
 
 const ownerOf = (repo: string) => repo.split("/")[0];
 const sameRepo = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
@@ -231,7 +231,7 @@ export class NotesPortal {
         sent: r?.sent ?? null, received: r?.received ?? null, left: [...leftGroups(f.left), ...(this.remembers && j.yes ? memoryGroup(leftBehind(p.path)) : [])], others: (this.main.others[j.id] ?? []).filter((d) => d !== id), ...(waits ? { waits } : {}), ...this.heard(p.path, j.id, r) });
     }
     return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, cause: this.available && this.s.want && !this.s.on ? this.wantWhy?.kind ?? null : null, next: this.available && this.s.want && !this.s.on && this.wantWhy && this.wantNext > Date.now() ? new Date(this.wantNext).toISOString() : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
-      devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: this.busy, last: this.s.last,
+      devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: this.busy, last: this.s.last, memory: !this.memoryOut(),
       trouble: (this.trouble || this.quick.unheard) && this.s.on ? troubleWords(this.trouble ?? { kind: "offline", text: "" }, { repo: repo ?? NOTES_REPO, machine: this.machine }) : null, projects: list };
   }
   /** The account and repository to show: while on, those private notes were turned on for; while off, those turning on
@@ -298,6 +298,8 @@ export class NotesPortal {
   }
   /** On, and the user has not answered the line that Claude's memory goes with the notes. After the one about the record. */
   memoryAsks(): boolean { return this.available && !this.o.safe && this.s.on && this.s.recordTold && ["", "told"].includes(this.s.memory); }
+  /** The user left Claude's memory out: no card names it among what goes. */
+  memoryOut(): boolean { return this.s.memory === "out"; }
   /** The project whose notes count for a session in `path`: that of the main checkout, where it is a listed one. */
   private homeOf(path: string): Listed | undefined { const all = this.o.projects(), main = mainOf(path); return (main ? all.find((x) => samePath(x.path, main)) : undefined) ?? all.find((x) => samePath(x.path, path)); }
 
@@ -420,9 +422,12 @@ export class NotesPortal {
     if (!b || typeof b !== "object") return no(400, "APAD could not read this request.");
     if (route === "on" && b.on === false) return this.turnOff(); // at once: nothing is waited for first
     if (this.o.safe && !(route === "project" && b.sync === false)) return no(409, `${SAFE_WHY}. Put your settings right first (APAD menu → Settings).`);
-    if (route === "told") { // a page showed what the notes carry: that is enough. `card`: the user said yes to that very text, so nothing waits
-      if (!this.s.on && !this.s.want) return no(409, "Private notes are off."); if (this.s.recordTold) return this.ok();
-      Object.assign(this.s, { recordTold: true, recordFrom: b.card === true ? 0 : Date.now() + RECORD_WAIT }); try { this.save(); } catch (e) { this.s.recordTold = false; throw e; }
+    if (route === "told") { // a page showed what the notes carry: that is enough. `card`: the user said yes to that very text, so nothing waits. `memory`: it named Claude's memory too
+      if (!this.s.on && !this.s.want) return no(409, "Private notes are off.");
+      const { recordTold, recordFrom, memory, memoryFrom } = this.s, was = { recordTold, recordFrom, memory, memoryFrom }, named = b.card === true && b.memory === true && ["", "told"].includes(memory); // left out stays left out
+      if (recordTold && !named) return this.ok();
+      if (named) Object.assign(this.s, { memory: "ok", memoryFrom: 0 }); if (!recordTold) Object.assign(this.s, { recordTold: true, recordFrom: b.card === true ? 0 : Date.now() + RECORD_WAIT });
+      try { this.save(); } catch (e) { Object.assign(this.s, was); throw e; }
       if (b.card === true) void this.round(); else void this.look().then(() => this.changed()); // a project with only a record is in the list now, to be stopped there
       return this.ok();
     }

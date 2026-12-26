@@ -310,6 +310,7 @@ async function notesTour(p: Page) {
     ["wants-choose", "a yes that waits, and the plain sign-in to GitHub is another account's: the same choice as on the start page (D138)", async (pg) => { const v = safetyFor("", { off: [] }).safety as any; v.sign = "waits"; v.parts.notes = { on: false, wants: true, answered: true }; await at({ ...STATES.off, want: true, signin: "none", account: null })(pg); await pg.ev(`window.apad.withInfo({githubWaits:{was:"ann",now:"bea"},safety:${J(v)}}); 0`); await pg.waitFor(`/Keep copies in bea/.test(document.getElementById('notes-body').textContent)`); }],
     ["offagain", "turned off after use", at(STATES.offagain)],
     ["on", "on: one line says how many projects are in sync and how many are not sent; the list of projects is folded", at(STATES.on)],
+    ["memory-out", "the switch Claude's memory is off: what Claude remembers stays on this computer, and what is on GitHub already stays there (D101)", at(STATES.memoryout)],
     ["on-all", "on, every project in sync: the notes were the same here and on GitHub at the last sync", at({ ...STATES.on, projects: STATES.on.projects.slice(0, 2) })],
     ["pair", "a note changed on two devices: both versions are kept as two notes, the project is in sync and nothing is asked", at({ ...STATES.on, projects: [STATES.left.projects[0]].map((x) => ({ ...x, notes: 2, left: [] })) }, ["list", `row:${W}`])],
     ["syncing", "a sync is at work", at({ ...STATES.on, running: true })],
