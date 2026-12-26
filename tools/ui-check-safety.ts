@@ -45,7 +45,7 @@ export async function safetyPageChecks(o: { b: Awaited<ReturnType<typeof launchB
 
     // ---- No thanks, and a reload ----
     await press(note, "No thanks"); const fine = await pg.waitFor(`${note}.textContent.startsWith('Fine. If you change your mind: APAD menu → Keep my work safe.')`, 10000), no = answers();
-    await pg.ev(`window.__old=1;location.reload();1`); await pg.waitFor(`!window.__old&&document.querySelectorAll('${inProjects(".item")}').length>0&&!document.getElementById('nav-safety-go').hidden`, 20000); await pg.ev(`window.apad.withInfo({}); 1`); // drawn once more with the projects there: only then would the card stand
+    await pg.reload(`document.querySelectorAll('${inProjects(".item")}').length>0&&!document.getElementById('nav-safety-go').hidden`, 20000); await pg.ev(`window.apad.withInfo({}); 1`); // drawn once more with the projects there: only then would the card stand
     const quiet = JSON.parse(String(await pg.ev(`JSON.stringify([${note}.hidden||!/safe/i.test(${note}.textContent),document.querySelectorAll('.copy-due, .gate-due').length,document.body.classList.contains('has-notice'),document.getElementById('nav-safety').textContent])`)));
     check("keep my work safe: No thanks is kept for all four parts and says where to change it; after a reload nothing asks: no card, no tag, no dot, and the menu says off", fine && no === "new,no,no" && portal().declined === true && J(quiet) === J([true, 0, false, "off"]), J({ fine, no, quiet, portal: portal() }));
 

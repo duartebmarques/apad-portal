@@ -257,7 +257,7 @@ try {
   const QUERIES = process.platform !== "win32"; // Windows' console layer answers a program's queries itself
   const one = QUERIES && await until(() => replies() >= 1, 4000); await Bun.sleep(500);
   if (process.platform !== "win32") check("replies: live query answered exactly once (one viewer)", one && replies() === 1, `${replies()} (${JSON.stringify(recText().slice(0, 80))})`);
-  for (let i = 0; i < 3; i++) { await p1.send("Page.reload"); await openSession(p1); }
+  for (let i = 0; i < 3; i++) { await p1.reload(); await openSession(p1); }
   await Bun.sleep(800);
   if (process.platform !== "win32") check("replies: 3 reloads (replayed queries) add no replies", replies() === 1, String(replies()));
   const p2 = await b.page(url);
@@ -756,13 +756,13 @@ echo HELPER-STANDIN; exec cat > /dev/null
       await shot(pm, "remote-control-notice");
       await pm.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='OK').click(); 0`);
       const rcGone = await pm.waitFor(`document.getElementById('topnote').hidden`, 5000);
-      await pm.ev(`location.reload(); 0`); await Bun.sleep(1500);
+      await pm.reload(); await Bun.sleep(1500);
       const rcStays = (await pm.waitFor(`!document.body.classList.contains('locked')`, 5000)) && (await pm.ev(`document.getElementById('topnote').hidden || !/Remote Control/.test(document.getElementById('topnote').textContent)`)) === true;
       const rcSeenFile = (await import("node:fs")).readdirSync(md, { recursive: true }).map(String).some((f) => f.endsWith("remote-control-notice-seen"));
       check("remote control notice: said once after the update (what it means, that the page stays on this computer, where to turn it off); OK hides it for good (D95)", rcShown && rcGone && rcStays && rcSeenFile, JSON.stringify([rcShown, rcGone, rcStays, rcSeenFile]));
       // the notice's other button, "Turn it off…", marks it seen too and opens Settings at the row
       const fsx = await import("node:fs"), seenAt = fsx.readdirSync(md, { recursive: true }).map(String).find((f) => f.endsWith("remote-control-notice-seen"))!;
-      fsx.rmSync(join(md, seenAt)); await pm.ev(`location.reload(); 0`);
+      fsx.rmSync(join(md, seenAt)); await pm.reload();
       const again = await pm.waitFor(`/sessions now start with Remote Control/.test(document.getElementById('topnote').textContent)`, 8000);
       await pm.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/Turn it off/.test(b.textContent)).click(); 0`);
       const toSettings = await pm.waitFor(`document.getElementById('menu').open && !!document.getElementById('set-remote_control') && document.getElementById('topnote').hidden`, 8000);
