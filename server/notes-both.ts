@@ -1,7 +1,7 @@
 // D101 (h) A note changed on two devices: both versions are kept, by themselves. GitHub's keeps the note's name and this
 // device's goes beside it, "next-steps (from Pocket).md": the other device then only receives an added file, and going on
-// with its own note does not clash again. A few kinds of note are joined into one instead (joinText): lists line by line,
-// and a task to which both only added. Here: the clashes git found put into the merged notes, and the second name.
+// with its own note does not clash again. Lists and tasks are joined into one instead where that is plain
+// (joinText). Here: the clashes git found put into the merged notes, and the second name.
 // Nothing here talks to GitHub or changes a file; the caller (server/notes.ts) holds the folder's lock and makes the
 // commit with both versions as its parents.
 import { createHash } from "node:crypto";
@@ -73,109 +73,104 @@ export function joinLines(other: Uint8Array, here: Uint8Array): Buffer {
   return Buffer.from(o + (add.length && o && !o.endsWith("\n") ? "\n" : "") + add.map((l) => `${l}\n`).join(""), "latin1");
 }
 
-/** The notes that become one: git's own files (two of them would be no use), the lists, and the tasks. */
-export type Kind = "git" | "list" | "task";
+/** The notes that become one: git's own files (two of them would be no use), and the lists and tasks, by their lines. */
+export type Kind = "git" | "lines";
 const INDEX = "memory/MEMORY.md", MEMORY = /^memory\/[^/]+\.md$/;
-export const kindOf = (note: string): Kind | null => /(^|\/)\.git(ignore|attributes)$/.test(note) ? "git" : note === INDEX || note === "work/ideas/BACKLOG.md" ? "list" : /^work\/tasks\/[^/]+\.md$/.test(note) ? "task" : null;
+export const kindOf = (note: string): Kind | null => /(^|\/)\.git(ignore|attributes)$/.test(note) ? "git" : note === INDEX || note === "work/ideas/BACKLOG.md" || /^work\/tasks\/[^/]+\.md$/.test(note) ? "lines" : null;
 
-/** `key`: the line with the lines it belongs to (the item above it that is indented less), so that the same words under two
- *  items are two lines; `head`: the heading it stands under. */
-interface Line { t: string; key: string; head: string }
-interface Text { lines: Line[]; bom: boolean; crlf: boolean | null; /** the last line is ended */ ended: boolean }
-const HEADING = /^#{1,6}\s/, ITEM = /^([-*+]|\d+[.)])\s/, FIELD = /^(?:[-*]\s+)?\*{0,2}(Goal|Owner|State|Needs you|Part of|Step)\*{0,2}:/i;
-/** opens or closes something that holds other lines: a second one in between would turn it inside out */
-const block = (t: string) => { const open = t.indexOf("<!--"), shut = t.indexOf("-->"); return /^\s*(```|~~~)/.test(t) || t.lastIndexOf("<!--") > t.lastIndexOf("-->") || (shut >= 0 && (open < 0 || shut < open)); };
-/** What git writes where it could not join the versions both sides came from. */
-const marked = (ls: Line[]) => [/^<{7,} /, /^>{7,} /].every((m) => ls.some((l) => m.test(l.t)));
-function keyed(ts: string[]): Line[] {
-  let above: { by: number; key: string }[] = [], head = "", item = false; // item: the line before belongs to an item that begins at the margin
-  return ts.map((t) => {
-    if (!t.trim()) { item = false; return { t, key: "", head }; }
-    const by = t.match(/^\s*/)![0].replace(/\t/g, "    ").length;
-    if (!by && item && !ITEM.test(t) && !HEADING.test(t)) return { t, key: `${above[0].key}\n${t}`, head }; // an item that goes on without an indent
-    above = above.filter((a) => a.by < by); const key = above.length && above.length < 20 ? `${above.at(-1)!.key}\n${t}` : t; above.push({ by, key });
-    if (!by) { item = ITEM.test(t); if (HEADING.test(t)) head = t; }
-    return { t, key, head };
-  });
+/** `key`: a number for the line's words under its item and its heading, a tick aside: the same words under two headings are
+ *  two lines, a ticked line is the line it was. `gap`: the empty lines before it. `list`: a list line, or one that belongs to it. */
+interface Line { t: string; key: number; gap: number; head: boolean; list: boolean }
+interface Text { s: string; lines: Line[]; /** empty lines at the end */ tail: number; bom: boolean; crlf: boolean | null; /** the last line is ended */ ended: boolean }
+const LINES_MAX = 20_000; // of one version, as MAX_NOTE is for its bytes; all work here grows with the texts, not with lines × lines
+/** what other lines stand under: a heading, or at the margin a word with a colon ("Log:", "State: open") */
+const HEAD = /^( {0,3}#{1,6}(\s|$)|\*{0,2}[A-Z][\w ,'-]{0,40}\*{0,2}:)/, ITEM = /^\s*([-*+]|\d+[.)])\s/;
+const unticked = (t: string) => t.replace(/^(\s*(?:[-*+]|\d+[.)])\s+)\[[ xX]\]/, "$1[ ]");
+/** changes what the lines around it are: opens or closes a code block or a comment, underlines a heading, or is git's mark */
+const block = (t: string) => { const open = t.indexOf("<!--"), shut = t.indexOf("-->"); return /^\s*(```|~~~|(=+|-+)\s*$|(<{7}|>{7}|\|{7})( |$))/.test(t) || t.lastIndexOf("<!--") > t.lastIndexOf("-->") || (shut >= 0 && (open < 0 || shut < open)); };
+/** `ids`: the numbers given so far, the same for all texts that are compared. */
+function textOf(s: string, ids: Map<string, number>): Text {
+  const bom = s.startsWith("\ufeff"), ts = (bom ? s.slice(1) : s).split("\n"), ended = ts.at(-1) === "", crlf = ts.length > 1 ? ts[0].endsWith("\r") : null, lines: Line[] = []; if (ended) ts.pop();
+  let under: { by: number; key: number; list: boolean }[] = [], head = 0, gap = 0;
+  for (const line of ts) {
+    const t = line.replace(/\r$/, ""); if (!t.trim()) { gap++; continue; }
+    const isHead = HEAD.test(t), by = t.match(/^\s*/)![0].replace(/\t/g, "    ").length, goesOn = !by && !gap && !isHead && !ITEM.test(t) && under[0]?.list; // an item that goes on without an indent
+    if (isHead) under = []; else if (!goesOn) while (under.length && under.at(-1)!.by >= by) under.pop();
+    const over = isHead ? undefined : goesOn ? under[0] : under.at(-1), name = `${isHead ? 0 : over?.key ?? head}\n${unticked(t)}`, key = ids.get(name) ?? ids.size + 1, list = !isHead && (ITEM.test(t) || !!over?.list); ids.set(name, key);
+    if (isHead) head = key; else if (!goesOn) under.push({ by, key, list });
+    lines.push({ t, key, gap, head: isHead, list }); gap = 0;
+  }
+  return { s, lines, tail: gap, bom, crlf, ended };
 }
-/** null = no text */
-function textOf(b: Uint8Array): Text | null {
-  let s; try { s = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b); } catch { return null; }
-  if (s.includes("\0")) return null; const bom = s.startsWith("\ufeff"); if (bom) s = s.slice(1);
-  const ts = s.split("\n"), ended = ts.at(-1) === "", first = ts[0]; if (ended) ts.pop();
-  return { lines: keyed(ts.map((t) => t.replace(/\r$/, ""))), bom, crlf: s.includes("\n") ? first.endsWith("\r") : null, ended };
+/** null = no text, or too much of it to compare: told before any of it is taken apart */
+function read(b: Uint8Array, ids: Map<string, number>): Text | null {
+  if (b.length > MAX_NOTE || b.includes(0)) return null; let n = 0; for (const c of b) if (c === 10 && ++n > LINES_MAX) return null;
+  try { return textOf(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b), ids); } catch { return null; }
 }
-const CELLS_MAX = 4_000_000; // lines × lines, after what is the same at both ends
-/** For each line of `a` the line of `b` it is, -1 = not there: the most lines in the same order, an empty one counting less. null = too long to tell. */
-function align(a: string[], b: string[]): Int32Array | null {
-  const at = new Int32Array(a.length).fill(-1); let s = 0, x = a.length, y = b.length;
-  while (s < x && s < y && a[s] === b[s]) at[s] = s++;
-  while (x > s && y > s && a[x - 1] === b[y - 1]) at[--x] = --y;
-  const w = y - s + 1; if ((x - s) * w > CELLS_MAX) return null;
-  const best = new Uint32Array((x - s + 1) * w), of = (i: number, j: number) => (i - s) * w + j - s;
-  for (let i = x - 1; i >= s; i--) for (let j = y - 1; j >= s; j--) best[of(i, j)] = Math.max(best[of(i + 1, j)], best[of(i, j + 1)], a[i] === b[j] ? best[of(i + 1, j + 1)] + (a[i] ? 4 : 1) : 0);
-  for (let i = s, j = s; i < x && j < y; ) { if (a[i] === b[j] && best[of(i, j)] === best[of(i + 1, j + 1)] + (a[i] ? 4 : 1)) at[i++] = j++; else if (best[of(i + 1, j)] >= best[of(i, j + 1)]) i++; else j++; }
+const counted = (ls: Line[]) => { const n = new Map<number, number>(); for (const l of ls) n.set(l.key, (n.get(l.key) ?? 0) + 1); return n; };
+/** Where the lines `kept` stand in `side`; null = not all of them in this order, or at more than one place. */
+function placed(kept: Line[], side: Line[]): number[] | null {
+  const at: number[] = []; let j = 0; for (const l of kept) { while (j < side.length && side[j].key !== l.key) j++; if (j === side.length) return null; at.push(j++); }
+  j = side.length - 1; for (let i = kept.length - 1; i >= 0; i--) { while (side[j].key !== kept[i].key) j--; if (at[i] !== j--) return null; }
   return at;
 }
-/** The lines of `side` that are not in `base`, by the base line they stand before. */
-function addedIn(side: Line[], at: Int32Array): Line[][] {
-  const gaps: Line[][] = Array.from({ length: at.length + 1 }, () => []), of = new Map<number, number>(); at.forEach((j, i) => { if (j >= 0) of.set(j, i); });
-  let gap = 0; for (const [j, l] of side.entries()) { const i = of.get(j); if (i === undefined) gaps[gap].push(l); else gap = i + 1; } return gaps;
+/** The lines two sides added at one place: once where one side has all of the other's, null where they share only some.
+ *  Else one behind the other by their text, never by who was first: every device makes the same of them. */
+function added(a: Line[], b: Line[]): Line[] | null {
+  const holds = (x: Line[], y: Line[]) => { let i = 0; for (const l of x) if (i < y.length && y[i].t === l.t && y[i].key === l.key) i++; return i === y.length; };
+  if (a.length === b.length && holds(a, b)) return a.map((l, i) => ({ ...l, gap: Math.max(l.gap, b[i].gap) }));
+  if (holds(a, b)) return a; if (holds(b, a)) return b;
+  const has = new Set(a.map((l) => l.key)), text = (ls: Line[]) => ls.map((l) => l.t).join("\n"); if (b.some((l) => has.has(l.key))) return null;
+  return text(a) < text(b) ? [...a, ...b] : [...b, ...a];
 }
-/** Without the lines that go, and without the empty lines before one that goes. */
-function without(run: Line[], goes: (l: Line) => boolean): Line[] {
-  const out: Line[] = []; let gone = false;
-  for (const l of run) if (l.key && goes(l)) { gone = true; while (out.length && !out.at(-1)!.key) out.pop(); } else out.push(l);
-  return gone && !out.some((l) => l.key) ? [] : out;
-}
-/** What goes on the item before the gap, what stands under the same heading, and what begins with a heading of its own (told before any line goes: the other side may have that heading too). */
-function parts(run: Line[]): [Line[], Line[], Line[]] {
-  let i = 0, h = run.findIndex((l) => HEADING.test(l.t)); if (h < 0) h = run.length; else while (h > 0 && !run[h - 1].key) h--;
-  while (i < h && run[i].key.includes("\n")) i++; return [run.slice(0, i), run.slice(i, h), run.slice(h)];
+/** What one side changed, else what the other has; `both`: when each changed it in its own way. */
+const either = <T>(from: T, a: T, b: T, both: T): T => a === b ? a : a === from ? b : b === from ? a : both;
+function joined(ids: Map<string, number>, was: Text, a: Text, b: Text): Text | null {
+  const heads = [was, a, b].map((x) => x.lines.filter((l) => l.head).map((l) => l.key)); if (new Set(heads[0]).size !== heads[0].length || heads.some((h) => h.join() !== heads[0].join())) return null;
+  const [inWas, inA, inB] = [was, a, b].map((x) => counted(x.lines)), goes = (k: number) => inWas.has(k) && !(inA.has(k) && inB.has(k)), gone = new Set<string>();
+  for (const [side, n, other] of [[a, inA, b], [b, inB, a]] as const) {
+    const there = new Map(other.lines.map((l) => [l.key, l.t]));
+    for (const l of was.lines) {
+      const now = n.get(l.key) ?? 0; if (now >= inWas.get(l.key)!) continue;
+      if (now || inWas.get(l.key)! > 1 || !l.list || block(l.t) || (there.get(l.key) ?? l.t) !== l.t) return null; // one of several equal lines, no list line, or ticked by the other side
+      gone.add(unticked(l.t).trim());
+    }
+    if (side.lines.some((l) => n.get(l.key)! > (inWas.get(l.key) ?? 0) && block(l.t))) return null;
+  }
+  for (const [x, n] of [[a, inA], [b, inB]] as const) if (x.lines.some((l) => n.get(l.key)! > (inWas.get(l.key) ?? 0) && gone.has(unticked(l.t).trim()))) return null; // moved
+  const kept = was.lines.filter((l) => !goes(l.key)), [atWas, atA, atB] = [was, a, b].map((x) => placed(kept, x.lines)); if (!atWas || !atA || !atB) return null;
+  const out: Line[] = [];
+  for (let i = 0; i <= kept.length; i++) {
+    const [w, x, y] = ([[was, atWas], [a, atA], [b, atB]] as const).map(([s, at]) => s.lines.slice(i ? at[i - 1] + 1 : 0, at[i] ?? s.lines.length)), [newA, newB] = [x, y].map((ls) => ls.filter((l) => !goes(l.key))), run = added(newA, newB);
+    if (!run || (run.length > Math.max(newA.length, newB.length) && w.some((l) => !inA.has(l.key) && !inB.has(l.key)))) return null; // the second: one line changed by both
+    for (const l of run) out.push(l); if (i === kept.length) break;
+    const l = kept[i], la = a.lines[atA[i]], lb = b.lines[atB[i]], t = either(l.t, la.t, lb.t, ""); if (!t || (la.t !== lb.t && Math.max(inA.get(l.key)!, inB.get(l.key)!) > 1)) return null; // the second: which of the equal lines was ticked?
+    out.push({ ...l, t, gap: either(l.gap, la.gap, lb.gap, Math.max(la.gap, lb.gap)) });
+  }
+  // each line as often as it has to be there, and in the finished text under the item and heading it had
+  const n = counted(out); for (const k of new Set([...inWas.keys(), ...inA.keys(), ...inB.keys()])) if ((n.get(k) ?? 0) !== (goes(k) ? 0 : Math.max(inA.get(k) ?? 0, inB.get(k) ?? 0))) return null;
+  const crlf = either(was.crlf, a.crlf ?? b.crlf, b.crlf ?? a.crlf, false), end = crlf ? "\r\n" : "\n", ts: string[] = [], empty = (n: number) => { while (n--) ts.push(""); };
+  for (const l of out) { empty(l.gap); ts.push(l.t); } empty(either(was.tail, a.tail, b.tail, Math.max(a.tail, b.tail)));
+  const r = textOf((either(was.bom, a.bom, b.bom, false) ? "\ufeff" : "") + ts.join(end) + (ts.length && (a.ended || b.ended) ? end : ""), ids);
+  return r.lines.length === out.length && r.lines.every((l, i) => l.key === out[i].key) ? r : null;
 }
 /** One text out of a note's two versions, or null = keep both files. `ancestor`: the version both came from, null = there is none.
- *  "list": a line removed on one side goes, lines added or changed on either side stay, the same one once; without an ancestor
- *  all lines of both; an item counts with the one it is indented under, so one whose upper item changed is a new line. "task": only where both did nothing but add lines, and in the same place only in its log. GitHub's lines come first. In doubt
- *  null: what is no text, a line that would end up under another item or heading, one that would be missing. */
+ *  "lines": only what is plain: under the headings all three have, each side added lines, or ticked or removed a list line the
+ *  other left alone. A move, another order, a line both changed, equal lines whose place is not clear: null. The same bytes
+ *  whichever version is GitHub's, and the same again when joined with either of the two once more, as after a sync that was ended. */
 export function joinText(kind: Kind, ancestor: Uint8Array | null, github: Uint8Array, here: Uint8Array): Buffer | null {
   if (kind === "git") return joinLines(github, here);
-  const r = joined(kind, ancestor, github, here); return r && joined(kind, ancestor, here, github) ? r : null; // which device was first never decides whether
-}
-function joined(kind: Kind, ancestor: Uint8Array | null, github: Uint8Array, here: Uint8Array): Buffer | null {
-  const g = textOf(github), h = textOf(here); let was = ancestor && textOf(ancestor); if (was && marked(was.lines)) was = null;
-  if (!g || !h || (!was && kind === "task")) return null;
-  const keys = (ls: Line[]) => ls.map((l) => l.key); let base = was?.lines;
-  if (!base) { const same = align(keys(g.lines), keys(h.lines)); if (!same) return null; base = g.lines.filter((_, i) => same[i] >= 0); }
-  const inG = align(keys(base), keys(g.lines)), inH = align(keys(base), keys(h.lines)); if (!inG || !inH) return null;
-  const [G, H, W] = [g.lines, h.lines, base].map((ls) => new Set(keys(ls).filter(Boolean))), gapsG = addedIn(g.lines, inG), gapsH = addedIn(h.lines, inH), newG = gapsG.flat(), newH = gapsH.flat();
-  if ([...newG, ...newH].some((l) => block(l.t))) return null;
-  if (kind === "task") {
-    if (inG.includes(-1) || inH.includes(-1)) return null;
-    let log = false; for (let i = 0; i <= base.length; i++) { if (!log && gapsG[i].length && gapsH[i].length) return null; const t = base[i]?.t ?? ""; if (/^(#{1,6}\s+|[-*]\s+)?\*{0,2}Log\b/i.test(t)) log = true; else if (HEADING.test(t)) log = false; }
-    const field = (l: Line) => FIELD.exec(l.t)?.[1].toLowerCase(); for (const l of newG) if (field(l) && newH.some((x) => field(x) === field(l) && x.t !== l.t)) return null; // which of the two holds?
-  }
-  const end = (g.crlf ?? h.crlf) ? "\r\n" : "\n", text = (ls: Line[]) => Buffer.from((g.bom ? "\ufeff" : "") + ls.map((l) => l.t).join(end) + (ls.length && (g.ended || h.ended) ? end : ""));
-  const must = new Set([...[...G].filter((k) => H.has(k) || !W.has(k)), ...[...H].filter((k) => !W.has(k))]); // what has to be there, and nothing else
-  for (const [ls, has] of [[g.lines, G], [h.lines, H]] as const) if (has.size === must.size && [...must].every((k) => has.has(k))) return text(ls); // one of them is it already: a sync that was ended had written it
-  const twice = new Map<string, number>(); for (const l of newG) twice.set(l.key, (twice.get(l.key) ?? 0) + 1);
-  const goesG = (l: Line) => W.has(l.key) && !H.has(l.key), goesH = (l: Line) => { if (W.has(l.key) && !G.has(l.key)) return true; const n = twice.get(l.key) ?? 0; if (n) twice.set(l.key, n - 1); return n > 0; }; // moved here and removed there; the same line from both
-  const out: { l: Line; mine: boolean; added: boolean }[] = [], put = (ls: Line[], mine: boolean, added = true) => { for (const l of ls) if (l.key || !out.length || out.at(-1)!.l.key || out.at(-1)!.mine === mine) out.push({ l, mine, added }); };
-  for (let i = 0; i <= base.length; i++) {
-    const [a, b] = ([[gapsG[i], goesG], [gapsH[i], goesH]] as const).map(([run, goes]) => parts(run).map((p) => without(p, goes))); for (const n of [0, 1, 2]) { put(a[n], false); put(b[n], true); }
-    if (i < base.length && inG[i] >= 0 && inH[i] >= 0) put([g.lines[inG[i]]], false, false);
-  }
-  // each line where it belongs, and none missing: else the two files tell more than this text
-  const made = keyed(out.map((o) => o.l.t)), has = new Set(keys(made)), heads = new Set(made.map((l) => l.head));
-  if (out.some((o, i) => o.added && o.l.key && (made[i].key !== o.l.key || (made[i].head !== o.l.head && heads.has(o.l.head) && o.l.head)))) return null;
-  return [...must].some((k) => !has.has(k)) ? null : text(out.map((o) => o.l));
+  const ids = new Map<string, number>(), was = ancestor && read(ancestor, ids), g = was && read(github, ids), h = g && read(here, ids); if (!was || !g || !h) return null;
+  if (g.s === h.s) return Buffer.from(g.s);
+  const r = joined(ids, was, g, h); return r && ([[h, g], [r, g], [r, h]] as const).every(([a, b]) => joined(ids, was, a, b)?.s === r.s) ? Buffer.from(r.s) : null;
 }
 /** The index of Claude's memory with a line for the second version of one of its files, which no session would read
- *  otherwise: behind the line of the first one. null = it has one, or the index is no text. */
+ *  otherwise: behind the line of the first one. null = it has one, or the index is no text or too long. */
 export function withSecond(index: Uint8Array, first: string, second: string): Buffer | null {
-  const x = textOf(index); if (!x || x.lines.some((l) => l.t.includes(second))) return null;
-  const ts = x.lines.map((l) => l.t), i = ts.findIndex((t) => t.includes(`(${first})`) || t.includes(`(<${first}>)`)), end = x.crlf ? "\r\n" : "\n", name = second.replace(/\.md$/, "").replace(/[[\]\\]/g, "\\$&");
+  const x = read(index, new Map()); if (!x || x.s.includes(second)) return null;
+  const end = x.crlf ? "\r\n" : "\n", ts = x.s.split(/\r?\n/), i = ts.findIndex((t) => t.includes(`(${first})`) || t.includes(`(<${first}>)`)), name = second.replace(/\.md$/, "").replace(/[[\]\\]/g, "\\$&"); if (x.ended) ts.pop();
   ts.splice(i < 0 ? ts.length : i + 1, 0, `- [${name}](<${second}>) — second version, join it into the first (${first}), then delete it and this line`);
-  return Buffer.from((x.bom ? "\ufeff" : "") + ts.join(end) + end);
+  return Buffer.from(ts.join(end) + end);
 }
 
 /** Files as `git update-index --index-info -z` takes them. */
