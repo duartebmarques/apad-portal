@@ -2,36 +2,32 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD 1.4.0 (2026-12-26)
-A new, calmer look, and with private notes on, your devices keep up with each other by themselves.
+A new side panel, a calmer look, and Claude's memory on all your devices.
 
 ### Added
-- **The side panel shows what needs you, first.** Claude's question stands there in full, then errors, new results, what Claude works on, what stopped, and your projects, the latest first.
-- **What you can do with a session is one press away**, on the dots beside it: rename it, open its project, start another one there, or end it. A session you end moves to the project's earlier conversations, where you can continue it.
-- **A page to come back to.** With no session open, APAD says what needs you or where you were last, with one button to go on.
-- **On a phone**, attaching files and the row of keys are behind the dots at the top. The menu button counts the sessions that ask, and Back closes the menu and the panel step by step.
-- **Usage, in full words.** Your tightest limit stands at the bottom of the side panel, and when Claude can work again. Press it to see each limit and what the open session has used.
-- **What Claude remembers about a project is known on all your devices.** With private notes on, its memory goes with them. The start page tells you 15 minutes before anything is copied: *See them* lists the files, *Leave it out* keeps them here, and so does a switch on the page *Private notes*, at any time. What looks like a password or key stays on this computer, though APAD cannot recognise every one.
+- **Side panel:** what needs you comes first, with Claude's question in full.
+- **Session menu**, behind the dots: rename, end or start a session.
+- **Start page:** what needs you, or where you were last.
+- **Claude's memory** of each project goes with your private notes. You are told 15 minutes before, and can leave it out. APAD holds back passwords it recognises, but it cannot recognise all.
+- **Usage:** your tightest limit at the bottom of the panel. Press it for all limits.
 
 ### Changed
-- **A session that a limit held is no error:** after the reset it stands under *Ready to go on*.
-- **A new look, the same on every computer.** Quiet dark grounds in place of lines and frames, one clear typeface, and drawn signs. One color means one thing: green is the next step, amber waits for you, red did not work.
-- **Notices and questions are all built the same way**, and APAD's own stand one at a time at the bottom of the side panel. When APAD does not answer, the page says since when.
-- **Your devices keep up with each other.** With private notes on, a step recorded on one device is on the others within about a minute while APAD is open there, and a new session waits up to 5 seconds for the latest notes.
-- **Rules for Claude** in the APAD menu (it was called *Playbook*) shows first the projects that need a choice, then for each project what the last update of its rules did, with *Undo*. *Undo all* takes back the updates of the last 7 days.
-- **New project** also leads to adding one you already have, a folder or a GitHub link, and back with the name you typed.
-- **The Menu at the bottom of the side panel** has the pages you need most, each with how it stands; *More* has the rest. *Health* is now called *Check APAD*. Remote Control, git, and who else works on the project are behind the dots at the top right. *Artifacts* is now called *Published pages*, as in *Keep my work safe*.
-- **When an update did not finish**, the notice itself has the button *Restart APAD*, which puts the previous version back.
+- **New look.** Green is the next step, amber waits for you, red did not work.
+- **Private notes** reach your other open devices within about a minute.
+- **New names:** *Playbook* is now *Rules for Claude*, *Health* is *Check APAD*, *Artifacts* is *Published pages*.
+- **Rules for Claude** shows what each update did, with *Undo*.
+- **New project** can also add a folder or GitHub link you already have.
+- **On a phone**, attaching files and the row of keys are behind the dots at the top.
 
 ### Fixed
-- **An Undo is for the update you were shown.** A project that was updated again meanwhile, or whose session is in the middle of a turn, is left alone and named.
-- **Check APAD names one problem once.** A missing Claude Code no longer counts as a second problem in Settings.
-- **A published page that cannot be opened is named**, so you see which one is missing, and can be opened on claude.ai where APAD knows its address.
-- **The start page can be used with the keyboard alone.** Tab no longer disappears into a terminal that is not shown while no session is open.
-- **"Browse…" beside a folder that is gone** opens at the nearest folder that is still there.
-- **After an update every open page shows the new version**, not only the one you updated from (this begins with the update after this one). If you are filling something in, the page stays and offers a button instead.
+- An update reaches every open page, not only the one you started it from (from the next update on).
+- *Undo* takes back only the update you were shown.
+- An update that did not finish can be put right with *Restart APAD*, in its notice.
+- A published page that cannot be opened is named.
+- The start page works with the keyboard alone.
 
 ### After updating
-There is nothing to set up. If you use private notes on several devices, update APAD on each of them.
+Reload other open APAD pages once. With private notes, update APAD on each device.
 
 ## APAD 1.3.0 (2026-12-26)
 A session now says "finished" only when Claude really is, and with private notes on, the Work page shows your tasks from all your devices.
