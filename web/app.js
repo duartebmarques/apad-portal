@@ -3,6 +3,9 @@
 "use strict";
 (() => {
   const $ = (id) => document.getElementById(id);
+  // Dialogs over dialogs, in the order they were opened: each one that another lies over is marked, for its look (app.css data-under)
+  { const show = HTMLDialogElement.prototype.showModal, line = [], mark = () => { for (let i = line.length; i--; ) if (!line[i].open || !line[i].isConnected) { delete line[i].dataset.under; line.splice(i, 1); } line.forEach((d, i) => { if (i < line.length - 1) d.dataset.under = ""; else delete d.dataset.under; }); };
+    HTMLDialogElement.prototype.showModal = function () { show.call(this); if (line.includes(this)) line.splice(line.indexOf(this), 1); line.push(this); mark(); }; document.addEventListener("close", mark, true); }
   // The browser says "closed" of a dialog only with its next frame. One that is open again by then is a new question: the late word is not about it
   document.addEventListener("close", (e) => { if (e.target instanceof HTMLDialogElement && e.target.open) e.stopImmediatePropagation(); }, true);
   const enc = new TextEncoder();

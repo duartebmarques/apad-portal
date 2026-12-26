@@ -867,7 +867,7 @@ body:not(.has-session) #term { visibility: hidden; }
 #panel :is(#panel-home > *, #panel-find > *, h2, .p-now, .p-row, .p-more, #panel-limit, .p-card, #panel-foot > *) { transition: opacity .18s, background .15s; } #panel.behind :is(#panel-home > *, #panel-find > *, h2, .p-now:not(.hold), .p-row, .p-more, #panel-limit, .p-card, #panel-foot > :not(.hold)) { opacity: .22; }
 /* what lies behind an open menu, the drawer or a question is dimmed, and dimmed amber is brown, dimmed lime olive: there both are blue-grey */
 #panel.behind :is(#panel-home > *, #panel-find > *, h2, .p-now:not(.hold), .p-row, .p-more, #panel-limit, .p-card, #panel-foot > :not(.hold)), body:has(dialog[open]) :is(#panel, #bar, #main),
-:root:has(dialog[open]:is(#ask, #task-confirm, #browse, #safe)) dialog[open]:is(#menu, #launch, #integ, #newproj, #rules, #work, #artview, #usage-box, #hud, #repoint, #suggest) { --warn: var(--dim); --accent: var(--dim); --accent2: var(--dim); --warn-edge: inset 0 0 0 1.5px var(--dim); }
+dialog[data-under] /* another one lies over it (app.js) */ { --warn: var(--dim); --accent: var(--dim); --accent2: var(--dim); --warn-edge: inset 0 0 0 1.5px var(--dim); }
 @media (max-width: 720px) { body.panel-open :is(#bar, #main) { --warn: var(--dim); --accent: var(--dim); --accent2: var(--dim); --warn-edge: inset 0 0 0 1.5px var(--dim); } }
 .p-dots[aria-expanded=true]::before { background: #ffffff1c; } #apad-menu.hold { background: var(--raised) !important; }
 
