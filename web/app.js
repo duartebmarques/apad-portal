@@ -3405,7 +3405,7 @@
       if (bad.message === "unauthorized") return nDraw();
       const now = bad.status === 409 && notes.projects.find((x) => x.project === p.project);
       if (now && !now.fix) { nUi.calm = { k: p.project, sent: p.sent }; if (now.group === "in") nSay(nCalm(now)); return nDraw(`row:${p.project}`); }
-      nUi.err = { k, calm: !!now, text: now ? `${nLeftOut(now) ? "The list of files has changed" : "The problem has changed"}. Check it, then press Fix it.` : artWhy(bad) }; nSay(nUi.err.text); nDraw(k); }), "Claude solves it in a new session. It may ask you first, always before deleting an only copy.")]; };
+      nUi.err = { k, calm: !!now, text: now ? `${nLeftOut(now) ? "The list of files has changed" : "The problem has changed"}. Check it, then press Fix it.` : artWhy(bad) }; nSay(nUi.err.text); nDraw(k); }), "Claude solves it in a new session. It may ask you something, and always asks before deleting the only copy of a file.")]; };
   /** Fix it found nothing to put right. "Sent" is only said once a sync has sent the project since: until then the mended files are still only here */
   const nCalm = (p) => (p.stuck ? `Fix it cannot solve this. ${notes.trouble ? `${notes.trouble.text} ` : ""}What to do stands at the top of this page.`
     : p.state === "synced" && p.sent !== nUi.calm.sent ? `All files are sent${p.left.length ? ", except what is left out" : ""}.` : "Nothing is left to fix. The next sync sends what has changed.");
