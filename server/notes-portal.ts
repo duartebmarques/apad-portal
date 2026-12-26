@@ -14,8 +14,8 @@ import { hasEnded, killTree, writeAtomic } from "./os";
 import { NOTES_REPO, signIn } from "./github";
 import type { Facts, Left, LeftKind, Outcome, Stopped, Trouble } from "./notes";
 import { lookAt, RECORD_WAIT, recordHeld } from "./notes";
-import { CURRENT, markOf, Quick, STEP, type Ended } from "./notes-quick";
-import { placeOf } from "./place";
+import { CURRENT, markOf, Quick, STEP, WAITS, type Ended } from "./notes-quick";
+import { placeOf, type Lives } from "./place";
 import { samePath } from "./paths";
 import { breath } from "./workrecord";
 import type { Folder, Job, Main, Setting } from "./notes-job";
@@ -28,7 +28,7 @@ export const EVERY = [0, 5, 15, 60];
  *  earlier version asks where it is missing. */
 interface Answer { answer: "yes" | "no"; at: string; repo: string; addresses: string[] }
 /** The last sync of a project's folder. */
-interface Last { id: string; state: Outcome["state"]; unsent: boolean; sent: string | null; received: string | null; held: string[]; back: number; why: string; /** when it was last the same here and on GitHub */ same?: string }
+interface Last { id: string; state: Outcome["state"]; unsent: boolean; sent: string | null; received: string | null; held: string[]; back: number; why: string; /** when it was last the same here and on GitHub */ same?: string; /** since when something of it waits to be sent */ since?: string }
 export interface Store { v: 1; on: boolean; want: boolean; declined: boolean; /** the user was told that the record of stages goes with the notes: none is copied before */ recordTold: boolean; /** ms: told by a line on the page, the first copy goes then at the earliest; 0 = at once */ recordFrom: number; every: number; name: string; account: string | null; repo: string | null; last: string | null; projects: Record<string, Answer>; results: Record<string, Last>; /** the stopped projects this APAD folder told the other devices of, on that repository; null = none yet */ offSaid: { repo: string; off: string[] } | null }
 const LOST_MAX = 3;
 const NONE = (id: string): Last => ({ id, state: "waiting", unsent: false, sent: null, received: null, held: [], back: 0, why: "" });
@@ -42,6 +42,7 @@ const results = (r: any): Record<string, Last> => Object.fromEntries(Object.entr
 const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, recordTold: false, recordFrom: 0, every: 15, name: "", account: null, repo: null, last: null, projects: {}, results: {}, offSaid: null });
 export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; /** the record of its tasks goes with them */ record?: true; bytes: number;
   sent: string | null; received: string | null; left: LeftGroup[]; others: string[];
+  /** since when something recorded here waits to be on GitHub; not there: nothing does, or for less than a minute (WAITS) */ waits?: string;
   /** when what is here of other devices was last the same as on GitHub; not there: it is so now (within CURRENT), or never was yet */ asOf?: string;
   /** each other device that sent something of it (id), and when it recorded the last of that; the newest first */ news?: { id: string; at: string }[];
   /** the other devices (ids) on which its user stopped it: nothing more comes from there. A device with an older APAD does not say so */ stoppedOn?: string[] };
@@ -152,7 +153,7 @@ export interface PortalOpts {
   projects: () => Listed[]; resolve: (p: unknown) => { path: string; name: string } | null; deviceName: () => string;
   /** the queue of everything that works in the clone of `main` (Artifacts.exclusive) */ exclusive: <T>(f: () => Promise<T>) => Promise<T>;
   /** the guard of what is sent */ may: () => Promise<May>; /** the page's own yes went through: it was for this account */ yes: (login: string) => void; /** GitHub said whose the sign-in is that a job worked with (`token`: the saved one, "" = the CLI's) */ heard?: (token: string, login: string) => void; /** a round found no sign-in it may use: the plain one may have changed since it was read, so it is read and compared anew */ anew?: () => Promise<void>; /** safe mode */ safe?: boolean; /** the timer looked (tests) */ ticked?: () => void;
-  /** what is in use now: a page is open, and the folders of the projects with a session that lives; none = nothing ever is */ use?: () => { page: boolean; paths: string[] }; /** the time (tests) */ now?: () => number;
+  /** what is in use now: a page is open, and the folders of the projects with a session that lives; none = nothing ever is */ use?: () => { page: boolean; paths: string[] }; /** the sessions that live on this computer, for the record's open runs */ lives?: Lives; /** the time (tests) */ now?: () => number;
   push: (s: NotesState) => void; /** the one yes got on, or could not */ told?: () => void; available?: boolean;
 }
 type Reply = { status: number; body: unknown };
@@ -195,7 +196,7 @@ export class NotesPortal {
     if (this.available) for (const p of this.o.projects()) {
       const j = this.judged(p); if (!j) continue;
       const f = this.facts[p.path], r = this.s.results[p.path]?.id === j.id ? this.s.results[p.path] : undefined;
-      let text = j.text, state: ProjectState["state"] = j.state;
+      const waits = j.yes ? this.waits(p.path, r) : null; let text = j.text, state: ProjectState["state"] = j.state;
       if (j.yes) {
         if (!r) { state = "waiting"; text = "waiting to be sent"; }
         else if (r.held.length) { state = "waiting"; text = heldWords(r.held); }
@@ -204,10 +205,11 @@ export class NotesPortal {
         else if (r.why) { state = "waiting"; text = r.why; }
         else if (r.state === "stopped") { state = "waiting"; text = "the last sync did nothing in its notes folder; the next one tries again"; }
         else if (r.unsent || !sameRepo(f.repo, this.s.repo)) { state = "waiting"; text = "waiting to be sent"; }
+        else if (waits) { state = "waiting"; text = "waiting to be sent"; }
         else if (r.back) text = `All notes were gone from the folder. ${r.back} came back from the last sync; nothing was deleted on your other devices.`;
       }
       list.push({ project: p.path, name: p.name, id: j.id, group: j.yes ? "in" : "out", state, text, notes: f.notes, ...(f.record && { record: true as const }), bytes: f.bytes,
-        sent: r?.sent ?? null, received: r?.received ?? null, left: leftGroups(f.left), others: (this.main.others[j.id] ?? []).filter((d) => d !== id), ...this.heard(p.path, j.id, r) });
+        sent: r?.sent ?? null, received: r?.received ?? null, left: leftGroups(f.left), others: (this.main.others[j.id] ?? []).filter((d) => d !== id), ...(waits ? { waits } : {}), ...this.heard(p.path, j.id, r) });
     }
     return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, cause: this.available && this.s.want && !this.s.on ? this.wantWhy?.kind ?? null : null, next: this.available && this.s.want && !this.s.on && this.wantWhy && this.wantNext > Date.now() ? new Date(this.wantNext).toISOString() : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
       devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: this.busy, last: this.s.last,
@@ -218,6 +220,10 @@ export class NotesPortal {
   private shown(): { account: string | null; repo: string | null } {
     if (this.s.on || !this.seenAccount) return { account: this.s.account ?? this.seenAccount, repo: this.s.repo };
     return { account: this.seenAccount, repo: this.s.repo && ownerOf(this.s.repo).toLowerCase() === this.seenAccount.toLowerCase() ? this.s.repo : null };
+  }
+  /** Since when something recorded here waits to be sent, once that is over a minute: before, it is on its way. */
+  private waits(path: string, r?: Last): string | null {
+    const t = Math.min(...[this.quick.waits(path), r?.unsent ? Date.parse(r.since ?? "") || 0 : 0].filter(Boolean)); return this.now() - t > WAITS ? new Date(t).toISOString() : null; // nothing = Infinity
   }
   /** How old what is here of other devices is, and which of them no longer send it. */
   private heard(path: string, id: string, r?: Last): Pick<ProjectState, "asOf" | "news" | "stoppedOn"> {
@@ -297,8 +303,8 @@ export class NotesPortal {
       const stopped = this.stopped(), hold = !!only && this.quick.rests("", this.now()); if (only) this.mainAt = this.now();
       const open = await this.o.exclusive(() => w.ask({ do: "open", stopped, hold, authors: this.main.authors, name: this.s.name, was: this.heres(), owner: ownerOf(this.s.repo!), projects: yes().map(({ p, id }) => { const f = this.facts[p.path]; return { id, address: f.address, fixed: !!f.attached || id !== f.id }; }) }));
       if (!live() || open.ended || open.failed) { if (open.failed) this.trouble = { kind: "git", text: open.failed }; return; }
-      this.take(open); main = !open.main; let local = false;
-      if (!open.ok) { this.trouble = open.trouble; if (open.trouble.kind === "account") this.o.heard?.(set.token, open.trouble.text); if (open.trouble.kind === "signin") await this.o.anew?.(); if (open.trouble.kind !== "offline") return; this.quick.silent(this.now()); local = true; } // offline: still recorded here
+      this.take(open); main = !open.main; let local = false, same = false;
+      if (!open.ok) { this.trouble = open.trouble; if (open.trouble.kind === "account") this.o.heard?.(set.token, open.trouble.text); if (open.trouble.kind === "signin") await this.o.anew?.(); if (open.trouble.kind !== "offline") return; this.quick.silent(this.now(), open.trouble.none); local = true; } // offline: still recorded here
       else { this.trouble = null; if (open.tips) this.quick.answered(); if (open.sent) { this.quick.worked(""); this.saidOff(stopped); } else if (!hold) this.quick.failed("", this.now()); }
       for (const { p, id } of yes()) {
         if (!live()) return;
@@ -306,22 +312,22 @@ export class NotesPortal {
         if (!local && await other()) return; if (!live()) return;
         this.quick.begun(p.path, this.mark(p.path)); let r: any, lost = 0;
         for (; ; lost++) { // another device was faster: at once again in a round for this project, which asks GitHub anew
-          r = await inFolder(p.path, { do: "sync", local, tip: !lost && sameRepo(open.repo, this.s.repo) ? open.tips?.[id] : undefined, path: p.path, id, repo: this.s.repo!, address: this.facts[p.path].address });
+          r = await inFolder(p.path, { do: "sync", local, tip: !lost && sameRepo(open.repo, this.s.repo) ? open.tips?.[id] : undefined, path: p.path, id, repo: this.s.repo!, address: this.facts[p.path].address, who: this.o.lives?.() });
           if (!only || lost >= LOST_MAX || local || r.state !== "waiting" || r.trouble || !r.unsent) break;
           if (!live() || !this.judged(p)?.yes || await other() || !live()) return;
         }
         // no answer in the middle of a round that GitHub answered: asked once more, it is either this project's own failure (its notes are not taken), and the others go on, or GitHub's silence
-        const t = (r.trouble ?? null) as Trouble | null, lone = t?.kind === "offline" && !local && !(await inFolder(p.path, { do: "tips", repo: this.s.repo!, owner: ownerOf(this.s.repo!) })).silent;
-        this.quick.ended(p.path, local || (t?.kind === "offline" && !lone) ? null : endedAs(r, lost), this.now()); if (r.state === "synced") this.sameAt.set(p.path, this.now());
+        const t = (r.trouble ?? null) as Trouble | null, again = t?.kind === "offline" && !local ? await inFolder(p.path, { do: "tips", repo: this.s.repo!, owner: ownerOf(this.s.repo!) }) : null, lone = !!again && !again.silent;
+        this.quick.ended(p.path, local || (t?.kind === "offline" && !lone) ? null : endedAs(r, lost), this.now()); if (r.state === "synced") { this.sameAt.set(p.path, this.now()); same = true; }
         if (r.ended) { if (!live()) return; continue; } // a stop ended it: on with the others
         if (r.failed || r.why) { this.result(p.path, id, { why: failedWords(r.why ?? r.failed) }); continue; }
         if (r.moved || r.stopped || r.later) continue; // changed, stopped by another APAD: the look below says so; later = not set up without GitHub
         if (r.facts) { this.facts = { ...this.facts, [p.path]: r.facts }; done.add(p.path); }
         this.took(p.path, id, r, lone);
         this.changed();
-        if (t && t.kind !== "git" && !lone) { this.trouble = t; if (t.kind !== "offline") return; this.quick.silent(this.now()); local = true; }
+        if (t && t.kind !== "git" && !lone) { this.trouble = t; if (t.kind !== "offline") return; this.quick.silent(this.now(), again?.none); local = true; }
       }
-      if (!local && !only) { this.s.last = new Date().toISOString(); this.save(); }
+      if (!local && (!only || same)) { this.s.last = new Date().toISOString(); this.save(); }
     } finally {
       if (this.worker === w) this.worker = null;
       try { if (begun && !this.stopping) await (this.s.on ? this.look(only, { w, done, main }) : this.look()); } finally { w.close(); this.works.delete(w); }
@@ -334,8 +340,8 @@ export class NotesPortal {
   private result(path: string, id: string, r: Partial<Last>) { Object.assign(this.last(path, id), { state: "waiting", unsent: false, held: [], back: 0, why: "", ...r }); this.save(); }
   /** What the engine did in a project's folder. `lone`: what failed is this project's own, not GitHub. */
   private took(path: string, id: string, o: Outcome, lone = false) {
-    const now = new Date().toISOString(), t = o.trouble;
-    this.result(path, id, { state: o.state, unsent: o.unsent, held: o.held, back: o.back, why: t && (lone || t.kind === "git") ? failedWords(t.text) : "", ...(o.sent ? { sent: now } : {}), ...(o.received ? { received: now } : {}), ...(o.state === "synced" ? { same: new Date(this.now()).toISOString() } : {}) });
+    const now = new Date().toISOString(), t = o.trouble, was = this.last(path, id);
+    this.result(path, id, { state: o.state, unsent: o.unsent, since: o.unsent ? (was.unsent && was.since) || new Date(this.quick.waits(path) || this.now()).toISOString() : undefined, held: o.held, back: o.back, why: t && (lone || t.kind === "git") ? failedWords(t.text) : "", ...(o.sent ? { sent: now } : {}), ...(o.received ? { received: now } : {}), ...(o.state === "synced" ? { same: new Date(this.now()).toISOString() } : {}) });
   }
 
   // ---------------- the page's calls ----------------
@@ -490,7 +496,7 @@ export class NotesPortal {
   // ---- the quick sync (j) ----
   private quick = new Quick(() => this.s.every * 60_000); private stepping = false; /** ms: when a project was last found the same here and on GitHub */ private sameAt = new Map<string, number>(); /** when `main` was last read for its own sake, and the commit that was for */ private mainAt = -Infinity; private mainFor = "";
   private now = () => this.o.now?.() ?? Date.now();
-  private mark(path: string) { return markOf(path, this.s.recordTold && !recordHeld(this.s.recordFrom), this.now()); }
+  private mark(path: string) { return markOf(path, this.s.recordTold && !recordHeld(this.s.recordFrom), this.now(), this.o.lives); }
   /** The projects stopped here (`off`), by id: with several copies of one, when none of them syncs; and of these what the other devices were not
    *  told yet by this APAD folder: a stop, a start. Another folder of this computer writes the same entry, so each tells only what the user did
    *  in it, and never puts back what the other wrote. Only projects that `main` names: a name the user kept from GitHub is not written there. */
@@ -516,7 +522,7 @@ export class NotesPortal {
       if (this.quick.asks(this.now())) {
         const m = await this.o.may(), repo = this.s.repo!; if (!this.mayStep || this.another(m)) return;
         const r = m.login !== undefined && sameRepo(m.login, ownerOf(repo)) ? await this.once({ do: "tips", repo, owner: ownerOf(repo) }) : null; if (!this.mayStep) return;
-        this.quick.heard(list, r?.tips ?? null, this.now(), !!this.trouble);
+        this.quick.heard(list, r?.none ? "none" : r?.tips ?? null, this.now(), !!this.trouble);
         if (r?.tips) {
           for (const { path, id } of list) if (this.quick.same(path, r.tips[id])) this.sameAt.set(path, this.now());
           if (this.trouble) return void (await this.round()); // GitHub is back: all that waited goes. The round is a try too: it fails, and the next comes later

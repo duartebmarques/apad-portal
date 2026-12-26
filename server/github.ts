@@ -17,7 +17,7 @@ export interface Repo { owner: string; name: string; id: number; private: boolea
 export type Answer = { ok: true; status: number; json: any } | { ok: false; why: string };
 
 const OFF = "Talking to GitHub is switched off (test run).";
-const NO_ANSWER = "GitHub could not be reached (no internet connection?).";
+const NO_ANSWER = "GitHub could not be reached (no internet connection?).", LATE = "GitHub did not answer in time.";
 /** The settings' GitHub token, else the GitHub CLI's sign-in on this computer, or null (`gh` argv replaceable for
  *  tests; null = no GitHub CLI). */
 export function signIn(settingsToken = "", gh?: string[] | null): Auth | null { return gh === undefined ? auth(settingsToken) : auth(settingsToken, gh); }
@@ -32,8 +32,10 @@ export async function api(method: string, path: string, a: Auth | null, body?: u
     const t = await r.text(); let json: any = null; try { json = t ? JSON.parse(t) : null; } catch {}
     if (a && r.status === 401) heard.refused(a); else if (a && r.status === 200 && path === "/user" && typeof json?.login === "string") heard.login(a, json.login);
     return { ok: true, status: r.status, json };
-  } catch (e) { return { ok: false, why: (e as any)?.name === "TimeoutError" ? "GitHub did not answer in time." : NO_ANSWER }; }
+  } catch (e) { return { ok: false, why: (e as any)?.name === "TimeoutError" ? LATE : NO_ANSWER }; }
 }
+/** Do these words of `api` say that GitHub gave no answer at all? */
+export const noAnswer = (why: string) => why === NO_ANSWER || why === LATE;
 /** One plain sentence for an answer that is not what was asked for. */
 export function reason(r: Answer, what: string): string {
   if (!r.ok) return r.why;

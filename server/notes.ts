@@ -26,11 +26,11 @@ import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, f
 import { authorName, endAfter, indexLines, lastBy, treeFrom, treeWith, type Author, type Clash } from "./notes-both";
 import { knownSecrets } from "./config";
 import { where } from "./layout";
-import { COPY, hasRecord, layRecord, placeOf, writerOf } from "./place";
+import { COPY, hasRecord, layRecord, placeOf, writerOf, type Lives } from "./place";
 import { alive, renameRetry, writeAtomic } from "./os";
 import { nameProblem, real, samePath } from "./paths";
 import { limit, testSwitch } from "./testswitch";
-import { MARKER, NOTES_REPO, findOrCreate, signIn, stillPrivate, whoami, type Found, type Repo } from "./github";
+import { MARKER, NOTES_REPO, findOrCreate, noAnswer, signIn, stillPrivate, whoami, type Found, type Repo } from "./github";
 import type { Auth } from "./release";
 export { LOCAL_MAX_MS, NET_MAX_MS, NET_STALL_S } from "./notegit";
 import { localValues, Scanner } from "../tools/leak-check";
@@ -69,7 +69,7 @@ export type LeftKind = "secret" | "link" | "repository" | "big" | "name" | "case
 /** A file that is not sent, and why; `line` = where a secret seems to be (never its value). */
 export interface Left { path: string; why: string; kind: LeftKind; line?: number; /** (listed, link) another device changed it, or something under it, since this one leaves it out: that is on GitHub and not taken over here */ elsewhere?: true }
 /** account: signed in to GitHub as another account (`text` = its name) than the one private notes were turned on for. */
-export type Trouble = { kind: "account" | "offline" | "public" | "right" | "signin" | "gone" | "taken" | "git"; text: string; /** of `account`, in the page's words: the one signed in now */ account?: string };
+export type Trouble = { kind: "account" | "offline" | "public" | "right" | "signin" | "gone" | "taken" | "git"; text: string; /** of `offline`: GitHub gave no answer at all, as without a network */ none?: true; /** of `account`, in the page's words: the one signed in now */ account?: string };
 /** What a call did, for a caller that shows it in its own words (the lines are the developer command's).
  *  state: synced = the same on GitHub · waiting = recorded here, not sent (trouble says why; null = asked not to, or
  *  nothing attached) · held = a file here is in the way of a received one, or
@@ -207,10 +207,10 @@ const headsIn = (out: string): Record<string, string> => Object.fromEntries(out.
 /** project id → the commit of its notes. */
 const tipsIn = (heads: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(heads).flatMap(([b, id]) => (b.startsWith("p/") ? [[b.slice(2), id]] : [])));
 /** Which commit the notes of each project are at on GitHub, and `main`: one question, nothing is downloaded, written or sent. Asked only
- *  with the sign-in of the account private notes are on for. null = no answer. */
-export async function tipsOf(c: Ctx, repo: string): Promise<{ main: string; tips: Record<string, string> } | null> {
+ *  with the sign-in of the account private notes are on for. null = it is not told; "none" = GitHub gave no answer at all, as without a network. */
+export async function tipsOf(c: Ctx, repo: string): Promise<{ main: string; tips: Record<string, string> } | "none" | null> {
   const reg = join(storeOf(c), "main"), a = REPO_RE.test(repo) && existsSync(join(reg, ".git")) ? signIn(c.token ?? "", c.gh) : null; if (!a) return null;
-  const me = await whoami(a), [ow, nm] = repo.split("/"); if (!me.ok || me.login.toLowerCase() !== (c.owner ?? ow).toLowerCase()) return null;
+  const me = await whoami(a), [ow, nm] = repo.split("/"); if (!me.ok) return noAnswer(me.why) ? "none" : null; if (me.login.toLowerCase() !== (c.owner ?? ow).toLowerCase()) return null;
   const ls = await runGitNet(c, reg, ["ls-remote", "--heads", remoteUrl(ow, nm)], { token: a.token }); if (ls.code !== 0) return null;
   const heads = headsIn(ls.out); return { main: heads.main ?? "", tips: tipsIn(heads) };
 }
@@ -269,7 +269,7 @@ async function writeMain(c: Ctx & GitCtx, reg: string, a: Auth, repo: Repo, fres
 
 // ---------------- this device among the devices ----------------
 export type Named = { ok: true; me: Device; devices: Device[]; /** GitHub has it (false: recorded here, sent with the next contact) */ sent: boolean; repo: string } | { ok: false; why: string; clash?: Device; trouble?: Trouble };
-const notReached = (e: Exclude<Ensured, { ok: true }>): Trouble => ({ kind: e.kind === "account" ? "account" : e.kind === "none" ? "signin" : e.kind === "refused" ? (/ is public/.test(e.why) ? "public" : "taken") : troubleKind("status" in e ? e.status : undefined, e.why), text: e.why });
+const notReached = (e: Exclude<Ensured, { ok: true }>): Trouble => ({ kind: e.kind === "account" ? "account" : e.kind === "none" ? "signin" : e.kind === "refused" ? (/ is public/.test(e.why) ? "public" : "taken") : troubleKind("status" in e ? e.status : undefined, e.why), text: e.why, ...(noAnswer(e.why) ? { none: true as const } : {}) });
 /** Write this device's entry: its first name, a new one, or only that it was seen today (nothing is written when that
  *  stands already, so at most once a day). Judged against GitHub's list as it is at that moment. A name another device
  *  has is refused, whatever the letter case, unless `sameAs` says that entry is this very machine, set up again. An
@@ -765,12 +765,12 @@ async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | u
     return f(m, M, branch, full);
   });
 }
-/** `repo`: the repository private notes are on for; a folder set to another one is not sent. `tip`: the commit of this
+/** `who`: the sessions that live here, for what the record says of open runs. `repo`: the repository private notes are on for; a folder set to another one is not sent. `tip`: the commit of this
  *  project's notes there, as openRound was told it at the round's start (none = GitHub is asked). `laid`: told once the copies of the project's record are there. */
-export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: string; laid?: () => void } = {}): Promise<Result> {
+export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: string; laid?: () => void; who?: ReturnType<Lives> } = {}): Promise<Result> {
   c = kept(c); const r = starting(c), { say, done } = r;
   return inFolder(c, r, o.repo, async (m, M, branch, full) => {
-    if (!c.mount && recordTold(c).open) { const sc = new Scanner(c.apad, localValues(c.apad), []); layRecord(projectDir(c), (l) => { const n = sc.findings.length; sc.line(l, 1, "work/record"); return sc.findings.length > n; }, Date.now(), [...sc.values, ...knownSecrets(where(c.apad).state, where(c.apad).config), c.token ?? ""]); } o.laid?.();
+    if (!c.mount && recordTold(c).open) { const sc = new Scanner(c.apad, localValues(c.apad), []); layRecord(projectDir(c), (l) => { const n = sc.findings.length; sc.line(l, 1, "work/record"); return sc.findings.length > n; }, Date.now(), [...sc.values, ...knownSecrets(where(c.apad).state, where(c.apad).config), c.token ?? ""], o.who && (() => o.who!)); } o.laid?.();
     // 1. still private? (else nothing is sent; no answer = this computer only) 2. what GitHub has now
     let a: Auth | null = null, why = "", R = "", url = "", at: Refs | undefined;
     const not = (w: string, kind?: Trouble["kind"]) => { why = w; a = null; if (kind) r.out.trouble = { kind, text: w }; };

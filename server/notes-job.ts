@@ -11,6 +11,7 @@ import { attach, factsAfter, keepDevice, lookAt, openRound, removeDevice, stopFo
 import { readDevices, deviceOf, type Device } from "./notes-devices";
 import { runGit } from "./notegit";
 import { compared } from "./ghaccount";
+import type { Lives } from "./place";
 import { guardCli } from "./release";
 import { Guards } from "./gitsafe";
 
@@ -22,7 +23,7 @@ export interface Folder { path: string; id: string; repo: string; address: strin
 export type Job = { do: "look"; projects: { path: string; prev?: Facts }[]; who: boolean; /** what `main` says too */ main: boolean; authors?: Main["authors"] }
   | { do: "open"; name: string; was: string[]; projects: Registered[]; stopped?: Stopped; hold?: boolean; owner: string; /** the last answer's: a commit's history never changes, so a branch still at that commit is not read again */ authors?: Main["authors"] }
   | { do: "tips"; repo: string; owner: string }
-  | ({ do: "sync"; local: boolean; /** GitHub's commit of it, from the round's `open` */ tip?: string } & Folder)
+  | ({ do: "sync"; local: boolean; /** GitHub's commit of it, from the round's `open` */ tip?: string; /** the sessions that live here */ who?: ReturnType<Lives> } & Folder)
   | { do: "attach"; path: string; id: string; repo: string; start: boolean } | { do: "stop"; path: string }
   | { do: "name"; name: string; sameAs?: string; was: string[]; create: boolean; owner?: string; authors?: Main["authors"] } | { do: "remove"; id: string; owner: string; authors?: Main["authors"] };
 
@@ -58,7 +59,7 @@ async function run(s: Setting, j: Job): Promise<unknown> {
       if (Number(n[1]) < 2 || (Number(n[1]) === 2 && Number(n[2]) < 38)) return { ok: false, trouble: { kind: "git", text: "old" } }; // merge-tree --write-tree came with 2.38
       const r = await openRound({ ...c, owner: j.owner }, j); return { ...r, main: readMain(c, j.authors) };
     }
-    case "tips": return (await tipsOf({ ...c, owner: j.owner }, j.repo)) ?? { silent: true };
+    case "tips": { const t = await tipsOf({ ...c, owner: j.owner }, j.repo); return t === "none" ? { silent: true, none: true } : t ?? { silent: true }; }
     case "sync": { // looked at again right before: the project may have changed since
       // the readings of both folders' settings from the look at the round's start: while they still hold after the sync, the address and
       // the stop mark (both are git settings) are what the look below said, and the round need not look again
