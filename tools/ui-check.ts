@@ -1176,6 +1176,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   await (await import("./ui-check-safety")).safetyPageChecks({ b, tmp, check, shot }); // D138
   await (await import("./ui-check-plain")).plainPageChecks({ b, tmp, check, shot }); // what a person sees first
   await (await import("./ui-check-penpot")).penpotPageChecks({ b, tmp, check, shot }); // D135
+  await (await import("./ui-check-panel")).panelPageChecks({ b, tmp, check, shot }); // D141
   await (await import("./ui-check-work")).workPageChecks({ b, tmp, check, shot }); // D139
   { const n = await import("./ui-check-notes"); await n.notesPageChecks({ b, tmp, check, shot }); await n.notesDevicesChecks({ b, tmp, check, shot }); } // D101
 

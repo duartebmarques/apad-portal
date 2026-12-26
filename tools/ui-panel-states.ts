@@ -13,7 +13,7 @@ export const STAGE_INIT = `(() => {
         else { const s = st.sessions.find((x) => url.includes("/ws/" + x.id)); this.data({ type: "attached", running: !!s && s.running, responder: true, cols: 80, rows: 24 }); this.raw(st.screen ? st.screen(s) : ""); this.data({ type: "replayed" }); } }, 0); }
     say(n, o) { const e = Object.assign(new Event(n), o); if (this["on" + n]) this["on" + n](e); }
     data(m) { this.say("message", { data: JSON.stringify(m) }); } raw(t) { this.say("message", { data: new TextEncoder().encode(t).buffer }); }
-    send(b) { st.sent.push(typeof b === "string" ? b : new TextDecoder().decode(b)); } close() { this.end(); }
+    send(b) { const t = typeof b === "string" ? b : new TextDecoder().decode(b); st.sent.push(t); try { const m = JSON.parse(t); if (m.type === "resize") this.data({ type: "size", cols: m.cols, rows: m.rows }); } catch {} } close() { this.end(); }
     end() { if (this.readyState === 3) return; this.readyState = 3; live.delete(this); this.say("close", { code: 1006 }); } }
   window.WebSocket = Object.assign(function (u, p) { return /\\/ws\\//.test(u) ? new Fake(u) : new Real(u, p); }, { OPEN: 1, CONNECTING: 0, CLOSING: 2, CLOSED: 3 });
   window.__push = (m) => { for (const s of live) if (s.url.includes("/ws/events")) s.data(m); };
@@ -21,14 +21,14 @@ export const STAGE_INIT = `(() => {
   const f = window.fetch; window.fetch = async (u, o) => { const q = String(u).split("?")[0], put = o && o.method && o.method !== "GET", ok = (j) => new Response(JSON.stringify(j), { status: 200, headers: { "content-type": "application/json" } });
     if (st.down) throw new TypeError("Failed to fetch"); if (put) st.posts.push([o.method, q, o.body || ""]);
     if (q === "/api/projects") return ok({ roots: ["/home/anna/Projects"], projects: st.projects }); if (q === "/api/sessions" && !put) return ok({ sessions: st.sessions }); if (q === "/api/usage") return ok(st.usage);
-    if (/^\\/api\\/sessions\\/[^/]+\\/seen$/.test(q)) return ok({ ok: true }); if (st.info && q === "/api/info") { const r = await f(u, o), j = await r.json(); return ok({ ...j, ...st.info }); }
+    if (/^\\/api\\/sessions\\/[^/]+\\/(seen|kill)$/.test(q) || (put && /^\\/api\\/sessions\\/[^/]+$/.test(q))) return ok({ ok: true }); if (st.info && q === "/api/info") { const r = await f(u, o), j = await r.json(); return ok({ ...j, ...st.info }); }
     return f(u, o); };
 })()`;
 
 // ---- the mockup's sample ----
 export interface P { name: string; path: string; root: string; colour: number; last: number | null; git: object | null; brain: boolean; claudeMd: boolean; conversations: number }
 const MADE = ["home-lab", "film-export", "recipe-box", "bike-log", "tax-letters", "garden-planner", "choir-website", "family-photo-archive-1987-to-2024", "model-railway-signal-controller", "podcast-cutter", "neighbourhood-tool-library", "weather-station", "allotment-water-schedule", "translation-of-grandmothers-diaries", "chess-openings", "old-blog"];
-const COLOUR = [4, 0, 6, 2, 8, 5, 1, 7, 3, 9]; // near the mockup's: it draws from more hues than the product has
+const COLOUR = [4, 1, 6, 2, 8, 5, 0, 7, 3, 9]; // near the mockup's: it draws from more hues than the product has
 export const project = (name: string, last: number | null, like = name, root = "/home/anna/Projects"): P => ({ name, path: `${root}/${name}`, root, colour: COLOUR[Math.max(0, MADE.indexOf(like)) % 10], last, git: null, brain: true, claudeMd: true, conversations: 3 });
 const few = () => [project("home-lab", ago(4)), project("film-export", ago(42)), project("recipe-box", at(24, 18)), project("bike-log", at(21, 9)), project("tax-letters", at(18, 9)), project("garden-planner", at(11, 9)), project("choir-website", at(2, 9))];
 const many = () => [...few().slice(0, 3), project("family-photo-archive-1987-to-2024", at(24, 12)), project("bike-log", at(21, 9)), project("model-railway-signal-controller", at(21, 8)), project("podcast-cutter", at(19, 9)), project("tax-letters", at(18, 9)), project("neighbourhood-tool-library", at(14, 9)), project("garden-planner", at(11, 9)),

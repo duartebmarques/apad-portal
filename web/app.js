@@ -4262,7 +4262,7 @@
   let goneAt = 0, lostSoon = null;
   function sayLost() {
     if (!goneAt || stoppedOnPurpose) return;
-    panel.lost(goneAt, restarting || updating ? ["APAD is starting again", "This page goes on by itself."] : [`Not connected since ${clock(goneAt)}`, onComputer() ? "If APAD was closed, double-click it to start it again." : "Is this device online, and APAD running on the computer?", "It tries again by itself."]);
+    panel.lost(goneAt, restarting || updating ? ["APAD is starting again", "This page goes on by itself."] : [`Not connected since ${clock(goneAt)}`, onComputer() ? "If APAD was closed, double-click it to start it again." : `Is this ${matchMedia("(max-width: 720px) and (pointer: coarse)").matches ? "phone" : "device"} online, and APAD running on the computer?`, "It tries again by itself."]);
   }
   // What is wrong outside the projects. A projects folder that is gone and a state that cannot be saved are cards above the
   // panel's foot (the first can be put away until it changes, the second stays); every other warning is in the menu's words
@@ -4272,9 +4272,9 @@
     $("nav-settings").textContent = !off.length ? "project folders and more" : lost === off.length ? `${plural(lost, "folder")} not found` : `${plural(off.length, "thing")} to check`; $("nav-settings").className = off.length ? "notes-warn" : "";
     const n = $("notice"), unsaved = (stateWarnings || []).filter((w) => /cannot write/.test(w)), of = (w) => (/: projects folder not found: (.+) — /.exec(w) || [])[1], gone = (warnings || []).map(of).filter(Boolean), key = JSON.stringify(gone);
     let dismissed = ""; try { dismissed = localStorage.getItem("apad.notice") || ""; } catch {}
-    const cards = [...unsaved.map((w) => ["bad", "Session state not saved", w, "Open Health", "APAD menu → Health", () => openMenu("health")]),
+    const cards = [...unsaved.map((w) => ["bad", "Session state not saved", w.replace(/^./, (x) => x.toUpperCase()), "Open Health", "APAD menu → Health", () => openMenu("health")]),
       ...(dismissed === key ? [] : gone).map((g) => ["", "Projects folder not found", lastPart(g), FOLDER_DO, "Choose the folder that holds your projects", () => chooseFolder(g), g])];
-    n.hidden = !cards.length; noticeShown(cards.length > 0); if (!cards.length || !changed("notice", cards.map((c) => c.slice(0, 3)))) { if (!cards.length) delete shownAs.notice; return; }
+    if (n.hidden !== !cards.length) n.hidden = !cards.length; noticeShown(cards.length > 0); if (!cards.length || !changed("notice", cards.map((c) => c.slice(0, 3)))) { if (!cards.length) delete shownAs.notice; return; }
     n.replaceChildren(...cards.map(([kind, head, text, label, tip, run, whole]) => {
       const b = nEl("b", "", head), p = nEl("p", "", text), c = nEl("div", `p-card${kind ? ` ${kind}` : ""}`, b, p, btn("n-fix", label, tip, run)); if (whole) p.title = whole;
       if (!kind) c.append(btn("act", ic("x"), "Hide this until it changes", () => { try { localStorage.setItem("apad.notice", key); } catch {} showNotice(warnings, stateWarnings); }));

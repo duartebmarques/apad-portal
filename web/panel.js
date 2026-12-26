@@ -19,12 +19,10 @@ window.apadPanel = (app) => {
   const hide = (e, on) => { if (e.hidden !== on) e.hidden = on; };
   /** a name may break after _ and . as well as after - */
   const name = (e, t) => { if (e._name === t) return; e._name = t; const bits = t.split(/(?<=[_.])/); e.replaceChildren(...bits.flatMap((x, i) => (i ? [mk("wbr"), x] : [x]))); };
-  /** `box` holds exactly these elements in this order; one that stands right is not touched. The focus stays with its element. */
+  /** `box` holds exactly these elements in this order; one that stands right is not touched */
   function order(box, els) {
-    const had = document.activeElement, mine = had && had !== document.body && box.contains(had);
     for (const e of [...box.children]) if (!els.includes(e)) e.remove();
     els.forEach((e, i) => { if (box.children[i] !== e) box.insertBefore(e, box.children[i] || null); });
-    if (mine && document.activeElement !== had && had.isConnected) had.focus({ preventScroll: true });
   }
 
   // ---- times: "for 4 min" for what lasts, a clock or a day for what happened ----
@@ -101,7 +99,7 @@ window.apadPanel = (app) => {
     }
     const { t, n, sub, r, b } = l._p, care = app.care(p), parts = String(p.path).split(/[\\/]+/).filter(Boolean), where = twin ? `in ${parts.at(-2) || p.path}` : "", when = p.last ? stamp(p.last) : "";
     tile(t, p.name, p); name(n, p.name); text(r, when); cls(sub, care ? "care" : ""); text(sub, care || where); hide(sub, !(care || where));
-    attr(b, "aria-label", [p.name, where, care, when && `last used ${when}`].filter(Boolean).join(", ")); l.dataset.project = p.name;
+    attr(b, "aria-label", [p.name, where, care, when && `last used ${when}`].filter(Boolean).join(", ")); attr(l, "data-project", p.name);
     return l;
   }
   const latest = (a, b) => (b.last || 0) - (a.last || 0) || a.name.localeCompare(b.name);
@@ -110,6 +108,7 @@ window.apadPanel = (app) => {
   let finding = null, allStopped = false, asked = null;
   const scroll = $("panel-scroll"), list = $("panel-list"), calm = $("panel-calm"), note = $("panel-lost");
   function draw() {
+    const had = document.activeElement, mine = scroll.contains(had);
     const all = app.projects(), loaded = app.loaded(), names = new Map(); for (const p of all) names.set(p.name.toLowerCase(), (names.get(p.name.toLowerCase()) || 0) + 1);
     const rowOf = (p) => row(p, names.get(p.name.toLowerCase()) > 1), ses = app.sessions().map((s) => ({ s, at: placeOf(s) })), here = new Set(ses.map((x) => app.key(x.s.path))), out = [];
     for (const x of ses) x.at.time = x.at.lasts ? lasts(x.at.at) : stamp(x.at.at);
@@ -135,6 +134,7 @@ window.apadPanel = (app) => {
       text(calm, loaded && !all.length ? "No projects yet." : ""); cls(calm, "p-calm phone");
     }
     hide(calm, !calm.textContent); order(list, out); for (const [k, g] of groups) if (!out.includes(g)) groups.delete(k);
+    if (mine && document.activeElement !== had && had.isConnected) had.focus({ preventScroll: true }); // it moved under another heading
     below();
   }
   /** a new question is read out once, and nothing else */
