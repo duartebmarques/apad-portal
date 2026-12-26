@@ -15,7 +15,7 @@ What is new in APAD can be read at any time, and the Work page is easier to skim
 - **Private notes also carry the record of steps** of each project (titles, which steps ran, how each ended, and one line on why); the record also covers projects that have no notes, so they now appear in the list under *Private notes*. If private notes were on already, the start page tells you once, and nothing of the record is copied until 15 minutes after that, or until you press *Sync now*. Steps recorded before your yes go along too, with their times and your devices' names. Stopping a project, or turning private notes off, stops sending and receiving its notes and its record together; there is no switch for the record alone. What was already sent stays on GitHub until you delete it there.
 - **Planned work has short titles.** A long plan shows its first words; *See the whole list* has the rest.
 - **The Update page says where you stand**: the newest version, a newer one, or an update that needs something from you, with one button for the next step. Going back to the previous version has one name everywhere.
-- **A session is "finished" only when Claude really is.** While helpers that Claude started still work, it says *working*, and the done sound waits too: Claude goes on by itself when they are done.
+- **A session is "finished" only when Claude really is.** While helpers that Claude started still work, it says *working*, and the done sound waits too: Claude goes on by itself when they are done. With a team of agents the sound still comes at the end of each turn.
 - **Seen once is seen everywhere.** A result you have read on the computer is no longer marked as new on your phone, and the other way round.
 
 ### Fixed
