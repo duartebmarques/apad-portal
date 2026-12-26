@@ -286,6 +286,16 @@ try {
   { // D123: its playbook (the stand-in of tools/report-fixture.ts, a repository of its own) is what the report vocabulary is made from
     const P = join(T, "agentic-pipeline-playbook");
     for (const [f, t] of Object.entries(FIXTURE_PLAYBOOK)) { const d = join(P, ...f.split("/")); mkdirSync(join(d, ".."), { recursive: true }); writeFileSync(d, t); }
+    // D122: its bin/notes-check answers as the real one does, by words of the text and STAND_IN_JUDGE, and keeps what it was asked
+    writeFileSync(join(P, "bin", "notes-check"), `import json, os, sys
+text, args = sys.stdin.buffer.read().decode("utf-8"), sys.argv[1:]
+open(${JSON.stringify(join(base, "notes-asked.json"))}, "w").write(json.dumps(args))
+if "NOANSWER" in text: sys.exit("planted")
+found = [{"line": i, "rule": "x", "seen": "a planted fault", "instead": "write it plainly"} for i, l in enumerate(text.splitlines(), 1) if "PLANTED" in l]
+if "--judged" in args and os.environ.get("STAND_IN_JUDGE") == "none": found.append({"line": 1, "rule": "judge", "seen": "no judge was started on these notes", "instead": "start one"})
+print(json.dumps({"ok": not found, "findings": found, "allowed": [{"line": 7, "rule": "length", "reason": "a planted reason"}] if "notes-check: allow" in text else []}))
+sys.exit(1 if found else 0)
+`);
     g(P, "init", "-q"); g(P, "add", "-A"); g(P, "commit", "-qm", "playbook");
   }
   g(T, "init", "-q"); g(T, "-c", "advice.addEmbeddedRepo=false", "add", "-A"); g(T, "commit", "-qm", "test release");
@@ -329,7 +339,7 @@ try {
     const mf = u2.ok ? u2.manifest.files["server/report-vocab.txt"] : undefined;
     const P = join(T, "agentic-pipeline-playbook"), aside = join(base, "playbook-aside");
     renameSync(P, aside); mkdirSync(P); // as a checkout without its submodule: an empty folder, the tree still clean
-    const np = rel("--dry-run", "--out", join(base, "release-out-nopb"));
+    const np = rel("--dry-run", "--prerelease", "--out", join(base, "release-out-nopb")); // a regular one stops at its notes already
     rmdirSync(P); renameSync(aside, P);
     check("release tool (D123): the package carries server/report-vocab.txt, generated from HEAD's files and the playbook at its pointer (same bytes as a fresh generation), in its manifest with its sha256, never tracked; without the playbook the release is refused, nothing written",
       !!vocab && vocab === fresh && /\[rules\]\nCO1\nTE4\nTE9\n/.test(vocab) && mf?.sha256 === createHash("sha256").update(vocab).digest("hex") && !tracked
@@ -416,23 +426,33 @@ try {
     const bad: [string, string, RegExp][] = [
       ["Fixes things.\n### Fixed\n- Run `./apad update` once.\n### After updating\n- Nothing to do.\n", "line 3", /run a command/],
       ["Fixes things.\n### Fixed\n- The crash of abc1234f is gone.\n### After updating\n- Nothing to do.\n", "line 3", /commit hash/],
-      ["Fixes things.\n\n### Fixed\n- The selftest is faster.\n### After updating\n- Nothing to do.\n", "line 4", /word of the team's work/],
-      ["### Fixed\n- A fix.\n### After updating\n- Nothing to do.\n", "line 1", /without a summary/],
-      ["## APAD 2026-01-01\nFixes things.\n### Fixed\n- A fix.\n", "line 4", /no "### After updating"/],
+      ["Fixes things.\n\n### Fixed\n- **Fixed x:** a PLANTED line.\n", "line 4", /a planted fault\. Instead: write it plainly/],
+      ["Fixes things.\n\n### Fixed\n- NOANSWER\n", "", /bin\/notes-check gave no answer \(exit 1\): planted/],
+      ["Fixes things.\n\n### Fixed\n- As D122 says.\n", "line 4", /internal id/],
       [`Fixes things.\n### Fixed\n- ${"A fix. ".repeat(600)}\n### After updating\n- Nothing to do.\n`, "line 1", /characters long; What is new shows the first 4000/],
-      ["## APAD 2026-01-01\n\n", "line 1", /the notes are empty/],
     ];
     const got = bad.map(([text, line, why], i) => { const f = join(base, `bad-notes-${i}.md`), o2 = join(base, `bad-out-${i}`); writeFileSync(f, text); const r = rel("--dry-run", "--notes", f, "--out", o2);
-      return { ok: r.code === 1 && (r.j.error ?? "").includes(`${f} ${line}:`) && why.test(r.j.error ?? "") && !existsSync(o2), e: r.j.error }; });
-    check("release tool (D122): notes that tell the user to run a command, hold a commit hash or a word of the team's work, lack the summary or After updating, are empty or longer than What is new shows are refused, naming the file and the line; nothing written", got.every((x) => x.ok), JSON.stringify(got));
-    { const one = (l: string) => N.notesProblems(`${l}\n### After updating\n- Nothing to do.`, "f.md", 1).filter((x) => !/After updating/.test(x));
-      const honest = ["Works on M1 and M2 Macs.", "Press D1 or R2 to choose.", "A bunny walks in a circle."], dev = ["The submodules follow.", "Two PTYs are open.", "A hook-based copy.", "As D122 says.", "R10 holds.", "QJ-12 is fixed."];
-      const hp = honest.map(one), dp = dev.map(one);
-      check("release notes wording (D122): plurals and hyphen-joined team words and the spec's own ids are refused; ordinary words and short forms (M1, D1, R2, bunny) pass", hp.every((x) => x.length === 0) && dp.every((x) => x.length === 1), JSON.stringify({ hp, dp })); }
-    { const long = (n: number) => { const head = "Fixes things.\n### Fixed\n- ", tail = "\n### After updating\n- Nothing to do."; return head + "a".repeat(n - head.length - tail.length) + tail; };
-      const e = N.changelogProblems("# Changelog\n\n## APAD next\n\n## APAD 1.0.0 (2026-01-01)\nOld.\n"), at = N.notesProblems(long(R.NOTES_MAX), "f.md"), over = N.notesProblems(long(R.NOTES_MAX + 1), "f.md");
-      check("release notes (D122): an empty section is refused with the line of its own heading, not the next section's; notes as long as What is new shows pass, one character more is refused",
-        e.length === 1 && e[0].startsWith("CHANGELOG.md line 3: the notes are empty") && at.length === 0 && over.length === 1 && over[0].includes(`${R.NOTES_MAX + 1} characters`), JSON.stringify([e, at, over])); }
+      return { ok: r.code === 1 && (!line || (r.j.error ?? "").includes(`${f} ${line}:`)) && why.test(r.j.error ?? "") && !existsSync(o2), e: r.j.error }; });
+    check("release tool (D122): notes that tell the user to run a command, hold a commit hash or an id of the spec, or are longer than What is new shows, and notes in which the playbook's bin/notes-check finds something or that it cannot judge, are refused, naming the file and the line; nothing written", got.every((x) => x.ok), JSON.stringify(got));
+    { const one = (l: string) => N.notesProblems(l, "f.md", 1), long = (n: number) => N.notesProblems("a".repeat(n), "f.md");
+      const hp = ["Works on M1 and M2 Macs.", "Press D1 or R2 to choose."].map(one), dp = ["As D122 says.", "R10 holds.", "QJ-12 is fixed."].map(one), over = long(R.NOTES_MAX + 1);
+      check("release notes (D122): the spec's own ids are refused, short forms (M1, D1, R2) pass; notes as long as What is new shows pass, one character more is refused", hp.every((x) => !x.length) && dp.every((x) => x.length === 1) && !long(R.NOTES_MAX).length && over.length === 1 && over[0].includes(`${R.NOTES_MAX + 1} characters`), JSON.stringify({ hp, dp, over })); }
+    { // who judges: exactly this section, passed by somebody else; without the tool a regular release is refused
+      const asked = () => JSON.parse(read(join(base, "notes-asked.json")) || "[]").join(" "), tool = join(T, "agentic-pipeline-playbook", "bin", "notes-check");
+      const o = (n: string) => ["--dry-run", "--out", join(base, `judge-${n}`)], a1 = rel(...o("1")), how = asked();
+      env.STAND_IN_JUDGE = "none"; const a2 = rel(...o("2")); delete env.STAND_IN_JUDGE;
+      renameSync(tool, join(base, "notes-check.away")); g(join(T, "agentic-pipeline-playbook"), "update-index", "--assume-unchanged", "bin/notes-check"); const a3 = rel(...o("3")), a4 = rel("--prerelease", ...o("4")), said: string[] = [], c = N.changelogProblems(read(join(T, "CHANGELOG.md")), (l) => said.push(l)); renameSync(join(base, "notes-check.away"), tool); g(join(T, "agentic-pipeline-playbook"), "update-index", "--no-assume-unchanged", "bin/notes-check");
+      check("release tool (D122): bin/notes-check is asked for the changelog at HEAD with --judged; notes nobody else has passed are refused, saying what to do; without that tool a regular release is refused and a pre-release goes on and says so",
+        a1.code === 0 && / --judged$/.test(how) && how.includes("- --as CHANGELOG.md --project ") && a2.code === 1 && /no judge was started on these notes\. Instead: start one/.test(a2.j.error ?? "") && !existsSync(join(base, "judge-2"))
+          && a3.code === 1 && /no regular release goes out with unchecked notes: the playbook here has no bin\/notes-check/.test(a3.j.error ?? "") && a4.code === 0 && /the notes were not checked: /.test(a4.err), JSON.stringify([a1.j.error, how, a2.j.error, a3.j.error, a4.j.error, a4.err.slice(-300), c, said])); }
+    { const real = join(APAD_DIR, "agentic-pipeline-playbook", "bin", "notes-check"), first = read(join(APAD_DIR, "server", "fixtures", "notes", "1.4.0-first.md"));
+      const good = "# Changelog\n\n## APAD next\nA new look. The menu moved.\n\n### After updating\nReload other open APAD pages once.\n\n### Added\n- **Start page:** it shows what needs you or where you were last.\n\n### Changed\n- **Menu moved:** it is now at the bottom of the side panel.\n\n### Fixed\n- **Fixed Undo:** it could take back a newer update than the one you were shown.\n- **Also:** smaller fixes.\n";
+      if (!existsSync(real)) console.log("ok   release: SKIP: the playbook this checkout points at has no bin/notes-check yet, so its judgement of real notes is not tested");
+      else {
+        const said: string[] = [], f = N.changelogProblems(first), w = N.changelogProblems(good.replace("a newer update", "a newer submodule's update")), none = N.notesCheck(good, { as: "CHANGELOG.md", section: "## APAD 9.9.9 (2026-01-01)" }), ok = N.changelogProblems(good.replace("- **Fixed Undo", "<!-- notes-check: allow shape: planted for this very test -->\n- Fixed. **Undo"), (l) => said.push(l)), j = N.notesCheck(good, { as: "CHANGELOG.md", judged: true });
+        check("release notes (D122), by the playbook's own check: the first notes of 1.4.0 are refused, good ones pass; a word of the team's work, a missing section and notes nobody else passed are named; an exception is printed; a released section is not judged again",
+          f.length > 10 && f.some((x) => /^CHANGELOG\.md line \d+: the entry does not begin with a bold summary/.test(x)) && !N.changelogProblems(good).length && w.length === 1 && /line 16: "submodule" is a word of the team/.test(w[0]) && none.problems.length === 1 && !ok.length && said.length === 1 && /planted for this very test/.test(said[0])
+            && j.problems.length === 1 && /no judge was started/.test(j.problems[0]) && !N.changelogProblems(first.replace("## APAD next", "## APAD 1.4.0 (2026-01-01)")).length, JSON.stringify([f.length, f.slice(0, 2), N.changelogProblems(good), w, none, ok, said, j])); } }
     // a checkout whose changelog has no section: a regular release refused, a pre-release keeps its one line
     const cl0 = read(join(T, "CHANGELOG.md"));
     const push = (msg: string) => { g(T, "add", "-A"); g(T, "commit", "-qm", msg); g(T, "push", "-q", O, "HEAD:refs/heads/main"); g(T, "fetch", "-q", O, "+refs/heads/main:refs/remotes/origin/main"); recordGreen(T, treeAt(T)); };
@@ -477,6 +497,20 @@ try {
       g(T, "tag", "v1.0.0"); gh.publish("v1.0.0", "", []);
       writeFileSync(join(T, "CHANGELOG.md"), cl1.replace("### Fixed\n", "### Fixed\n- A new fix.\n")); push("a new line in the old section");
       const p2 = await real("--dry-run", "--out", join(base, "sec-2"));
+      { // published notes corrected: the section at HEAD goes on that version's page, what stands below the marker stays
+        const below = `${R.PAGE_ONLY}\nThe hint.\n\nVersion 1.0.0, made.\nFixes reports: x`, edit = (...a: string[]) => real("--edit-notes", ...a), text = after.replace("### Fixed\n", "### Fixed\n<!-- notes-check: allow length: a planted reason -->\n- **Fixed y:** it blinked.\n");
+        writeFileSync(join(T, "CHANGELOG.md"), text); const u = await edit("v1.0.0"); push("the notes of 1.0.0 corrected");
+        gh.publish("v1.0.0", `Old.\n\n${below}`, []);
+        const d = await edit("v1.0.0", "--dry-run"), want = `${N.published(N.newestSection(text)!.body)}\n\n${below}`, gone = await edit("v7.7.7"), bad = await edit("v1.0.0-pre.1"), more = await edit("v1.0.0", "--prerelease");
+        env.STAND_IN_JUDGE = "none"; const nj = await edit("v1.0.0"); delete env.STAND_IN_JUDGE;
+        const x = await edit("v1.0.0"), how = JSON.parse(read(join(base, "notes-asked.json")) || "[]").join(" ");
+        gh.publish("v1.0.0", want, []); const same = await edit("v1.0.0"); gh.publish("v1.0.0", "Old, no marker.", []); const nm = await edit("v1.0.0");
+        check("release tool --edit-notes (D122): the section CHANGELOG.md holds for that version at HEAD, judged like that of a release, goes on its page above what stands below the page-only marker, without the reason of an exception; the dry run and equal notes change nothing",
+          d.code === 0 && !d.argv && d.err.includes(want.replace(/^/gm, "  | ")) && !want.includes("planted reason") && want.includes("it blinked") && x.code === 0 && JSON.stringify(x.argv?.slice(0, 6)) === JSON.stringify(["release", "edit", "v1.0.0", "--repo", "test-owner/APAD", "--notes-file"]) && how.includes(`--section ## APAD 1.0.0 (${day}) --judged`) && same.code === 0 && same.j.changed === false && !same.argv, JSON.stringify([d.j, d.err.slice(-900), x.j, x.argv, x.err.slice(-300), how, same.j]));
+        check("release tool --edit-notes (D122): a changelog that is not committed, a version without a section, a pre-release, another option, notes nobody else has passed and a page without the marker are each refused, nothing published",
+          [[u, /not committed/], [gone, /has no section of 7\.7\.7/], [bad, /no tag of a regular release/], [more, /takes a tag and --dry-run/], [nj, /no judge was started/], [nm, /cannot be told/]].every(([q, why]: any) => q.code === 1 && why.test(q.j.error ?? "") && !q.argv), JSON.stringify([u, gone, bad, more, nj, nm].map((q) => [q.code, q.j.error, q.argv])));
+        gh.publish("v1.0.0", "", []);
+      }
       writeFileSync(join(T, "CHANGELOG.md"), after.replace("\n## ", "\n## APAD next\nOne more fix.\n\n### Fixed\n- A new fix.\n\n### After updating\n- Nothing to do.\n\n## ")); push("a section of its own");
       const p3 = await real("--dry-run", "--out", join(base, "sec-3"));
       check("release tool (D136): a published section is named with its number and day in the checkout, nothing else changed; a section that repeats a line of the last release is refused, naming the line; a new one above it is taken",
@@ -505,8 +539,12 @@ try {
         { version: "1.0.0", date: "2026-01-02", blocks: [{ kind: "p", lines: [[["Old <img src=x onerror=alert(1)>."]]] }] }];
       check("What is new (D122 g): \"APAD next\" is the running version; headings, lists, bold, italics and code come as pieces, a link as its words, HTML as text; Windows line ends read the same", [text, text.replace(/\n/g, "\r\n")].every((t) => JSON.stringify(W.sections(t, "1.1.0").map(({ version, date, blocks }) => ({ version, date, blocks }))) === JSON.stringify(want)) && W.sections(text, null)[0].version === null, JSON.stringify(W.sections(text, "1.1.0")));
       const J2 = (x: { date: string }[]) => x.map((s) => s.date).join();
-      const list = (n: number) => Array.from({ length: n }, (_, i) => `- Entry ${i + 1}. More of it.`).join("\n"), parts = (x: import("../server/news").Block[]) => x.map((b) => (b.kind === "h" ? b.lines[0][0][0] : b.lines.length)).join(), g = W.shownOf(`First. All of it.\n\n### Added\n${list(3)}\n\n### Fixed\n${list(4)}\n\n### After updating\n${list(7)}\n`), six = W.shownOf(`First.\n\n### Added\n${list(6)}\n\n### After updating\nNothing to do.\n`), even = W.shownOf(`First.\n\n### Added\n${list(5)}\n\n### Fixed\n${list(2)}\n`);
+      const list = (n: number) => Array.from({ length: n }, (_, i) => `- Entry ${i + 1}. More of it.`).join("\n"), parts = (x: import("../server/news").Block[]) => x.map((b) => (b.kind === "h" ? b.lines[0][0][0] : b.lines.length)).join(), lead = W.shownOf(`First.\n\n### After updating\n${list(2)}\n\n### Added\n${list(3)}\n\n### Fixed\n${list(4)}\n`), idle = W.shownOf(`First.\n\n### After updating\nNothing to do.\n\n### Added\n${list(1)}\n`), g = W.shownOf(`First. All of it.\n\n### Added\n${list(3)}\n\n### Fixed\n${list(4)}\n\n### After updating\n${list(7)}\n`), six = W.shownOf(`First.\n\n### Added\n${list(6)}\n\n### After updating\nNothing to do.\n`), even = W.shownOf(`First.\n\n### Added\n${list(5)}\n\n### Fixed\n${list(2)}\n`);
       check("What is new (D122 g): at a glance a version of more than six entries shows its first five, whole, and says how many there are; the others follow in the file's order, so that they stand below; what is to do after updating is always shown, \"Nothing to do.\" never; six stand whole", parts(g.brief) === "1,Added,3,Fixed,2" && parts(g.rest) === "2" && parts(g.after) === "After updating,7" && g.all === 7 && JSON.stringify([...g.brief, ...g.rest].flatMap((b) => b.lines)) === JSON.stringify(g.blocks.slice(0, 5).flatMap((b) => b.lines)) && parts(six.brief) === "1,Added,6" && !six.rest.length && !six.after.length && six.all === 0 && parts(even.brief) === "1,Added,5" && parts(even.rest) === "Fixed,2", JSON.stringify([g, six, even].map((x) => [parts(x.brief), parts(x.rest), parts(x.after), x.all])));
+      check("What is new (D122 g): After updating reads the same first, where it stands now, as last, where earlier versions have it; a comment in the file is not shown", parts(lead.brief) === "1,Added,3,Fixed,2" && parts(lead.rest) === "2" && parts(lead.after) === "After updating,2" && lead.all === 7 && parts(idle.brief) === "1,Added,1" && !idle.after.length
+        && JSON.stringify(W.sections("## APAD next\nA.\n\n### Fixed\n<!-- notes-check: allow length: x -->\n- **B:** c.\n", null)[0].blocks) === JSON.stringify(W.sections("## APAD next\nA.\n\n### Fixed\n- **B:** c.\n", null)[0].blocks), JSON.stringify([lead, idle].map((x) => [parts(x.brief), parts(x.rest), parts(x.after), x.all])));
+      const both = (first: boolean) => { const a = "### After updating\nReload.\n- Same step.\n\n", f = "### Fixed\n- Same.\n\n"; return `S.\n\n${first ? a + f : f + a}`; };
+      check("release notes (D136): what repeats the last release is found with After updating first and last, and its own lines never count", [[true, true], [true, false], [false, true]].every(([x, y]) => JSON.stringify(N.repeated(both(x), both(y))) === '["- Same."]'), JSON.stringify(N.repeated(both(true), both(false))));
       check("What is new (D122 g): stars that mark nothing stay: file names with a star in one line, a star before a space", ["Takes *.md and *.ts files", "2 * 3 and 4 *5"].every((t) => JSON.stringify(W.bits(t)) === JSON.stringify([[t]])) && JSON.stringify(W.bits("a *b c* d")) === JSON.stringify([["a "], ["b c", "i"], [" d"]]), JSON.stringify([W.bits("Takes *.md and *.ts files"), W.bits("2 * 3 and 4 *5")]));
       check("What is new (D122 g): the version that runs has the day it was made while the file names none, another the day in its heading", J2(W.sections("## APAD next\nA.\n\n## APAD 1.0.0 (2026-01-02)\nB.\n", "1.1.0", "2026-01-05")) === "2026-01-05,2026-01-02" && J2(W.sections("## APAD 1.1.0 (2026-01-04)\nA.\n", "1.1.0", "2026-01-05")) === "2026-01-04");
       check("What is new (D122 g): a release's notes keep their marks for the page: its title and what is below the page's own part are left out", R.marked(`# APAD 1.2.3\n\nOne.\n\n### Added\n- **B.** c\n\n${R.PAGE_ONLY}\nhint`) === "One.\n\n### Added\n- **B.** c" && R.marked("") === "" && R.plain("### Added\n- **B.** `c`") === "Added\n- B. c", JSON.stringify(R.marked("# APAD 1.2.3\n\nOne.")));

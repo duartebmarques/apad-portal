@@ -34,8 +34,10 @@ const matters = (all: Block[]) => { const idle = (b?: Block) => b?.kind === "p" 
   return all.filter((b, i) => !(idle(b) && all[i - 1]?.kind === "h" && all[i + 1]?.kind !== "ul") && !(b.kind === "h" && idle(all[i + 1]) && all[i + 2]?.kind !== "ul")); };
 /** A version's notes as the Update page shows them, of the program's own file or of a release on GitHub. */
 export function shownOf(body: string): Pick<News, "blocks" | "brief" | "rest" | "after" | "all"> {
-  const all = matters(blocks(body.slice(0, NEWS_LIMITS.section))), end = all.findIndex((b) => b.kind === "h" && b.lines[0].map(([t]) => t).join("") === "After updating");
-  const news = end < 0 ? all : all.slice(0, end), after = end < 0 ? [] : all.slice(end), entries = (b: Block) => (/^[uo]l$/.test(b.kind) ? b.lines.length : 0), n = news.reduce((sum, b) => sum + entries(b), 0);
+  const all = matters(blocks(body.slice(0, NEWS_LIMITS.section))), from = all.findIndex((b) => b.kind === "h" && b.lines[0].map(([t]) => t).join("") === "After updating");
+  // it stands first (D122); in the versions before that, last
+  const next = all.findIndex((b, i) => i > from && b.kind === "h"), to = from < 0 ? 0 : next < 0 ? all.length : next;
+  const news = from < 0 ? all : [...all.slice(0, from), ...all.slice(to)], after = from < 0 ? [] : all.slice(from, to), entries = (b: Block) => (/^[uo]l$/.test(b.kind) ? b.lines.length : 0), n = news.reduce((sum, b) => sum + entries(b), 0);
   if (n <= GLANCE.most) return { blocks: all, brief: news, rest: [], after, all: 0 };
   const brief: Block[] = [], rest: Block[] = []; let room = GLANCE.shown; // in the file's order, so that the rest follows below what was there
   for (const b of news) {
@@ -59,7 +61,7 @@ function blocks(body: string): Block[] {
 /** Every section (`## ` heading) of a changelog, newest first. The newest may still be called "APAD next" (it gets its
  *  number and date after the release was made, D136): it is that of the `running` version, made on `made`. */
 export function sections(changelog: string, running: string | null, made = ""): News[] {
-  const text = changelog.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+  const text = changelog.replace(/\r\n?/g, "\n").replace(/^[ \t]*<!--.*-->[ \t]*\n/gm, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
   return text.split(/^## /m, NEWS_LIMITS.sections + 1).slice(1).map((s, i) => {
     const end = s.indexOf("\n"), head = (end < 0 ? s : s.slice(0, end)).trim().replace(/^APAD\s+/, ""), m = head.match(/^(.*\S)\s+\((\d{4}-\d{2}-\d{2})\)$/);
     const next = !i && head === "next";

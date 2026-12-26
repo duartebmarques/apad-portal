@@ -1,6 +1,8 @@
 // Making a release (D68, C12) — developer tooling only, never in the portal.
 //   ./apad release [--dry-run] [--prerelease] [--major] [--bridge] [--notes FILE] [--out DIR]
-// Notes for users (D122): the newest section of CHANGELOG.md at HEAD (or --notes FILE), judged by tools/release-notes.ts;
+//   ./apad release --edit-notes <tag> [--dry-run]   (published notes corrected: that version's section of CHANGELOG.md at HEAD)
+// Notes for users (D122): the newest section of CHANGELOG.md at HEAD (or --notes FILE), judged by tools/release-notes.ts and
+// the playbook's bin/notes-check, which also asks that somebody who did not write them passed exactly this text;
 // a regular release is refused without a new one. A pre-release takes a new section under its first line. The download
 // hint follows the notes below a marker line, for the Releases page only.
 // --bridge (D102): the one release of a repository that moved (server/moved.json names origin's repository): the
@@ -28,7 +30,7 @@ import { APAD_DIR, covered, kind, MANIFEST_NAME, programFiles, programList } fro
 import { isGreen } from "../server/devrecord";
 import { parseRepoLink } from "../server/integrate";
 import { allReleaseTags, auth, latestTag, movedTo, pack, PAGE_ONLY, PKG_EXT, SUMS, unpack, type PkgFile } from "../server/release";
-import { CHANGELOG, compose, newestSection, nextVersion, notesOfFile, notesProblems, numberSection, repeated, sectionProblems } from "./release-notes";
+import { CHANGELOG, compose, GUIDE, newestSection, nextVersion, notesCheck, notesOfFile, notesProblems, numberSection, repeated, sectionProblems, withNotes } from "./release-notes";
 import { zip } from "./zip";
 import { quietNetSelf } from "../server/os";
 import { remoteUrl } from "../server/notes";
@@ -38,17 +40,57 @@ import * as Reports from "./reports-dev";
 await quietNetSelf({ internet: true }); // D109: started directly, it moves into the private test network itself
 
 const a = process.argv.slice(2), opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
-const dry = a.includes("--dry-run"), pre = a.includes("--prerelease"), notesFile = opt("--notes");
+const dry = a.includes("--dry-run"), pre = a.includes("--prerelease"), notesFile = opt("--notes"), editTag = opt("--edit-notes");
 const die = (msg: string): never => { console.error(`release: ${msg}`); console.log(JSON.stringify({ ok: false, error: msg })); process.exit(1); };
 { // an argument it does not know (a typo, --help) refuses before anything runs: it never publishes by surprise
-  const flags = ["--dry-run", "--prerelease", "--major", "--bridge"], valued = ["--notes", "--out", "--playbook-unchecked"];
-  for (let i = 0; i < a.length; i++) { if (valued.includes(a[i])) { if (a[i + 1] === undefined) die(`${a[i]} needs a value`); i++; } else if (!flags.includes(a[i])) die(`unknown argument ${JSON.stringify(a[i])}; usage: ./apad release [--dry-run] [--prerelease] [--major] [--bridge] [--notes FILE] [--out DIR] [--playbook-unchecked COMMIT]`); }
+  const flags = ["--dry-run", "--prerelease", "--major", "--bridge"], valued = ["--notes", "--out", "--playbook-unchecked", "--edit-notes"];
+  for (let i = 0; i < a.length; i++) { if (valued.includes(a[i])) { if (a[i + 1] === undefined) die(`${a[i]} needs a value`); i++; } else if (!flags.includes(a[i])) die(`unknown argument ${JSON.stringify(a[i])}; usage: ./apad release [--dry-run] [--prerelease] [--major] [--bridge] [--notes FILE] [--out DIR] [--playbook-unchecked COMMIT] | --edit-notes TAG [--dry-run]`); }
+  if (editTag !== undefined && a.some((x, i) => x !== "--dry-run" && x !== "--edit-notes" && a[i - 1] !== "--edit-notes")) die("--edit-notes takes a tag and --dry-run, nothing else");
 }
 const git = (...x: string[]) => { const r = Bun.spawnSync(["git", "-C", APAD_DIR, "-c", "core.quotepath=off", ...x], { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString(), raw: r.stdout, err: r.stderr.toString() }; };
 
 if (kind(APAD_DIR) !== "dev") die("only a development checkout makes a release");
 if (!Bun.which("git")) die("git is not installed");
 if (notesFile && !existsSync(resolve(notesFile))) die(`the notes file ${notesFile} does not exist`);
+/** the changelog at `rev`; null = that commit has none. Any other git failure stops the release with git's reason:
+ *  it is not "no notes" (CQ5) */
+const changelogAt = (rev: string) => {
+  const t = git("ls-tree", "--name-only", rev, "--", CHANGELOG); // locale-free: an empty answer = the commit has none
+  const r = t.code === 0 && t.out.trim() === "" ? null : git("show", `${rev}:${CHANGELOG}`);
+  if (!r) return null; if (t.code === 0 && r.code === 0) return r.out;
+  const bad = t.code !== 0 ? t : r;
+  return die(`${CHANGELOG} at ${rev} could not be read (git: ${bad.err.trim().split("\n")[0] || `exit ${bad.code}`}). Nothing was changed.`);
+};
+/** Refuses notes that break a rule, or that nobody but their author has passed; when that cannot be asked, a pre-release goes on and says so. */
+const judged = (own: string[], text: string, as: string, section?: string) => {
+  const c = notesCheck(text, { as, section, judged: true }), probs = [...own, ...c.problems];
+  for (const l of c.said) console.error(`release: ${l}`);
+  if (probs.length) die(`the notes cannot be published as they are:\n${probs.join("\n")}`);
+  if (c.why && !pre) die(`the notes could not be checked, and no regular release goes out with unchecked notes: ${c.why}`);
+  if (c.why) console.error(`release: the notes were not checked: ${c.why}`);
+};
+if (editTag !== undefined) await editNotes(editTag);
+/** D122: the page of a release that is out gets the section CHANGELOG.md holds for it at HEAD. */
+async function editNotes(tag: string): Promise<never> {
+  if (!/^v\d+\.\d+\.\d+$/.test(tag)) die(`${JSON.stringify(tag)} is no tag of a regular release (v<major>.<minor>.<patch>)`);
+  const link = parseRepoLink(git("remote", "get-url", "origin").out.trim()); if (!("owner" in link)) return die("origin is not a GitHub repository");
+  if (git("status", "--porcelain", "--", CHANGELOG).out.trim()) die(`${CHANGELOG} has changes that are not committed: the page gets the section as it stands at HEAD`);
+  const repo = `${(link as any).owner}/${(link as any).repo}`, log = (changelogAt("HEAD") ?? "").replace(/\r\n?/g, "\n"), at = log.search(new RegExp(`^## APAD ${tag.slice(1).replaceAll(".", "\\.")} \\(`, "m"));
+  const sec = at < 0 ? null : newestSection(log.slice(at)); if (!sec) return die(`${CHANGELOG} at HEAD has no section of ${tag.slice(1)}`);
+  judged(notesProblems(sec.body, CHANGELOG, sec.bodyLine + log.slice(0, at).split("\n").length - 1), log, CHANGELOG, sec.heading);
+  const gh = Bun.which("gh"), envTok = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "", all = await allReleaseTags(repo, envTok ? { token: envTok, from: "settings" } : auth("", gh ? [gh] : null));
+  if (!all.ok) return die(`the page of ${tag} could not be read, so nothing was changed: ${all.error}`);
+  const i = all.tags.indexOf(tag); if (i < 0) die(`${tag} is not among the releases of ${repo}`);
+  const old = all.bodies[i].replace(/\r\n?/g, "\n"), text = withNotes(old, sec.body); if (text === null) return die(`the page of ${tag} has no line ${PAGE_ONLY}, so what to keep below the notes cannot be told`);
+  const done = (more: object): never => { console.log(JSON.stringify({ ok: true, dryRun: dry, tag, repo, ...more })); process.exit(0); };
+  if (text.trim() === old.trim()) { console.error(`release: the page of ${tag} has these notes already`); done({ changed: false }); }
+  if (dry) { console.error(`release (dry run): the page of ${tag} would read:\n${text.replace(/^/gm, "  | ")}`); done({ changed: true }); }
+  if (!gh) return die("the GitHub CLI (gh) is not installed");
+  const dir = mkdtempSync(join(tmpdir(), "apad-notes-")), file = join(dir, "NOTES.md"); writeFileSync(file, text);
+  const r = Bun.spawnSync([gh, "release", "edit", tag, "--repo", repo, "--notes-file", file], { stdin: "inherit", stdout: "pipe", stderr: "inherit" }); rmSync(dir, { recursive: true, force: true });
+  if (r.exitCode !== 0) die(`gh release edit failed (exit ${r.exitCode})`);
+  return done({ changed: true });
+}
 if (git("status", "--porcelain", "--untracked-files=normal").out.trim()) die("the tree is not clean: commit or remove the changes first");
 const commit = git("rev-parse", "HEAD").out.trim();
 if (!git("branch", "-r", "--contains", "HEAD").out.split("\n").some((l) => l.trim().startsWith("origin/"))) die("HEAD is not on origin yet: push it first");
@@ -61,19 +103,9 @@ if (moved !== repo && !a.includes("--bridge")) die(`server/moved.json sends the 
 const committed = git("log", "-1", "--format=%cI", "HEAD").out.trim();
 
 // ---- the notes for users (D122): the newest section of CHANGELOG.md at HEAD, or --notes FILE; judged before packaging ----
-/** the changelog at `rev`; null = that commit has none. Any other git failure stops the release with git's reason:
- *  it is not "no notes" (CQ5) */
-const changelogAt = (rev: string) => {
-  const t = git("ls-tree", "--name-only", rev, "--", CHANGELOG); // locale-free: an empty answer = the commit has none
-  const r = t.code === 0 && t.out.trim() === "" ? null : git("show", `${rev}:${CHANGELOG}`);
-  if (!r) return null; if (t.code === 0 && r.code === 0) return r.out;
-  const bad = t.code !== 0 ? t : r;
-  return die(`${CHANGELOG} at ${rev} could not be read (git: ${bad.err.trim().split("\n")[0] || `exit ${bad.code}`}). Nothing was changed.`);
-};
 let notesBody = "", notesFrom = "", notCompared = ""; // notCompared: refuses a real release after the hosted checks (D103) are asked
 if (notesFile) {
-  const nf = notesOfFile(readFileSync(resolve(notesFile), "utf8")), probs = notesProblems(nf.body, notesFile, nf.bodyLine);
-  if (probs.length) die(`the notes cannot be published as they are:\n${probs.join("\n")}`);
+  const text = readFileSync(resolve(notesFile), "utf8"), nf = notesOfFile(text); judged(notesProblems(nf.body, notesFile, nf.bodyLine), text, notesFile);
   notesBody = nf.body; notesFrom = notesFile;
 } else {
   const cl = changelogAt("HEAD"), sec = cl === null ? null : newestSection(cl);
@@ -102,7 +134,7 @@ if (notesFile) {
         const again = old && fresh ? repeated(sec.body, old.body) : [];
         if (again.length) die(`the newest section of ${CHANGELOG} (line ${sec.line}) repeats what ${lt.tag} already told its users. Give that release's text its own section below ("## APAD <version> (<date>)") and leave only what is new under "## APAD next". Repeated:\n${again.map((l) => l.slice(0, 120)).join("\n")}`);
       }
-      if (!fresh && !pre) die(`notes for users are needed: the newest section of ${CHANGELOG} (line ${sec.line}) is the one already published with ${lt.tag}. Write a new section at the top of ${CHANGELOG}: "## APAD next", a one-sentence summary, ### Added, ### Changed, ### Fixed as they apply, and ### After updating`);
+      if (!fresh && !pre) die(`notes for users are needed: the newest section of ${CHANGELOG} (line ${sec.line}) is the one already published with ${lt.tag}. Write a new section at the top of ${CHANGELOG}: "## APAD next", written as ${GUIDE} says`);
     }
   }
   if (sec && notCompared && pre) { // GitHub gave no answer: a pre-release takes the section unless a release tag in this checkout already has it
@@ -112,10 +144,9 @@ if (notesFile) {
     say(had ? `the newest section of ${CHANGELOG} is already in ${had}: the pre-release keeps its one line` : `none of the ${tags.length} release tags in this checkout has the newest section of ${CHANGELOG}: the pre-release takes it`);
   }
   if (released) fresh = false;
-  if (missing && !pre) die(`notes for users are needed: ${missing}. Write a section at the top of ${CHANGELOG}: "## APAD next", a one-sentence summary, ### Added, ### Changed, ### Fixed as they apply, and ### After updating`);
+  if (missing && !pre) die(`notes for users are needed: ${missing}. Write a section at the top of ${CHANGELOG}: "## APAD next", written as ${GUIDE} says`);
   if (sec && fresh) {
-    const probs = sectionProblems(sec, true);
-    if (probs.length) die(`the notes cannot be published as they are:\n${probs.join("\n")}`);
+    judged(sectionProblems(sec, true), cl!, CHANGELOG);
     notesBody = sec.body; notesFrom = `${CHANGELOG} line ${sec.line}`;
   }
 }

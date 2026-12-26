@@ -54,6 +54,9 @@ try {
       ["RU4", "a hosted run is rerun only after its failure is saved",
         ["gh run rerun 123 --failed", "gh -R o/r run rerun 123", "git fetch && gh run rerun 123", "gh api -X POST repos/o/r/actions/runs/123/rerun-failed-jobs", "P gh.exe run rerun 123"],
         ["gh run view 123 --log-failed", "gh run list", "gh run rerun --help", "./apad ci-ledger --rerun 123", "P .\\apad.cmd ci-ledger --rerun 123", "echo gh run rerun 123"]],
+      ["RU8", "notes reach a release page through the release tool alone",
+        ["gh release edit v1.4.0 --notes-file x.md", "gh release create v1.4.0 a.zip --title 'a b' --notes 'c d'", "gh release edit v1 -F x.md", "gh -R o/r release edit v1 -n x", "gh release create v1 --generate-notes", "gh api -X PATCH repos/o/r/releases/5 -f body='a b'", "P gh.exe release edit v1 --notes x"],
+        ["gh release view v1", "gh release edit v1 --draft", "gh release upload v1 x.zip", "gh release edit --help", "./apad release --edit-notes v1.4.0", "gh api repos/o/r/releases/latest", "echo gh release edit v1 --notes x"]],
     ];
     const at = (s: string) => /^P /.test(s) ? row("PowerShell", s.slice(2)) : /^F /.test(s) ? row("Write", s.slice(2)) : row("Bash", s);
     for (const [id, what, hits, misses] of T) {

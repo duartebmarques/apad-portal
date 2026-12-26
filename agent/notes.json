@@ -1,0 +1,29 @@
+{
+  "team_words": [
+    "selftest",
+    "self-test",
+    "submodule",
+    "hook",
+    "bun",
+    "PTY",
+    "stdout",
+    "stderr",
+    "argv",
+    "CI",
+    "regex",
+    "refactor",
+    "refactored",
+    "lint",
+    "linter",
+    "uicheck",
+    "sticktest",
+    "repo",
+    "env",
+    "JSON",
+    "TypeScript",
+    "pr.yml",
+    "ci.yml",
+    "SPEC",
+    "QA"
+  ]
+}

@@ -18,8 +18,8 @@ export const JUDGED = [/^README\.md$/, /^CHANGELOG\.md$/, /^CLAUDE\.md$/, /^agen
 export const RULES_CAP = 2000, PRIVATE_RULES_CAP = 1000, TOOL_LINE_CAP = 400, SPEC_LINE_CAP = 1500;
 export const RULES = "agent/RULES.md", PRIVATE_RULES = "agent/private/RULES.md", TOOLS = "agent/TOOLS.md", SPEC = "docs/SPEC.md", SPEC_DIR = "docs/spec";
 
-/** One line per problem, naming the file and what to do; never quotes a private line. */
-export function docProblems(read: (rel: string) => string | null): string[] {
+/** One line per problem, naming the file and what to do; never quotes a private line. `say` gets what is no problem but has to be known. */
+export function docProblems(read: (rel: string) => string | null, say?: (line: string) => void): string[] {
   const out: string[] = [], seen = new Map<string, string | null>();
   const text = (rel: string) => { if (!seen.has(rel)) seen.set(rel, read(rel)?.replace(/\r\n/g, "\n") ?? null); return seen.get(rel)!; };
   for (const [rel, cap] of [[RULES, RULES_CAP], [PRIVATE_RULES, PRIVATE_RULES_CAP]] as const) {
@@ -53,6 +53,6 @@ export function docProblems(read: (rel: string) => string | null): string[] {
     if (own[2] !== d[1] || file === null) out.push(`${at} names spec/${own[2]}.md, which ${file === null ? "does not exist" : `is not ${d[1]}'s`}`);
     else if (file.split("\n")[0] !== `# ${d[1]} ${own[1]}`) out.push(`${SPEC_DIR}/${own[2]}.md:1 is not \`# ${d[1]} ${own[1]}\`, the title its line in ${SPEC} gives`);
   });
-  const log = text("CHANGELOG.md"); out.push(...(log === null ? ["CHANGELOG.md is missing"] : changelogProblems(log)));
+  const log = text("CHANGELOG.md"); out.push(...(log === null ? ["CHANGELOG.md is missing"] : changelogProblems(log, say)));
   return out;
 }

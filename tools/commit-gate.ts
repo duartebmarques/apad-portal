@@ -144,7 +144,7 @@ export function refusal(dir: string, message: string): string | null {
   // when HEAD is a `wip:` commit: a commit on it, or an amend of it, under a normal subject would pass its code as tested
   const sameAsHead = r?.result !== "pass" && head.ok && codeKey(dir, tree) === codeKey(dir, "HEAD^{tree}");
   if (r?.result === "pass" || (sameAsHead && !onWip)) { // the documents were not part of a run: what the selftest asks of them is asked here
-    const docs = docProblems(inTree(dir, tree));
+    const docs = docProblems(inTree(dir, tree), (l) => console.error(`apad commit gate: ${l}`));
     return docs.length ? `Refused (D126): ${docs.slice(0, 3).join("; ").slice(0, 600)}. Solve that, then commit again.` : null;
   }
   const failed = r ? `${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${!r.log ? "" : existsSync(r.log) ? `; output: ${r.log}` : "; its output is no longer kept"}` : "";

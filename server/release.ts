@@ -297,11 +297,11 @@ export async function latestTag(repo: string, a: Auth | null): Promise<{ ok: tru
   catch { return { ok: false, error: "GitHub's answer could not be read." }; }
 }
 /** The release tool: the tags of the releases of `repo` (the newest hundred), pre-releases too, and drafts (listed to who may publish). */
-export async function allReleaseTags(repo: string, a: Auth | null): Promise<{ ok: true; tags: string[] } | { ok: false; error: string }> {
+export async function allReleaseTags(repo: string, a: Auth | null): Promise<{ ok: true; tags: string[]; /** the text of each one's page */ bodies: string[] } | { ok: false; error: string }> {
   const g = await get(`${apiBase()}/repos/${repo}/releases?per_page=100`, a, "application/vnd.github+json", 16 * MB, 30000, "GitHub's answer");
   if (!g.ok) return g;
   if (g.status !== 200) return { ok: false, error: refused(g.status, g.headers, a, repo) };
-  try { return { ok: true, tags: JSON.parse(Buffer.from(g.body).toString("utf8")).map((x: any) => String(x?.tag_name)) }; }
+  try { const all = JSON.parse(Buffer.from(g.body).toString("utf8")); return { ok: true, tags: all.map((x: any) => String(x?.tag_name)), bodies: all.map((x: any) => String(x?.body ?? "")) }; }
   catch { return { ok: false, error: "GitHub's answer could not be read." }; }
 }
 export interface Installed { version: string | null; commit: string; committed: string; repo: string }
