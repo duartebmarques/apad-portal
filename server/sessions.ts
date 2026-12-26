@@ -86,11 +86,11 @@ function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
   return { rest, own };
 }
 import { DISALLOWED, optionsOnly, SESSION_FLAGS, type Words } from "./options";
-import { titleIn, TITLE_TAIL, transcriptPath } from "./projects";
+import { isEarlierSession, titleIn, TITLE_TAIL, transcriptPath } from "./projects";
+import { shownTitle } from "./hide";
 import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, limitReset, notesStartCommand, type UsageStore } from "./usage";
 import { HOOK_S, START_EVENTS } from "./notes-start";
 import { cut, limitOf, mayBeLimit, TURN_EVENTS, turnText, type Limit, type Turn } from "./turnmark";
-import { cut as shorten } from "./workrecord";
 
 export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean; /** events: the project whose work the page shows */ work?: string }
 type Viewer = ServerWebSocket<ViewerData>;
@@ -534,7 +534,7 @@ export class Session {
   resumeWhy(): string | null {
     if (this.running || this.canResume()) return null;
     if (this.meta.mode === "task") return null; // QE-14: tasks are not conversations
-    if (this.meta.mode === "helper" || this.meta.mode === "sync") return "helper sessions are not resumed — open a new one from the rail";
+    if (this.meta.mode === "helper" || this.meta.mode === "sync") return "helper sessions are not resumed — start a new one instead";
     if (!this.meta.claudeSessionId) return "Claude's session id was never seen (no status update) — nothing to resume here; the project's dialog lists its past conversations"; // QG-10: same promise as Check APAD
     return "no conversation was recorded (no reply yet) — nothing to resume";
   }
@@ -545,6 +545,17 @@ export class Session {
     // the stored path first, else where the login folder is NOW (an old folder's state/claude moved into
     // PERSONAL/state/claude keeps its conversations resumable; sessions.json is not rewritten)
     return [this.meta.transcriptPath, transcriptPath(this.mgr.cfg, this.meta.path, this.meta.claudeSessionId)].some((t) => !!t && existsSync(t)); // no transcript = no conversation happened; `--resume` would just fail
+  }
+
+  /** D141 (h): is its conversation, once ended, to be continued from the earlier sessions of a listed project, and nothing
+   *  lost by it? Those start as any new one does: not for APAD's own kinds (an integration helper's guards would be gone),
+   *  not for one with options of the user's own (they would be gone too), nor where that list does not offer it. */
+  returns(listed: () => { path: string }[] = () => this.mgr.listed()): boolean {
+    const m = this.meta;
+    if (!["new", "continue", "resume", "pick"].includes(m.mode) || m.integrate || m.extra?.length || !m.claudeSessionId) return false;
+    if (this.mgr.caps?.resume === false || !existsSync(transcriptPath(this.mgr.cfg, m.path, m.claudeSessionId))) return false;
+    const p = listed().find((x) => samePath(x.path, m.path));
+    return !!p && isEarlierSession(this.mgr.cfg, p.path, m.claudeSessionId);
   }
 
   /** D94: this session's transcript, if one exists (the recorded path first, else where Claude Code keeps it). */
@@ -575,7 +586,7 @@ export class Session {
     } catch { return false; }
     const same = this.titleOf.file === file, t = titleIn(tail), was = this.title;
     // a long answer can push the name out of the part that is read: it stays, and no prompt takes its place
-    if (t && !(same && t.prompt && !this.titleOf.prompt)) this.title = shorten(this.mgr.hide(cut(t.text.trim(), 2000)), 120) || null; else if (!same) this.title = null;
+    if (t && !(same && t.prompt && !this.titleOf.prompt)) this.title = shownTitle(t.text, (x) => this.mgr.hide(x)); else if (!same) this.title = null;
     this.titleOf = { file, mark: `${st.mtimeMs}:${st.size}`, prompt: same && !this.titleOf.prompt ? false : t?.prompt ?? true };
     return this.title !== was;
   }
@@ -592,13 +603,13 @@ export class Session {
       error: t.error ?? null, until: this.limit?.until ?? null, reset: this.limit?.reset ?? null };
   }
 
-  info() {
+  info(listed?: () => { path: string }[]) {
     const m = this.meta;
     return { id: m.id, name: this.name, path: m.path, label: m.label, title: m.label || this.title, workTask: m.workTask ?? null, mode: m.mode, extra: m.extra,
       claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
       startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
       turn: this.turnInfo(), seenAt: m.seenAt ?? null, failed: this.failed(),
-      canResume: this.canResume(), resumeWhy: this.resumeWhy(), quickExit: !!m.quickExit, unsaid: !!m.unsaid, leftOut: m.leftOut ?? [], reached: !!m.reached, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
+      canResume: this.canResume(), resumeWhy: this.resumeWhy(), endRemoves: this.returns(listed), quickExit: !!m.quickExit, unsaid: !!m.unsaid, leftOut: m.leftOut ?? [], reached: !!m.reached, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
   }
 }
 
@@ -615,6 +626,8 @@ export class SessionManager {
   private screens: string;
   private changeTimer: Timer | null = null;
   onChange: () => void = () => {};
+  /** The listed projects; the server knows them. */
+  listed: () => { path: string }[] = () => [];
 
   get usageDir() { return dirname(this.usage.file("x")); }
   /** `work`: the helper's and the tasks' working folder (PERSONAL/work; with --state: beside that folder) */
@@ -1187,7 +1200,10 @@ export class SessionManager {
     return any;
   }
 
-  list() { return [...this.sessions.values()].map((s) => s.info()); }
+  list() {
+    let all: { path: string }[] | null = null; const listed = () => (all ??= this.listed()); // the folders are read once for the whole list
+    return [...this.sessions.values()].map((s) => s.info(listed));
+  }
 
   /** Kill a live session; it stays listed as ended (final screen viewable) until dismissed. */
   async kill(id: string): Promise<boolean> {
@@ -1198,12 +1214,13 @@ export class SessionManager {
     return true;
   }
 
-  /** "End session" in the panel: one whose conversation can be continued leaves the list, as it stands under the project's
-   *  earlier sessions; without a conversation its last screen is all there is, so it stays until it is dismissed. */
-  async end(id: string): Promise<boolean> {
-    if (!(await this.kill(id))) return false;
-    if (this.sessions.get(id)?.canResume()) await this.remove(id);
-    return true;
+  /** "End session" in the panel: it leaves the list only where nothing is lost by that (`returns`); else it stays under
+   *  Stopped, as it was, with its last screen. null = no such session. */
+  async end(id: string): Promise<{ removed: boolean } | null> {
+    if (!(await this.kill(id))) return null;
+    const removed = !!this.sessions.get(id)?.returns();
+    if (removed) await this.remove(id);
+    return { removed };
   }
 
   /** Kill (if running) and forget a session (dismiss). */

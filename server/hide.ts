@@ -2,7 +2,8 @@
 // does, and the copy of the record that goes into the private notes (server/place.ts) never takes it.
 import { plainText } from "./paths";
 import { holdsKey, maskShown, redact } from "./redact";
-import { COLOUR } from "./workrecord";
+import { cut } from "./turnmark";
+import { COLOUR, cut as shorten } from "./workrecord";
 
 const HIDDEN = "(hidden: it looks like a password or key)";
 
@@ -13,6 +14,10 @@ export type Mask = (t: string) => string;
 export const savedForms = (values: string[]) => [...new Set([...values, ...values.map(plainText)])].filter((v) => v.length >= 4); // shorter: redact takes it for no secret
 /** One whole text of the project on one line, with what looks like a key hidden. */
 export const hider = (all: string[]): Mask => (t) => { const one = maskShown(redact(plainText(t.replace(COLOUR, "")), all), all); return holdsKey(one) ? HIDDEN : one; };
+/** A conversation's name as a page shows it, from the whole of what Claude Code recorded: what looks like a key is hidden
+ *  first, only then is it cut (half a key is not recognised). null = nothing to say. */
+export const shownTitle = (whole: string, hide: Mask): string | null =>
+  shorten(hide(cut(whole.replace(COLOUR, "").replace(/\s+/g, " ").trim(), 2000)), 120) || null;
 /** A file's name: as any text, but words and numbers joined by `-` or `_` are no random run, however long, unless one of the
  *  `saved` secrets is in it. */
 export function hideName(n: string, hide: Mask, saved: string[]): string {

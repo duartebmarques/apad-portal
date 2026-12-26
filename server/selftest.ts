@@ -929,6 +929,14 @@ for await (const line of console) {
     for (const g of got) try { rmSync(dirname(g), { recursive: true, force: true }); } catch {}
     for (const g of got) try { require("node:fs").rmdirSync(dirname(dirname(g))); } catch {} // the paste folder itself, once empty
   }
+  { // D141 (h): the real route says whether the ended session left the list
+    const one = await launch({ path: proj, mode: "new" }), pb = await (await req("/api/playbook/session", "POST", {})).json() as any; if (pb.session?.pid) spawnedPids.add(pb.session.pid);
+    for (const s of [one.s, pb.session]) if (s?.claudeSessionId) { const d = join(ccfg, "projects", s.path.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(d, { recursive: true }); writeFileSync(join(d, `${s.claudeSessionId}.jsonl`), `${JSON.stringify({ type: "user", cwd: s.path })}\n`); }
+    const ans: any[] = []; for (const s of [one.s, pb.session]) ans.push(await (await req(`/api/sessions/${s?.id}/end`, "POST")).json());
+    const left = (await get("/api/sessions")).sessions.map((x: any) => x.id);
+    check("End session on a real server: a listed project's conversation leaves the list, the Playbook's stays, and each answer says so (D141)", JSON.stringify(ans) === JSON.stringify([{ ok: true, removed: true }, { ok: true, removed: false }]) && !left.includes(one.s?.id) && left.includes(pb.session?.id), JSON.stringify([ans, pb.error, one.error]));
+    for (const s of [one.s, pb.session]) if (s?.id) await req(`/api/sessions/${s.id}`, "DELETE");
+  }
   check("conversations: path confined to roots",(await fetch(`${s3.base}/api/conversations?path=${encodeURIComponent(outside)}`, { headers: H() })).status === 403);
 
   // stop -> live sessions marked interrupted, screens saved; restart -> restored
@@ -2095,7 +2103,7 @@ async function leak() {
     ["server/main.ts", "web/index.html", "apad", "apad.cmd", "Start APAD (Windows).vbs", "PROGRAM.files", "APAD.config.example.md"].every((f) => inst.includes(f))
     && !inst.some((f) => /^(agent|\.github|\.claude|agentic-pipeline-playbook)\/|^CLAUDE\.md$|^\.git/.test(f)), JSON.stringify(inst.filter((f) => !/^(server|web|tools|prompts|docs)\//.test(f))));
   { // the source itself: no statement hidden after a // comment on its line (a joined line), no function or class declared twice in one file
-    const files = [...["server", "tools"].flatMap((d) => require("node:fs").readdirSync(join(APAD_DIR, d)).filter((n: string) => n.endsWith(".ts")).map((n: string) => join(d, n))), join("web", "app.js"), join("web", "orbit.js")];
+    const files = [...["server", "tools"].flatMap((d) => require("node:fs").readdirSync(join(APAD_DIR, d)).filter((n: string) => n.endsWith(".ts")).map((n: string) => join(d, n))), join("web", "app.js"), join("web", "orbit.js"), join("web", "panel.js")];
     const hidden: string[] = [], twice: string[] = [];
     for (const f of files) {
       const names = new Map<string, number>();
@@ -3376,9 +3384,28 @@ process.exit(0);
 
 // ================= D95-D97: what happens when a session starts (Remote Control, git, other sessions) =================
 async function sessionStartPhase() {
-  const { SessionManager, rcName } = await import("./sessions");
+  const { SessionManager, Session, rcName } = await import("./sessions");
   const { loadConfig } = await import("./config");
   let nCfg = 0; const cfgOf = (t: string) => { const f = join(tmp, `ss-cfg-${nCfg++}.md`); writeFileSync(f, t); return loadConfig(f); };
+  { // D141 (h): "End session" takes a session off the list only where nothing is lost by that
+    const { transcriptPath } = await import("./projects");
+    const home = join(tmp, "end-home"), proj = join(tmp, "end projects", "one"), other = join(tmp, "end elsewhere"); for (const d of [proj, other]) mkdirSync(d, { recursive: true });
+    const cfg = cfgOf(`## Claude\n- config_dir: ${home}\n`), mgr = new SessionManager(cfg, join(tmp, "end-state"), { file: (id: string) => join(tmp, "end-usage", `${id}.json`), forget() {}, turn: () => null, closeTurns() {} } as any);
+    mgr.listed = () => [{ path: proj }];
+    let n = 0; const add = (o: any, cwd: string | null = o.path ?? proj) => {
+      const id = `end-${++n}`, sid = `${String(n).padStart(8, "0")}-2222-4333-8444-555555555555`, path = o.path ?? proj, f = transcriptPath(cfg, path, sid);
+      if (cwd) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, `${JSON.stringify({ type: "user", cwd })}\n`); }
+      mgr.sessions.set(id, new Session({ id, path, name: "one", label: "", mode: "new", resumeId: null, extra: [], claudeSessionId: sid, transcriptPath: null, startedAt: "", endedAt: "", exitCode: 0, state: "ended", ...o }, mgr, 80, 24)); return id;
+    };
+    const cases: [string, string, boolean][] = [
+      ...["new", "continue", "resume", "pick"].map((mode): [string, string, boolean] => [mode, add({ mode }), true]),
+      ["no conversation", add({}, null), false], ["the Playbook", add({ mode: "playbook", path: other }), false], ["the APAD folder", add({ mode: "apaddir" }), false],
+      ["an untrusted project's helper", add({ mode: "integrate", integrate: { pb: other, untrusted: true, opening: "x" } }), false], ["a trusted one's", add({ mode: "integrate", integrate: { pb: other, untrusted: false, opening: "x" } }), false],
+      ["a folder that is not listed", add({ path: other }), false], ["options of the user's own", add({ extra: ["--permission-mode", "plan"] }), false], ["a conversation that says another folder", add({}, other), false]];
+    const told = new Map(mgr.list().map((x) => [x.id, x.endRemoves])), got: string[] = [];
+    for (const [what, id, want] of cases) { const r = await mgr.end(id); if (r?.removed !== want || mgr.sessions.has(id) === want || told.get(id) !== want) got.push(`${what}: ${JSON.stringify(r)}, told ${told.get(id)}`); }
+    check("End session: a session leaves the list only where the earlier sessions of a listed project offer its conversation and nothing of its guards is lost; any other stays under Stopped, and the answer and the list say which (D141)", got.length === 0 && (await mgr.end("none")) === null, got.join("; "));
+  }
   // Remote Control (D95): the rules, straight on the method (no server needed)
   const meta = (o: any = {}) => ({ id: "x", path: "/p/proj", name: "proj", label: "fix it", mode: "new", resumeId: null, extra: [], claudeSessionId: null, transcriptPath: null, startedAt: "", endedAt: null, exitCode: null, state: "live", ...o });
   const rc = (cfgText: string, o: { caps?: any; signIn?: any; machineSignIn?: any; meta?: any; env?: Record<string, string>; refused?: boolean } = {}) => {
