@@ -15,6 +15,7 @@ A session now says "finished" only when Claude really is, and with private notes
 - **Planned work is quicker to skim.** On the Work page a long plan shows only its first words; *See the whole list* has the rest.
 
 ### Fixed
+- **The terminal stays in its place.** For a moment after a change of size its scrollbar could lie over the key bar or the usage numbers, and take a tap meant for them.
 - **On Windows, the Update page no longer stays on "Updating APAD…"** after the new version has already started.
 - **After an update that was cut off half-way, Restart APAD is now enough:** it puts the previous version back, without quitting and starting APAD.
 - **A task's way shows its last checks too,** and a step no longer stays red after the problem is solved. This holds for work done from now on.
