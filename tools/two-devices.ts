@@ -1,9 +1,10 @@
 // bun tools/two-devices.ts --dir <folder> — a stage for trying by hand what two devices share: two whole APADs ("Laptop" and
 // "Phone"), each with its own settings and personal folder, both with the project "website" (a git repository with an
 // online address), against the stand-in GitHub (tools/github-standin.ts). Private notes can be turned on and are not
-// answered yet. No real sign-in, network or home folder is used; a session opened there runs no Claude. It prints each
+// answered yet. No real sign-in, network or home folder is used; a session opened there runs a stand-in (tools/stage-claude.ts), no Claude. It prints each
 // one's sign-in address, project folder and log, then waits; Ctrl+C (or SIGTERM) stops all and deletes what it made.
 // As on a real device, what changes in a project that is in use (its page is open) is on the other within a minute.
+// What each session was handed at its start and its first prompt, with times: <folder>/handed-laptop.log and handed-phone.log.
 // <folder> must be empty or not there yet. While it runs, from another shell:
 //   --dir <folder> --step <laptop|phone> <task> <role> <pass|fail|open> ["<reason>"]   a step in that device's record, written by
 //         the playbook's bin/record (needs Python); <role>: a playbook role; open = it still runs and keeps no reason, in
@@ -23,6 +24,7 @@ import { bornMark, quietNetSelf, stillRuns } from "../server/os";
 
 const WIN = process.platform === "win32", NAMES = ["Laptop", "Phone"], USAGE = "Usage: bun tools/two-devices.ts --dir <folder> [--step … | --killed … | --offline … | --files | --clock <minutes>]; --help says more.";
 interface Stage { pid: number; born: string; github: string; devices: Record<string, { root: string; project: string; /** its file in Claude Code's list of living sessions */ session: string }> }
+const handed = (name: string) => `handed-${name.toLowerCase()}.log`;
 const stop = (why: string): never => { console.error(`two-devices: ${why}`); process.exit(2); };
 
 const argv = process.argv.slice(2);
@@ -106,7 +108,7 @@ async function stage(): Promise<void> {
     await f.close(); await endNaming(devices.map((d) => ({ kind: "server" as const, path: d.state }))); // also one that restarted itself
     for (const p of proxies) { p.close(); p.closeAllConnections(); }
     // only what this run made (the stand-in's seed-* clones too): a file somebody else put there stays
-    for (const n of readdirSync(base)) if ([...NAMES, "github", "stage.json", "stage.json.tmp"].includes(n) || n.startsWith("seed-")) rmSync(join(base, n), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    for (const n of readdirSync(base)) if ([...NAMES, ...NAMES.map(handed), "github", "stage.json", "stage.json.tmp"].includes(n) || n.startsWith("seed-")) rmSync(join(base, n), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
     if (made) try { rmdirSync(base); } catch { console.error(`two-devices: ${base} stays: it holds files the stage did not make.`); }
     process.exit(code);
   })());
@@ -117,6 +119,8 @@ async function stage(): Promise<void> {
     for (const name of NAMES) {
       const d = f.device(name), at = join(base, name), log = join(at, "server.log"), home = join(at, "home"), offline = join(at, "offline");
       devices.push(d); writeFileSync(offline, "off");
+      writeFileSync(join(at, "claude.ts"), `import { standIn } from ${JSON.stringify(join(import.meta.dir, "stage-claude.ts"))};\nstandIn(${JSON.stringify(join(base, handed(name)))});\n`); // in place of the fixture's
+      writeFileSync(join(base, handed(name)), ""); writeFileSync(join(home, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true }));
       // each device's own way to the stand-in, so that one can be offline alone
       const proxy = createServer(async (req, res) => {
         if (readFileSync(offline, "utf8") === "on") return void req.socket.destroy(); // no answer at all: an error would be one
@@ -133,9 +137,9 @@ async function stage(): Promise<void> {
       f.put(project, { "agent/tasks/welcome-text.md": "# Task: a welcome text on the front page\nState: open\n" }); f.G(project, "add", "-A"); f.G(project, "commit", "-q", "-m", "a task");
       const login = join(home, ".claude", "sessions"); mkdirSync(login, { recursive: true }); // empty: Claude Code's list, and no session lives
       writeFileSync(log, "");
-      await d.start({ APAD_TEST_NOTES_STEP_MS: "5000", APAD_TEST_GITHUB_API: api, APAD_TEST_PY_API: api, APAD_TEST_PY_BASE: api, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"), APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") }, [], (t) => appendFileSync(log, t));
+      await d.start({ APAD_PROBE_CAPS: "on", APAD_TEST_NOTES_STEP_MS: "5000", APAD_TEST_GITHUB_API: api, APAD_TEST_PY_API: api, APAD_TEST_PY_BASE: api, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"), XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"), APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") }, [], (t) => appendFileSync(log, t));
       info.devices[name] = { root: d.root, project, session: join(login, `${process.pid}.json`) };
-      lines.push(`${name}\n  sign in: ${d.s.url}\n  project: ${project}\n  log:     ${log}`);
+      lines.push(`${name}\n  sign in: ${d.s.url}\n  project: ${project}\n  log:     ${log}\n  handed:  ${join(base, handed(name))}`);
     }
     writeFileSync(`${STAGE}.tmp`, JSON.stringify(info)); renameSync(`${STAGE}.tmp`, STAGE);
     console.log(`${lines.join("\n")}\nready. Ctrl+C ends it and deletes what it made in ${base}.`);
