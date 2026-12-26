@@ -4168,19 +4168,23 @@
   }
 
   // ---- data + events channel ----
-  // D130 (d) a page asks at each connection which page the server gives now, so it need not have heard that APAD went: of
-  // another version it is loaded again, but never while a dialog holds something typed; of the same it stays as it is, with
-  // the session it shows. A restart or update this page knows of loads it by itself
-  let pageCode = "", codeWaits = false;
-  const typedIn = () => [...document.querySelectorAll("dialog[open] :is(input, textarea)")].some((e) => !/^(checkbox|radio)$/.test(e.type) && e.value !== e.defaultValue);
-  function otherCode(code) { pageCode = pageCode || code; if (!code || code === pageCode || restarting || updating) return false; codeWaits = typedIn(); return !codeWaits; }
-  document.addEventListener("close", () => { if (codeWaits && !typedIn()) location.reload(); }, true);
+  // D130 (d) a page asks at each connection which page the server gives now, so it need not have heard that APAD went. Of
+  // another version it is loaded again there and then, and at no other moment; where a field the person changed is in view it
+  // is never loaded by itself: a note says it, with the button. Of the same version it stays as it is, with the session it shows
+  let pageCode = "", olderNote = null; const touched = new Set();
+  document.addEventListener("input", (e) => { if (!e.target.closest("#term")) touched.add(e.target); }, true); // what the program fills in sends no such event
+  const inUse = () => { for (const e of touched) if (!e.isConnected || !e.checkVisibility()) touched.delete(e); return touched.size > 0 || ($("integ").open && !!$("newproj-name").value) /* the way back to New project keeps its name */; };
+  const olderPage = (code) => { pageCode = pageCode || code; return !!code && code !== pageCode && !restarting && !updating; };
+  function sayOlder(older) {
+    if (older) { actionTopnote("APAD was updated. This page still shows the version before.", [{ label: "Load this page again", run: () => location.reload() }]); olderNote = actionNote; }
+    else if (olderNote) { if (actionNote === olderNote) actionNote = null; olderNote = null; }
+  }
   async function refresh() {
     if (!token) { showLogin(); return; }
     try {
       const [pr, se, us, info] = await Promise.all([api("/api/projects"), api("/api/sessions"), api("/api/usage"), api("/api/info")]);
-      if (otherCode(info.pageCode)) { location.reload(); return; }
-      setInfo(info);
+      const older = olderPage(info.pageCode); if (older && !inUse()) { location.reload(); return; }
+      sayOlder(older); setInfo(info);
       api("/api/playbook").then(setPlaybook).catch(() => {});
       loadRules(); // D124
       $("stopped").hidden = true; // APAD was started again (double-click): the page is live again

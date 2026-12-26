@@ -28,7 +28,7 @@ A new, calmer look, and with private notes on, your devices keep up with each ot
 - **A published page that cannot be opened is named**, so you see which one is missing, and can be opened on claude.ai where APAD knows its address.
 - **The start page can be used with the keyboard alone.** Tab no longer disappears into a terminal that is not shown while no session is open.
 - **"Browse…" beside a folder that is gone** opens at the nearest folder that is still there.
-- **After an update every open page shows the new version**, not only the one you updated from. What you are typing in a dialog is kept until you close it.
+- **After an update every open page shows the new version**, not only the one you updated from (this begins with the update after this one). If you are filling something in, the page stays and offers a button instead.
 
 ### After updating
 There is nothing to set up. If you use private notes on several devices, update APAD on each of them.
