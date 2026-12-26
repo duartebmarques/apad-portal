@@ -668,7 +668,7 @@ export async function bump(pb = playbookDir(), unchecked = "") {
     if (rec === head && !fixtureStale) return { ok: true, msg: `already current (${head.slice(0, 7)})${leftOut}` };
     if (!(await hasIdentity(sup))) return { ok: false, msg: `no git name/e-mail in ${sup} — set one in APAD menu → Health, then try again (nothing was staged)` }; // QC-16
     const checks = (await git(pb, "ls-tree", head, "--", ".github/workflows")).out.trim() ? await hostedChecks((await git(pb, "remote", "get-url", "origin")).out.trim(), head) : null; // a playbook without workflows has none
-    if (checks && "bad" in checks && !unchecked) return { ok: false, msg: `${checks.bad}. Nothing was changed; bump again once it is green. If you, the developer, decide to take this one version all the same: ./apad playbook bump --unchecked ${head}${leftOut}` };
+    if (checks && "bad" in checks && !unchecked) return { ok: false, msg: `${checks.bad}. Nothing was changed; bump again once it is green. If you, the developer, decide to take this one version all the same, give bump the option --unchecked ${head}${leftOut}` };
     const warn = !checks ? "" : "bad" in checks ? `; WARNING: taken without green checks, as you said: ${checks.bad}` : `; WARNING: ${checks.unknown}`;
     const subj = (await git(pb, "log", "-1", "--format=%s")).out.trim();
     const a = await git(sup, "add", "-f", "--", sub);
