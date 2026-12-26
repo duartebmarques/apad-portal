@@ -51,6 +51,8 @@ window.apadPanel = (app) => {
     if (t.s === "done" && (s.seenAt || 0) < at) return t.what === "error" && t.reset ? { is: "ready", at, says: said.length ? said : ["The limit has reset. Open the session and tell Claude to go on."] } : t.what === "error" ? { is: "failed", at, says: said.length ? said : ["Claude stopped because of an error. The session says which."] } : { is: "new", at, says: said.length ? said : null };
     return { is: "idle", at };
   }
+  /** for the bar: what the open session asks, or that an error stopped it, seen or not; null = neither */
+  const needs = (s) => { const { is } = placeOf({ ...s, seenAt: 0 }); return is === "asks" || is === "failed" ? { is, words: HEAD[is] } : null; };
   const SORT = { asks: (a, b) => a.at - b.at }; // who has waited longest stands first; elsewhere the newest
 
   const letters = (n) => { const w = String(n).split(/[-_.\s]+/).filter(Boolean); return (w.length > 1 ? [...w[0]][0] + [...w[1]][0] : [...(w[0] || n)].slice(0, 2).join("")).toUpperCase(); };
@@ -110,8 +112,15 @@ window.apadPanel = (app) => {
   // ---- the whole ----
   let finding = null, asked = null; const whole = new Set(), FOLDS = { stopped: 4, idle: 6 }; // from how many on only three stand there; `whole`: the headings that show all
   const scroll = $("panel-scroll"), list = $("panel-list"), calm = $("panel-calm"), note = $("panel-lost");
+  /** the entry in use has left: the one that took its place, else the one before; with its heading gone, the next list */
+  function beside({ g, i, after, before }) {
+    const own = g.isConnected ? g.querySelectorAll("li") : [], then = after.find((x) => x.isConnected), prior = before.find((x) => x.isConnected);
+    const l = own.length ? own[Math.min(i, own.length - 1)] : then ? then.querySelector("li") : prior && prior.querySelector("li:last-child");
+    return l && l.querySelector("button");
+  }
   function draw() {
-    const had = document.activeElement, mine = scroll.contains(had);
+    const had = document.activeElement, mine = scroll.contains(had), li = mine && had.closest("li[data-sid]"), lists = [...list.children];
+    const was = li && { g: li.closest(".p-g"), i: [...li.parentNode.children].indexOf(li), after: lists.slice(lists.indexOf(li.closest(".p-g")) + 1), before: lists.slice(0, lists.indexOf(li.closest(".p-g"))).reverse() };
     const all = app.projects(), loaded = app.loaded(), names = new Map(); for (const p of all) names.set(p.name.toLowerCase(), (names.get(p.name.toLowerCase()) || 0) + 1);
     const rowOf = (p) => row(p, names.get(p.name.toLowerCase()) > 1), ses = app.sessions().map((s) => ({ s, at: placeOf(s) })), here = new Set(ses.map((x) => app.key(x.s.path))), out = [];
     for (const x of ses) x.at.time = x.at.lasts ? lasts(x.at.at) : stamp(x.at.at);
@@ -139,7 +148,7 @@ window.apadPanel = (app) => {
     }
     hide(calm, !calm.textContent); order(list, out); for (const [k, g] of groups) if (!out.includes(g)) groups.delete(k);
     if (mine && document.activeElement !== had && had.isConnected) had.focus({ preventScroll: true }); // it moved under another heading
-    if (mine && !had.isConnected) $("new-project").focus({ preventScroll: true }); // its entry is gone
+    if (mine && !had.isConnected) { const next = was && beside(was); if (next) next.focus(); else $("new-project").focus({ preventScroll: true }); } // its entry is gone
     below(); foot();
   }
   /** a new question is read out once, and nothing else */
@@ -189,15 +198,17 @@ window.apadPanel = (app) => {
     }));
     menuPlace();
   }
-  /** the menu's place is taken by a question or a field: { key, title, text, value, no, yes, end, run(value) } */
+  const words = (f) => JSON.stringify([f.who, f.text]);
+  /** the menu's place is taken by a question or a field: { key, title, who, text, value, no, yes, end, run(value) } */
   function step(f) {
     const no = button("p-btn", f.no), yes = button(`p-btn ${f.end ? "stop" : "go"}`, f.yes), form = mk("form", "p-ask"), title = mk(f.value === undefined ? "b" : "label", "", f.title), kids = [title]; let field = null;
+    if (f.who) kids.push(mk("div", "p-of", ...f.who.filter(Boolean).map((t) => mk("span", "", t))));
     if (f.text) kids.push(mk("p", "", f.text));
     if (f.value !== undefined) { field = mk("textarea"); field.id = "p-name"; field.rows = 1; field.maxLength = 80; field.value = f.value; title.htmlFor = field.id; kids.push(field); field.addEventListener("input", () => { if (!CSS.supports("field-sizing", "content")) grow(field); menuPlace(); }); }
     form.append(...kids, mk("div", "p-pair", no, yes)); yes.type = "submit"; no.onclick = () => shut();
     form.onsubmit = (e) => { e.preventDefault(); const v = field && field.value.replace(/\s+/g, " ").trim(); shut(); f.run(v); };
     if (field) field.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
-    popped.form = { key: f.key, box: form }; menuDraw(); if (field) { if (!CSS.supports("field-sizing", "content")) grow(field); field.focus({ preventScroll: true }); field.setSelectionRange(field.value.length, field.value.length); menuPlace(); } else no.focus({ preventScroll: true });
+    popped.form = { key: f.key, words: words(f), box: form }; menuDraw(); if (field) { if (!CSS.supports("field-sizing", "content")) grow(field); field.focus({ preventScroll: true }); field.setSelectionRange(field.value.length, field.value.length); menuPlace(); } else no.focus({ preventScroll: true });
   }
   const grow = (e) => { e.style.height = "0"; e.style.height = `${e.scrollHeight}px`; };
   /** below what opened it, above it where there is no room; sideways by the panel's own place, also while it still slides in.
@@ -207,11 +218,14 @@ window.apadPanel = (app) => {
     const left = foot ? p.left + 8 : (inPanel ? p.right - 16 : o.right) - box.offsetWidth, top = y + h > innerHeight - 8 ? Math.max(8, o.top - h - 4) : y;
     if (box.style.left !== `${left}px`) box.style.left = `${left}px`; if (box.style.top !== `${top}px`) box.style.top = `${top}px`;
   }
-  /** after a push: an entry that is gone, or one with which something offered here cannot be done any more, closes it. What is new waits for
-   *  the next time; the second lines follow, but only where that moves nothing */
+  /** after a push: an entry that is gone or stands in another place, something offered here that cannot be done any more, or a question
+   *  whose words no longer hold, closes it. A name being typed stays. What is new waits for the next time; the second lines follow, but
+   *  only where that moves nothing */
   function menuStill() {
     if (!popped) return; const m = popped.get(), is = (x) => x.id || x.label, now1 = m && new Map(m.items.map((x) => [is(x), x]));
-    if (!m || !popped.opener.isConnected || m.of !== popped.of || (popped.form ? !m.items.some((x) => x.form && x.form.key === popped.form.key) : popped.items.some((x) => !now1.has(is(x))))) { shut(); return; }
+    const { form, hold } = popped, f = form && m && (m.items.find((x) => x.form && x.form.key === form.key) || {}).form, typing = !!form && !!form.box.querySelector("textarea");
+    if (!m || !popped.opener.isConnected || m.of !== popped.of || (form ? !f || words(f) !== form.words : popped.items.some((x) => !now1.has(is(x))))) { shut(); return; }
+    if (!typing && hold.dataset.sid && Math.abs(hold.getBoundingClientRect().top - popped.at.top) > 2) { const inside = box.contains(document.activeElement); shut(); if (inside) hold.scrollIntoView({ block: "nearest" }); return; }
     if (!popped.form) popped.items.forEach((x, i) => {
       const e = box.children[i].querySelector("small"), to = now1.get(is(x)); if (to.label !== x.label) return; // it does what it says
       if (e && to.sub !== undefined && e.textContent !== to.sub) { const was = e.textContent, tall = box.scrollHeight; text(e, to.sub); if (box.scrollHeight !== tall) { text(e, was); return; } }
@@ -231,11 +245,11 @@ window.apadPanel = (app) => {
   const who = $("bar-who"), line = $("bar-say"), more = $("bar-more"), count = $("bar-asks"); let lostSays = "";
   function bar() {
     menuStill();
-    const p = app.page(), asks = app.sessions().filter((s) => s.id !== app.current() && placeOf(s).is === "asks"), n = lostSince ? 0 : asks.length, u = narrow.matches && !lostSince ? app.usage() : {}, warn = p && !lostSince ? p.warn : [], says = lostSince ? lostSays : u.near ? (p ? u.main : u.sub) : warn[0] || (p ? p.title : "");
+    const p = app.page(), asks = app.sessions().filter((s) => s.id !== app.current() && placeOf(s).is === "asks"), n = lostSince ? 0 : asks.length, u = narrow.matches && !lostSince ? app.usage() : {}, warn = p && !lostSince ? p.warn : [], state = !lostSince && !u.near && p ? p.state : null, says = lostSince ? lostSays : u.near ? (p ? u.main : u.sub) : state ? state.words : warn[0] || (p ? p.title : "");
     text(count, String(n)); hide(count, !n); attr(opener, "aria-label", `Open the side panel${n ? `; ${n === 1 ? `${asks[0].name} needs` : `${n} sessions need`} your answer` : ""}`);
-    hide(who, !p && !u.near); hide(more, !p); text(who.querySelector(".b-one"), p ? p.name : u.main || ""); text(line, says); cls(line, lostSince ? "" : u.near ? "near" : warn.length ? "warn" : ""); hide(who.querySelector(".p-go"), !!p && !p.project);
+    hide(who, !p && !u.near); hide(more, !p); text(who.querySelector(".b-one"), p ? p.name : u.main || ""); text(line, says); cls(line, lostSince ? "" : u.near ? "near" : state ? (state.is === "asks" ? "warn" : "bad") : warn.length ? "warn" : ""); hide(who.querySelector(".p-go"), !!p && !p.project);
     const off = !!lostSince || (!!p && !p.project); attr(who, "aria-disabled", off ? "true" : null); attr(who, "aria-label", p ? `${p.project ? `Open the project ${p.name}. ` : `${p.name}. `}${p.title ? `This session: ${p.title}` : ""}${says && says !== p.title ? `. ${says}` : ""}` : `Usage: ${u.main}. ${u.sub}`);
-    const rest = warn.length > (u.near || !warn.length ? 0 : 1); more.classList.toggle("mark", rest); attr(more, "aria-label", `More about this session${rest ? "; something there needs a look" : ""}`); for (const b of [more, $("attach")]) attr(b, "aria-disabled", lostSince ? "true" : null);
+    const rest = warn.length > (u.near || state || !warn.length ? 0 : 1); more.classList.toggle("mark", rest); attr(more, "aria-label", `More about this session${rest ? "; something there needs a look" : ""}`); for (const b of [more, $("attach")]) attr(b, "aria-disabled", lostSince ? "true" : null);
   }
   who.onclick = () => { if (who.getAttribute("aria-disabled")) return; if (app.page()) app.openPage(); else app.openUsage(); };
   more.append(drawn(DOTS)); more.onclick = () => { if (!lostSince) menuAt(more, "page", app.pageMenu, more); };
@@ -269,5 +283,5 @@ window.apadPanel = (app) => {
   // the browser's Back on a phone: what lies over the page here, and the way out of the uppermost (app.js keeps the one trail)
   const depth = () => (narrow.matches ? Number(open()) + Number(!!popped) : 0), back = () => { if (popped) shut(); else show(false, true); };
 
-  return { draw, foot, bar, lost, place: placeOf, show, isLost: () => !!lostSince, depth, back };
+  return { draw, foot, bar, lost, place: placeOf, needs, show, isLost: () => !!lostSince, depth, back };
 };

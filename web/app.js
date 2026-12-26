@@ -558,7 +558,7 @@
   /** what stands in the bar: null = no session is open; `warn`: what needs a word, the weightiest first */
   function pageNow() {
     const s = current; if (!s) return null; const p = s.mode !== "task" && !!projOf(s.path), g = pageGit(), o = pageOthers(), stuck = !(info.claude && info.claude.usable); // "works in part" is the lightest word, "sign in again" the weightiest
-    return { name: s.name, title: s.title || (p ? "New session" : ""), project: p, warn: [stuck ? gsWaits : "", strangers(o) ? othersWords(o) : "", g && gitOdd(g) && (!g.movedElsewhere || g.state === "behind" || g.state === "diverged") ? gitWords(g) : "", stuck ? "" : gsWaits].filter(Boolean) };
+    return { name: s.name, title: s.title || (p ? "New session" : ""), project: p, state: panel.needs(s), warn: [stuck ? gsWaits : "", strangers(o) ? othersWords(o) : "", g && gitOdd(g) && (!g.movedElsewhere || g.state === "behind" || g.state === "diverged") ? gitWords(g) : "", stuck ? "" : gsWaits].filter(Boolean) };
   }
   /** the open session's own numbers first, then Remote Control, git and who else is at work: a line says it, a press says more or does it */
   function pageMenu() {
@@ -1242,7 +1242,7 @@
       ...(!s.running && s.canResume ? [{ label: "Continue", wait: true, run: () => resumeSession(s) }] : []),
       { label: "Rename", form: { key: `name ${id}`, title: "Name of this session", value: title, no: "Cancel", yes: "Save", run: (name) => rename(s, name) } },
       ...(p ? [{ label: "Open the project", run: () => openLaunch(p) }, { label: "New session in this project", wait: true, run: () => startSession(p) }] : []),
-      ...(s.running ? [{ label: "End session", last: true, end: true, form: { key: `end ${id}`, title: "End this session?", text: ends, no: "Keep it", yes: "End it", end: true, run: () => endSession(s) } }]
+      ...(s.running ? [{ label: "End session", last: true, end: true, form: { key: `end ${id}`, title: "End this session?", who: [s.name, title === s.name ? "" : title || (p ? "New session" : "")], text: ends, no: "Keep it", yes: "End it", end: true, run: () => endSession(s) } }]
         : [{ label: "Hide from this list", last: true, run: () => hideSession(s) }, ...(over.length > 1 && over.includes(s) ? [{ id: "all", label: `Hide all ${over.length} stopped`, run: async () => { for (const x of over) if (lastSessions.some((y) => y.id === x.id)) await hideSession(x); } }] : [])]) ] };
   }
   // the panel's Menu: the four pages that are used most, each with its state in the words of the whole list, and More with the rest
