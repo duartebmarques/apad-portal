@@ -139,7 +139,6 @@ jobs:
         shell: bash
         env:
           APAD_BROWSER: google-chrome --no-sandbox
-          APAD_TEST_FONT: system # a local run draws with the measures of Windows' text (tools/ui-shot.ts); here Linux's own font is covered
         run: bun tools/ui-check.ts --shots "$RUNNER_TEMP/uicheck" 2>&1 | tee "$RUNNER_TEMP/uicheck.log"
       - name: its log and shots (failed job only)
         if: failure()

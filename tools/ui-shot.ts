@@ -43,6 +43,11 @@ async function freePort(): Promise<number> {
   const p = s.port; s.stop(true); return p;
 }
 
+/** Every `Page.waitFor` that gave up. It waits until what is awaited is there, so giving up is a failure also where the
+ *  result is thrown away: the run ends red (uicheck names them in a check of its own). */
+export const gaveUp: string[] = [];
+process.on("exit", () => { if (gaveUp.length) process.exitCode = 1; }); // also after a part's own process.exit(0)
+
 export interface Page {
   send(method: string, params?: any): Promise<any>;
   ev(expr: string): Promise<any>;
@@ -87,7 +92,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[] } = {}
         send, ev, key,
         async shot(file) { await ev("document.fonts.ready.then(()=>1)"); const r = await send("Page.captureScreenshot", { format: "png" }); await Bun.write(file, Buffer.from(r.result.data, "base64")); },
         // a throwing/syntax-error expression counts as false (ev() would return the error text, which is truthy)
-        waitFor: (expr, ms = 10000) => until(async () => (await ev(`(()=>{try{return !!(${expr})}catch(e){return false}})()`)) === true, ms, 100, expr),
+        async waitFor(expr, ms = 10000) { const ok = await until(async () => (await ev(`(()=>{try{return !!(${expr})}catch(e){return false}})()`)) === true, ms, 100, expr); if (!ok) gaveUp.push(expr.replace(/\s+/g, " ").slice(0, 200)); return ok; },
         async viewport(w, h, dpr = 1, mobile = false) { await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: dpr, mobile }); },
         async type(s) { for (const ch of s) { if (ch === "\n") await key("Enter", { vk: 13, text: "\r" }); else await key(ch, { code: "", text: ch }); } },
         async click(sel) { return !!(await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return false;e.click();return true})()`)); },

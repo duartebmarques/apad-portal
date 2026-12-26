@@ -9,7 +9,7 @@ import { safetyAnswered } from "./safety-answered";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { launchBrowser, type Page } from "./ui-shot";
+import { launchBrowser, gaveUp, type Page } from "./ui-shot";
 import { othersCanRead } from "../server/os";
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
@@ -1213,6 +1213,7 @@ finally {
   for (let i = 0; i < 10; i++) { try { rmSync(tmp, { recursive: true, force: true }); break; } catch { await Bun.sleep(500); } }
   for (let i = 0; i < 10; i++) { try { restoreRuntime(); break; } catch { await Bun.sleep(500); } }
 }
+check("no wait in a page gave up (also one whose result is thrown away)", !gaveUp.length, gaveUp.join(" | "));
 const failed = results.filter((r) => !r.ok);
 const secs = ((performance.now() - t0) / 1000).toFixed(1);
 if (fatal || failed.length) {
