@@ -869,7 +869,7 @@
         let why = ""; const ok = want ? await safeLater([p], (m) => { why = m; }) : await safeAnswer("off", [p], "", (m) => { why = m; }); if (why) throw new Error(why);
         safeDrawn = ""; renderSafety(); const said = $(`safe-${p}`).closest(".set-row").querySelector(".set-ok"); if (safeHold(p)) return ""; said.textContent = !ok ? "" : want ? "On" : p === "gate" ? "Off" : "Off. What is on GitHub stays there."; said.classList.toggle("off", !want); return said.textContent;
       });
-      const hold = safeHold(p); if (hold && c && hold[0] === N_CHOOSE) { row.classList.add("wait", "asked"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-choice`); } else if (hold) { const w = row.querySelector(".set-ok"); w.textContent = hold[0]; w.id = `safe-${p}-hold`; w.className = `set-ok wait${hold[1] ? " bad" : ""}`; row.classList.add("wait"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-${p}-hold`); }
+      const hold = safeHold(p); if (hold && c && (hold[0] === N_CHOOSE || x.again !== undefined)) { row.classList.add("wait", "asked"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-choice`); } else if (hold) { const w = row.querySelector(".set-ok"); w.textContent = hold[0]; w.id = `safe-${p}-hold`; w.className = `set-ok wait${hold[1] ? " bad" : ""}`; row.classList.add("wait"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-${p}-hold`); }
       if (p === "gate" && x.some && !x.on) { const m = document.createElement("div"); m.className = "set-act"; m.append(nEl("small", "", "On only in the projects made with APAD."), btn("banner-act quiet", "Turn off there too", "Safety checks: off in every project", async () => { await safeAnswer("off", ["gate"]); renderSafety(); })); row.append(m); }
       if (p === "notes") { const m = document.createElement("div"); m.className = "set-act"; m.append(btn("banner-act quiet", "Open Private notes", "The page Private notes", () => menuGo("notes"))); row.append(m); }
       box.append(row);
@@ -1540,7 +1540,7 @@
   const oneList = matchMedia("(max-width: 720px)"); oneList.addEventListener("change", () => { if (work && $("work").open) drawWork(); });
   function drawWork() {
     const w = work, t = w.path.at(-1), b = w.board, has = t ? t.how || t.one : b, body = $("work-body"), from = w.path.at(-2);
-    $("work-loading").hidden = !!has || !!w.err; $("work-err").hidden = !w.err; const cut = w.err === NOT_ANSWERING; $("work-err-head").hidden = !cut; $("work-err-text").textContent = w.err && w.gone ? "This project is not here any more: its folder was moved, renamed or deleted, or it is in none of the projects folders in Settings." : w.err ? `${t ? "This task" : "The work of this project"} could not be read${cut ? " yet. This page keeps trying." : `. ${w.err}`}` : ""; $("work-err").classList.toggle("over", !!has); $("work-settings").hidden = !w.gone;
+    $("work-loading").hidden = !!has || !!w.err; $("work-err").hidden = !w.err; const cut = w.err === NOT_ANSWERING; $("work-err-head").hidden = !cut; $("work-err-text").textContent = w.err && w.gone ? "This project is not here any more: its folder was moved, renamed or deleted, or it is in none of the projects folders in Settings." : w.err ? `${cut ? "This page keeps trying. " : ""}${t ? "This task" : "The work of this project"} could not be read${cut ? " yet." : `. ${w.err}`}` : ""; $("work-err").classList.toggle("over", !!has); $("work-settings").hidden = !w.gone;
     $("work-offline").hidden = !has || !!(t && t.how); $("work-offline-text").textContent = has ? `This page keeps trying. What you see is how it stood at ${clock((t || w).at)}.` : "";
     workFrom(); $("work-back").setAttribute("aria-label", from ? `Back to ${from.title}` : t ? `Back to ${w.plans ? "the list of plans" : "the board"}` : w.plans ? "Back to the board" : "Back");
     if (t) { if (t.how) drawHow(t); else drawTask(t); return; }
@@ -3158,7 +3158,9 @@
   // given): the GitHub file of that very commit
   const artGithub = (a, fromMenu) => { const g = a.github; if (!g) return ""; const m = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/blob\/[0-9a-f]+\/(.+)$/.exec(g); return !fromMenu && m && ART_COMMIT.test(a.commit || "") ? `${m[1]}/blob/${a.commit}/${m[2]}` : g; };
   // a failed call in plain words: no answer at all (APAD stopped, the network dropped) or the server's own sentence
-  const artWhy = (e) => (e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(e.message) ? "APAD may have stopped, or the connection to it dropped." : e.message);
+  const artWhy = (e) => (e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(e.message) ? "APAD is not answering." : e.message);
+  /** why a page of the menu shows nothing: an APAD that does not answer is said first, as everywhere */
+  const notLoaded = (what, e) => { const why = artWhy(e), l = [`${what} could not be loaded.`, why]; return (why === "APAD is not answering." ? l.reverse() : l).join(" "); };
   let artFromMenu = false, artGen = 0, artPending = null, artListGen = 0;
   async function loadArtifacts() {
     const ul = $("art-list"), msg = $("art-msg"), wait = li("empty"), gen = ++artListGen; // only the newest load fills the list
@@ -3166,7 +3168,7 @@
     let r;
     try { r = await api("/api/artifacts"); } catch (e) {
       if (gen !== artListGen) return; ul.replaceChildren();
-      if (e.message !== "unauthorized") { $("art-err-text").textContent = `The list could not be loaded. ${artWhy(e)}`; $("art-err").hidden = false; }
+      if (e.message !== "unauthorized") { $("art-err-text").textContent = notLoaded("The list", e); $("art-err").hidden = false; }
       return;
     }
     if (gen !== artListGen) return;
@@ -3241,7 +3243,7 @@
     } catch (e) {
       if (e.message === "unauthorized" || (nav && menuPage === "notes") || seq !== nSeq) return;
       if (e.status === 404) { nFound(); notes = { available: false, projects: [], devices: [] }; return nDraw(); } // an APAD without this page
-      $("notes-err-text").textContent = `The page could not be loaded. ${artWhy(e)}`; $("notes-err").hidden = false; nLost = true; nDraw();
+      $("notes-err-text").textContent = notLoaded("The page", e); $("notes-err").hidden = false; nLost = true; nDraw();
     }
   }
   $("notes-retry").onclick = () => loadNotes();
@@ -3537,7 +3539,7 @@
     let r;
     try { r = await api("/api/reports"); } catch (e) {
       if (gen !== repGen || e.message === "unauthorized") return;
-      $("rep-err-text").textContent = `The list could not be loaded: ${artWhy(e)}${rep ? " What is shown below is as it was last loaded." : ""}`; $("rep-err").hidden = false;
+      $("rep-err-text").textContent = `${notLoaded("The list", e)}${rep ? " What is shown below is as it was last loaded." : ""}`; $("rep-err").hidden = false;
       repStale = true; $("reports-sec").classList.toggle("rep-stale", !!rep); $("rep-loading").hidden = true; return;
     }
     if (gen !== repGen) return;
