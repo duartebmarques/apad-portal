@@ -88,6 +88,24 @@ export function leftBehind(main: string): { held: string[]; doubt: boolean } {
   return { held: Object.keys(n.held).filter((f) => { const b = bytesOf(join(n.from, f)); return !!b && idOf(b) === n.held[f]; }), doubt };
 }
 
+type Secret = (text: string) => boolean;
+const looksBad = (secret: Secret) => (b: Buffer) => memoryHolds(b) > 0 || secret(b.toString("utf8"));
+/** Of an index only the lines with such a text stay behind, and those that lead to a file that did (`away`). `cut`: some did for the first reason. */
+function indexKept(b: Buffer, away: string[], bad: (b: Buffer) => boolean): { more: string; cut: boolean } {
+  const text = b.toString("utf8"), lines = text.split(/\r?\n/), marked = secretLines(text); lines.forEach((l, i) => { if (bad(Buffer.from(l))) marked.add(i); });
+  const more = marked.size || away.length ? lines.filter((l, i) => !marked.has(i) && !away.some((h) => l.includes(`(${h})`) || l.includes(`(<${h}>)`))).join("\n") : text;
+  return { more: /PRIVATE KEY/.test(text) || bad(Buffer.from(more)) ? "" : more, cut: marked.size > 0 }; // a private key has more lines than its first
+}
+/** What the next session's start would bring, for the user to see before: by a file's name in the old folder, `go` = it comes (`cut`: the index, without some lines),
+ *  `stay` = it looks as if it held a password or key; `doubt` = none comes, as the folder may be another project's too. Nothing is written. */
+export function wouldBring(o: { main: string; from: string; secret: Secret; ours: () => boolean }): { go: string[]; stay: string[]; cut: boolean; doubt: boolean } {
+  const none = { go: [], stay: [], cut: false, doubt: false }; if (!markOf(o.main)) return none; const was = noted(o.main), n = was?.from === o.from ? was : null, bad = looksBad(o.secret);
+  let old: Map<string, Buffer>; try { old = filesIn(o.from); } catch { return none; } const fresh = [...old].filter(([f, b]) => n?.seen[f] !== idOf(b)); if (!fresh.length) return none;
+  if (!o.ours()) return { ...none, stay: fresh.map(([f]) => f), doubt: true };
+  const stay = fresh.filter(([f, b]) => f !== INDEX && bad(b)).map(([f]) => f), go = fresh.filter(([f]) => f !== INDEX && !stay.includes(f)).map(([f]) => f), b = fresh.find(([f]) => f === INDEX)?.[1]; if (!b) return { ...none, go, stay };
+  const { more, cut } = indexKept(b, stay, bad), comes = !!more.trim() || !cut; return { ...none, go: comes ? [INDEX, ...go] : go, stay: comes ? stay : [INDEX, ...stay], cut: comes && cut };
+}
+
 /** Bring what is new or changed in `from` since the last time into the project's private notes, and give the folder; null = not now
  *  (another APAD is at work there, or it cannot be written): the session then starts as before and the next one tries again.
  *  A file that is in the notes as it was brought last goes on to the new version; one that was changed there too, or is another
@@ -95,7 +113,7 @@ export function leftBehind(main: string): { held: string[]; doubt: boolean } {
  *  brought after that, so a copy that was cut off is done again and finds what is there already. `name`: this
  *  device's. `secret`: the notes' own check, with the saved secrets. `ours`: does the old folder belong to this project alone? Asked only when something there is new; if
  *  not, nothing is taken. */
-export function bringMemory(o: { main: string; from: string; name: string; secret: (text: string) => boolean; ours: () => boolean }): string | null {
+export function bringMemory(o: { main: string; from: string; name: string; secret: Secret; ours: () => boolean }): string | null {
   const mark = markOf(o.main), mount = join(o.main, "agent", "private"), to = join(mount, "memory"); if (!mark) return null;
   const lays = (d: string) => { try { mkdirSync(d); } catch {} return itself(d); }; if (![dirname(mount), mount].every(lays)) return null;
   const was = noted(o.main), n: Noted = was?.from === o.from ? was : { from: o.from, seen: {}, as: {}, held: {}, index: "" }, tmp = join(dirname(mark), "apad-memory.tmp"), put = (f: string, b: string | Uint8Array) => { writeFileSync(tmp, b); replaceFile(tmp, f); };
@@ -105,7 +123,7 @@ export function bringMemory(o: { main: string; from: string; name: string; secre
     const old = filesIn(o.from), fresh = [...old].filter(([f, b]) => { const id = idOf(b); return n.seen[f] !== id && n.held[f] !== id; }); if (!fresh.length) return lays(to) ? to : null;
     if (!o.ours()) { if (!n.doubt) note({ ...n, doubt: true }); return lays(to) ? to : null; }
     const git = join(mount, ".git"); lock = itself(git) ? takeLock(git) : null; if (lock === "busy" || (lock && "error" in lock)) return null; if (!lays(to)) return null;
-    const bad = (b: Buffer) => memoryHolds(b) > 0 || o.secret(b.toString("utf8")), at = (f: string) => join(to, ...f.split("/")), is = (f: string) => { const b = bytesOf(at(f)); return b && idOf(b); }, isThere = (f: string) => { try { lstatSync(at(f)); return true; } catch { return false; } }, seconds: [string, string][] = [];
+    const bad = looksBad(o.secret), at = (f: string) => join(to, ...f.split("/")), is = (f: string) => { const b = bytesOf(at(f)); return b && idOf(b); }, isThere = (f: string) => { try { lstatSync(at(f)); return true; } catch { return false; } }, seconds: [string, string][] = [];
     for (const [f, b] of fresh) {
       if (f === INDEX) continue; const id = idOf(b), last = n.seen[f]; if (bad(b)) { n.held[f] = id; continue; } delete n.held[f];
       if (is(f) !== id) {
@@ -114,13 +132,11 @@ export function bringMemory(o: { main: string; from: string; name: string; secre
       }
       n.seen[f] = id;
     }
-    // of the index only the lines with such a text stay behind, and those that lead to a file that did
     const b = old.get(INDEX); if (b) {
-      const text = b.toString("utf8"), lines = text.split(/\r?\n/), marked = secretLines(text), away = Object.keys(n.held).filter((h) => h !== INDEX && !(h in n.seen)); lines.forEach((l, i) => { if (bad(Buffer.from(l))) marked.add(i); });
-      let more = marked.size || away.length ? lines.filter((l, i) => !marked.has(i) && !away.some((h) => l.includes(`(${h})`) || l.includes(`(<${h}>)`))).join("\n") : text; if (/PRIVATE KEY/.test(text) || bad(Buffer.from(more))) more = ""; // a private key has more lines than its first
-      if (marked.size || bad(b)) n.held[INDEX] = idOf(b); else delete n.held[INDEX];
+      const { more, cut } = indexKept(b, Object.keys(n.held).filter((h) => h !== INDEX && !(h in n.seen)), bad);
+      if (cut || bad(b)) n.held[INDEX] = idOf(b); else delete n.held[INDEX];
       const here = bytesOf(at(INDEX))?.toString("utf8") ?? "", had = new Set(n.index.split(/\r?\n/).map((l) => l.trim())), added = more.split(/\r?\n/).filter((l) => l.trim() && (!had.has(l.trim()) || HEAD.test(l)));
-      let now = here; if (!n.index) now = more.trim() ? joinIndex(here, more) : here; else if (added.some((l) => !HEAD.test(l)) || more !== n.index) now = (!marked.size && here && joinText("lines", Buffer.from(n.index), Buffer.from(here), Buffer.from(more))?.toString("utf8")) || (added.some((l) => !HEAD.test(l)) ? joinIndex(here, added.join("\n")) : here);
+      let now = here; if (!n.index) now = more.trim() ? joinIndex(here, more) : here; else if (added.some((l) => !HEAD.test(l)) || more !== n.index) now = (!cut && here && joinText("lines", Buffer.from(n.index), Buffer.from(here), Buffer.from(more))?.toString("utf8")) || (added.some((l) => !HEAD.test(l)) ? joinIndex(here, added.join("\n")) : here);
       for (const [first, second] of seconds) if (!first.includes("/") && now) now = withSecond(Buffer.from(now), first, second)?.toString("utf8") ?? now;
       if (now !== here) put(at(INDEX), now); n.index = more; n.seen[INDEX] = idOf(b);
     }

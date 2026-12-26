@@ -1209,6 +1209,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json(projects.conversations(proj.path, Math.max(0, Math.min(1e6, Number(url.searchParams.get("from")) || 0))));
   }
   if (p === "/api/notes" && req.method === "GET") return json(await notes.get(url.searchParams.has("nav"))); // D101 (g)
+  if (p === "/api/notes/memory" && req.method === "GET") return json(await notes.remembered()); // (m) what would be copied of Claude's memory
   if (p.startsWith("/api/notes/") && req.method === "POST") { const lines = () => `${notes.untold()} ${notes.memoryAsks()}`, told = lines(), r = await notes.call(p.slice(11), await body(req)); if (told !== lines()) broadcast({ type: "config", info: configInfo() }); return json(r.body, r.status); }
   if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list(), github: artifacts.canSend(), on: pagesOn() }); // github: copies can be sent (a GitHub sign-in) // the copies on this computer, newest first
   if (p === "/api/artifacts/view" && req.method === "POST") { // a copy's rendered view: a key for /v/ (one folder of one commit, one hour)

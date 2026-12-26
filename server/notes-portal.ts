@@ -14,7 +14,7 @@ import { hasEnded, killTree, writeAtomic } from "./os";
 import { NOTES_REPO, signIn } from "./github";
 import type { Facts, Left, LeftKind, Outcome, Stopped, Trouble } from "./notes";
 import { keepOut, lookAt, RECORD_WAIT, recordHeld } from "./notes";
-import { bringMemory, leftBehind, namesOnly, sameFolder } from "./memory";
+import { bringMemory, leftBehind, namesOnly, sameFolder, wouldBring } from "./memory";
 import { where } from "./layout";
 import { knownSecrets } from "./config";
 import { redact } from "./redact";
@@ -168,6 +168,8 @@ export interface PortalOpts {
   /** what is in use now: a page is open, and the folders of the projects with a session that lives; none = nothing ever is */ use?: () => { page: boolean; paths: string[] }; /** Claude Code's own folder for the memory of a project (its main checkout), for a session in `path`; null = it is not APAD's to lead elsewhere; none = never is */ memory?: (path: string, main: string) => string | null; /** the sessions that live on this computer, for the record's open runs */ lives?: Lives; /** the time (tests) */ now?: () => number;
   push: (s: NotesState) => void; /** the one yes got on, or could not */ told?: () => void; available?: boolean;
 }
+/** (m) What the next session of a project would copy of its memory, by the files' names. */
+export interface MemoryFiles { name: string; /** files that would be copied */ go: string[]; /** and that stay */ stay: string[]; /** the index comes without the lines that look like a password or key */ cut: boolean; /** all stay, as the folder may be another project's too */ doubt: boolean }
 /** For a session in a folder. (i, k) `told` = it is told to keep notes; `home` = and they sync, so its start waits for them; `aside` = the notes
  *  folder to open to it, where that lies outside its own folder. (m) `memory`: asked at its very start, the folder for Claude's memory (null = none after all). */
 export interface NotesAt { told: boolean; home?: boolean; aside?: string; memory?: () => string | null }
@@ -275,10 +277,23 @@ export class NotesPortal {
   private bring(path: string, p: Listed, f: Facts): string | null {
     const from = this.remembers ? this.o.memory?.(path, p.path) : null; if (!from) return null; const c = { apad: this.o.apad, store: this.o.store, project: p.path, git: this.o.git };
     if (!f.attached) { try { mkdirSync(join(p.path, "agent", "private"), { recursive: true }); } catch { return null; } if (keepOut(c).why) return null; } // git judges a folder's name as one only where it is
+    return bringMemory({ main: p.path, from, name: this.me()?.name || this.s.name || "this computer", ...this.judges(p, from) });
+  }
+  /** Does the old folder belong to this project alone, and does a text hold a secret by the notes' own check, with the saved ones? */
+  private judges(p: Listed, from: string): { ours: () => boolean; secret: (text: string) => boolean } {
     let sc: Scanner | null = null, values: string[] = []; // read only when there is something to copy
-    return bringMemory({ main: p.path, from, ours: () => !this.o.projects().some((x) => !samePath(x.path, p.path) && !samePath(mainOf(x.path) ?? x.path, p.path) && sameFolder(x.path, p.path)) && namesOnly(from, p.path), name: this.me()?.name || this.s.name || "this computer", secret: (t) => {
+    return { ours: () => !this.o.projects().some((x) => !samePath(x.path, p.path) && !samePath(mainOf(x.path) ?? x.path, p.path) && sameFolder(x.path, p.path)) && namesOnly(from, p.path), secret: (t) => {
       if (!sc) { sc = new Scanner(this.o.apad, localValues(this.o.apad), []); values = [...sc.values, ...knownSecrets(where(this.o.apad).state, where(this.o.apad).config), this.o.token()].filter((v) => v.length >= 8); }
-      const n = sc.findings.length; t.split(/\r?\n/).forEach((l, i) => sc!.line(l, i + 1, "memory")); return sc.findings.length > n || redact(t, values) !== t; } });
+      const n = sc.findings.length; t.split(/\r?\n/).forEach((l, i) => sc!.line(l, i + 1, "memory")); return sc.findings.length > n || redact(t, values) !== t; } };
+  }
+  /** (m) For the line and its list, until it is answered: what would be copied of each project's memory, and what stays here and why. */
+  async remembered(): Promise<{ projects: MemoryFiles[] }> {
+    if (!this.memoryAsks()) return { projects: [] }; if (!this.lookedAt) await this.look(); const projects: MemoryFiles[] = [], rest = breath();
+    for (const p of this.o.projects()) {
+      const f = this.facts[p.path], from = f && !UNC.test(p.path) && samePath(p.path, mainOf(p.path) ?? p.path) && judge(p, { ...f, has: true }, this.s, this.main)?.yes ? this.o.memory?.(p.path, p.path) : null; if (!from) continue;
+      const w = wouldBring({ main: p.path, from, ...this.judges(p, from) }); if (w.go.length || w.stay.length) projects.push({ name: p.name, ...w }); await rest();
+    }
+    return { projects };
   }
   /** On, and the user has not answered the line that Claude's memory goes with the notes. After the one about the record. */
   memoryAsks(): boolean { return this.available && !this.o.safe && this.s.on && this.s.recordTold && ["", "told"].includes(this.s.memory); }
