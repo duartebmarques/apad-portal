@@ -5,7 +5,7 @@
 // marker; ours → attached; another repository of that name with content → refused, untouched; empty and private →
 // used; "name exists" → looked up again; 401/403/no answer → this computer only, one line; public → refused); init
 // keeps every byte and a second init changes nothing; sync both ways, union of log.md, a note changed on both
-// sides is kept as two files (bothChecks), a file changed during the sync is not overwritten; the upload checks; CRLF bytes kept; the token in
+// sides is kept as two files, a list or a task joined into one where that is plain (bothChecks; APAD_JOIN_SEED=N repeats its pairs made by chance), a file changed during the sync is not overwritten; the upload checks; CRLF bytes kept; the token in
 // no argv, no repository config and no output; APAD_NO_FETCH without a stand-in → no request; the engine's guards
 // (engineChecks); the devices and their names (deviceChecks). --older DIR = the program files of an older APAD (`git archive <tag> server tools`): that version and
 // this one work in the same folders and the same repository (olderChecks). One line per check.
@@ -663,6 +663,7 @@ async function bothCases(ended: boolean, worlds: Map<string, World>) {
   const put = (d: string, files: Files) => { for (const [f, t] of Object.entries(files)) { if (t === null) { rmSync(join(d, f), { recursive: true, force: true }); continue; } mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), t); } };
   const notes = (d: string) => { const s = snap(d); for (const f of [".here", ".gitattributes", ".gitignore", "README.md"]) delete s[f]; return Object.fromEntries(Object.entries(s).sort().map(([k, v]) => [k, Buffer.from(v, "base64").toString("latin1")])); };
   const same = (a: Record<string, string>, b: Record<string, string>) => J(Object.entries(a).sort()) === J(Object.entries(b).sort());
+  const raw = (t: string) => Buffer.from(t).toString("latin1"); // as `notes` gives a text
   const MX = `raw-both-${randomBytes(8).toString("hex")}`, MY = `raw-both-${randomBytes(8).toString("hex")}`, B = await import("../server/notes-both");
   let n = 0;
   const devices = (dir: string) => { const at = (n: string) => ({ ...dev(join(dir, n)), store: join(base, dir, `${n}-store`) }), x = at("x"), y = at("y"); return { x, y, X: mountOf(x), Y: mountOf(y) }; };
@@ -700,6 +701,14 @@ async function bothCases(ended: boolean, worlds: Map<string, World>) {
       if (!(cut && !lost.length && r.ok && again.ok && same(r.f, want) && same(again.f, want) && ["cellar's", "attic's"].every((w) => k.history().includes(w)) && !readdirSync(join(k.Y, ".git")).some((x) => /^apad|lock/.test(x)))) got.push(`${step}: ended ${cut} ${said} ${err} lost ${lost} ${r.show} || again ${again.show} ${readdirSync(join(k.Y, ".git"))}`);
     }
     check("both kept: ended after each step (recorded, merged, the second file written, all written, moved, sent), no text is lost, and the next sync gives both devices the same two files, once", !got.length, got.join(" || "));
+    { // notes that become one, and the line for a second file in the memory's index
+      const wrong: string[] = [], M = "- [Plan](plan.md)\n", T = "# Task: t\n\nLog:\n- one\n", from = { "work/ideas/BACKLOG.md": "- a\n- b\n", "work/tasks/t.md": T, "memory/MEMORY.md": M, "memory/plan.md": "one\n" };
+      const want = { "work/ideas/BACKLOG.md": "- a\n- attic\n- cellar\n", "work/tasks/t.md": `${T}- attic\n- cellar\n`, "memory/MEMORY.md": raw(`${M}- [plan (from Cellar)](<plan (from Cellar).md>) — second version, join it into the first (plan.md), then delete it and this line\n`), "memory/plan.md": "attic\n", "memory/plan (from Cellar).md": "cellar\n" };
+      for (const step of ["recorded", "merged", "second", "written", "moved", "sent"]) {
+        const k = await apart(from, { "work/ideas/BACKLOG.md": "- a\n- cellar\n", "work/tasks/t.md": `${T}- cellar\n`, "memory/plan.md": "cellar\n" }, { "work/ideas/BACKLOG.md": "- a\n- b\n- attic\n", "work/tasks/t.md": `${T}- attic\n`, "memory/plan.md": "attic\n" }), c = await cutAt(k, step), r = await once(k), again = await once(k);
+        if (!(c.cut && r.ok && again.ok && same(r.f, want) && same(again.f, want))) wrong.push(`${step}: ${c.cut} ${c.said} ${c.err} ${r.show} || again ${again.show}`);
+      }
+      check("joined into one: ended after each step, the next sync gives both devices the same lines, each once, and one line in the memory's index for the second file", !wrong.length, wrong.join(" || ")); }
     { // a folder Cellar leaves out that Attic changes, ended after each step of not taking it over, and of taking it over later
       const wrong: string[] = [], LIST = (await import("../server/notes")).IGNORE, all4 = { "plan/new.md": "new\n", "plan/next.md": "attic's\n", [SECOND]: "cellar's\n", "rest.md": "r2\n" };
       for (const [one, two] of [["merged", "second"], ["written", "taken"], ["moved", "recorded"], ["sent", "sent"]]) {
@@ -760,6 +769,96 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
     const j = (a: string, b: string) => B.joinLines(Buffer.from(a), Buffer.from(b)).toString(), got = [j("*.png\n", "*\n!*.md\n"), j("*\n!*.md\n!*.txt\n", "*\n!*.md\n"), j("*\n!*.md\na*\n!*.txt\n", "*\n!*.md\n"), j("*.bak\n!z.bak\n", "*.bak\n")];
     check("joining such lists: only here, or with an exception only there, what each leaves out stays out and what both take in stays in", J(got) === J(["*.png\n*\n!*.md\n*.png\n", "*\n!*.md\n!*.txt\n*\n!*.md\n", "*\n!*.md\na*\n!*.txt\n*\n!*.md\na*\n", "*.bak\n!z.bak\n*.bak\n"]), J(got));
   }
+  { // the notes that become one, as texts: ancestor, GitHub's, this device's
+    const j = (from: string | null, g: string, h: string) => B.joinText("lines", from === null ? null : Buffer.from(from), Buffer.from(g), Buffer.from(h))?.toString() ?? null; let wrong: string[] = [];
+    /** the same whoever is first, and joined again with either of the two */
+    const is = (what: string, was: string | null, g: string, h: string, want: string | null) => { for (const [way, a, b] of [["", g, h], [", the other first", h, g], ...(want === null ? [] : [[", again with one", want, g], [", again with the other", want, h]])] as [string, string, string][]) { const got = j(was, a, b); if (got !== want) wrong.push(`${what}${way}: ${J(got)} instead of ${J(want)}`); } };
+    const L = "# Ideas\n\n## Now\n- a\n- b\n\n## Later\n- c\n", T = "# Task: t\nState: open\nDone-when:\n- [ ] x\n\nLog:\n- one\n";
+    is("added under two headings, one removed, one changed", L, "# Ideas\n\n## Now\n- a\n- g\n\n## Later\n- c\n- g2\n", "# Ideas\n\n## Now\n- a, more\n- b\n- h\n\n## Later\n- c\n- h2\n", "# Ideas\n\n## Now\n- a, more\n- h\n- g\n\n## Later\n- c\n- g2\n- h2\n");
+    is("one ticked, one added a line to that item and one behind it", "- [ ] a\n", "- [x] a\n", "- [ ] a\n  how\n- h\n", "- [x] a\n  how\n- h\n"); is("both ticked it, one added", "- [ ] a\n", "- [x] a\n", "- [x] a\n- h\n", "- [x] a\n- h\n"); is("the same added on both", "- a\n", "- a\n- n\n", "- a\n- n\n- h\n", "- a\n- n\n- h\n");
+    is("the same words under two items", "- a\n", "- a\n- g\n  see there\n", "- a\n- h\n  see there\n", "- a\n- g\n  see there\n- h\n  see there\n"); is("a comment on one line", "- a\n", "- a\n\n<!-- g -->\n", "- a\n- h\n", "- a\n- h\n\n<!-- g -->\n");
+    is("Windows line ends on both", "- a\r\n", "- a\r\n- g\r\n", "- a\r\n- h\r\n", "- a\r\n- g\r\n- h\r\n"); is("on one", "- a\n", "- a\n- g\n", "- a\r\n- h\r\n", "- a\r\n- g\r\n- h\r\n"); is("no last line end", "- a", "- a\n- g", "- a\n- h", "- a\n- g\n- h"); is("a byte-order mark on one", "- a\n", "- a\n- g\n", "\ufeff- a\n- h\n", "\ufeff- a\n- g\n- h\n");
+    is("a task: both logs", T, `${T}- g\n  more\n`, `${T}- h\n  more\n- h2\n`, `${T}- g\n  more\n- h\n  more\n- h2\n`); is("a task: ticked and logged", T, T.replace("[ ]", "[x]"), `${T}- h\n`, `${T}- h\n`.replace("[ ]", "[x]"));
+    for (const [what, was, g, h] of [["the same line changed on both", "- a\n- b\n", "- a1\n- b\n", "- a2\n- b\n"], ["one ticked, one removed", "- [ ] a\n- b\n", "- [x] a\n- b\n", "- b\n"], ["no ancestor", null, "- a\n- g\n", "- a\n- h\n"], ["an ancestor with git's marks", "<<<<<<< x\n- a\n=======\n- b\n>>>>>>> y\n", "- a\n- g\n", "- a\n- b\n"],
+      ["a new heading", "# M\n- a\n", "# M\n- a\n\n## G\n- g\n", "# M\n- a\n- h\n"], ["a heading twice", "# M\n- a\n# M\n- b\n", "# M\n- a\n- g\n# M\n- b\n", "# M\n- a\n# M\n- b\n- h\n"], ["one of two equal lines removed", "- a\n- a\n", "- a\n", "- a\n- a\n- h\n"], ["an equal line beside the first", "- a\n", "- a\n- a\n", "- a\n- h\n"], ["the same added at two places", "- a\n- b\n", "- a\n- n\n- b\n", "- a\n- b\n- n\n"], ["ticked and written again unticked", "- [ ] a\n", "- [ ] a\n- b\n- [ ] a\n", "- [x] a\n"], ["both share some", "- a\n", "- a\n- n\n- g\n", "- a\n- h\n- n\n"],
+      ["a line added to an item that is gone", "- a\n- b\n  old\n- c\n", "- a\n- c\n", "- a\n- b\n  old\n  new\n- c\n"], ["a paragraph removed", "- a\n\nwords\n", "- a\n", "- a\n\nwords\n- h\n"], ["a block on both", "- a\n", "- a\n```\ng\n```\n", "- a\n```\nh\n```\n"], ["a comment on both", "- a\n", "- a\n<!-- g\n-->\n", "- a\n<!-- h\n-->\n"], ["a line that makes a heading", "- a\n", "- a\n\nDone\n----\n", "- a\n- h\n"],
+      ["a task: its state changed too", T, `${T}- g\n`, `${T}- h\n`.replace("open", "done")], ["a task: both ask something else", T, `${T}Needs you: a\n`, `${T}Needs you: b\n`]] as [string, string | null, string, string][]) is(what, was, g, h, null);
+    for (const [what, b] of [["no text", Buffer.from([45, 0, 10])], ["another encoding", Buffer.from("- \xe9\n", "latin1")]] as const) if (B.joinText("lines", Buffer.from("- a\n"), Buffer.from("- a\n- g\n"), b)) wrong.push(what);
+    const own = ["memory/MEMORY.md", "work/ideas/BACKLOG.md", "work/tasks/a.md", ".gitignore", "memory/a.md", "work/HANDOVER.md", "work/STATUS.md", "work/tasks/in/a.md", "x/memory/MEMORY.md", "work/tasks/a.txt", "BACKLOG.md"].map(B.kindOf); if (J(own) !== J(["lines", "lines", "lines", "git", ...Array(7).fill(null)])) wrong.push(J(own));
+    check("joining, by hand: what each side added, ticked or removed under headings both have is there, the same bytes whoever is first and joined again; in doubt nothing", !wrong.length, wrong.join("\n")); wrong = [];
+    is("moved under another heading, a line added", "## Now\n- ship it\n- b\n\n## Done\n- a\n", "## Now\n- ship it\n- b\n- new\n\n## Done\n- a\n", "## Now\n- b\n\n## Done\n- a\n- ship it\n", null);
+    is("a log's line a second time, another line", "Log:\n- tests passed\n- fix\n", "Log:\n- tests passed\n- fix\n- more\n", "Log:\n- tests passed\n- fix\n- tests passed\n", "Log:\n- tests passed\n- fix\n- more\n- tests passed\n");
+    is("another order, a line added", "- a\n- b\n- c\n", "- a\n- b\n- c\n- d\n", "- c\n- a\n- b\n", null);
+    { const D = "Log:\n- 2026-12-01 a\n", d = (n: string, w: string) => `- 2026-12-${n} ${w}\n`;
+      is("a log's entries by their day", D, `${D}${d("02", "g")}  more\n${d("05", "g")}`, `${D}${d("03", "h")}`, `${D}${d("02", "g")}  more\n${d("03", "h")}${d("05", "g")}`); is("each side's own order kept", D, `${D}${d("05", "g")}${d("02", "g2")}`, `${D}${d("03", "h")}`, `${D}${d("03", "h")}${d("05", "g")}${d("02", "g2")}`);
+      is("the rest of an item before a new one in it", "- k\n", "- k\n  which fails\n", "- k\n  - retried once\n", "- k\n  which fails\n  - retried once\n"); is("both go on with one item", "- k\n", "- k\n  g\n", "- k\n  h\n", null); }
+    check("joining: a log stays in the order of its days, and an item whole", !wrong.length, wrong.join("\n")); wrong = [];
+    check("joining: a line moved, put in another order or written a second time on one device is never dropped for what the other added", !wrong.length, wrong.join("\n")); wrong = [];
+    is("the same line under two new headings", "## A\n- k\n", "## A\n- k\n\n## B\n- [ ] release\n", "## A\n- k\n\n## C\n- [ ] release\n", null); is("the same line under two headings", "## A\n- k\n\n## B\n- l\n", "## A\n- k\n- release\n\n## B\n- l\n", "## A\n- k\n\n## B\n- l\n- release\n", "## A\n- k\n- release\n\n## B\n- l\n- release\n");
+    is("removed on one, the same words elsewhere on the other", "## A\n- review\n- k\n\n## B\n- z\n", "## A\n- k\n\n## B\n- z\n", "## A\n- review\n- k\n\n## B\n- z\n\n## C\n- review\n", null);
+    check("joining: equal words under several headings are several lines", !wrong.length, wrong.join("\n")); wrong = [];
+    is("a heading removed, a line added under it", "## Now\n- a\n\n## Done\n- b\n", "## Now\n- a\n- b\n", "## Now\n- a\n\n## Done\n- b\n- c\n", null); is("a line above the first heading that one removed", "- z\n", "## New\n- z\n", "- z\n- c\n", null);
+    check("joining: no line ends up under a heading it did not have", !wrong.length, wrong.join("\n")); wrong = [];
+    { // told by what is done with a text at each limit, and by the memory a program of its own needs: never by time
+      const long = (n: number) => `- ${"x".repeat(n - 3)}\n`, many = (n: number, w = "") => Array.from({ length: n }, (_, i) => `- ${w}${i}\n`).join(""), M = 1024 * 1024;
+      if (j(long(M - 9), `${long(M - 9)}- g\n`, `${long(M - 9)}- h\n`) === null) wrong.push("just under the size: not joined"); if (j(long(M + 1), `${long(M + 1)}- g\n`, `${long(M + 1)}- h\n`) !== null) wrong.push("over the size: joined"); if (j(many(20001), `${many(20001)}- g\n`, `${many(20001)}- h\n`) !== null) wrong.push("too many lines: joined");
+      if (j("- a\n", `- a\n${many(19000, "g")}`, `- a\n${many(900, "h")}`)?.length !== 4 + many(19000, "g").length + many(900, "h").length) wrong.push("many lines on both: not joined");
+      const peak = async (item: number, under: number) => {
+        const p = Bun.spawn([process.execPath, "-e", `const { joinText } = await import(${J(join(import.meta.dir, "..", "server", "notes-both.ts"))}); const was = "- " + "x".repeat(${item}) + "\\n" + Array.from({ length: ${under} }, (_, i) => "  l" + i + "\\n").join(""); const r = joinText("lines", Buffer.from(was), Buffer.from(was + "- g\\n"), Buffer.from(was + "- h\\n")); console.log(r?.length === was.length + 8);`], { stdout: "pipe", stderr: "pipe", windowsHide: true });
+        const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); if (out.trim() !== "true") wrong.push(`an item of ${item} with ${under} lines: ${out} ${err}`); return p.resourceUsage()!.maxRSS;
+      };
+      const small = await peak(10, 400), big = await peak(500_000, 400); if (big > 5 * small) wrong.push(`an item of 500 kB with 400 lines under it takes ${(big / small).toFixed(1)} times the memory of a small one`);
+    }
+    check("joining: a text over 1 MB or 20,000 lines stays two files, told before it is compared; a long item with many lines under it needs no more memory than its size", !wrong.length, wrong.join("\n"));
+    // 3000 pairs made by chance; what must hold is counted in the texts, not asked of the way they are joined. APAD_JOIN_SEED repeats a run
+    const seed = Number(process.env.APAD_JOIN_SEED) || randomBytes(4).readUInt32LE(); let x = seed; const rnd = (n: number) => { x = (x + 0x6d2b79f5) | 0; let t = Math.imul(x ^ (x >>> 15), 1 | x); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; };
+    const bad: string[] = [], count = { joined: 0, plain: 0, two: 0 }; let made = 0;
+    /** every line with its heading and the item it stands under */
+    const lines = (t: string) => { let head = "", item = ""; return t.split(/\r?\n/).filter((l) => l.trim()).map((l) => { if (/^(#|\w+:)/.test(l)) { head = l; item = ""; } else if (!l.startsWith(" ")) item = l.replace("[x]", "[ ]"); return `${head} | ${l.startsWith(" ") ? `${item} / ` : ""}${l}`; }); };
+    const times = (ls: string[]) => { const m = new Map<string, number>(); for (const l of ls) m.set(l, (m.get(l) ?? 0) + 1); return m; }, words = (l: string) => l.slice(l.indexOf(" | ") + 3).replace("[x]", "[ ]");
+    const inOrder = (part: string[], ls: string[]) => { let i = 0; for (const l of ls) if (l === part[i]) i++; return i === part.length; };
+    interface Part { head: string; items: string[][] }
+    for (let i = 0; i < 3000; i++) {
+      const wild = i % 3 === 0, few = rnd(4) === 0, fresh = (n: string) => `${n} ${++made}`; // few: words that come again and again
+      const item = () => [few && rnd(2) ? `- ${"abc"[rnd(3)]}` : fresh(rnd(2) ? "- [ ] do" : "- line"), ...(rnd(4) ? [] : [few ? "  more" : fresh("  more")])], part = (): Part => ({ head: fresh("## Part"), items: Array.from({ length: rnd(4) }, item) });
+      const was: Part[] = [{ head: rnd(2) ? "# List" : "Log:", items: Array.from({ length: rnd(5) }, item) }, ...Array.from({ length: rnd(3) }, part)], touched = new Set<string>(); let clean = true, moved = false;
+      const text = (ps: Part[], end: string, last: boolean) => ps.map((p) => [p.head, ...p.items.flat()].join(end)).join(end + end) + (last ? end : "");
+      const edit = (chance: boolean) => {
+        const ps = was.map((p) => ({ head: p.head, items: p.items.map((x) => [...x]) }));
+        for (let n = 1 + rnd(4); n--; ) {
+          const p = ps[rnd(ps.length)], at = rnd(p.items.length + 1), one = p.items[at], old = one && was.some((w) => w.items.some((o) => o[0] === one[0])), what = rnd(chance ? 9 : 4), alone = () => { if (touched.has(one[0])) clean = false; touched.add(one[0]); };
+          if (what < 2 || !one) p.items.splice(at, 0, item()); else if (what === 2) { if (old) { alone(); p.items.splice(at, 1); } } else if (what === 3) { if (old && one[0].includes("[ ]")) { alone(); one[0] = one[0].replace("[ ]", "[x]"); } }
+          else { clean = false; const q = ps[rnd(ps.length)]; if (what === 4) { p.items.splice(at, 1); q.items.splice(rnd(q.items.length + 1), 0, one); } else if (what === 5) one[one.length - 1] += ", changed"; else if (what === 6) p.items.splice(rnd(p.items.length + 1), 0, [...one]); else if (what === 7) ps.push({ head: fresh("## Part"), items: [[...one]] }); else if (ps.length > 1) { const k = 1 + rnd(ps.length - 1), [gone] = ps.splice(k, 1); if (rnd(2)) ps[k - 1].items.push(...gone.items); } }
+        }
+        return ps;
+      };
+      const [pg, ph] = [edit(wild), edit(wild && !!rnd(3))], ends = () => [rnd(8) ? "\n" : "\r\n", !!rnd(5)] as const, [w, g, h] = [was, pg, ph].map((p) => text(p, ...ends())), r = j(w, g, h); if (g === h) continue;
+      const fail = (why: string) => bad.push(`${i}, ${why}: ${J([w, g, h, r])}`), [W_, G_, H_] = [w, g, h].map(lines), [nW, nG, nH] = [W_, G_, H_].map(times), of = (m: Map<string, number>, l: string) => m.get(l) ?? 0;
+      for (const m of [nG, nH]) { const gone = new Set([...nW.keys()].filter((l) => of(m, l) < of(nW, l) && !(l.includes("[ ]") && m.has(l.replace("[ ]", "[x]")))).map(words)); if ([...m.keys()].some((l) => of(m, l) > of(nW, l) && gone.has(words(l)))) moved = true; }
+      if (j(w, h, g) !== r) fail("the other order gives other bytes"); if (clean && !wild && !few) { count.plain++; if (r === null) fail("plain and not joined"); } if (r === null) { count.two++; continue; }
+      count.joined++; if (moved) fail("joined though a line moved"); if (j(w, r, g) !== r || j(w, r, h) !== r) fail("joined again it is another");
+      const R_ = lines(r), nR = times(R_), want = (l: string) => { const [b, c, d] = [of(nW, l), of(nG, l), of(nH, l)]; return c === d || d === b ? c : c === b ? d : c > b && d > b ? Math.max(c, d) : NaN; };
+      for (const l of new Set([...W_, ...G_, ...H_, ...R_])) if (of(nR, l) !== want(l)) fail(`${J(l)} is there ${of(nR, l)} times, not ${want(l)}`);
+      for (const S of [G_, H_]) if (!inOrder(S.filter((l) => nR.has(l)), R_)) fail("another order than on a side"); if (r.includes("\r\n") && /[^\r]\n/.test(r)) fail("two kinds of line ends");
+    }
+    check(`joining, 3000 pairs by chance (seed ${seed}: ${count.joined} joined, ${count.two} left as two files, ${count.plain} plain ones, all joined): under each heading each line stands as often as it has to and in its order, or both files stay; the same bytes whoever is first, and joined again`, !bad.length && count.plain > 800 && count.two > 300, `${bad.length} ${bad.slice(0, 5).join("\n")}`);
+  }
+  { // the same in the notes of two devices, whichever syncs first
+    const T = "# Task: t\nState: open\n\nLog:\n- one\n", M = "# Memory\n\n- [Plan](plan.md): the plan\n- [Old](old.md): old\n", from = { "work/tasks/t.md": T, "work/tasks/u.md": T, "work/ideas/BACKLOG.md": "# Ideas\n- a\n- b\n", "work/HANDOVER.md": "one\n", "memory/MEMORY.md": M, "memory/plan.md": "one\n" }, wrong: string[] = [];
+    const desk = { "work/tasks/t.md": `${T}- desk\n`, "work/tasks/u.md": `${T}- desk\n`, "work/ideas/BACKLOG.md": "# Ideas\n- a\n- b\n- desk\n", "work/HANDOVER.md": "desk\n", "memory/MEMORY.md": `${M}- [Desk](desk.md)\n`, "memory/plan.md": "desk\n", "memory/desk.md": "d\n" }, lap = { "work/tasks/t.md": `${T}- lap\n`, "work/tasks/u.md": `${T}- lap\n`.replace("open", "done"), "work/ideas/BACKLOG.md": "# Ideas\n- a\n- lap\n", "work/HANDOVER.md": "lap\n", "memory/MEMORY.md": M.replace("- [Old](old.md): old\n", "- [Lap](lap.md)\n"), "memory/plan.md": "lap\n", "memory/lap.md": "l\n" };
+    for (const [first, second, a, b] of [[desk, lap, "desk", "lap"], [lap, desk, "lap", "desk"]] as [Files, Files, string, string][]) {
+      const k = await apart(from, second, first), r = await once(k), r2 = await once(k), two = "(from Cellar).md", line = raw(`- [plan (from Cellar)](<plan ${two}>) — second version, join it into the first (plan.md), then delete it and this line\n`), name = (x: string) => `- [${x === "desk" ? "Desk" : "Lap"}](${x}.md)\n`;
+      const want = { "work/tasks/t.md": `${T}- desk\n- lap\n`, "work/tasks/u.md": first["work/tasks/u.md"] as string, [`work/tasks/u ${two}`]: second["work/tasks/u.md"] as string, "work/ideas/BACKLOG.md": "# Ideas\n- a\n- desk\n- lap\n", "work/HANDOVER.md": `${a}\n`, [`work/HANDOVER ${two}`]: `${b}\n`, "memory/MEMORY.md": `# Memory\n\n- [Plan](plan.md): the plan\n${line}${name("desk")}${name("lap")}`, "memory/plan.md": `${a}\n`, [`memory/plan ${two}`]: `${b}\n`, "memory/desk.md": "d\n", "memory/lap.md": "l\n" };
+      if (!(r.ok && J([...r.c.both].sort()) === J([`memory/plan ${two}`, `work/HANDOVER ${two}`, `work/tasks/u ${two}`]) && same(r.f, want) && r2.ok && !r2.c.both.length && same(r2.f, want) && ["desk\n", "lap\n"].every((w) => k.history().includes(w)))) wrong.push(`${a} first: ${r.show} || again ${r2.show}`);
+    }
+    check("lists and logs of tasks changed on two devices are one file with the lines of both, whichever syncs first; a task whose state one changed, the hand-over and a file of the memory are two, and the memory's index names the second one, once; the next sync changes nothing", !wrong.length, wrong.join(" ## "));
+    { // nothing in common: both had notes before they met
+      const k = await apart({ "a.md": "a\n" }, { "work/ideas/BACKLOG.md": "# Ideas\n- both\n- c\n", "work/tasks/t.md": `${T}- c\n` }, { "work/ideas/BACKLOG.md": "# Ideas\n- both\n- d\n", "work/tasks/t.md": `${T}- d\n` }), r = await once(k);
+      check("made on both devices: a list and a task are two files each", r.ok && same(r.f, { "a.md": "a\n", "work/ideas/BACKLOG.md": "# Ideas\n- both\n- d\n", "work/ideas/BACKLOG (from Cellar).md": "# Ideas\n- both\n- c\n", "work/tasks/t.md": `${T}- d\n`, "work/tasks/t (from Cellar).md": `${T}- c\n` }), r.show); }
+    { // an index this device does not send is not written into: that would stop the sync of the whole project
+      const secret = `token = ${"gh" + "p_"}${"a1B2c3D4e5".repeat(4).slice(0, 36)}\n`, k = await apart(from, { "memory/plan.md": "lap\n", "memory/MEMORY.md": M + secret }, { "memory/plan.md": "desk\n" }), r = await k.cellar(), f = notes(k.Y);
+      check("a memory's index that is left out here gets no line for a second file, and the project syncs on", r.state === "synced" && f["memory/plan (from Cellar).md"] === "lap\n" && f["memory/MEMORY.md"] === M + secret, `${r.state} ${all(r)} ${J(f)}`); }
+  }
   { // a device name with signs a file name cannot hold; what a session is told
     const k = await pair({ "p.md": "p\n" }); await on(MY, () => N.keepDevice(k.y, { name: "A(b): c?" })); put(k.X, { "p.md": "pa\n" }); await k.attic(); put(k.Y, { "p.md": "pc\n" }); const r = await once(k), id = "1".repeat(40), name = (note: string, device: string, f = new Map<string, string>()) => B.secondName(base, f, note, device, id);
     const got = [name("a.b/x.y.md", "A/B: c?"), name(".hidden", "Attic"), name("ideas (from St. Ives)", "Attic"), name("a (from Desk (2)) 3.md", "Attic"), name("letter (from mum) draft.md", "Attic"), name("(from x).md", "Attic")], long = [name(`${"é".repeat(125)}.md`, "Attic"), name(`a.${"b".repeat(200)}`, "n".repeat(40))];
@@ -769,6 +868,7 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
 }
 /** An older APAD `O` beside this one `N`: folders made by either are read and written by both, nothing converted. */
 async function olderChecks(O: typeof N) {
+  const J_ = JSON.stringify;
   const at = (id: string) => ({ id, addresses: [id.replace("--", "/")] }), there = (id: string, f: string) => G(NB, "show", `p/${id}:${f}`).out;
   const w = (d: string, f: string, t: string) => writeFileSync(join(d, f), t);
   const olderStore = join(base, "older-store"), id = "ann--older", o = dev("older-desk"), n = { ...dev("older-pocket"), store: olderStore }, OM = mountOf(o), NM = mountOf(n); w(OM, ".here", "desk\n"); w(NM, ".here", "pocket\n");
@@ -781,14 +881,23 @@ async function olderChecks(O: typeof N) {
   check("older: both add to log.md and both keep both lines", r5.ok && r6.ok && [OM, NM].every((d) => ["old", "new"].every((l) => read(join(d, "log.md")).includes(l))), `${all(r5)} || ${all(r6)}`);
   w(OM, "a.md", "old\n"); await O.sync(o); w(NM, "a.md", "new\n"); const r7 = await N.sync(n), r8 = await O.sync(o), second = "a (from pocket).md";
   check("older: a note changed on both is two files for this version, and the older one receives them as an ordinary change", r7.state === "synced" && r7.both.join() === second && r8.ok && [OM, NM].every((d) => read(join(d, "a.md")) === "old\n" && read(join(d, second)) === "new\n") && G(OM, "rev-parse", "HEAD").out === G(NM, "rev-parse", "HEAD").out, `${all(r7)} || ${all(r8)}`);
-  w(NM, "a.md", "new 2\n"); await N.sync(n); w(OM, "a.md", "old 2\n"); const r9 = await O.sync(o), waits = there(id, "a.md") === "new 2" && read(join(OM, "a.md")) === "old 2\n", r10 = await N.sync(o), r11 = await N.sync(n);
-  check("older: a note the older version recorded and left to choose stops only that version; this one in the same folder keeps both and goes on", !r9.ok && waits && r10.ok && r10.both.join() === "a (from desk).md" && r11.ok && [OM, NM].every((d) => read(join(d, "a.md")) === "new 2\n" && read(join(d, "a (from desk).md")) === "old 2\n"), `${all(r9)} || ${all(r10)} || ${all(r11)}`);
+  const keeps = existsSync(join(older, "server", "notes-both.ts")); // that version keeps both versions by itself; the ones before it leave the choice to the user
+  if (!keeps) { w(NM, "a.md", "new 2\n"); await N.sync(n); w(OM, "a.md", "old 2\n"); const r9 = await O.sync(o), waits = there(id, "a.md") === "new 2" && read(join(OM, "a.md")) === "old 2\n", r10 = await N.sync(o), r11 = await N.sync(n);
+  check("older: a note the older version recorded and left to choose stops only that version; this one in the same folder keeps both and goes on", !r9.ok && waits && r10.ok && r10.both.join() === "a (from desk).md" && r11.ok && [OM, NM].every((d) => read(join(d, "a.md")) === "new 2\n" && read(join(d, "a (from desk).md")) === "old 2\n"), `${all(r9)} || ${all(r10)} || ${all(r11)}`); }
+  if (keeps) { // a task and a list: the older one alone settles them as two files; this one goes on from there and joins the next
+    const T = "# Task: t\n\nLog:\n- one\n", t = "work/tasks/t.md", b = "work/ideas/BACKLOG.md", both = (f: string) => [OM, NM].map((d) => read(join(d, f))); mkdirSync(join(NM, "work", "tasks"), { recursive: true }); mkdirSync(join(NM, "work", "ideas"), { recursive: true });
+    w(NM, t, T); w(NM, b, "- a\n- b\n"); await N.sync(n); await O.sync(o); w(NM, t, `${T}- new\n`); w(NM, b, "- a\n- b\n- new\n"); await N.sync(n); w(OM, t, `${T}- old\n`); w(OM, b, "- a\n- old\n");
+    const p1 = await O.sync(o), two = p1.both?.length === 2, p2 = await N.sync(n), seconds = "work/tasks/t (from desk).md", as = J_(both(t)) === J_([`${T}- new\n`, `${T}- new\n`]) && J_(both(seconds)) === J_([`${T}- old\n`, `${T}- old\n`]);
+    w(OM, t, `${T}- new\n- old 2\n`); w(OM, b, "- a\n- b\n- new\n- old 2\n"); const p3 = await O.sync(o); w(NM, t, `${T}- new\n- new 2\n`); w(NM, b, "- a\n- new\n- new 2\n"); const p4 = await N.sync(n), p5 = await O.sync(o);
+    check("older: it settles a task and a list as two files, this version receives them and changes nothing; the next change on both, met by this version, is joined, and the older one receives that as an ordinary change",
+      two && p2.ok && as && p3.ok && p4.ok && !p4.both.length && p5.ok && J_(both(t)) === J_(Array(2).fill(`${T}- new\n- new 2\n- old 2\n`)) && J_(both(b)) === J_(Array(2).fill("- a\n- new\n- new 2\n- old 2\n")), `${two} ${as} ${all(p1)} || ${all(p2)} || ${all(p3)} || ${all(p4)} || ${all(p5)} || ${J_(both(t))} ${J_(both(b))}`);
+  }
   const r12 = await O.init(n, at(id)), r13 = await O.init({ ...dev("older-third"), store: olderStore }, at("ann--older-two")), r14 = await N.init(o, at(id));
   const D = await import("../server/notes-devices"), names = () => G(NB, "ls-tree", "-r", "main", "devices").out;
   await N.keepDevice({ ...n, mount: OM }, { name: "Desk" }); const listed = names(); await O.init(n, at(id)); await O.init({ ...n, mount: OM }, at(id));
   check("older: it leaves the list of devices alone, and its versions are found by the name in `.here`", names() === listed && listed !== "" && D.deviceOf(D.readDevices(join(olderStore, "main")), { name: G(OM, "log", "-1", "--format=%an", h0).out, email: G(OM, "log", "-1", "--format=%ae", h0).out })?.name === "Desk", `${listed} ${names()}`);
   check("older: either version's clone of main serves the other, and init again changes nothing", r12.ok && r13.ok && r14.ok && !/could not be sent/.test(all(r12) + all(r13) + all(r14)) && G(NB, "cat-file", "-e", "main:projects/ann--older-two.json").code === 0, `${all(r12)} || ${all(r13)} || ${all(r14)}`);
-  if (existsSync(join(older, "server", "notes-portal.ts"))) await olderPortals();
+  if (existsSync(join(older, "server", "notes-portal.ts")) && !keeps) await olderPortals();
 }
 /** The portal of the version that asks per project, on one device, beside this one on another: what the new one sends by
  *  itself is a question there, and an address the new one registered is known there. */
