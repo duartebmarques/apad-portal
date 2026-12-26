@@ -1708,7 +1708,7 @@
     return startSession(p, id ? { mode: "resume", resumeId: id } : { mode: "continue" });
   }
   /** To do and Done. To do: what waits for the user, then what was begun, then what is planned, then the user's own wishes; not what an open session has, as that stands
-   *  above, and not what Claude suggests. null = not known yet; `more`: the Work page has something that neither list says; `unread`: and some of it could not be read */
+   *  above, and not what Claude suggests. null = not known yet; `more`: the Work page has something that neither list says; `unread`: and some of it could not be read; `failed`: APAD could not ask just now, what was known before still stands */
   function projWork(p) {
     const b = proj && proj.path === p.path && proj.board; if (!b) return proj && proj.path === p.path && proj.failed ? { failed: true } : null;
     const own = lastSessions.filter((s) => s.running && pkey(s.path) === pkey(p.path)), held = (c) => own.some((s) => s.workTask === c.id || s.id === c.session), task = (c) => c.kind === "task" && !!c.id, out = [], page = (c, list) => { openWork(p); openTask(c, list); };
@@ -1723,7 +1723,7 @@
     for (const c of b.planned.filter((x) => task(x) && x.state === "planned" && !held(x))) add(c, { says: IN_NEW, does: "Start", run: () => workBegin(c, p) });
     for (const i of b.planned.filter((x) => x.kind === "idea" && x.by === "user" && Number.isInteger(x.line) && /^[0-9a-f]{12}$/.test(x.sum))) { const c = { ...i, id: `idea ${i.sum}` }; if (!held(c)) add(c, { says: IN_NEW, does: "Start", run: () => wishBegin(c, p) }); }
     const done = b.done.filter((c) => task(c) && c.state === "done").map((c) => ({ key: `done ${c.id}`, title: c.title, at: c.byFile ? null : c.at, day: c.day, starts: !!c.conv, leads: c.conv ? "Go on with its session" : "Its page in this project's work", run: () => (c.conv ? goOn(p, c.conv) : page(c)) }));
-    return { noted: b.noted, todo: out, done, more: b.notes.length > 0 || b.planned.some((c) => c.by === "claude") || b.done.some((c) => c.state === "off"), unread: b.notes.some((n) => !n.left) };
+    return { failed: proj.failed, noted: b.noted, todo: out, done, more: b.notes.length > 0 || b.planned.some((c) => c.by === "claude") || b.done.some((c) => c.state === "off"), unread: b.notes.some((n) => !n.left) };
   }
   const IN_NEW = "Claude works on this in a new session.";
   $("launch-work").onclick = () => openWork(launchProject);

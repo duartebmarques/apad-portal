@@ -137,7 +137,7 @@ window.apadPanel = (app) => {
     const out = page ? (at ? drawProject(at, ses.filter((x) => app.project(x.s) && app.key(x.s.path) === app.key(at.path)), twin(at)) : []) : drawHome(all, loaded, ses, twin);
     if (page) text(calm, ""); hide(calm, !calm.textContent); order(list, page ? [] : out); order($("proj-now"), page ? out : []); for (const [k, g] of groups) if (!out.includes(g)) groups.delete(k);
     if (mine && document.activeElement !== had && had.isConnected) had.focus({ preventScroll: true }); // it moved under another heading
-    if (mine && (!had.isConnected || !had.getClientRects().length) && document.activeElement !== had) { const next = was && beside(was); if (next) next.focus(); else first().focus({ preventScroll: true }); } // its entry is gone
+    if (mine && (!had.isConnected || !had.getClientRects().length) && document.activeElement !== had && !(asking && had.matches("#talks .p-more"))) { const next = was && beside(was); if (next) next.focus(); else first().focus({ preventScroll: true }); } // its entry is gone
     below(); foot();
   }
   /** the sessions under their headings: those of all projects, or (`bare`) of the one whose page this is */
@@ -167,7 +167,7 @@ window.apadPanel = (app) => {
 
   // ---- a project's page: its sessions, or where one was last; what is to do and done; its earlier sessions, the first of them here and
   // all on a page of their own. app.js asks the server for it (`work`, `talks`) and says what a press does ----
-  const lines = new Map(), LISTED = 5, EARLIER = 3; let page = null, busy = ""; // page: { path, past: its earlier sessions are shown, tab, open: the to-do opened, top: how far its page was scrolled }
+  const lines = new Map(), LISTED = 5, EARLIER = 3; let page = null, busy = "", asking = false; // `asking`: Show older was pressed, it gives the focus on itself; page: { path, past: its earlier sessions are shown, tab, open: the to-do opened, top: how far its page was scrolled }
   /** what is pressed starts Claude: it says so until the session is there, and nothing else starts meanwhile */
   async function begin(key, run) { if (busy) return; busy = key; draw(); try { await run(); } finally { busy = ""; draw(); } }
   /** a line of a list: an earlier session, something done. `x`: { key, title, says: its day, name: the spoken one, run, starts } */
@@ -202,14 +202,14 @@ window.apadPanel = (app) => {
     if (on) {
       for (const [k, l] of [["todo", w.todo], ["done", w.done]]) { const b = $(`proj-tab-${k}`); text(b.querySelector("span"), String(l.length)); attr(b, "aria-selected", String(tab === k)); attr(b, "tabindex", tab === k ? "0" : "-1"); }
       if (page.open && !w.todo.slice(0, LISTED).some((x) => x.key === page.open)) page.open = "";
-      listed($("proj-todo"), w.todo, todo, w.todo.length ? "" : w.unread ? "Not everything that is noted here could be read." : "Nothing is noted here.", w.more, p); listed($("proj-done"), w.done.map((x) => { const says = !x.at ? "" : x.day && dayOf(x.at) >= dayOf(now()) ? "today" : stamp(x.at); return { ...x, says, name: `${x.title}, done${says && ` ${says}`}. ${x.leads}` }; }), lineOf, w.done.length ? "" : "Nothing is finished yet.", w.more, p);
+      listed($("proj-todo"), w.todo, todo, w.todo.length ? "" : w.unread ? "Not everything that is noted here could be read." : "Nothing is noted here.", w.more, p); listed($("proj-done"), w.done.map((x) => { const says = !x.at ? "" : x.day && dayOf(x.at) >= dayOf(now()) ? "today" : stamp(x.at); return { ...x, says: says === "today" ? "Today" : says, name: `${x.title}, done${says && ` ${says}`}. ${x.leads}` }; }), lineOf, w.done.length ? "" : "Nothing is finished yet.", w.more, p);
     }
     // its earlier sessions
     const row1 = (c) => lineOf({ key: `talk ${c.id}`, title: c.title, says: stamp(c.at), name: `${c.title}, ${stamp(c.at)}. Go on with this session`, starts: true, run: () => app.goOn(p, c.id) }), past = $("proj-past"), left = !T.next ? rest.length : p.conversations === null ? null : Math.max(rest.length, p.conversations - T.shown - (top ? 1 : 0));
     hide(past, !rest.length); text($("proj-past-h").querySelector("span"), left === null ? "" : String(left)); hide($("proj-all"), rest.length <= EARLIER && !T.next); $("proj-all").onclick = () => earlier(true);
     const box = $("talks"), more = box.querySelector(".p-more") || button("p-more"), note = box.querySelector(".p-note"), say = T.failed ? "The earlier sessions could not be read. APAD tries again by itself." : ""; if (!more.isConnected) note.before(more);
     order(past.querySelector("ul"), page.past ? [] : rest.slice(0, EARLIER).map(row1)); order(box.querySelector("ul"), page.past ? rest.map(row1) : []); text($("proj-past-say"), say); hide($("proj-past-say"), !say); text(note, say); hide(note, !say);
-    hide(more, !T.next); text(more, "Show older"); more.onclick = async () => { const n = rest.length; await app.older(); if (page && page.past) { const l = box.querySelectorAll("li"); if (document.activeElement === document.body || document.activeElement === more) { const to = l[n] || (more.hidden && l[l.length - 1]); if (to) to.querySelector("button").focus({ preventScroll: true }); } } };
+    hide(more, !T.next); text(more, "Show older"); more.onclick = async () => { const n = rest.length; asking = true; try { await app.older(); } finally { asking = false; } if (page && page.past) { const l = box.querySelectorAll("li"); if (document.activeElement === document.body || document.activeElement === more) { const to = l[n] || (more.hidden && l[l.length - 1]); if (to) to.querySelector("button").focus({ preventScroll: true }); } } };
     for (const [k, l] of lines) if (!l.isConnected) lines.delete(k);
     return page.past ? [] : headings(ses, true);
   }
@@ -346,6 +346,7 @@ window.apadPanel = (app) => {
       panel.classList.toggle("lost", !!since); lostSince = since; for (const b of [...panel.querySelectorAll("button, input"), ...$("keys").querySelectorAll("button:not([data-k=hide], [data-k=select])")]) attr(b, "aria-disabled", since ? "true" : null); draw();
     }
     hide(note, !since); if (since) { const l = words.map((t, i) => [i ? "p" : "b", t]); if (note.textContent !== words.join("")) note.replaceChildren(...l.map(([tag, t]) => mk(tag, "", t))); }
+    below(); // the note takes room: there can be more below now
   }
   for (const ev of ["click", "beforeinput"]) panel.addEventListener(ev, (e) => { if (lostSince) { e.preventDefault(); e.stopPropagation(); } }, true);
 

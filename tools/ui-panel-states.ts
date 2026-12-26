@@ -47,7 +47,7 @@ export const asks = (min: number, ...text: string[]) => ({ ...TURN, s: "ask", wh
 export const done = (t: number, text: string[] | null = null) => ({ ...TURN, s: "done", at: t, text }), broke = (t: number, text: string | null, x: object = {}) => ({ ...TURN, s: "done", what: "error", error: "server_error", at: t, text: text ? [text] : null, ...x });
 const gone = (p: string, title: string | null, t: number, x: object = {}) => session(p, title, null, { running: false, state: "ended", endedAt: new Date(t).toISOString(), exitCode: 0, ...x });
 const seen = (p: string, title: string | null, t: number, x: object = {}) => session(p, title, done(t), { seenAt: t, ...x });
-const disk = (min = 4) => session("home-lab", "Set up the two new disks", asks(min, "Which disk should I set up first?"), { claudeSessionId: uuid(1) }), subs = () => session("film-export", "Subtitles in two languages", works(1), { claudeSessionId: uuid(1) });
+const disk = (min = 4) => session("home-lab", "Set up the two new disks", asks(min, "Which disk should I set up first?"), { claudeSessionId: uuid(101) }), subs = () => session("film-export", "Subtitles in two languages", works(1), { claudeSessionId: uuid(201) });
 const tax = () => session("tax-letters", "Letter to the tax office", asks(11, "May I read the folder “Scans 2025”? The letter you mean is not in this project."));
 const failed = () => session("bike-log", "Rides from the old watch", broke(at(25, 14, 12), "Claude could not be reached. Open the session to try again.")), result = (p: string, title: string, h: number, m: number) => session(p, title, done(at(25, h, m)));
 export const usage = (five: number | null, more: object = {}, x: object = {}) => ({ billing: "subscription", now: NOW, sessions: {}, native: { state: "ok" }, account: five === null ? null : { at: NOW - MIN, from: "native", fiveHour: { pct: five, resetsAt: RESET }, sevenDay: { pct: 9, resetsAt: at(28, 9) }, models: [], ...more }, ...x });
@@ -64,11 +64,12 @@ export const board = (x: { waiting?: Card[]; progress?: Card[]; planned?: Card[]
 export interface Holds { board: ReturnType<typeof board>; talks: { id: string; title: string | null; mtime: number }[] }
 const OLD: [string, number][] = [["A first look at the old files", at(17, 9)], ["Why is the list empty on Mondays?", at(11, 9)], ["Colours for the evening", at(2, 9)], ["Make the search faster", at(-2, 9)], ["Names for the parts", at(-5, 9)], ["A plan for the first version", at(-10, 9)], ["Move everything to the new folder", at(-11, 9)], ["Start", at(-12, 9)]];
 /** `n` earlier sessions after the last one, the sample's titles over and over with a number from the second round on */
-export const talksOf = (last: string, when: number, n: number) => [{ id: uuid(1), title: last, mtime: when }, ...Array.from({ length: n }, (_, i) => ({ id: uuid(i + 2), title: `${OLD[i % 8][0]}${i > 7 ? ` (${Math.floor(i / 8) + 1})` : ""}`, mtime: OLD[i % 8][1] - Math.floor(i / 8) * 30 * 86400e3 }))];
+/** `from`: the first id; a conversation is in one project only */
+export const talksOf = (last: string, when: number, n: number, from = 1) => [{ id: uuid(from), title: last, mtime: when }, ...Array.from({ length: n }, (_, i) => ({ id: uuid(from + i + 1), title: `${OLD[i % 8][0]}${i > 7 ? ` (${Math.floor(i / 8) + 1})` : ""}`, mtime: OLD[i % 8][1] - Math.floor(i / 8) * 30 * 86400e3 }))];
 const tasks = (l: string[]) => l.map((t, i) => card(`plan-${i + 1}`, t)), over = (l: [string, number, string?][]) => l.map(([t, d, conv], i) => card(`ready-${i + 1}`, t, "done", { at: at(d, 0), day: true, ...(conv && { conv }) }));
 const holdsOf = (name: string): Holds => ({
-  "home-lab": { board: board({ planned: tasks(["Nightly copy to the second disk", "Mail me when a disk fails"]), done: over([["Quiet fans at night", 22, uuid(2)], ["Fixed address for the server", 17]]) }), talks: talksOf("Set up the two new disks", ago(4), 13) },
-  "film-export": { board: board({ planned: tasks(["Smaller files for the phone"]), done: over([["Export in 4K", 20], ["Chapters from markers", 12]]) }), talks: talksOf("Subtitles in two languages", ago(1), 5) },
+  "home-lab": { board: board({ planned: tasks(["Nightly copy to the second disk", "Mail me when a disk fails"]), done: over([["Quiet fans at night", 22, uuid(102)], ["Fixed address for the server", 17]]) }), talks: talksOf("Set up the two new disks", ago(4), 13, 101) },
+  "film-export": { board: board({ planned: tasks(["Smaller files for the phone"]), done: over([["Export in 4K", 20], ["Chapters from markers", 12]]) }), talks: talksOf("Subtitles in two languages", ago(1), 5, 201) },
   "recipe-box": { board: board({ planned: [...tasks(["Scale a recipe to more people", "Photo for each recipe", "Import from a web page"]), wish(4, "Print on one page")], done: over([["Search by ingredient", 19, uuid(3)], ["Shopping list", 12], ["Dark colours", 2]]) }), talks: talksOf("Sort the shopping list by aisle", at(24, 18), 8) },
   "family-photo-archive-1987-to-2024": { board: board({ planned: tasks(["Find photographs that are in the archive twice and ask me before one of them is deleted", "Read the date from the back of the scanned prints"]), done: over([["First version", 2]]) }), talks: talksOf(LONG, at(24, 12), 111) },
   "letters-to-anna": { board: board({ noted: false }), talks: [] },
@@ -144,10 +145,10 @@ export const HOMES: Record<string, () => State> = {
   "project-busy-done": () => ({ what: "more done than stands there", ...calm({ page: "garden-planner", holds: { "garden-planner": BUSY }, tab: "done" }) }),
   "project-nothing-noted": () => ({ what: "a project with notes in which nothing is open", ...calm({ page: "bike-log", holds: { "bike-log": { board: board({}), talks: talksOf("Rides from the old watch", at(21, 9), 1) } } }) }),
   "project-loading": () => ({ what: "a project's page while APAD reads what is to do and its earlier sessions", ...calm({ hold: true }) }),
-  "project-unread": () => ({ what: "what is to do and the earlier sessions could not be read", ...calm({ broken: true }) }),
+  "project-unread": () => ({ what: "what is to do and the earlier sessions could not be read", ...calm({ page: "tax-letters", broken: true }) }),
   "project-lost": () => ({ what: "APAD does not answer while a project's page is open", ...calm({ lost: true }) }),
   "project-menu": () => ({ what: "the menu of a session on its project's page", ...day({ page: "home-lab", menu: "Which disk" }) }),
-  "past-sessions-many": () => ({ what: "27 earlier sessions: the end of the first page, with Show older", ...calm({ past: true, end: true, holds: { "recipe-box": { ...holdsOf("recipe-box"), talks: talksOf("Sort the shopping list by aisle", at(24, 18), 27) } } }) }),
+  "past-sessions-many": () => ({ what: "27 earlier sessions: the end of the first page, with Show older", ...calm({ page: "bike-log", past: true, end: true, holds: { "bike-log": { ...holdsOf("bike-log"), talks: talksOf("Rides from the old watch", at(21, 9), 27) } } }) }),
   "page-asks": () => ({ what: "no session open while one asks: its question and the way there", ...day({ on: undefined, shut: true }) }),
   "page-limit": () => ({ what: "a limit near its end, on a phone with the panel shut", ...day({ usage: usage(92), shut: true }) }),
   "page-limit-no-session": () => ({ what: "the same with no session open", projects: few(), sessions: [], usage: usage(92), shut: true }),
