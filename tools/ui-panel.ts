@@ -145,3 +145,5 @@ export const ruleWhy = (name: string) => `(${ruleOf(name)}?.querySelector('.pr-w
 export const ruleButton = (name: string) => `${ruleOf(name)}?.querySelector('.rd-now')`;
 /** Choose…, Save… or Update rules… of a project: the one dialog. */
 export const openRuleOf = (name: string) => click(`${ruleOf(name)}.querySelector('.rd-now')`);
+/** The Work page of a project, from the project's dialog, which is closed behind it. */
+export const openWork = (name: string) => `(()=>{${openProjectPage(name)};${click(projectWorkButton)};${closeProject};return 1})()`;
