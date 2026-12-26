@@ -122,7 +122,7 @@ try {
   const openSession = async (p: Page) => {
     await p.waitFor(firstSession, 8000);
     await p.ev(`${openFirstSession}`);
-    await p.waitFor("document.getElementById('term').querySelector('.xterm-screen')", 5000);
+    await p.waitFor("document.getElementById('term').querySelector('.xterm-screen')&&window.apad.terminalReady()", 5000); // attached: what its program asks now, a page answers
     await Bun.sleep(800);
   };
   await openSession(p1);

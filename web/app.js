@@ -139,7 +139,7 @@
   // xterm.js answers queries (DA, DSR/CPR, DECRQM, OSC colour, DECRQSS, size reports) by "typing" the
   // reply. Replies must reach the program exactly once per query: never for queries inside a replay
   // (asked long ago), and only from the one viewer the server names responder (several tabs).
-  let replaying = false, responder = true;
+  let replaying = false, responder = true, replayed = null; // replayed: the connection whose session stands in the terminal
   const suppress = () => replaying || !responder;
   const P = term.parser;
   for (const id of [{ final: "c" }, { prefix: ">", final: "c" }, { prefix: "=", final: "c" }, { final: "n" }, { prefix: "?", final: "n" },
@@ -453,7 +453,7 @@
   }
   function closeSelect() { const v = $("selview"); if (!v || v.hidden) return; v.hidden = true; document.body.classList.remove("selecting"); $("keys").querySelector('[data-k="select"]').classList.remove("on"); getSelection().removeAllRanges(); if (selWasFocused) term.focus(); }
   window.apad.openSelect = openSelect; window.apad.closeSelect = closeSelect;
-  window.apad.attachId = (id) => { const s = lastSessions.find((x) => x.id === id); if (s) attach(s); return !!s; }; // tests
+  window.apad.attachId = (id) => { const s = lastSessions.find((x) => x.id === id); if (s) attach(s); return !!s; }; window.apad.terminalReady = () => !!ws && replayed === ws; // tests
 
   // ---- touch key bar (QA-03): sends exactly the bytes the hardware key would ----
   let ctrlArmed = false;
@@ -977,7 +977,7 @@
         term.reset(); stale(!m.running); ptySize = { cols: m.cols, rows: m.rows }; sizeHint();
         if (m.running) banner("");
       } // scrollback replay follows, then "replayed"
-      else if (m.type === "replayed") term.write("", () => { if (ws === sock) replaying = false; });
+      else if (m.type === "replayed") term.write("", () => { if (ws === sock) { replaying = false; replayed = sock; } });
       else if (m.type === "role") responder = !!m.responder;
       else if (m.type === "size") { ptySize = { cols: m.cols, rows: m.rows }; sizeHint(); }
       else if (m.type === "exit") { wantOpen = false; stale(true); if (current) { current.state = m.state; current.exitCode = m.code; current.running = false; showCode(""); endedBanner(current); } try { renderGetStarted(); } catch {} } // QG-16: the folded chip unfolds once nothing runs
@@ -4262,7 +4262,7 @@
     events = sock;
     sock.onmessage = (ev) => {
       let m; try { m = JSON.parse(ev.data); } catch { return; }
-      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); followJobs(m.jobs); panel.draw(); foreignSessions = m.foreign || []; renderParallel(); if (work) workShown(); }
+      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); followJobs(m.jobs); panel.draw(); foreignSessions = m.foreign || []; renderParallel(); if (work) workShown(); if ($("launch").open && launchProject) loadMockups(launchProject); /* what was told of them before this connection */ }
       else if (m.type === "git") setGit(m.git);
       else if (m.type === "backup") setCopy(m.path, m.copy); // D132
       else if (m.type === "work") { if (work && pkey(work.p.path) === pkey(m.path)) askWork(); } // D139
