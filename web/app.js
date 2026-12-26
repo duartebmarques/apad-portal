@@ -3382,7 +3382,7 @@
   // `seen` is a day without a time: read as this place's day, not as midnight in London
   const nDay = (s) => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(s || ""); if (!m) return "unknown"; const d = new Date(+m[1], m[2] - 1, +m[3]), n = new Date();
     return d.toDateString() === n.toDateString() ? "today" : d.toLocaleDateString(undefined, d.getFullYear() === n.getFullYear() ? { month: "short", day: "numeric" } : { dateStyle: "medium" }); };
-  const N_LEAD = "Private notes are each project's working notes, what Claude remembers about it (unless you left that out), and the record of its tasks (task titles, which steps ran, how each ended and why): they never go into the project itself, and APAD keeps them the same on your devices through a private GitHub repository.";
+  const N_LEAD = "Private notes are each project's working notes, what Claude remembers about it, and the record of its tasks (task titles, which steps ran, how each ended and why): they never go into the project itself, and APAD keeps them the same on your devices through a private GitHub repository.";
   const N_EVERY = [[5, "every 5 minutes"], [15, "every 15 minutes"], [60, "every hour"], [0, "never"]];
 
   // nav: the menu was opened on another page, only its line is needed (while off, the server then looks at nothing)
@@ -3616,7 +3616,7 @@
       ...list(`Stay on this computer (${n.stay})`, memoryFiles.filter((p) => p.stay.length).map((p) => [p.name, `${nNames(p.stay)}: ${p.doubt ? "Claude Code's folder for this project may also hold what belongs to another one" : p.stay.length === 1 ? "looks like it holds a password or key" : "look like they hold a password or key"}`]))];
   }
   function nMain() {
-    return [nEl("p", "m-lead", "Each project's working notes, what Claude remembers about it (unless you left that out), and the record of its tasks (task titles, which steps ran, how each ended and why), the same on all your devices. They never become part of the project itself."), nTrouble(), nHead(), nErr("sync"), ...(nHalted() ? [] : [nEvery(), nErr("every")]), ...nMemory(), nProjects(),
+    return [nEl("p", "m-lead", "Each project's working notes, what Claude remembers about it, and the record of its tasks (task titles, which steps ran, how each ended and why), the same on all your devices. They never become part of the project itself."), nTrouble(), nHead(), nErr("sync"), ...(nHalted() ? [] : [nEvery(), nErr("every")]), ...nMemory(), nProjects(),
       nDevices(), nEl("div", "notes-end", notes.trouble && ["gone", "public", "taken", "account"].includes(notes.trouble.kind) ? null : nGithub(`${notes.repo ? notes.repo.name : ""} on GitHub`), nErr("off"),
         nRow(nBtn("Turn off private notes", { k: "off", post: true, wait: "Turning off…" }, async () => {
           if (await ask(`Turn off private notes on ${nMe()}?\nThe notes stay here. They are no longer sent or received. Projects you stopped stay stopped. Your other devices and the GitHub repository are not changed.`, "Turn off")) nPost("on", { on: false }, "off", () => { nReset(); nSay("Private notes are off."); nDraw("on"); }); else nDraw("off");
