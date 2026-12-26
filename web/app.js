@@ -217,7 +217,7 @@
   }
   $("term").addEventListener("dragover", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
   $("term").addEventListener("drop", (e) => { const f = filesOf(e.dataTransfer); if (f.length) { e.preventDefault(); attachFiles(f); } });
-  $("attach").onclick = () => $("attach-file").click();
+  const pickFiles = () => { if (!panel.isLost()) $("attach-file").click(); }; $("attach").onclick = pickFiles; // on a phone it stands behind the dots
   $("attach-file").onchange = () => { const f = [...$("attach-file").files]; $("attach-file").value = ""; attachFiles(f); };
 
   // ---- touch scrolling (D89) ----
@@ -492,17 +492,15 @@
   // pointerdown default = focus change → would steal focus from xterm and close the soft keyboard
   $("keys").addEventListener("pointerdown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
   $("keys").addEventListener("mousedown", (e) => e.preventDefault());
-  $("keys").addEventListener("click", (e) => { const b = e.target.closest("button[data-k]"); if (b) barKey(b.dataset.k); });
+  $("keys").addEventListener("click", (e) => { const b = e.target.closest("button[data-k]"); if (b && !b.getAttribute("aria-disabled")) barKey(b.dataset.k); });
   const autoKeys = () => matchMedia("(pointer: coarse), (max-width: 720px)").matches;
   function setKeysPref(on) { try { localStorage.setItem("apad.keys", on ? "1" : "0"); } catch {} applyKeys(); }
   function applyKeys() {
     let pref = null; try { pref = localStorage.getItem("apad.keys"); } catch {}
     const show = pref === null ? autoKeys() : pref === "1";
     document.body.classList.toggle("keys-on", show);
-    $("keys-toggle").setAttribute("aria-pressed", String(show));
     doFit();
   }
-  $("keys-toggle").onclick = () => setKeysPref(!document.body.classList.contains("keys-on"));
   matchMedia("(pointer: coarse), (max-width: 720px)").addEventListener("change", applyKeys);
 
   let fitTimer = null;
@@ -566,12 +564,14 @@
   function pageMenu() {
     const s = current; if (!s) return null; const su = usage && usage.sessions[s.id], rc = s.running ? s.rc : null, g = pageGit(), o = pageOthers();
     const cost = su && su.costUsd != null ? `${money(su.costUsd)}${usage.billing === "api" ? " on your API key" : ", not billed"}` : "";
-    return { label: "This session", items: [
+    const phone = matchMedia("(max-width: 720px)").matches, on = document.body.classList.contains("keys-on"), keys = { id: "keys", label: on ? "Hide the keys" : "Show the keys", sub: "Esc, Tab, arrows and more", run: () => setKeysPref(!on) };
+    return { label: "This session", of: s.id, items: [
+      ...(phone && s.running ? [{ label: "Attach files", sub: "Pictures or any other, for Claude", run: pickFiles }] : []), ...(phone ? [keys] : []),
       { label: (su && su.model) || "Model not known yet", sub: su && (su.ctxPct != null || cost) ? [su.ctxPct == null ? "" : `Context ${pct(su.ctxPct).replace("%", " %")} full`, cost].filter(Boolean).join(" · ") : "Context and cost come with Claude's first answer", run: openUsageBox },
       ...(gsWaits ? [{ label: "Get started", sub: gsWaits, tone: "warn", run: () => { gsOpen = true; renderGetStarted(); } }] : []),
       ...(o.n ? [{ label: "Others at work", sub: othersWords(o), tone: strangers(o) ? "warn" : "", run: othersNote }] : []),
       ...(g ? [{ label: "Git", sub: gitWords(g), tone: gitOdd(g) ? "warn" : "", run: () => actionTopnote(esc(g.text), gitActions(g)) }] : []),
-      ...(rc ? [{ label: "Remote Control", sub: !rc.on ? "Off for this session" : rc.link ? "On: use it in the Claude app" : "Asked for, not connected yet", run: () => rcSay(rc) }] : []) ] };
+      ...(rc ? [{ label: "Remote Control", sub: !rc.on ? "Off for this session" : rc.link ? "On: use it in the Claude app" : "Asked for, not connected yet", run: () => rcSay(rc) }] : []), ...(phone ? [] : [keys]) ] };
   }
   function rcSay(rc) {
     if (rc.on && rc.link) { if (/^https:\/\//.test(rc.link)) window.open(rc.link, "_blank", "noopener"); return; }
@@ -1065,20 +1065,26 @@
   /** no numbers can come at all, and why */
   const usageBlocked = (nat) => (info.claude && (info.claude.statusLineBlocked || (info.claude.missingCaps || []).includes("settings") || info.claude.state === "rejects-flags") && nat.state !== "ok"
     ? info.claude.statusLineBlocked || (info.claude.state === "rejects-flags" ? "the Claude command does not accept APAD's options" : "this Claude Code is too old to report it to APAD") : "");
-  /** the panel's foot: `main` and `sub` = its two lines, `pct` = its ring (null = none), `near` = the card above the foot says it */
+  /** The limits whose number says something (one that cannot be right, or of a window that is over, does not), as [name, window]; and `reached`,
+   *  the one that counts when some are at 100 %: that of the account before a model's (Claude can go on with another), and of several the latest reset */
+  function limitsNow() {
+    const { a } = usageNow(), all = !a ? [] : [["5-hour limit", a.fiveHour, SPAN["5h"]], ["weekly limit", a.sevenDay, SPAN.week], ...(a.models || []).map((m) => [`limit for the model ${m.name}`, m, SPAN.week])];
+    const known = all.filter(([, x, span]) => x && x.pct >= 0 && x.pct <= 1000 && !(x.resetsAt && (x.resetsAt <= now() || x.resetsAt - now() > span * 1.1)));
+    const full = known.filter(([, x]) => x.pct >= 100), whole = full.filter(([, x]) => !x.name), end = ([, x]) => x.resetsAt || Infinity;
+    return { known, reached: (whole.length ? whole : full).reduce((p, q) => (!p || end(q) > end(p) ? q : p), null) };
+  }
+  const resetWhen = (x) => (x.resetsAt ? clock(x.resetsAt, x.resetsAt - now() > 20 * 3600e3 ? { weekday: "short" } : undefined) : "");
+  /** the panel's foot: `main` and `sub` = its two lines ("" = nothing to say before the first session), `pct` = its ring (null = none), `near` = the card above the foot says it */
   function footUsage() {
-    const { a, api, busy, noplan, offline, nat } = usageNow();
+    const { a, api, busy, noplan, offline, nat } = usageNow(), { known, reached } = limitsNow();
+    if (!known.length && !lastSessions.length && !lastProjects.projects.some((p) => p.last)) return { main: "", sub: "", pct: null };
     if (api && !a) return { main: "No plan limits", sub: "Paid with your API key", pct: null };
-    // a number that cannot be right, or of a window that is over, says nothing
-    const known = !a ? [] : [["5-hour limit", a.fiveHour, SPAN["5h"]], ["weekly limit", a.sevenDay, SPAN.week], ...(a.models || []).map((m) => [`${m.name} limit`, m, SPAN.week])]
-      .filter(([, x, span]) => x && x.pct >= 0 && x.pct <= 1000 && !(x.resetsAt && (x.resetsAt <= now() || x.resetsAt - now() > span * 1.1)));
-    if (!known.length) return { main: "5-hour limit: not known", sub: a || busy || (!noplan && (nat.state === "idle" || !nat.state)) ? "Asking Claude Code…" : "Sessions work as usual", pct: null };
-    const [name, x] = known.sort((p, q) => q[1].pct - p[1].pct)[0], age = now() - a.at, old = age > 3600e3, pct = Math.round(x.pct), left = x.resetsAt ? x.resetsAt - now() : null, big = name.replace(/^./, (c) => c.toUpperCase());
-    const at = left === null ? "" : clock(x.resetsAt, left > 20 * 3600e3 ? { weekday: "short" } : undefined);
-    if (x.pct >= 90 && !old && !offline) return x.pct >= 100
+    if (!known.length) return { main: "5-hour limit: not known", sub: !a && usageBlocked(nat) ? "Claude Code cannot tell" : a || busy || (!noplan && (nat.state === "idle" || !nat.state)) ? "Asking Claude Code…" : "Sessions work as usual", pct: null };
+    const [name, x] = reached || known.sort((p, q) => q[1].pct - p[1].pct)[0], age = now() - a.at, old = age > 3600e3, pct = Math.round(x.pct), left = x.resetsAt ? x.resetsAt - now() : null, big = name.replace(/^./, (c) => c.toUpperCase()), at = resetWhen(x);
+    if (x.pct >= 100 ? at || !old : x.pct >= 90 && !old && !offline) return x.pct >= 100
       ? { near: true, pct: 100, main: `${big} reached`, sub: `${x.name ? `Claude can go on with another model: type /model in the session. ${x.name} is back` : "Claude can work again"} ${at ? `from ${at}` : "after the reset"}.${x.name ? "" : " Your sessions stay as they are."}` }
       : { near: true, pct, main: `${pct} % of your ${name} used`, sub: `At 100 % ${x.name ? `${x.name} stops` : "Claude pauses"}${at ? ` until ${at}` : ""}.` };
-    return { main: `${big}: ${pct} % used`, sub: offline ? "" : old ? `As of ${dur(age).split(" ")[0].replace(/(\d)([a-z])/, "$1 $2")} ago` : at ? `Resets ${left > 20 * 3600e3 ? "" : "at "}${at}` : "", pct };
+    return { main: `${x.name ? `Model ${x.name}` : big}: ${pct} % used`, sub: offline ? "" : old ? `As of ${dur(age).split(" ")[0].replace(/(\d)([a-z])/, "$1 $2")} ago` : at ? `Resets ${left > 20 * 3600e3 ? "" : "at "}${at}` : "", pct };
   }
   function openUsageBox() { if (!$("usage-box").open) $("usage-box").showModal(); drawUsageBox(); }
   function renderUsage() { panel.foot(); drawUsageBox(); }
@@ -1090,7 +1096,9 @@
     if (!x) return row("not reported", "");
     if (left !== null && left <= 0) return row("reset", `It started again ${clock(x.resetsAt, { weekday: "short" })}. The new number comes with the next answer.`);
     if (!(x.pct >= 0 && x.pct <= 1000) || (left !== null && left > span * 1.1)) return row("not known", "Claude Code gave a number that cannot be right.");
-    const at = left === null ? "" : clock(x.resetsAt, left > 20 * 3600e3 ? { weekday: "short" } : undefined), into = !old && x.into && now() - x.into.at < 15 * 60e3 ? `. Now at ${esc(x.into.text)}` : "", { cls, flag } = limitSign(x.pct), kind = cls + (old ? " old" : "");
+    const at = resetWhen(x), into = !old && x.into && now() - x.into.at < 15 * 60e3 ? `. Now at ${esc(x.into.text)}` : "", { cls, flag } = limitSign(x.pct), kind = cls + (old ? " old" : "");
+    const { reached } = limitsNow(), other = reached && reached[1] !== x && !reached[1].name; // while a later limit holds, the reset of this one alone frees nothing
+    if (x.pct >= 100 && other) return row(`${flag}limit reached`, `${at ? `Resets ${left > 20 * 3600e3 ? "" : "at "}${at}, in ${dur(left)}. ` : ""}Claude can work again ${reached[1].resetsAt ? `from ${resetWhen(reached[1])}` : "later"}, when the ${reached[0]} has reset${x.name ? "" : " too"}.`, x.pct, kind);
     if (x.pct >= 100) return row(`${flag}limit reached`, `${x.name ? `Type /model in the session to go on with another model. ${esc(x.name)} is back` : "Claude can work again"}${at ? ` from ${at}, in ${dur(left)}` : " after the reset"}.`, x.pct, kind);
     return row(`${flag}${Math.round(x.pct)}% used`, at ? `Resets ${left > 20 * 3600e3 ? "" : "at "}${at}, in ${dur(left)}${into}${x.pct >= 90 && !old ? `. At 100% ${x.name ? `${esc(x.name)} stops` : "Claude pauses"} until then` : ""}.` : "", x.pct, kind);
   }
@@ -1120,7 +1128,7 @@
   function setSessions(list) {
     const ends = list.map((s) => `${s.id} ${s.running} ${s.turn && s.turn.s === "done" ? s.turn.at : ""}`).join(); // a session started or ended, or a turn did
     if (endsSeen !== null && endsSeen !== ends) lookAgain(); endsSeen = ends;
-    lastSessions = list; if (info.update) renderUpdateNote(); // how many the restart paused
+    const had = !!current && lastSessions.some((s) => s.id === current.id); lastSessions = list; if (info.update) renderUpdateNote(); // how many the restart paused
     // R10: a finished "Update APAD" task → offer the restart right away
     const upd = list.find((s) => s.taskId === "update" && s.state === "ended" && s.exitCode === 0 && (!info.startedAt || s.endedAt > info.startedAt)); // QE-10: not after the restart
     for (const s of list) if (s.mode === "task" && !s.running && !seenEnded.has(s.id)) {
@@ -1132,7 +1140,7 @@
     if (current) {
       const fresh = list.find((s) => s.id === current.id);
       const again = !fresh && list.find((s) => s.retryOf === current.id); // R10-01: started again without Remote Control
-      if (again) attach(again);
+      if (again) attach(again); else if (!fresh && had) clearCurrent(); // ended or hidden on another page
       if (fresh) { const was = current.running; current = fresh; setCurrentTitle(); if (!fresh.running) endedBanner(fresh); if (was !== fresh.running) try { renderGetStarted(); } catch {} }
     }
     drawSessions();
@@ -1202,14 +1210,10 @@
     return st;
   })();
   window.apad.tell = tell; window.apad.showCode = (code) => { current = { ...current, taskId: "gh-login" }; showCode(code); }; window.apad.goGitHub = goGitHub; window.apad.withInfo = (x) => setInfo({ ...info, ...x }); window.apad.setCopy = setCopy; window.apad.setUsage = setUsage; window.apad.setFails = (path, on) => { for (const p of lastProjects.projects) if (pkey(p.path) === pkey(path)) p.git = { ...p.git, fails: on || undefined }; panel.draw(); }; window.apad.refresh = refresh; window.apad.leave = () => clearCurrent(); // tests
-  /** the first time a session tells what it does: one note, answered once */
+  /** the first time a session tells what it does: one notice in the panel, answered once */
   let tellOffered = false;
   function offerTell() {
-    if (tellOffered || !$("topnote").hidden || !tell.offer() || !lastSessions.some((s) => s.running && s.turn)) return; tellOffered = true;
-    const OK = [{ label: "OK", quiet: true, run: () => topnote("") }];
-    topnote("APAD can show a notification on this computer when a session waits for you while you are elsewhere.", [
-      { label: "Notify me", run: async () => topnote((await tell.set(true)) ? "This browser now shows a notification when a session waits for you while you are elsewhere. Switch it off in APAD menu → Settings." : "The browser did not allow notifications. The side panel and this tab's title still show which session waits for you.", OK) },
-      { label: "Not now", quiet: true, run: () => { tell.set(false); topnote(""); } }]);
+    if (tellOffered || !tell.offer() || !lastSessions.some((s) => s.running && s.turn)) return; tellOffered = true; showNotice();
   }
 
   // ---- the side panel (web/panel.js) ----
@@ -1226,18 +1230,20 @@
   const hideSession = async (s) => { if (await entryDo(`/api/sessions/${s.id}`, { method: "DELETE" }) && current && current.id === s.id) clearCurrent(); };
   async function endSession(s) { // one that can be continued leaves the list on the server too, and the page with it
     if (!await entryDo(`/api/sessions/${s.id}/end`, { method: "POST" })) return;
-    try { setSessions((await api("/api/sessions")).sessions); } catch {} if (current && current.id === s.id && !lastSessions.some((x) => x.id === s.id)) clearCurrent();
+    try { setSessions((await api("/api/sessions")).sessions); } catch {}
   }
   const rename = (s, name) => { if (name !== (s.title || "")) entryDo(`/api/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ label: name }) }); };
   function entryActs(id) {
-    const s = lastSessions.find((x) => x.id === id); if (!s) return null; const p = s.mode === "task" ? null : projOf(s.path), over = lastSessions.filter((x) => !x.running), title = s.title || "";
-    const ends = s.mode === "task" ? "The task stops where it is." : ["helper", "sync"].includes(s.mode) ? "Claude stops working on it." : s.turn || s.reached ? "Claude stops working on it. You can continue it later from the project's earlier sessions." : "Claude stops working on it. Once Claude has answered in it, it can be continued later from the project's earlier sessions.";
+    const s = lastSessions.find((x) => x.id === id); if (!s) return null; const p = s.mode === "task" ? null : projOf(s.path), over = lastSessions.filter((x) => panel.place(x).is === "stopped"), title = s.title || ""; // `over`: what stands under Stopped, not what an error stopped unseen
+    const ends = s.mode === "task" ? "The task stops where it is." : ["helper", "sync"].includes(s.mode) ? "Claude stops working on it."
+      : s.endRemoves ? `Claude stops working on it. You can continue it later from the project's earlier sessions${s.label ? ", which have Claude's own title for it, not your name" : ""}.`
+      : `Claude stops working on it. It stays in this list under Stopped, ${s.turn || s.reached ? "where you can continue it" : "with its last screen"}.`; // the server knows which (D141 h)
     return { label: `${s.name}${title && title !== s.name ? `, ${title}` : ""}`, items: [
       ...(!s.running && s.canResume ? [{ label: "Continue", wait: true, run: () => resumeSession(s) }] : []),
       { label: "Rename", form: { key: `name ${id}`, title: "Name of this session", value: title, no: "Cancel", yes: "Save", run: (name) => rename(s, name) } },
       ...(p ? [{ label: "Open the project", run: () => openLaunch(p) }, { label: "New session in this project", wait: true, run: () => startSession(p) }] : []),
       ...(s.running ? [{ label: "End session", last: true, end: true, form: { key: `end ${id}`, title: "End this session?", text: ends, no: "Keep it", yes: "End it", end: true, run: () => endSession(s) } }]
-        : [{ label: "Hide from this list", last: true, run: () => hideSession(s) }, ...(over.length > 1 ? [{ label: `Hide all ${over.length} stopped`, run: async () => { for (const x of over) await hideSession(x); } }] : [])]) ] };
+        : [{ label: "Hide from this list", last: true, run: () => hideSession(s) }, ...(over.length > 1 && over.includes(s) ? [{ id: "all", label: `Hide all ${over.length} stopped`, run: async () => { for (const x of over) if (lastSessions.some((y) => y.id === x.id)) await hideSession(x); } }] : [])]) ] };
   }
   // the panel's Menu: the four pages that are used most, each with its state in the words of the whole list, and More with the rest
   const MENU_FIRST = ["playbook", "settings", "update", "health"], MENU_REST = "computer";
@@ -1245,7 +1251,7 @@
     const go = (page) => { const b = document.querySelector(`#menu .m-go[data-page="${page}"]`), e = b.querySelector("small"); return { page, name: b.querySelector(".m-n").textContent, says: e.textContent.replace(/^./, (c) => c.toUpperCase()), marked: /notes-(warn|bad)/.test(e.className) }; };
     const rest = [...document.querySelectorAll("#menu .m-go:not([hidden])")].map((b) => b.dataset.page).filter((x) => !MENU_FIRST.includes(x)).map(go).filter((x) => x.marked);
     return { label: "APAD", items: [...MENU_FIRST.map(go).map((x) => ({ label: x.name, sub: x.says, tone: x.marked ? "warn" : x.page === "update" && updateReady() ? "news" : "", run: () => openMenu(x.page) })),
-      { label: "More", sub: !rest.length ? "Sign-in, safe copies, stop APAD" : rest.length === 1 ? `${rest[0].name}: ${rest[0].says}` : `${rest.map((x) => x.name).join(" and ")} need you`, tone: rest.length ? "warn" : "", run: () => openMenu() }] };
+      { label: "More", sub: !rest.length ? "Sign-in, safe copies, stop APAD" : rest.length === 1 && !/needs? you/i.test(rest[0].says) ? `${rest[0].name}: ${rest[0].says}` : `Look at ${rest.map((x) => x.name).join(" and ")}`, tone: rest.length ? "warn" : "", run: () => openMenu() }] };
   }
   /** its words are asked for when it opens; what comes back changes them in place */
   function askMenu() { if (Date.now() - healthAt > 60000) loadHealth(); if (!info.devFolder) loadUpdateCore(); loadNotes(true); }
@@ -1265,8 +1271,8 @@
   function restNow() {
     if (lastProjects === NOT_ASKED) return null;
     if (panel.isLost() && matchMedia("(max-width: 720px)").matches) return { head: lostWords[0], say: lostWords.slice(1).join(" ") };
-    const at = lastSessions.map((s) => ({ s, p: panel.place(s) })), of = (is) => at.filter((x) => x.p.is === is).sort((a, b) => a.p.at - b.p.at)[0], first = of("asks") || of("failed");
-    if (first) return { head: first.p.is === "asks" ? `${first.s.name} needs your answer` : `${first.s.name}: stopped by an error`, say: first.p.says.join("\n"), does: "Open", go: () => attach(first.s) };
+    const at = lastSessions.map((s) => ({ s, p: panel.place(s) })), of = (is) => at.filter((x) => x.p.is === is).sort((a, b) => a.p.at - b.p.at)[0], first = of("asks") || of("failed") || of("ready");
+    if (first) return { head: first.p.is === "asks" ? `${first.s.name} needs your answer` : first.p.is === "ready" ? `${first.s.name} is ready to go on` : `${first.s.name}: stopped by an error`, say: first.p.says.join("\n"), does: "Open", go: () => attach(first.s) };
     const p = lastProjects.projects.slice().sort((a, b) => (b.last || 0) - (a.last || 0) || a.name.localeCompare(b.name))[0];
     if (!p) return { head: "Start with your first project", say: "A project is a folder that Claude works in. Make one, and Claude is ready in it.", does: "New project", go: () => newProject(), have: true };
     const own = lastSessions.filter((s) => s.mode !== "task" && pkey(s.path) === pkey(p.path) && (s.running || s.canResume)).sort((a, b) => Number(b.running) - Number(a.running) || b.startedAt.localeCompare(a.startedAt))[0];
@@ -1281,8 +1287,7 @@
   }
   function renderHome() {
     if (current) return; const x = restNow(), text = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; }, go = $("rest-go"); $("rest").hidden = !x; if (!x) return;
-    text("rest-title", x.head); text("rest-say", x.say); go.hidden = !x.does; text("rest-go", x.does || ""); $("rest-have").hidden = !x.have; restGoes = x.go;
-    for (const id of ["rest-go", "rest-have"]) if (panel.isLost()) $(id).setAttribute("aria-disabled", "true"); else $(id).removeAttribute("aria-disabled");
+    text("rest-title", x.head); text("rest-say", x.say); go.hidden = !x.does || panel.isLost(); text("rest-go", x.does || ""); $("rest-have").hidden = !x.have || panel.isLost(); restGoes = x.go; // not connected: nothing here can be done
     go.classList.toggle("primary", !(info.claude && info.claude.usable === false)); // Claude Code missing or not signed in: the Get started list above is what comes first
   }
   $("rest-go").onclick = async () => { const b = $("rest-go"); if (b.getAttribute("aria-disabled")) return; b.setAttribute("aria-disabled", "true"); try { await restGoes(); } finally { b.removeAttribute("aria-disabled"); } };
@@ -1865,7 +1870,7 @@
     }
     renderGetStarted(); renderHome(); renderSafety(); choiceMoved(); if (backed !== info.projectBackup && $("launch").open && launchProject) loadCopy(launchProject);
     renderUpdateNote();
-    showNotice(info.warnings, info.stateWarnings);
+    showNotice();
     if (restarting) topnote(restartText); // nothing else counts until a server answers
     else if (updNoteUp()) {
       if (actionNote) topnote(actionNote.html, actionNoteButtons()); else topnote("");
@@ -3803,12 +3808,12 @@
       if (gen !== healthGen) return;
       ul.replaceChildren(); okUl.replaceChildren();
       const optUl = $("health-opt"); optUl.replaceChildren(); let bad = 0, warn = 0, ok = 0, slow = 0;
-      for (const x of r.results) {
+      for (const x of [...unsaved().map((u) => ({ name: "state", ok: false, detail: u.why, says: u })), ...r.results]) {
         const l = li("h-" + (x.ok === true ? "ok" : x.optional ? "opt" : x.ok === "warn" ? "warn" : "fail")); l.dataset.check = x.name;
         const gone = /^folder:(.+)/.exec(x.fix || "");
-        const t = document.createElement("span"); const name = gone ? missingText(gone[1]) : HEALTH_NAME[x.name] || x.name;
-        const det = gone ? "Its projects are not in the list." : plainDetail(x.detail).replace(new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " (is )?", "i"), ""); // D100: "Git git version 2.55" read "Git Git version"
-        t.innerHTML = `<b>${x.ok === true ? "✓ " : x.optional ? "" : x.ok === "warn" ? "! " : "✗ "}${esc(name)}${gone ? "." : ":"}${x.slow ? " slow to answer." : ""}</b> <span class="h-d">${esc(x.slow ? det.replace(/^slow to answer\. /, "") : det)}</span>`; t.title = x.detail; l.append(t);
+        const t = document.createElement("span"); const name = gone ? missingText(gone[1]) : x.says ? x.says.head : HEALTH_NAME[x.name] || x.name;
+        const det = gone ? missingWhere(gone[1]) : x.says ? x.says.more : plainDetail(x.detail).replace(new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " (is )?", "i"), ""); // D100: "Git git version 2.55" read "Git Git version"
+        t.innerHTML = `<b>${x.ok === true ? "✓ " : x.optional ? "" : x.ok === "warn" ? "! " : "✗ "}${esc(name)}${gone || x.says ? "" : ":"}${x.slow ? " slow to answer." : ""}</b> <span class="h-d">${esc(x.slow ? det.replace(/^slow to answer\. /, "") : det)}</span>`; t.title = x.detail; l.append(t);
         if (x.fix && x.ok !== true) {
           const ix = x.fix.indexOf(":"), kind = ix < 0 ? x.fix : x.fix.slice(0, ix), rest = ix < 0 ? "" : x.fix.slice(ix + 1), [a, b] = rest.split(":");
           if (kind === "folder") l.append(btn("fix", FOLDER_DO, "Choose the folder that holds your projects", () => chooseFolder(rest)));
@@ -3831,7 +3836,7 @@
       $("health-again").hidden = !slow;
       $("health-sum").textContent = !n ? late || "Everything needed works." : (n === 1 ? "1 thing does not work." : `${n} things do not work.`) + ([...ul.children].every((l) => l.dataset.slow || l.querySelector(".fix")) ? (n === 1 ? " It has a button to fix it." : " Each has a button to fix it.") : "") + (late && " " + late);
       $("health-sum").className = "m-lead " + tone; $("health-opt-box").hidden = !optUl.children.length;
-      $("nav-health").textContent = [n && `${n} need${n > 1 ? "" : "s"} a look`, slow && `${slow} slow to answer`].filter(Boolean).join(", ") || "all is well";
+      $("nav-health").textContent = [n && `${plural(n, "thing")} to check`, slow && `${slow} slow to answer`].filter(Boolean).join(", ") || "all is well";
       $("nav-health").className = bad ? "notes-bad" : warn ? "notes-warn" : ""; healthAt = Date.now();
       $("health-ok-sum").textContent = `Show the ${ok} check${ok === 1 ? "" : "s"} that passed`; $("health-ok-box").hidden = !ok;
     } catch (e) { ul.replaceChildren(); const l = li("h-fail"); l.textContent = e.message; ul.append(l); $("health-sum").textContent = "The health check could not run."; }
@@ -4240,25 +4245,30 @@
     panel.lost(goneAt, lostWords); renderHome();
     const heard = lostWords.join(". ").replace(/([.?])\./g, "$1"); if ($("gone-say").textContent !== heard) $("gone-say").textContent = heard;
   }
-  // What is wrong outside the projects. A projects folder that is gone and a state that cannot be saved are cards above the
-  // panel's foot (the first can be put away until it changes, the second stays); every other warning is in the menu's words
-  function showNotice(warnings, stateWarnings) {
-    // the menu's line: a folder that is gone, or something else in them; that Claude Code is missing is Health's to say, and a folder APAD will make is no fault
-    const off = (warnings || []).filter((w) => !/: command `.*` not found| does not exist yet — APAD makes it /.test(w)), lost = off.filter((w) => /: projects folder not found: /.test(w)).length;
-    $("nav-settings").textContent = !off.length ? "project folders, notifications" : lost === off.length ? `${plural(lost, "folder")} not found` : `${plural(off.length, "thing")} to check`; $("nav-settings").className = off.length ? "notes-warn" : "";
-    const n = $("notice"), unsaved = (stateWarnings || []).filter((w) => /cannot write/.test(w)), of = (w) => (/: projects folder not found: (.+) — /.exec(w) || [])[1], gone = (warnings || []).map(of).filter(Boolean), key = JSON.stringify(gone);
-    let dismissed = ""; try { dismissed = localStorage.getItem("apad.notice") || ""; } catch {}
-    const cards = [...unsaved.map((w) => ["bad", "Session state not saved", w.replace(/^./, (x) => x.toUpperCase()), "Check APAD", "APAD menu → Check APAD", () => openMenu("health")]),
-      ...(dismissed === key ? [] : gone).map((g) => ["", "Projects folder not found", lastPart(g), FOLDER_DO, "Choose the folder that holds your projects", () => chooseFolder(g), g])];
-    if (n.hidden !== !cards.length) n.hidden = !cards.length; if (!cards.length || !changed("notice", cards.map((c) => c.slice(0, 3)))) { if (!cards.length) delete shownAs.notice; return; }
-    n.replaceChildren(...cards.map(([kind, head, text, label, tip, run, whole]) => {
-      const b = nEl("b", "", head), p = nEl("p", "", text), c = nEl("div", `p-card${kind ? ` ${kind}` : ""}`, b, p, btn("n-fix", label, tip, run)); if (whole) p.title = whole;
-      if (!kind) c.append(btn("act", ic("x"), "Hide this until it changes", () => { try { localStorage.setItem("apad.notice", key); } catch {} showNotice(warnings, stateWarnings); }));
-      return c;
-    }));
+  // ---- APAD's own notices: one at a time above the panel's foot, in the neutral grey of a limit, one line and one button. First a state that
+  // cannot be saved, then a projects folder that is gone, then the offer of notifications; the first stays until it is solved, the others can be
+  // put away. Whatever else is wrong stands in the menu's words and on the page Check APAD ----
+  /** the session list cannot be written: in words, and `short` for the foot */
+  const unsaved = () => (info.stateWarnings || []).filter((w) => /cannot write/.test(w)).map((why) => ({ why, ...(/ENOSPC|EDQUOT/.test(why)
+    ? { head: "The disk is full.", more: "APAD cannot remember your sessions until there is space.", short: "Disk full" }
+    : { head: "APAD cannot write to its own folder.", more: "It cannot remember your sessions until it can.", short: "Check APAD" }) }));
+  const foldersGone = () => (info.warnings || []).map((w) => (/: projects folder not found: (.+) — /.exec(w) || [])[1]).filter(Boolean);
+  let foldersKey = ""; const putAway = () => { try { return localStorage.getItem("apad.notice") === foldersKey; } catch { return false; } };
+  function showNotice() {
+    // the menu's line: a folder that is gone, or something else in them; that Claude Code is missing is Check APAD's to say, and a folder APAD will make is no fault
+    const off = (info.warnings || []).filter((w) => !/: command `.*` not found| does not exist yet — APAD makes it /.test(w)), gone = foldersGone(); foldersKey = JSON.stringify(gone);
+    $("nav-settings").textContent = !off.length ? "project folders, notifications" : gone.length === off.length ? `${plural(gone.length, "folder")} not found` : `${plural(off.length, "thing")} to check`; $("nav-settings").className = off.length ? "notes-warn" : "";
+    const [bad] = unsaved(), [lost] = putAway() ? [] : gone, n = $("notice"), OK = [{ label: "OK", quiet: true, run: () => topnote("") }];
+    const x = bad ? { says: `${bad.head} ${bad.more}`, does: "Check APAD", tip: "What works and what does not", run: () => { healthAt = 0; openMenu("health"); } }
+      : lost ? { says: `${missingText(lost)} ${missingWhere(lost)}`, whole: lost, does: FOLDER_DO, tip: "Choose the folder that holds your projects", run: () => chooseFolder(lost), away: ["Hide this until it changes", () => { try { localStorage.setItem("apad.notice", foldersKey); } catch {} showNotice(); }] }
+      : tellOffered && tell.offer() ? { says: "APAD can tell you when Claude asks you something.", does: "Notify me", tip: "A notification of this browser, while you are elsewhere", away: ["Not now", async () => { await tell.set(false); showNotice(); }],
+        run: async () => { const yes = await tell.set(true); showNotice(); topnote(yes ? "This browser now shows a notification when a session waits for you while you are elsewhere. Switch it off in APAD menu → Settings." : "The browser did not allow notifications. The side panel and this tab's title still show which session waits for you.", OK); } }
+      : null;
+    panel.foot(); if (!changed("notice", x && [x.says, x.does])) return; n.hidden = !x; if (!x) { n.replaceChildren(); return; }
+    const p = nEl("p", "", x.says), c = nEl("div", "p-card", p, btn("n-fix", x.does, x.tip, x.run)); if (x.whole) p.title = x.whole; if (x.away) c.append(btn("act", ic("x"), ...x.away)); n.replaceChildren(c);
   }
   // a projects folder that is gone: one wording and one button wherever it shows (the server's: "projects folder not found: …")
-  const FOLDER_DO = "Choose the folder…", missingText = (path) => `Projects folder not found: ${lastPart(path)}`;
+  const FOLDER_DO = "Choose the folder…", missingText = (path) => `APAD cannot find your folder ${lastPart(path)}.`, missingWhere = (path) => `It was in ${String(path).replace(/[\\/]+$/, "").replace(/[\\/][^\\/]*$/, "") || "/"}.`;
   async function chooseFolder(missing) {
     const r = await browseFolder(""); if (!r) return;
     try {
@@ -4268,10 +4278,10 @@
     } catch (e) { if (e.message !== "unauthorized") alert(e.message); }
   }
   const updateReady = () => !!((updNext && !updHides) || (updCore && updCore.staged));
-  /** the second line of the panel's Menu, only when something other than a question waits: the menu's own lines say what */
+  /** the second line of the panel's Menu, only when something other than a question waits: the thing by its name, never a number (that would read as questions) */
   function menuNews() {
-    const n = document.querySelectorAll("#menu .m-go:not([hidden]) small:is(.notes-warn, .notes-bad)").length;
-    return n ? `${n} ${n === 1 ? "thing needs" : "things need"} you` : updateReady() ? "Update ready" : "";
+    const [bad] = unsaved(), marked = ["bad", "warn"].map((c) => document.querySelector(`#menu .m-go:not([hidden]) small.notes-${c}`)).find(Boolean), page = marked && marked.closest(".m-go");
+    return bad ? bad.short : foldersGone().length ? "Folder not found" : page ? (page.dataset.page === "settings" ? "Check Settings" : page.querySelector(".m-n").textContent) : updateReady() ? "Update ready" : "";
   }
   new MutationObserver(() => panel.foot()).observe(document.querySelector("#menu .m-nav"), { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "hidden"] });
   setInterval(() => { if (!document.hidden) { panel.draw(); renderUsage(); if (work) workAges(); } }, 30000); // the times it shows

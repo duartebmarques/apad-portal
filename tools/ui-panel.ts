@@ -46,6 +46,8 @@ export const openPageMenu = `(()=>{const b=${byId("bar-more")};if(b.getAttribute
 /** An item of that menu: its second line ("" = it is not there); the menu stays open. */
 export const pageSays = (label: string) => `(()=>{${openPageMenu};return ${actSays(label)}})()`;
 export const pressPage = (label: string) => `(()=>{${openPageMenu};${pressAct(label)};return 1})()`;
+/** The rows of keys under the terminal, shown or hidden from the bar's dots. */
+export const showKeys = pressPage("Show the keys");
 export const closeSmallMenu = `(()=>{if(!${byId("p-menu")}.hidden)${byId("p-menu-under")}.click();return 1})()`;
 export const REST = "#rest";
 export const restHead = `(${byId("rest")}.getClientRects().length?${byId("rest-title")}.textContent:'')`;
@@ -108,12 +110,18 @@ export const NEW_PROJECT = "#new-project";
 export const pressNewProject = click(byId("new-project"));
 
 // ---- the foot, and the cards above it ----
+/** The dialog Usage: `name | what it says | the line below it` for each limit. */
+export const usageRows = `${all("#usage-limits li")}.map((l)=>[...l.querySelectorAll('b, .ul-n, small')].map((e)=>e.textContent).join(' | '))`;
 /** The tightest limit in words, wherever it stands: the foot's row, or the card near the limit. */
 export const usageFoot = `[${byId("u-all")},${byId("panel-limit")}].filter((e)=>!e.hidden).map((e)=>[...e.querySelectorAll('b, small:not([hidden])')].map((x)=>x.textContent).join(' | ')).join()`;
 export const usageNear = `!${byId("panel-limit")}.hidden`;
 /** the second line of Menu: what else waits ("" = nothing) */
 export const menuNews = `(()=>{const e=document.querySelector('#apad-menu small');return e.hidden?'':e.textContent})()`;
-export const cards = all("#notice .p-card");
+/** APAD's own notice: at most one, `what it says | its button`. */
+export const cards = `(getComputedStyle(${byId("notice")}).display==='none'?[]:${all("#notice .p-card")})`;
+export const cardSays = `${cards}.map((c)=>c.querySelector('p').textContent+' | '+[...c.querySelectorAll('button:not(.act)')].map((b)=>b.textContent).join()).join(' || ')`;
+export const cardAway = "document.querySelector('#notice .act').click()";
+export const cardPress = "document.querySelector('#notice .n-fix').click()";
 export const CARD_FOLDER = "#notice .n-fix";
 
 // ---- a project: its page (start, continue, earlier sessions) and its settings ----

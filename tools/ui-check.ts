@@ -33,7 +33,7 @@ const t0 = performance.now();
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push({ name, ok, detail }); if (verbose) console.error(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); };
 import { until } from "./wait";
-import { smallMenuOpen, moreStopped, openPageMenu, barSays, openSession as pageSession, pageSays, pressPage, closeSmallMenu, restHead, restSays, restButtons, pressRest, pressRestHave, PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject } from "./ui-panel";
+import { smallMenuOpen, showKeys, cardSays, cardPress, moreStopped, openPageMenu, barSays, openSession as pageSession, pageSays, pressPage, closeSmallMenu, restHead, restSays, restButtons, pressRest, pressRestHave, PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject } from "./ui-panel";
 
 const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uicheck-"))); // real path (Windows: no 8.3 RUNNER~1 form)
 const root = join(tmp, "roots"), proj = join(root, "demo"), cfgDir = join(tmp, "claudecfg"), rec = join(tmp, "rec.txt"), ctl = join(tmp, "ctl.txt"), ctlOn = join(tmp, "ctl.on");
@@ -337,8 +337,8 @@ try {
   await p1.waitFor(`!${sessionRows}.some((l) => l.textContent.includes('paste-rec'))`, 8000); await Bun.sleep(500);
   await p1.click('#keys button[data-k="hide"]'); await Bun.sleep(300);
   const hidden = (await p1.ev(`getComputedStyle(document.getElementById('keys')).display`)) === "none";
-  await p1.click("#keys-toggle"); await Bun.sleep(300);
-  check("key bar: hideable and back via the top-bar toggle", hidden && ["flex", "grid"].includes(await p1.ev(`getComputedStyle(document.getElementById('keys')).display`)));
+  await p1.ev(`${showKeys}; 0`); await Bun.sleep(300);
+  check("key bar: hideable, and back from the bar's dots", hidden && ["flex", "grid"].includes(await p1.ev(`getComputedStyle(document.getElementById('keys')).display`)));
   await shot(p1, "phone-keys");
 
   // ---- D89: a finger drag scrolls the terminal (xterm.js 6.0 has no touch scrolling of its own) ----
@@ -940,9 +940,9 @@ echo HELPER-STANDIN; exec cat > /dev/null
     check("Notifications: off until chosen in Settings; then one for a session that finished or waits while the user is elsewhere; none after No (D131)", picked === "no" && told.at(-1)?.endsWith("Claude has finished and waits for you.") === true && q && after === told.length, JSON.stringify([picked, told, q, after]));
     await p1.ev(`(()=>{document.getElementById('menu').close();localStorage.removeItem('apad.tellme');window.Notification.permission='default';window.Notification.requestPermission=async()=>{window.Notification.permission='denied'};return 0})()`);
     mark({ s: "idle" }); await says("Also open", "APAD"); await p1.ev(`document.querySelectorAll('#topnote button').forEach((b)=>b.click()); 0`); await p1.waitFor(`document.getElementById('topnote').hidden`, 5000);
-    const note = `document.getElementById('topnote')`, press = (t: string) => p1.ev(`[...${note}.querySelectorAll('button')].find((b)=>b.textContent===${JSON.stringify(t)})?.click(); 0`); mark({ s: "work" }); const offer = await p1.waitFor(`!${note}.hidden && /can show a notification on this computer when a session waits for you/.test(${note}.textContent) && [...${note}.querySelectorAll('button')].map((b)=>b.textContent).join()==='Notify me,Not now'`, 5000);
-    await press("Notify me"); const refused = await p1.waitFor(`/did not allow notifications/.test(${note}.textContent)`, 5000); await press("OK"); const closed = await p1.ev(`${note}.hidden`); mark({ s: "idle" }); await says("Also open", "APAD"); mark({ s: "work" }); await says("Claude is working", "APAD"); const gone = await p1.ev(`${note}.hidden`);
-    check("Notify me: offered once, in a note, when a session first tells what it does; a refusal by the browser is said once in a note that closes (D131)", offer && refused && closed === true && gone === true, JSON.stringify([offer, refused, closed, gone]));
+    const note = `document.getElementById('topnote')`, press = (t: string) => p1.ev(`[...${note}.querySelectorAll('button')].find((b)=>b.textContent===${JSON.stringify(t)})?.click(); 0`); mark({ s: "work" }); const offer = await p1.waitFor(`${note}.hidden && ${cardSays}==='APAD can tell you when Claude asks you something. | Notify me'`, 5000);
+    await p1.ev(`${cardPress}; 0`); const refused = await p1.waitFor(`/did not allow notifications/.test(${note}.textContent)`, 5000); await press("OK"); const closed = await p1.ev(`${note}.hidden`); mark({ s: "idle" }); await says("Also open", "APAD"); mark({ s: "work" }); await says("Claude is working", "APAD"); const gone = await p1.ev(`${note}.hidden&&${cardSays}===''`);
+    check("Notify me: offered once, in the panel where it covers nothing, when a session first tells what it does; a refusal by the browser is said once in a note that closes (D131)", offer && refused && closed === true && gone === true, JSON.stringify([offer, refused, closed, gone]));
     await p1.ev(`document.getElementById('menu').showModal(); 0`);
     await p1.ev(`(()=>{localStorage.removeItem('apad.tellme');delete document.hasFocus;delete document.hidden;return 0})()`);
   }

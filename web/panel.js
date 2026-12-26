@@ -39,16 +39,16 @@ window.apadPanel = (app) => {
   }
 
   // ---- a session's place: under which heading, since when, what its second line says ----
-  const HEAD = { asks: "Needs your answer", failed: "Stopped by an error", new: "New result", held: "Paused", stopped: "Stopped", runs: "Claude is working", idle: "Also open" };
+  const HEAD = { asks: "Needs your answer", failed: "Stopped by an error", new: "New result", ready: "Ready to go on", held: "Paused", stopped: "Stopped", runs: "Claude is working", idle: "Also open" };
   function placeOf(s) {
     const t = s.running ? s.turn : null, said = (t && t.text) || [];
     if (!s.running) { const end = Date.parse(s.endedAt || s.startedAt); return s.failed && (s.seenAt || 0) < end ? { is: "failed", at: end, says: ["Claude Code ended with an error. Open the session to see its last screen."] } : { is: "stopped", at: end }; }
     if (!t) return { is: "idle", at: Date.parse(s.startedAt) };
     if (t.s === "ask") { const from = t.since || t.at; return { is: "asks", at: from, lasts: true, says: [...(said.length ? said : ["Claude has a question for you. Open the session to read it."]), ...(t.cut ? ["Open the session to read all of it."] : [])] }; }
     if (t.s === "work") { return { is: "runs", at: t.from || t.at, lasts: true }; }
-    if (t.what === "error" && t.until && !t.reset) return { is: "held", until: t.until, at: t.at, lasts: true };
+    if (t.what === "error" && t.until && !t.reset) return { is: "held", until: t.until, at: t.at, lasts: true, then: s.rc && s.rc.on ? "Then open it and tell Claude to go on." : "If Claude does not go on then, tell it to." }; // with Remote Control Claude Code does not go on by itself; without it that is not known
     const at = Math.max(t.at, t.reset || 0);
-    if (t.s === "done" && (s.seenAt || 0) < at) return t.what === "error" ? { is: "failed", at, says: said.length ? said : ["Claude stopped because of an error. The session says which."] } : { is: "new", at, says: said.length ? said : null };
+    if (t.s === "done" && (s.seenAt || 0) < at) return t.what === "error" && t.reset ? { is: "ready", at, says: said.length ? said : ["The limit has reset. Open the session and tell Claude to go on."] } : t.what === "error" ? { is: "failed", at, says: said.length ? said : ["Claude stopped because of an error. The session says which."] } : { is: "new", at, says: said.length ? said : null };
     return { is: "idle", at };
   }
   const SORT = { asks: (a, b) => a.at - b.at }; // who has waited longest stands first; elsewhere the newest
@@ -69,14 +69,16 @@ window.apadPanel = (app) => {
   }
   function drawEntry(s, at, many) {
     const l = entry(s), p = l._p, proj = app.project(s), title = s.title || (proj ? "New session" : ""), own = many || !proj, on = app.current() === s.id;
-    // the first line is the project's name; where that does not tell it apart (several of one project, none in the list), what it says or its title
-    const says = at.says || (title ? [title] : []), lead = own ? says[0] || s.name : s.name, rest = own ? [...says.slice(1), ...(lead === s.name ? [] : [s.name])] : says, short = !at.says; // a title may end after two lines; a question never does
+    // the first line is the project's name; where that does not tell it apart (several of one project, none in the list) its title, and for a
+    // session that asks what it asks. A title may end after two lines; what Claude says never does
+    const says = at.says || [], asked1 = own && (at.is === "asks" || !title) ? says[0] : "", lead = own ? asked1 || title || s.name : s.name;
+    const rest = [...(!own && !at.says && title ? [{ t: title, cls: " two" }] : []), ...says.slice(asked1 ? 1 : 0).map((t) => ({ t, cls: "" })), ...(at.then ? [{ t: at.then, cls: "" }] : []), ...(own && lead !== s.name ? [{ t: s.name, cls: " of" }] : [])];
     cls(l, `p-now ${at.is}${on ? " on" : ""}${popped && popped.hold === l ? " hold" : ""}`); tile(p.t, s.name, proj);
-    cls(p.line, `p-one${own && short ? " two" : ""}`); cls(p.first, own ? "p-lead" : "p-name"); name(p.first, lead); text(p.when, at.time);
+    cls(p.line, `p-one${own && !asked1 ? " two" : ""}`); cls(p.first, own ? "p-lead" : "p-name"); name(p.first, lead); text(p.when, at.time);
     while (p.tx.children.length - 1 > rest.length) p.tx.lastChild.remove();
     while (p.tx.children.length - 1 < rest.length) p.tx.append(mk("span", "p-say"));
-    rest.forEach((t, i) => { const e = p.tx.children[i + 1]; cls(e, `p-say${short && !own ? " two" : ""}`); if (own && i === rest.length - 1 && lead !== s.name) name(e, t); else { e._name = undefined; text(e, t); } });
-    attr(p.main, "aria-current", on ? "true" : null); const what = (at.says || [title]).join(" "); attr(p.main, "aria-label", `${s.name}${what ? `: ${what}` : ""}${/[.?!…]$/.test(what) ? "" : "."} ${headOf(at)}, ${at.time}`);
+    rest.forEach(({ t, cls: c }, i) => { const e = p.tx.children[i + 1]; cls(e, `p-say${c}`); if (c === " of") name(e, t); else { e._name = undefined; text(e, t); } });
+    attr(p.main, "aria-current", on ? "true" : null); const what = [...(at.says && !(own && title) ? [] : [title]), ...says, at.then].filter(Boolean).join(" "); attr(p.main, "aria-label", `${s.name}${what ? `: ${what}` : ""}${/[.?!…]$/.test(what) ? "" : "."} ${headOf(at)}, ${at.time}`);
     attr(p.dots, "aria-label", `More for ${s.name}${title ? `, ${title}` : ""}`);
     return l;
   }
@@ -138,7 +140,7 @@ window.apadPanel = (app) => {
     hide(calm, !calm.textContent); order(list, out); for (const [k, g] of groups) if (!out.includes(g)) groups.delete(k);
     if (mine && document.activeElement !== had && had.isConnected) had.focus({ preventScroll: true }); // it moved under another heading
     if (mine && !had.isConnected) $("new-project").focus({ preventScroll: true }); // its entry is gone
-    below(); bar();
+    below(); foot();
   }
   /** a new question is read out once, and nothing else */
   function say(ses) {
@@ -153,19 +155,20 @@ window.apadPanel = (app) => {
   const use = $("u-all"), card = $("panel-limit"), menu = $("apad-menu"); use.append(drawn(RING)); card.append(drawn(RING));
   const ring = (box, pct) => { const r = box.querySelector(".p-ring"), on = r.lastChild; r.classList.toggle("none", pct === null); attr(on, "stroke-dasharray", pct === null || pct >= 100 ? null : `${Math.max(0, Math.round(pct))} 100`); };
   function foot() {
-    const { main, sub, pct, near } = app.usage(), more = app.news();
-    hide(card, !near); hide(use, near); const box = near ? card : use; text(box.querySelector("b"), main); text(box.querySelector("small"), sub); hide(box.querySelector("small"), !sub); ring(box, pct);
+    const { main, sub, pct, near } = app.usage(), more = lostSince ? "" : app.news(); // no `main`: nothing to say yet; not connected: nothing to look at now
+    hide(card, !near); hide(use, near || !main); const box = near ? card : use; text(box.querySelector("b"), main); text(box.querySelector("small"), sub); hide(box.querySelector("small"), !sub); ring(box, pct);
     attr(box, "aria-label", `Usage: ${main}${sub ? `. ${sub}` : ""}`); const small = menu.querySelector("small"); text(small, more); hide(small, !more); $("panel-foot").classList.toggle("two", !!more); bar();
   }
   use.onclick = card.onclick = () => app.openUsage(); menu.onclick = () => { app.askMenu(); menuAt(menu, "apad", app.menu, menu); };
 
   // ---- the small menus: what can be done with an entry, APAD's own, the open session's. `get` gives what stands in it:
   // { label, items: [{ label, sub, tone, last, end, wait, run, form }] }, or null when there is nothing left to do it with.
-  // `wait`: the item stays and says "Opening…" until it is done; `form`: another step in the same place ----
-  const box = $("p-menu"), under = $("p-menu-under"), panel = $("panel"); let popped = null; // { opener, key, get, hold, form, drawn }
+  // `wait`: the item stays and says "Opening…" until it is done; `form`: another step in the same place; `id`: what it is, where its label can change.
+  // A menu is of what it was opened for (`of`): it stands still, and closes when something it offers does not fit any more ----
+  const box = $("p-menu"), under = $("p-menu-under"), panel = $("panel"); let popped = null; // { opener, key, get, hold, at, of, label, items, form }
   function menuAt(opener, key, get, hold) {
-    if (popped && popped.key === key) { shut(); return; } shut(false); if (!get()) return;
-    popped = { opener, key, get, hold, form: null, drawn: "" }; attr(opener, "aria-expanded", "true"); if (panel.contains(opener)) { panel.classList.add("behind"); hold.classList.add("hold"); }
+    if (popped && popped.key === key) { shut(); return; } shut(false); const m = get(); if (!m) return;
+    popped = { opener, key, get, hold, at: hold.getBoundingClientRect(), of: m.of, label: m.label, items: m.items, form: null }; attr(opener, "aria-expanded", "true"); if (panel.contains(opener)) { panel.classList.add("behind"); hold.classList.add("hold"); }
     hide(under, false); hide(box, false); menuDraw(); (box.querySelector("button") || box).focus({ preventScroll: true }); app.trail();
   }
   /** `back`: the focus returns to what opened it, or, where that is gone, to the first button of the panel */
@@ -174,8 +177,7 @@ window.apadPanel = (app) => {
     if (back && mine) (opener.isConnected && !opener.hidden ? opener : panel.querySelector("#panel-top button:not([hidden])")).focus({ preventScroll: true }); app.trail();
   }
   function menuDraw() {
-    const m = popped.get(), what = popped.form ? popped.form.key : JSON.stringify(m.items.map(({ run, form, ...x }) => x)); if (what === popped.drawn) { menuPlace(); return; }
-    const had = [...box.children].indexOf(document.activeElement); popped.drawn = what; cls(box, m.items.some((x) => x.sub !== undefined) && !popped.form ? "big" : ""); attr(box, "role", popped.form ? "dialog" : "menu"); attr(box, "aria-label", m.label);
+    const m = popped; cls(box, m.items.some((x) => x.sub !== undefined) && !popped.form ? "big" : ""); attr(box, "role", popped.form ? "dialog" : "menu"); attr(box, "aria-label", m.label);
     if (popped.form) box.replaceChildren(popped.form.box);
     else box.replaceChildren(...m.items.map((x) => {
       const b = button([x.last ? "last" : "", x.end ? "end" : ""].filter(Boolean).join(" "), mk("span", "", x.label), ...(x.sub === undefined ? [] : [mk("small", x.tone || "", x.sub)])); b.setAttribute("role", "menuitem");
@@ -185,28 +187,34 @@ window.apadPanel = (app) => {
       };
       return b;
     }));
-    if (had >= 0) (box.children[had] || box.children[0]).focus({ preventScroll: true }); menuPlace();
+    menuPlace();
   }
   /** the menu's place is taken by a question or a field: { key, title, text, value, no, yes, end, run(value) } */
   function step(f) {
     const no = button("p-btn", f.no), yes = button(`p-btn ${f.end ? "stop" : "go"}`, f.yes), form = mk("form", "p-ask"), title = mk(f.value === undefined ? "b" : "label", "", f.title), kids = [title]; let field = null;
     if (f.text) kids.push(mk("p", "", f.text));
-    if (f.value !== undefined) { field = mk("textarea"); field.id = "p-name"; field.rows = 1; field.maxLength = 80; field.value = f.value; title.htmlFor = field.id; kids.push(field); if (!CSS.supports("field-sizing", "content")) field.addEventListener("input", () => grow(field)); }
+    if (f.value !== undefined) { field = mk("textarea"); field.id = "p-name"; field.rows = 1; field.maxLength = 80; field.value = f.value; title.htmlFor = field.id; kids.push(field); field.addEventListener("input", () => { if (!CSS.supports("field-sizing", "content")) grow(field); menuPlace(); }); }
     form.append(...kids, mk("div", "p-pair", no, yes)); yes.type = "submit"; no.onclick = () => shut();
     form.onsubmit = (e) => { e.preventDefault(); const v = field && field.value.replace(/\s+/g, " ").trim(); shut(); f.run(v); };
     if (field) field.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
     popped.form = { key: f.key, box: form }; menuDraw(); if (field) { if (!CSS.supports("field-sizing", "content")) grow(field); field.focus({ preventScroll: true }); field.setSelectionRange(field.value.length, field.value.length); menuPlace(); } else no.focus({ preventScroll: true });
   }
   const grow = (e) => { e.style.height = "0"; e.style.height = `${e.scrollHeight}px`; };
-  /** below what opened it, above it where there is no room; sideways by the panel's own place, also while it still slides in */
+  /** below what opened it, above it where there is no room; sideways by the panel's own place, also while it still slides in.
+   *  By where that stood when the menu opened: a push may move the entry, never the menu */
   function menuPlace() {
-    const inPanel = panel.contains(popped.opener), o = popped.hold.getBoundingClientRect(), p = { left: panel.offsetLeft, right: panel.offsetLeft + panel.offsetWidth }, h = box.offsetHeight, y = o.bottom + 4, foot = popped.opener === menu;
+    const inPanel = panel.contains(popped.opener), o = popped.at, p = { left: panel.offsetLeft, right: panel.offsetLeft + panel.offsetWidth }, h = box.offsetHeight, y = o.bottom + 4, foot = popped.opener === menu;
     const left = foot ? p.left + 8 : (inPanel ? p.right - 16 : o.right) - box.offsetWidth, top = y + h > innerHeight - 8 ? Math.max(8, o.top - h - 4) : y;
     if (box.style.left !== `${left}px`) box.style.left = `${left}px`; if (box.style.top !== `${top}px`) box.style.top = `${top}px`;
   }
-  /** after a push: what stands in it may have changed; an entry that is gone, or that stopped meanwhile, closes it */
-  function menuStill() { if (!popped) return; const m = popped.get(); if (!m || !popped.opener.isConnected || (popped.form && !m.items.some((x) => x.form && x.form.key === popped.form.key))) { shut(); return; } menuDraw(); }
-  under.onclick = () => shut(); addEventListener("resize", () => { if (popped) menuPlace(); }); scroll.addEventListener("scroll", () => { if (popped) menuPlace(); }, { passive: true });
+  /** after a push: an entry that is gone, or one with which something offered here cannot be done any more, closes it. What is new waits for
+   *  the next time; the second lines follow, but only where that moves nothing */
+  function menuStill() {
+    if (!popped) return; const m = popped.get(), is = (x) => x.id || x.label, now1 = m && new Map(m.items.map((x) => [is(x), x]));
+    if (!m || !popped.opener.isConnected || m.of !== popped.of || (popped.form ? !m.items.some((x) => x.form && x.form.key === popped.form.key) : popped.items.some((x) => !now1.has(is(x))))) { shut(); return; }
+    if (!popped.form) popped.items.forEach((x, i) => { const e = box.children[i].querySelector("small"), to = now1.get(is(x)); if (!e || to.sub === undefined || (e.textContent === to.sub && e.className === (to.tone || ""))) return; const was = e.textContent, tall = box.scrollHeight; text(e, to.sub); if (box.scrollHeight !== tall) text(e, was); else cls(e, to.tone || ""); });
+  }
+  under.onclick = () => shut(); addEventListener("resize", () => { if (popped) { popped.at = popped.hold.getBoundingClientRect(); menuPlace(); } });
   box.addEventListener("keydown", (e) => {
     if (!popped) return; // the field has taken it
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); shut(); return; } if (popped.form) { if (e.key === "Tab") { const l = [...box.querySelectorAll("textarea, button")], i = l.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1); e.preventDefault(); l.at(i % l.length).focus(); } return; }
@@ -230,7 +238,10 @@ window.apadPanel = (app) => {
 
   // ---- not connected: what stands here is old, nothing here can be pressed (the focus stays where it is) ----
   function lost(since, words = []) {
-    lostSays = words[0] || ""; if (since) shut(); if (!!since !== !!lostSince) { panel.classList.toggle("lost", !!since); lostSince = since; for (const b of panel.querySelectorAll("button, input")) attr(b, "aria-disabled", since ? "true" : null); draw(); foot(); }
+    lostSays = words[0] || ""; if (since) shut(); if (!!since !== !!lostSince) {
+      if (since && $("notice").contains(document.activeElement)) menu.focus({ preventScroll: true }); // APAD's own notice goes meanwhile: nothing can be done about it now
+      panel.classList.toggle("lost", !!since); lostSince = since; for (const b of [...panel.querySelectorAll("button, input"), ...$("keys").querySelectorAll("button:not([data-k=hide], [data-k=select])")]) attr(b, "aria-disabled", since ? "true" : null); draw();
+    }
     hide(note, !since); if (since) { const l = words.map((t, i) => [i ? "p" : "b", t]); if (note.textContent !== words.join("")) note.replaceChildren(...l.map(([tag, t]) => mk(tag, "", t))); }
   }
   for (const ev of ["click", "beforeinput"]) panel.addEventListener(ev, (e) => { if (lostSince) { e.preventDefault(); e.stopPropagation(); } }, true);
