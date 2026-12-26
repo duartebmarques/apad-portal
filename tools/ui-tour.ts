@@ -20,7 +20,7 @@ import { until } from "./wait";
 import { HOMES, SCREEN, STAGE_INIT, staged } from "./ui-panel-states";
 import { LONG, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
-import { pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, MORE_STOPPED, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork } from "./ui-panel";
+import { pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, MORE_STOPPED, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off";
@@ -460,6 +460,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   if (fixes.some(([c]) => c === "claude hud")) await shoot(p, "hud-dialog", "APAD menu → Health → Set up Claude HUD…", async (q) => { await confirmOf("health", `#health-sec li[data-check="claude hud"] button.fix`)(q); await still(q); }, "#hud");
   // the other dialogs
   const proj = async (q: Page, sub = "") => { await q.ev(closeAll); await q.ev(`${openProjectPage("data-tools")}; 1`); await still(q); if (sub) { await q.ev(sub); await still(q); } };
+  if (!(await p.reload(`!document.body.classList.contains('locked') && ${projectRows}.length > 0`, 15000))) throw new Error("the page did not come back"); // without the answers that were staged before
   await shoot(p, "project-dialog", "a project's dialog (a click on data-tools in the sidebar): its past conversations to continue or pick", (q) => proj(q), PROJECT_DIALOG);
   await shoot(p, "project-dialog-older", "the end of its list of past conversations: Show older brings the next ones", async (q) => { await proj(q); await q.waitFor(`!!document.querySelector('${EARLIER_MORE}')`, 8000); await q.ev(`document.querySelector('${EARLIER_MORE}').scrollIntoView({block:'end'}); 1`); });
   await shoot(p, "project-dialog-advanced", "a project's dialog with Advanced and Show details opened", (q) => proj(q, `(()=>{for(const d of document.querySelectorAll('${PROJECT_DIALOG} details'))d.open=true;return 1})()`), PROJECT_DIALOG);

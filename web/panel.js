@@ -130,7 +130,8 @@ window.apadPanel = (app) => {
         else if (is === "stopped" && mine.length > 3) put(is, HEAD[is], allStopped ? mine : mine.filter((x, i) => i < 3 || x.s.id === app.current()), [allStopped ? "Show fewer" : `Show all ${mine.length}`, allStopped, () => { allStopped = !allStopped; draw(); }]);
         else put(is, is === "new" && mine.length > 1 ? "New results" : HEAD[is], mine);
       }
-      const rest = all.filter((p) => !here.has(app.key(p.path))).sort(latest); if (rest.length) out.push(group("projects", ses.length ? "Other projects" : "Projects", "", rest.map(rowOf)));
+      const rest = all.filter((p) => !here.has(app.key(p.path)) || app.care(p)).sort(latest); // what needs care has its row also beside its sessions: it is solved from there
+      if (rest.length) out.push(group("projects", ses.length ? "Other projects" : "Projects", "", rest.map(rowOf)));
       text(calm, loaded && !all.length ? "No projects yet." : ""); cls(calm, "p-calm phone");
     }
     hide(calm, !calm.textContent); order(list, out); for (const [k, g] of groups) if (!out.includes(g)) groups.delete(k);
