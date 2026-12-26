@@ -151,7 +151,7 @@ window.apadOrbit = (() => {
   // ---- smoke ----
   const ROCKETS = 6; // side by side at most
   const size = (m) => 3 + 13 * Math.min(1, Math.log(1 + m) / Math.log(301)), radius = (m) => 1.5 + size(m) * 0.9;
-  const WHITE = ["#292e25", "#494d44", "#5d605a"], RED = ["#3b241d", "#6b3d30", "#834f40"], OVER = ["#271d17", "#40291f", "#4c332a"]; // quiet: the way behind is never louder than where the task is; OVER: half as red, for a problem that is fixed
+  const WHITE = ["#1a2535", "#41536d", "#6e7b8e"], RED = ["#3b241d", "#6b3d30", "#834f40"], OVER = ["#271d17", "#40291f", "#4c332a"]; // quiet: the way behind is never louder than where the task is; OVER: half as red, for a problem that is fixed
   const ring = (x, y, r) => `M${one(x - r)} ${one(y)}a${one(r)} ${one(r)} 0 1 0 ${one(2 * r)} 0a${one(r)} ${one(r)} 0 1 0 ${one(-2 * r)} 0`;
   /** Puffs along a way up to `d`: their shade, their body, their light. `step`: the size that sets their places, so that a
    *  growing cloud swells where it is; while it flies the newest puffs are still small. `clear`: how far a point is from what
@@ -179,7 +179,7 @@ window.apadOrbit = (() => {
   const ringed = (parts) => parts.flatMap((e) => { if (e.getAttribute("class") !== "sh") return [e]; const [a, b] = ["ring", "gap"].map((c) => { const x = e.cloneNode(); x.setAttribute("class", c); return x; }); return [a, b, e]; });
   function rocket() {
     const flame = S("g", { class: "fire" }, S("circle", { class: "pulse", r: 15 }), S("path", { class: "flame", d: "M-9-3.6C-17-3-20 0-23 0C-20 0-17 3-9 3.6Z" }), S("path", { class: "flame hot", d: "M-9-1.8C-13-1.6-15 0-16 0C-15 0-13 1.6-9 1.8Z" }));
-    return S("g", { class: "rocket", "aria-hidden": "true" }, flame, S("path", { class: "fin", d: "M-5-5L-11-10.5L-9.5-3.5ZM-5 5L-11 10.5L-9.5 3.5Z" }), S("path", { fill: "#f2f5ec", d: "M15 0C10-6.5 0-7-9.5-4.5V4.5C0 7 10 6.5 15 0Z" }), S("path", { fill: "#b4baab", d: "M15 0C10 6.5 0 7-9.5 4.5V1.2C0 3 9 2.6 15 0Z" }), S("circle", { cx: 4, r: 2.7, fill: "#2f6fd6", stroke: "#131611" }));
+    return S("g", { class: "rocket", "aria-hidden": "true" }, flame, S("path", { class: "fin", d: "M-5-5L-11-10.5L-9.5-3.5ZM-5 5L-11 10.5L-9.5 3.5Z" }), S("path", { fill: "#eef2f7", d: "M15 0C10-6.5 0-7-9.5-4.5V4.5C0 7 10 6.5 15 0Z" }), S("path", { fill: "#c5ceda", d: "M15 0C10 6.5 0 7-9.5 4.5V1.2C0 3 9 2.6 15 0Z" }), S("circle", { cx: 4, r: 2.7, fill: "#2f6fd6", stroke: "#0f1622" }));
   }
 
   /** One drawing in `svg`. o: pick(station) = one was chosen, tick() = time went on, now() = the server's clock */

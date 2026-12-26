@@ -104,10 +104,10 @@
     scrollback: 10000,
     theme: {
       ...pageGround(), foreground: "#d6dde6", cursor: "#d6dde6", // D3a: the page it lies on; content colours unchanged but brightBlack, which was too dark to read
-      selectionBackground: "#41473b", selectionForeground: "#f2f5ec",
+      selectionBackground: "#2c3a50", selectionForeground: "#eef2f7",
       black: "#1c2128", red: "#ff7b72", green: "#3fb950", yellow: "#d29922", blue: "#58a6ff",
       magenta: "#bc8cff", cyan: "#39c5cf", white: "#b1bac4",
-      brightBlack: "#858c7c", brightRed: "#ffa198", brightGreen: "#56d364", brightYellow: "#e3b341",
+      brightBlack: "#8a97a8", brightRed: "#ffa198", brightGreen: "#56d364", brightYellow: "#e3b341",
       brightBlue: "#79c0ff", brightMagenta: "#d2a8ff", brightCyan: "#56d4dd", brightWhite: "#f0f6fc",
     },
   });

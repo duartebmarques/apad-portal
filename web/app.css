@@ -6,18 +6,18 @@
 :root {
   --sans: "Inter", "Inter until loaded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --letters: "APAD letters", ui-monospace, "Cascadia Code", monospace;
   /* D3a, the grounds, each a step lighter: the page behind all, what lies on it, cards, what floats; a row under the pointer, the chosen row */
-  --bg: #0a0c09; --panel: #131611; --page: var(--panel); --raised: #22261f; --float: #30352b; --hover: #1b1f18; --sel: #242922; --picked: #41473b;
-  --fg: #f2f5ec; --fg2: #b4baab; --dim: #9aa191; --picked-fg2: #c3c9ba; --field: #7d8475; --track: #454b3e;
+  --bg: #070b12; --panel: #0f1622; --page: var(--panel); --raised: #141d2b; --float: #1f2a3b; --hover: #111827; --sel: #182234; --picked: #2c3a50;
+  --fg: #eef2f7; --fg2: #c5ceda; --dim: #9aa6b6; --picked-fg2: #c5ceda; --field: #6e7b8e; --track: #34465f;
   /* lime: the one leading button, APAD's block, the focus ring; amber: the person is needed; red: it failed */
-  --accent: #a3e635; --accent2: #b3ef4d; --on-accent: #141c05; --ok: var(--fg); --warn: #ffb84d; --warn-bg: #3b2b10; --warn-bg2: #4a3716; --bad: #ff9a7a; --bad-bg: #2d1c17;
-  --danger: #ffb3a0; --danger2: #ffc6b8; --on-danger: #33100a; --btn: #22261f; --btn2: #30352b; --off: #1f231c;
-  --r-l: 24px; --r: 18px; --r-m: 14px; --r-s: 10px; --behind: rgba(4, 5, 3, .68); --lift: 0 16px 48px #000b;
+  --accent: #a3e635; --accent2: #b3ef4d; --on-accent: #0a0f05; --ok: var(--fg); --warn: #ffb84d; --warn-bg: #3b2b10; --warn-bg2: #4a3716; --bad: #fca5a5; --bad-bg: #2d1c17;
+  --danger: #ffb3a0; --danger2: #ffc6b8; --on-danger: #33100a; --btn: #141d2b; --btn2: #1f2a3b; --off: #182234;
+  --r-l: 24px; --r: 18px; --r-m: 14px; --r-s: 10px; --behind: rgba(7, 11, 18, .75); --lift: 0 16px 48px #000b;
   /* the drawn signs that a rule sets */
   --s-folder: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linejoin='round'%3E%3Cpath d='M4 7.5A1.5 1.5 0 0 1 5.5 6h4l2 2.5h7A1.5 1.5 0 0 1 20 10v6.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z'/%3E%3C/svg%3E");
   --s-go: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m10 6.5 5.5 5.5-5.5 5.5'/%3E%3C/svg%3E");
   --s-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5.5 12.5 4.5 4.5 8.5-10'/%3E%3C/svg%3E");
-  --s-tick-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23131611' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5.5 12.5 4.5 4.5 8.5-10'/%3E%3C/svg%3E");
-  --s-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b4baab' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6.5 9.5 5.5 5.5 5.5-5.5'/%3E%3C/svg%3E");
+  --s-tick-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230f1622' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5.5 12.5 4.5 4.5 8.5-10'/%3E%3C/svg%3E");
+  --s-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23c5ceda' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6.5 9.5 5.5 5.5 5.5-5.5'/%3E%3C/svg%3E");
   accent-color: var(--fg);
   --panel-w: 320px;
   color-scheme: dark;
@@ -705,7 +705,7 @@ body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: d
 
 /* ---- grounds: on each of them the ordinary button is one step lighter; --off is a button that rests ---- */
 #updnote, #topnote, #getstarted, #banner, #gh-code, .rep-card, .rep-pv, .news-next, .pb-item, .ri, #rules-result, .art-note.notes-good, #copy-msg:not(:empty), .work-say.chosen, #selview .sv-bar, .s-public,
-:root:has(dialog[open]:is(#menu, #launch, #integ, #newproj, #rules, #work)) :is(#ask, #task-confirm, #browse, #safe) { --btn: #30352b; --btn2: #41473b; --off: #2b2f27; }
+:root:has(dialog[open]:is(#menu, #launch, #integ, #newproj, #rules, #work)) :is(#ask, #task-confirm, #browse, #safe) { --btn: #1f2a3b; --btn2: #2c3a50; --off: #1a2535; }
 
 #topnote.n-warn, #updnote.n-warn, .m-warn, .art-note:not(.notes-good, .art-bad), .s-warn, .work-wait, .work-ask { --btn: #5a4623; --btn2: #6b542b; --off: #4a3915; --rest: var(--fg2); }
 #topnote.n-bad, #updnote.n-bad, #banner.n-bad, .art-note.art-bad, #rules-fail, #upd-why { --btn: #4d322a; --btn2: #5f3f35; --off: #42291f; }
@@ -788,7 +788,7 @@ label:is(.choice, .inline) { display: flex; gap: 10px; align-items: flex-start; 
 
 /* ---- the side panel (web/panel.js). One geometry: every text starts at 20 and ends 20 before the edge, grounds reach 12 further out.
    Surfaces, space and type group; no lines, no frames. The heading says a state once for all below it ---- */
-#panel { grid-area: panel; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg); font-size: 15px; line-height: 20px; --here: #1e221b; }
+#panel { grid-area: panel; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg); font-size: 15px; line-height: 20px; --here: #141d2b; }
 #panel [hidden] { display: none !important; } #panel :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #panel button { text-align: left; touch-action: manipulation; padding: 0; -webkit-tap-highlight-color: transparent; }
 #panel :is(.p-name, .p-lead, .p-say, .nm) { overflow-wrap: anywhere; } /* nothing is ever cut: long words break, rows grow */
@@ -819,7 +819,7 @@ label:is(.choice, .inline) { display: flex; gap: 10px; align-items: flex-start; 
 .p-answer { padding: 0 12px 12px 56px; } .p-answer:empty { display: none; }
 #panel .p-dots { position: absolute; right: 0; top: 0; display: grid; place-items: center; width: 44px; height: 44px; padding-left: 8px; border-radius: var(--r-m); color: var(--fg2); } .p-dots svg { position: relative; fill: currentColor; stroke: none; } .p-dots::before { content: ""; position: absolute; left: 11px; top: 7px; width: 30px; height: 30px; border-radius: 10px; } .p-dots:hover::before { background: #ffffff1c; }
 #panel .p-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 5px 12px; border-radius: 16px; transition: background .15s, transform .2s cubic-bezier(.22, .9, .28, 1); } .p-row .nm { display: block; font-size: 15px; line-height: 20px; font-weight: 500; text-wrap: balance; } .p-row small { display: block; font-size: 13px; line-height: 18px; color: var(--fg2); } .p-row small.care { color: var(--warn); }
-.p-r { font-size: 13px; color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; } .p-go { flex: none; width: 20px; height: 16px; margin: 0 -1px 0 -4px; fill: none; stroke: #7d8475; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.p-r { font-size: 13px; color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; } .p-go { flex: none; width: 20px; height: 16px; margin: 0 -1px 0 -4px; fill: none; stroke: #6e7b8e; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .p-row:hover { background: var(--hover); } .p-row:active { background: var(--raised); transform: scale(.985); }
 #panel .p-more { display: block; min-height: 44px; margin: 4px 0 0; padding: 0 12px; border-radius: var(--r-m); font-size: 14px; color: var(--fg2); } .p-more:hover { background: var(--hover); color: var(--fg); }
 #panel-calm { margin: 0; padding: 6px 12px 0; color: var(--fg2); } #panel-calm.phone { padding-top: 0; } #panel-lost { padding: 14px 12px; border-radius: var(--r); background: var(--raised); } #panel-lost b { display: block; font-size: 16px; font-weight: 600; } #panel-lost p { margin: 6px 0 0; font-size: 14px; color: var(--fg2); }
@@ -862,7 +862,7 @@ body:not(.has-session) #term { visibility: hidden; }
 #p-menu [role=menuitem] > span { display: block; } #p-menu small { display: block; font-size: 13px; line-height: 17px; color: var(--picked-fg2); overflow-wrap: anywhere; } #p-menu small.warn { color: var(--warn); } #p-menu small.news { color: var(--accent); } #p-menu :is(button, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .p-ask { padding: 10px 14px 12px; } .p-ask :is(b, label) { display: block; font-weight: 700; } .p-ask .p-of { margin-top: 6px; overflow-wrap: anywhere; } .p-of span { display: block; } .p-of span:first-child { font-weight: 600; } .p-ask p { margin: 4px 0 0; font-size: 14px; color: var(--picked-fg2); }
 .p-ask textarea { display: block; width: 100%; min-height: 44px; margin: 10px 0 0; padding: 11px 12px; border: 0; border-radius: var(--r-m); background: var(--panel); color: var(--fg); font: 16px/22px var(--sans); resize: none; overflow: hidden; field-sizing: content; box-shadow: inset 0 0 0 1px var(--field); }
-.p-pair { display: flex; gap: 8px; margin-top: 12px; } .p-btn { flex: 1; height: 44px; border-radius: var(--r-m); font-weight: 600; text-align: center; background: #454b3e; } .p-btn:hover { background: #525949; } .p-btn.go { background: var(--accent); color: var(--on-accent); } .p-btn.go:hover { background: var(--accent2); } .p-btn.stop { background: var(--danger); color: var(--on-danger); } .p-btn.stop:hover { background: var(--danger2); }
+.p-pair { display: flex; gap: 8px; margin-top: 12px; } .p-btn { flex: 1; height: 44px; border-radius: var(--r-m); font-weight: 600; text-align: center; background: #34465f; } .p-btn:hover { background: #41536d; } .p-btn.go { background: var(--accent); color: var(--on-accent); } .p-btn.go:hover { background: var(--accent2); } .p-btn.stop { background: var(--danger); color: var(--on-danger); } .p-btn.stop:hover { background: var(--danger2); }
 #panel :is(#panel-home > *, #panel-find > *, h2, .p-now, .p-row, .p-more, #panel-limit, .p-card, #panel-foot > *) { transition: opacity .18s, background .15s; } #panel.behind :is(#panel-home > *, #panel-find > *, h2, .p-now:not(.hold), .p-row, .p-more, #panel-limit, .p-card, #panel-foot > :not(.hold)) { opacity: .22; }
 .p-dots[aria-expanded=true]::before { background: #ffffff1c; } #apad-menu.hold { background: var(--raised) !important; }
 
@@ -935,7 +935,7 @@ dialog#menu, dialog#work, dialog#artview { padding: 0; } dialog#work, dialog#art
 :is(.work-wait .work-card, .work-ask) { background: var(--warn-bg); border-radius: var(--r); } body:not(.offline) :is(.work-wait button.work-card, .work-ask .work-in):hover { background: var(--warn-bg2); } #work :is(.work-wait, .work-ask) :is(.work-need, small) { color: var(--fg); } #work .work-ask > .work-open { margin: 0 var(--out) 14px; } #work button.work-ask { padding-bottom: 14px; } #work button.work-ask > .work-open { margin: 12px 0 0; }
 body.offline #work .work-open { background: var(--off); color: var(--rest, var(--dim)); }
 .work-map { background: none; border-radius: 0; margin-top: 4px; padding: 0; } .work-say:not(.chosen) { margin: 0; } @media (max-width: 720px) { .work-map { margin: 14px -8px 0; } }
-.work-say.chosen { --btn: #22261f; --btn2: #30352b; --fg2: var(--picked-fg2); --dim: var(--picked-fg2); --field: #9aa191; bottom: 8px; display: flex; flex-direction: column; overflow: visible; margin-top: 14px; background: var(--picked); border-radius: var(--r); padding: 10px var(--out) 12px; box-shadow: 0 0 0 8px var(--page); /* the drawing ends before it, nothing shows at its corners */ } .work-say.chosen .work-told { min-height: 0; overflow-y: auto; }
+.work-say.chosen { --btn: #141d2b; --btn2: #1f2a3b; --fg2: var(--picked-fg2); --dim: var(--picked-fg2); --field: #9aa6b6; bottom: 8px; display: flex; flex-direction: column; overflow: visible; margin-top: 14px; background: var(--picked); border-radius: var(--r); padding: 10px var(--out) 12px; box-shadow: 0 0 0 8px var(--page); /* the drawing ends before it, nothing shows at its corners */ } .work-say.chosen .work-told { min-height: 0; overflow-y: auto; }
 #work .work-role { color: var(--role, inherit); } #work .work-say.chosen .work-role { color: color-mix(in srgb, var(--role) 80%, #fff); } #work-orbit .who { fill: var(--role); } #work-orbit .pick .who { fill: color-mix(in srgb, var(--role) 80%, #fff); } .work-inside li > span { background: none; padding: 7px 0; } .work-inside li > button { border-radius: var(--r-m); }
 #work :is(.work-where, .work-small) { font-size: 14px; } .work-signs { margin-top: 0; } #work .work-key { margin: 0; max-width: 96ch; font-size: 13px; color: var(--fg2); } #work .work-sayhead h4 { color: var(--fg); font-size: 14px; margin: 0; }
 #work .work-line > span { display: inline-block; } #work :is(.work-lost, .art-note) { padding-inline: var(--out); } #work-offline { margin: 0 0 24px; }
@@ -948,7 +948,7 @@ body.offline #work .work-in[data-live], body.offline #work .work-in[data-live]:h
 
 /* the drawing (web/orbit.js). A station's ground says how it went, a ring where the task is: light = now, amber = it waits for the person,
    amber and dashed = stopped or no sign. Who works there has a colour of its own, never one of these */
-#work-orbit { --st: #22261f; --st-past: #1b1f18; --st-been: #30352b; --st-ok: #2b3a18; --st-back: #4d2a20; --way: #687060; --way-back: #925a49; overflow: visible; }
+#work-orbit { --st: #141d2b; --st-past: #111827; --st-been: #1f2a3b; --st-ok: #2b3a18; --st-back: #4d2a20; --way: #6e7b8e; --way-back: #925a49; overflow: visible; }
 #work-orbit .back .note { fill: var(--danger); }
 #work-orbit .sh { fill: var(--st); stroke: none; stroke-width: 2.5; } #work-orbit .been .sh { fill: var(--st-been); stroke: none; } #work-orbit .past .sh { fill: var(--st-past); stroke: none; } #work-orbit .past text { opacity: 1; fill: var(--dim); }
 #work-orbit .ok .sh { fill: var(--st-ok); stroke: none; } #work-orbit .back .sh { fill: var(--st-back); stroke: none; }
