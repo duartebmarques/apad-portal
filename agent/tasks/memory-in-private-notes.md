@@ -15,8 +15,13 @@ Log:
 - 2026-12-25 the idea to keep the ability and only lead what it writes into the private notes was the user's. Tried with the real Claude Code: with `--settings {"autoMemoryDirectory": …}` it wrote the note and its index there, a new session knew it at its start, one without the setting did not.
 
 - 2026-12-25 designed with agent/tasks/plan-in-private-notes.md (its step 7). A subagent has a memory only where its profile asks for one, so this reaches sessions.
+- 2026-12-26 built on Linux (D101 m): `server/memory.ts`, the setting in `settingsArg`, the line on the start page with OK and Leave it out. The user decided that a yes given before covers it, told once. Only where the notes sync: a project without an online repository keeps its memory at Claude Code.
+- 2026-12-26 read in Claude Code's documentation and tried with 2.1.358: both lists are in D101 (m). The index is read after the start hooks end; a general-purpose helper has the index of its session before it.
+- 2026-12-26 checks: phases `notes-memory` (new) and `session-start`; each case seen to fail with its change taken out (13 planted faults). Passed: notes-memory, session-start, notes-waits, notes-both, notes-portal, notes-itself, notes-record, rules, leak, release, turns; `tools/ui-check-notes.ts --devices`. `r10` fails on a text of `server/playbook.ts` that was there before.
 
 Open:
-- what is not about one project (how the user likes to work, facts about a device): Claude Code keeps a memory for each project only
-- do helpers use the folder too? the documentation does not say; the first 200 lines or 25 KB of the index load at a session's start
-- the index grows: who tidies it, and when
+- Windows: the phases, and one try with the real Claude Code
+- the way back after OK or Leave it out: a switch on the page of private notes (the server takes both answers at any time)
+- the card of the one yes does not name the memory; the line follows it
+- what is not about one project (how the user likes to work, facts about a device): Claude Code keeps a memory for each project only; decided for now: it stays where it is, a task of its own
+- the index grows: Claude Code asks for tidying near its limit and warns over it; whether that is enough shows in use
