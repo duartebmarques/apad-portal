@@ -2337,6 +2337,7 @@
     $("launch-integrate-wrap").hidden = !!e; // set up already: the integration is for a first set-up only
     if (!e) { el.hidden = true; return; }
     const c = rulesCat(e), k = CAT[c];
+    const held = el.contains(document.activeElement) && document.activeElement; // drawn anew at each news of the rules: the button in use keeps the focus
     el.hidden = false; el.replaceChildren(); el.className = "lr-" + (k.cls || "ok");
     const t = document.createElement("p"); t.className = "lr-text";
     const word = document.createElement("span"); word.className = "lr-word"; word.setAttribute("role", "status"); word.textContent = launchRulesWord.path === p.path ? launchRulesWord.text : "";
@@ -2366,6 +2367,7 @@
       if (!l.undone) h.append(btn("lr-hist", "See what changed", "Each file the update changed, before and after", () => openRules(p.path, "last")), btn("lr-hist", "Undo", "Puts the rules files back as they were before this update (asks first)", () => rulesUndo(e)));
       el.append(h);
     }
+    if (held) { const same = [...el.querySelectorAll("button")].filter((b) => b.className === held.className); (same.find((b) => b.textContent === held.textContent) || same[0])?.focus(); }
   }
   let launchRulesWord = { path: "", text: "" };
 

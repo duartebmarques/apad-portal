@@ -158,6 +158,8 @@ setInterval(() => {}, 1000);
     const at0 = (await entry(gamma))?.checkedAt; await Bun.sleep(20);
     const rl = `document.getElementById('launch-rules')`, okTag = await p.ev(`(()=>{const r=${row("gamma")};if(r.querySelector('.tag, .rd-chip, .rd-now'))return false;r.querySelector('.item').click();const b=${rl}.querySelector('.lr-check');if(!b||!/^Rules files: up to date/.test(${rl}.textContent))return false;b.focus();b.click();return true})()`);
     const okSaid = await p.waitFor(`${rl}.querySelector('.lr-word')?.textContent==='Up to date'&&document.activeElement===${rl}.querySelector('.lr-check')`, 30000), at1 = (await entry(gamma))?.checkedAt;
+    // news of the rules draws the line anew: the button in use keeps the focus
+    await p.ev(`window.__was=document.activeElement;1`); await call("POST", "/api/project-update/check", { path: gamma }); const held = await p.waitFor(`!window.__was.isConnected&&document.activeElement===${rl}.querySelector('.lr-check')`, 30000);
     await p.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>{if(String(u)!=='/api/project-update/check')return f(u,o);window.fetch=f;return Promise.reject(new TypeError('Failed to fetch'))};${rl}.querySelector('.lr-check').click();return 1})()`);
     const notSaid = await p.waitFor(`/APAD is not answering/.test(${rl}.querySelector('.lr-word')?.textContent??'')`, 10000); await p.ev(`${closeProject}; 1`);
     // a wait the user has no choice in: a merge in progress (the marker git writes), gone before the commit below
@@ -169,7 +171,7 @@ setInterval(() => {}, 1000);
     rmSync(merging, { force: true }); g(lambda, "commit", "-qam", "committed now");
     await p.ev(`(()=>{${row("lambda")}.querySelector('.rd-now').click();return 1})()`);
     const rowUpd = await p.waitFor(`!!${row("lambda")}.querySelector('.rules-done') && !${row("lambda")}.querySelector('.rules-due')`, 60000);
-    check("Check now: a project whose rules are up to date has no mark on its row, and its dialog checks (the answer there, the focus kept; APAD not answering is said), on the row still waiting for a merge (\"Checked just now.\"), and once that has ended and the change is saved it brings the update; a row waiting for the user's change offers Save… instead", saves === "Save…" && okTag === true && okSaid && notSaid && !!at1 && at1 !== at0 && still && rowUpd, J({ saves, okTag, okSaid, notSaid, at0, at1, still, rowUpd, e: (await entry(lambda))?.state }));
+    check("Check now: a project whose rules are up to date has no mark on its row, and its dialog checks (the answer there, the focus kept, also when news of the rules draws the line anew; APAD not answering is said), on the row still waiting for a merge (\"Checked just now.\"), and once that has ended and the change is saved it brings the update; a row waiting for the user's change offers Save… instead", saves === "Save…" && okTag === true && okSaid && held && notSaid && !!at1 && at1 !== at0 && still && rowUpd, J({ saves, okTag, okSaid, held, notSaid, at0, at1, still, rowUpd, e: (await entry(lambda))?.state }));
 
     // a check that fails (a CLAUDE.md that is not text, for real): its cause in plain words, one action, Check now
     await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${row("theta")}.querySelector('.rules-due').click();return 1})()`);
