@@ -100,7 +100,7 @@ if (hc > 0) {
     const url = read(join(stateOf(H), "url")).trim(), tk = decodeURIComponent(url.split("token=")[1] ?? ""), b0 = url.replace(/\/\?.*$/, "");
     let sys: any = null, bun: any = null; try { const h = await (await fetch(`${b0}/api/health`, { headers: { "x-apad-token": tk } })).json() as any; sys = h.results.find((x: any) => x.name === "systems"); bun = h.results.find((x: any) => x.name === "bun"); } catch {}
     const log = read(join(stateOf(H), "server.log"));
-    check(`hand copy of a folder prepared on ${WIN ? "Linux" : "Windows"}: starts by double-click here offline${viaDesktop ? " (APAD.desktop's Exec line)" : ""}${noMirror ? ", real download address" : ""}, on its own runtime; Health "Ready for Linux and Windows"; nothing downloaded`,
+    check(`hand copy of a folder prepared on ${WIN ? "Linux" : "Windows"}: starts by double-click here offline${viaDesktop ? " (APAD.desktop's Exec line)" : ""}${noMirror ? ", real download address" : ""}, on its own runtime; Check APAD "Ready for Linux and Windows"; nothing downloaded`,
       up && sys?.ok === true && /Ready for Linux and Windows/.test(sys.detail) && /this folder's own/.test(bun?.detail ?? "") && !/download failed|not in this folder yet/.test(log), JSON.stringify({ code: l.code, out: l.out.slice(-200), up, sys, bun, gui: guiLines(), log: log.slice(-300) }));
     if (!WIN) console.log(`  runtime/bun permission bits as copied: ${modeBefore ? "runnable" : "not runnable"} (${(modeBefore).toString(8)}); after the start: ${(statSync(join(H, "runtime", "bun")).mode & 0o111).toString(8)}`);
     cli(H, "stop"); await until(() => !alive(pidOf(H)), 10000);
@@ -345,7 +345,7 @@ try {
     const pidA = pidOf(); bgPids.add(pidA);
     const staged = await until(() => jv("next").checked === BUN_NAME && jv()[otherName] === "9.9.9", 120000); // both are this one job, the other system's file its last step
     const h1 = await health(), vA = jv(), untouched = statSync(join(rt, BUN_NAME)).mtimeMs === m0 && alive(pidA) && pidOf() === pidA;
-    check(`runtime upgrade (D79): a running APAD fetches the Bun its version names, proves it with the self-check (this APAD started on it) and only stages it — the server keeps running on the old one; the ${other} file is replaced with the one before kept; Health → Advanced data says so`,
+    check(`runtime upgrade (D79): a running APAD fetches the Bun its version names, proves it with the self-check (this APAD started on it) and only stages it — the server keeps running on the old one; the ${other} file is replaced with the one before kept; Check APAD → Advanced data says so`,
       staged && untouched && vA[BUN_NAME] === Bun.version && jv("next")[BUN_NAME] === "9.9.9" && vA[otherName] === "9.9.9" && read(join(rt, otherName)).startsWith("other-9.9.9") && existsSync(join(rt, "previous", otherName)) && h1?.runtime?.next === "9.9.9" && h1?.runtime?.running === Bun.version && !vA.rejected,
       JSON.stringify({ staged, untouched, vA, next: jv("next"), rt: h1?.runtime, hits: mir.stats.hits }));
     cli(C, "stop"); await until(() => !alive(pidA), 8000); mir.stop();
@@ -412,7 +412,7 @@ try {
     const h = await (await fetch(`${baseN}/api/health`, { headers: { "x-apad-token": tokN } })).json() as any;
     gitLine = (h.results ?? []).find((x: any) => x.name === "git");
   } catch (e) { npErr = (e as Error).message; }
-  check("no Git installed: a new project is a plain folder (brain stamped, no repository); Health suggests Git", npOk && gitLine?.ok === "warn" && (!WIN || gitLine?.fix === "task:install-git"), `${npErr} ${JSON.stringify(gitLine)}`);
+  check("no Git installed: a new project is a plain folder (brain stamped, no repository); Check APAD suggests Git", npOk && gitLine?.ok === "warn" && (!WIN || gitLine?.fix === "task:install-git"), `${npErr} ${JSON.stringify(gitLine)}`);
   await stopNow();
 
   // ---- D60: an old folder (settings and state/ next to the program) moves into PERSONAL/ on its first double-click ----

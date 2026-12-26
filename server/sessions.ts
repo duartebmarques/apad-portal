@@ -59,7 +59,7 @@ export function personalDeny(dirs: string[]): string[] {
   return [...new Set(out)];
 }
 /** The one text when the guard cannot be passed to Claude Code. */
-export const DENY_REFUSED = "This session was not started: this Claude Code cannot take the rule that keeps your PERSONAL folder out of its reach. APAD menu → Health shows what to do.";
+export const DENY_REFUSED = "This session was not started: this Claude Code cannot take the rule that keeps your PERSONAL folder out of its reach. APAD menu → Check APAD shows what to do.";
 /** The owner's own `--append-system-prompt[-file] <value>` (or `=value`) options in the extra options, taken out to be
  *  merged with APAD's into one (Claude Code's Remote Control refuses two append options); `args` = as given. */
 export interface OwnAppend { kind: "text" | "file"; value: string; args: string[] }
@@ -86,12 +86,12 @@ function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
   return { rest, own };
 }
 import { DISALLOWED, optionsOnly, SESSION_FLAGS, type Words } from "./options";
-import { titleIn, TITLE_TAIL, transcriptPath } from "./projects";
+import { isEarlierSession, titleIn, TITLE_TAIL, transcriptPath } from "./projects";
+import { shownTitle } from "./hide";
 import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, limitReset, notesStartCommand, type UsageStore } from "./usage";
 import { HOOK_S, START_EVENTS } from "./notes-start";
 import type { NotesAt } from "./notes-portal";
 import { cut, limitOf, mayBeLimit, TURN_EVENTS, turnText, type Limit, type Turn } from "./turnmark";
-import { cut as shorten } from "./workrecord";
 
 export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean; /** events: the project whose work the page shows */ work?: string }
 type Viewer = ServerWebSocket<ViewerData>;
@@ -535,8 +535,8 @@ export class Session {
   resumeWhy(): string | null {
     if (this.running || this.canResume()) return null;
     if (this.meta.mode === "task") return null; // QE-14: tasks are not conversations
-    if (this.meta.mode === "helper" || this.meta.mode === "sync") return "helper sessions are not resumed — open a new one from the rail";
-    if (!this.meta.claudeSessionId) return "Claude's session id was never seen (no status update) — nothing to resume here; the project's dialog lists its past conversations"; // QG-10: same promise as Health
+    if (this.meta.mode === "helper" || this.meta.mode === "sync") return "helper sessions are not resumed — start a new one instead";
+    if (!this.meta.claudeSessionId) return "Claude's session id was never seen (no status update) — nothing to resume here; the project's dialog lists its past conversations"; // QG-10: same promise as Check APAD
     return "no conversation was recorded (no reply yet) — nothing to resume";
   }
 
@@ -546,6 +546,17 @@ export class Session {
     // the stored path first, else where the login folder is NOW (an old folder's state/claude moved into
     // PERSONAL/state/claude keeps its conversations resumable; sessions.json is not rewritten)
     return [this.meta.transcriptPath, transcriptPath(this.mgr.cfg, this.meta.path, this.meta.claudeSessionId)].some((t) => !!t && existsSync(t)); // no transcript = no conversation happened; `--resume` would just fail
+  }
+
+  /** D141 (h): is its conversation, once ended, to be continued from the earlier sessions of a listed project, and nothing
+   *  lost by it? Those start as any new one does: not for APAD's own kinds (an integration helper's guards would be gone),
+   *  not for one with options of the user's own (they would be gone too), nor where that list does not offer it. */
+  returns(listed: () => { path: string }[] = () => this.mgr.listed()): boolean {
+    const m = this.meta;
+    if (!["new", "continue", "resume", "pick"].includes(m.mode) || m.integrate || m.extra?.length || !m.claudeSessionId) return false;
+    if (this.mgr.caps?.resume === false || !existsSync(transcriptPath(this.mgr.cfg, m.path, m.claudeSessionId))) return false;
+    const p = listed().find((x) => samePath(x.path, m.path));
+    return !!p && isEarlierSession(this.mgr.cfg, p.path, m.claudeSessionId);
   }
 
   /** D94: this session's transcript, if one exists (the recorded path first, else where Claude Code keeps it). */
@@ -576,7 +587,7 @@ export class Session {
     } catch { return false; }
     const same = this.titleOf.file === file, t = titleIn(tail), was = this.title;
     // a long answer can push the name out of the part that is read: it stays, and no prompt takes its place
-    if (t && !(same && t.prompt && !this.titleOf.prompt)) this.title = shorten(this.mgr.hide(cut(t.text.trim(), 2000)), 120) || null; else if (!same) this.title = null;
+    if (t && !(same && t.prompt && !this.titleOf.prompt)) this.title = shownTitle(t.text, (x) => this.mgr.hide(x)); else if (!same) this.title = null;
     this.titleOf = { file, mark: `${st.mtimeMs}:${st.size}`, prompt: same && !this.titleOf.prompt ? false : t?.prompt ?? true };
     return this.title !== was;
   }
@@ -593,13 +604,13 @@ export class Session {
       error: t.error ?? null, until: this.limit?.until ?? null, reset: this.limit?.reset ?? null };
   }
 
-  info() {
+  info(listed?: () => { path: string }[]) {
     const m = this.meta;
     return { id: m.id, name: this.name, path: m.path, label: m.label, title: m.label || this.title, workTask: m.workTask ?? null, mode: m.mode, extra: m.extra,
       claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
       startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
       turn: this.turnInfo(), seenAt: m.seenAt ?? null, failed: this.failed(),
-      canResume: this.canResume(), resumeWhy: this.resumeWhy(), quickExit: !!m.quickExit, unsaid: !!m.unsaid, leftOut: m.leftOut ?? [], reached: !!m.reached, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
+      canResume: this.canResume(), resumeWhy: this.resumeWhy(), endRemoves: this.returns(listed), quickExit: !!m.quickExit, unsaid: !!m.unsaid, leftOut: m.leftOut ?? [], reached: !!m.reached, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
   }
 }
 
@@ -613,6 +624,8 @@ export class SessionManager {
   private screens: string;
   private changeTimer: Timer | null = null;
   onChange: () => void = () => {};
+  /** The listed projects; the server knows them. */
+  listed: () => { path: string }[] = () => [];
 
   get usageDir() { return dirname(this.usage.file("x")); }
   /** `work`: the helper's and the tasks' working folder (PERSONAL/work; with --state: beside that folder) */
@@ -975,7 +988,7 @@ export class SessionManager {
     if (!old || old.running) throw Object.assign(new Error("only a session that has ended can be retried"), { status: 409 });
     const m = old.meta;
     // QG-14: one retry only, enforced here (not just in the portal)
-    if (m.reduced) throw Object.assign(new Error("this session already is the retry without APAD's extras — the next step is in APAD menu → Health"), { status: 409 });
+    if (m.reduced) throw Object.assign(new Error("this session already is the retry without APAD's extras — the next step is in APAD menu → Check APAD"), { status: 409 });
     const evidence = old.tailText().split(/\r?\n/).some((l) => ERROR_LINE.test(l) && APAD_OPTION.test(l)); // D123 G5: an error line of the first exit named one of APAD's options
     let s: Session;
     if (m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || m.integrate) {
@@ -1054,7 +1067,7 @@ export class SessionManager {
     const known = Object.keys(this.caps).length > 0;
     const no = (msg: string) => Object.assign(new Error(msg), { status: 409 });
     const wrap = (opt: string) => this.rejected.includes(opt) ? `the configured Claude command does not accept ${opt}` : `this Claude Code has no ${opt} option`;
-    const fix = (opt: string) => this.rejected.includes(opt) ? "change the command in APAD menu → Settings" : "Health shows how to update Claude Code";
+    const fix = (opt: string) => this.rejected.includes(opt) ? "change the command in APAD menu → Settings" : "Check APAD shows how to update Claude Code";
     if (known && o.mode === "continue" && this.caps.continue === false) throw no(`${wrap("--continue")}, so "continue the last conversation" is not available — start a new session (${fix("--continue")})`);
     if (known && o.mode === "pick" && this.caps.resume === false) throw no(`${wrap("--resume")}, so "pick a past conversation" is not available — start a new session (${fix("--resume")})`);
     if (this.rejectsFlags && (o.extra ?? []).some((a) => /^--(settings|session-id|append-system-prompt-file|allowed-?tools|disallowed-?tools)\b/i.test(a)))
@@ -1084,7 +1097,7 @@ export class SessionManager {
   private makeMeta(o: LaunchOpts): Meta {
     const mode: Mode = o.mode ?? "new";
     if (mode === "resume" && !UUID.test(o.resumeId ?? "")) throw new Error("resumeId must be a session UUID");
-    const why = (opt: string) => this.rejected.includes(opt) ? `(the configured Claude command does not accept ${opt}) — change the command in APAD menu → Settings` : "(it is too old) — APAD menu → Health can update it";
+    const why = (opt: string) => this.rejected.includes(opt) ? `(the configured Claude command does not accept ${opt}) — change the command in APAD menu → Settings` : "(it is too old) — APAD menu → Check APAD can update it";
     if ((mode === "resume" || mode === "pick") && this.caps.resume === false) throw Object.assign(new Error(`This Claude Code cannot resume conversations ${why("--resume")}`), { status: 409 });
     if (mode === "continue" && this.caps.continue === false) throw Object.assign(new Error(`This Claude Code cannot continue conversations ${why("--continue")}`), { status: 409 });
     let extra = o.extra ?? [];
@@ -1190,7 +1203,10 @@ export class SessionManager {
     return any;
   }
 
-  list() { return [...this.sessions.values()].map((s) => s.info()); }
+  list() {
+    let all: { path: string }[] | null = null; const listed = () => (all ??= this.listed()); // the folders are read once for the whole list
+    return [...this.sessions.values()].map((s) => s.info(listed));
+  }
 
   /** Kill a live session; it stays listed as ended (final screen viewable) until dismissed. */
   async kill(id: string): Promise<boolean> {
@@ -1199,6 +1215,15 @@ export class SessionManager {
     if (s.running) s.meta.closedByUser = true; // QC-13: the rail says "closed by you", not a signal exit code
     await s.kill();
     return true;
+  }
+
+  /** "End session" in the panel: it leaves the list only where nothing is lost by that (`returns`); else it stays under
+   *  Stopped, as it was, with its last screen. null = no such session. */
+  async end(id: string): Promise<{ removed: boolean } | null> {
+    if (!(await this.kill(id))) return null;
+    const removed = !!this.sessions.get(id)?.returns();
+    if (removed) await this.remove(id);
+    return { removed };
   }
 
   /** Kill (if running) and forget a session (dismiss). */

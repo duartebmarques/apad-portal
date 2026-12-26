@@ -929,6 +929,14 @@ for await (const line of console) {
     for (const g of got) try { rmSync(dirname(g), { recursive: true, force: true }); } catch {}
     for (const g of got) try { require("node:fs").rmdirSync(dirname(dirname(g))); } catch {} // the paste folder itself, once empty
   }
+  { // D141 (h): the real route says whether the ended session left the list
+    const one = await launch({ path: proj, mode: "new" }), pb = await (await req("/api/playbook/session", "POST", {})).json() as any; if (pb.session?.pid) spawnedPids.add(pb.session.pid);
+    for (const s of [one.s, pb.session]) if (s?.claudeSessionId) { const d = join(ccfg, "projects", s.path.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(d, { recursive: true }); writeFileSync(join(d, `${s.claudeSessionId}.jsonl`), `${JSON.stringify({ type: "user", cwd: s.path })}\n`); }
+    const ans: any[] = []; for (const s of [one.s, pb.session]) ans.push(await (await req(`/api/sessions/${s?.id}/end`, "POST")).json());
+    const left = (await get("/api/sessions")).sessions.map((x: any) => x.id);
+    check("End session on a real server: a listed project's conversation leaves the list, the Playbook's stays, and each answer says so (D141)", JSON.stringify(ans) === JSON.stringify([{ ok: true, removed: true }, { ok: true, removed: false }]) && !left.includes(one.s?.id) && left.includes(pb.session?.id), JSON.stringify([ans, pb.error, one.error]));
+    for (const s of [one.s, pb.session]) if (s?.id) await req(`/api/sessions/${s.id}`, "DELETE");
+  }
   check("conversations: path confined to roots",(await fetch(`${s3.base}/api/conversations?path=${encodeURIComponent(outside)}`, { headers: H() })).status === 403);
 
   // stop -> live sessions marked interrupted, screens saved; restart -> restored
@@ -1127,7 +1135,7 @@ async function m4m5() {
   const i0 = await get("/api/info");
   check("first launch: no config file → firstLaunch", i0.firstLaunch === true && i0.playbook === false);
   const mp = await post("/api/projects", { name: "x1" });
-  check("new project: missing playbook → how to fetch it (a clone: Health → Fix; a plain copy: copy the folder)", mp.status === 409 && (existsSync(join(APAD_DIR, ".git")) ? /Health → Fix/ : /agentic-pipeline-playbook folder/).test(mp.j.error), mp.j.error);
+  check("new project: missing playbook → how to fetch it (a clone: Check APAD → Fix; a plain copy: copy the folder)", mp.status === 409 && (existsSync(join(APAD_DIR, ".git")) ? /Check APAD → Fix/ : /agentic-pipeline-playbook folder/).test(mp.j.error), mp.j.error);
   const hh = await post("/api/helper");
   await post("/api/setup/skip");
   const i1 = await get("/api/info");
@@ -1811,7 +1819,7 @@ async function r10() {
   const cc = (e: Record<string, string>) => Bun.spawnSync([process.execPath, join(APAD_DIR, "server", "config-cli.ts"), "show", "--config", ccf], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...e } });
   const ch = cc({ APAD_SESSION_KIND: "helper" }), cn = cc({ APAD_SESSION_KIND: "" });
   check("config-cli-refuses-config-for-helper: `config … --config` refused in the Settings helper's session, works elsewhere", ch.exitCode === 1 && /refused/.test(ch.stdout.toString()) && cn.exitCode === 0 && /port: 0/.test(cn.stdout.toString()), ch.stdout.toString() + cn.stdout.toString());
-  check("task session: visible PTY of kind task running the fixed command; unknown task 404", t1.status === 201 && t1.j.session.mode === "task" && t1.j.session.name === "Health check (full report)" && ran && t404.status === 404, tv.text);
+  check("task session: visible PTY of kind task running the fixed command; unknown task 404", t1.status === 201 && t1.j.session.mode === "task" && t1.j.session.name === "Check APAD (full report)" && ran && t404.status === 404, tv.text);
   if (!WINS) {
   const ia = await post("/api/integration", { feature: "menu", on: true });
   check("integration via the portal writes only into the (redirected) home", ia.status === 200 && ia.j.menu === true && existsSync(join(home, ".local", "share", "applications", `apad-${id}.desktop`)));
@@ -2095,7 +2103,7 @@ async function leak() {
     ["server/main.ts", "web/index.html", "apad", "apad.cmd", "Start APAD (Windows).vbs", "PROGRAM.files", "APAD.config.example.md"].every((f) => inst.includes(f))
     && !inst.some((f) => /^(agent|\.github|\.claude|agentic-pipeline-playbook)\/|^CLAUDE\.md$|^\.git/.test(f)), JSON.stringify(inst.filter((f) => !/^(server|web|tools|prompts|docs)\//.test(f))));
   { // the source itself: no statement hidden after a // comment on its line (a joined line), no function or class declared twice in one file
-    const files = [...["server", "tools"].flatMap((d) => require("node:fs").readdirSync(join(APAD_DIR, d)).filter((n: string) => n.endsWith(".ts")).map((n: string) => join(d, n))), join("web", "app.js"), join("web", "orbit.js")];
+    const files = [...["server", "tools"].flatMap((d) => require("node:fs").readdirSync(join(APAD_DIR, d)).filter((n: string) => n.endsWith(".ts")).map((n: string) => join(d, n))), join("web", "app.js"), join("web", "orbit.js"), join("web", "panel.js")];
     const hidden: string[] = [], twice: string[] = [];
     for (const f of files) {
       const names = new Map<string, number>();
@@ -2619,7 +2627,7 @@ console.log("stand-in installer: claude placed");`);
   check("probe: a command wrapper that rejects APAD's options is detected (R12)", eat.state === "rejects-flags" && /does not accept APAD's options/.test(eat.detail), eat.detail);
   const eatL = await P(cfgWith(fake("eater-launch", { eatLaunch: true })));
   const fl = [CL.featuresLine(eat, ["my-wrapper"]), CL.featuresLine(eatL, ["my-wrapper"])];
-  check("probe: a wrapper rejecting --continue/--resume is probed (no conversation); Health's features row names the options, not \"too old\" (QH-05)", eatL.caps.continue === false && eatL.caps.resume === false && eatL.rejected.join(",") === "--continue,--resume"
+  check("probe: a wrapper rejecting --continue/--resume is probed (no conversation); Check APAD's features row names the options, not \"too old\" (QH-05)", eatL.caps.continue === false && eatL.caps.resume === false && eatL.rejected.join(",") === "--continue,--resume"
     && fl.every((x: string) => /does not accept APAD's options \(--/.test(x) && !/too old|Update Claude/i.test(x)) && /--settings/.test(fl[0]) && /--continue, --resume/.test(fl[1]) && good.rejected.length === 0, JSON.stringify([eatL.state, eatL.rejected, fl]));
   const none = await P(cfgWith(fake("signedout", { auth: '{"loggedIn":false,"authMethod":"none"}' })));
   const exp = await P(cfgWith(fake("expired", { auth: '{"loggedIn":true,"authMethod":"claude.ai","loginExpiresAt":"2020-01-01T00:00:00Z"}' })));
@@ -2631,7 +2639,7 @@ console.log("stand-in installer: claude placed");`);
   const nd = await P(cfgWith(fake("good3"), `- config_dir: ${join(base, "no-such-dir")}\n`));
   writeFileSync(join(base, "cfgdir-file"), "x");
   const fd8 = await P(cfgWith(fake("good5"), `- config_dir: ${join(base, "cfgdir-file")}\n`));
-  check("config_dir that is a file is a Health issue (QG-08)", /is a file, not a folder/.test(fd8.configDirIssue ?? "") && !fd8.usable, String(fd8.configDirIssue));
+  check("config_dir that is a file is a Check APAD issue (QG-08)", /is a file, not a folder/.test(fd8.configDirIssue ?? "") && !fd8.usable, String(fd8.configDirIssue));
   const homeBin = join(env.HOME, ".local", "bin"), CN = WINS ? "claude.exe" : "claude"; mkdirSync(homeBin, { recursive: true }); fs.copyFileSync(fake("x"), join(homeBin, CN)); fs.chmodSync(join(homeBin, CN), 0o755); if (WINS) fs.copyFileSync(join(base, "x.json"), join(homeBin, "claude.json")); // the compiled fake's knobs
   const off = await CL.probeClaude(cfgWith("claude"), { ...env, PATH: WINS ? join(env.SystemRoot, "System32") : "/usr/bin:/bin" });
   { // slow is only the program the configured command reaches: one at a usual place that never answers leaves it missing, and is not offered
@@ -2697,7 +2705,7 @@ console.log("stand-in installer: claude placed");`);
   let ended: any = null; await until(async () => !(!(ended = (await get("/api/sessions")).sessions.find((x: any) => x.id === se.id && x.state === "ended"))));
   const promise = cs.reduced.find((r: string) => r.includes("conversation id")) ?? "";
   const listed = /<h3>Resume a past conversation<\/h3>\s*<ul id="launch-convs">/.test(readFileSync(join(APAD_DIR, "web", "index.html"), "utf8")), TO = /the project's dialog lists its past conversations/;
-  check("no --session-id: Health's Resume promise matches the ended session (no id → not resumable, both point to the project dialog's list) (QG-10)", !!ended && ended.canResume === false && TO.test(ended.resumeWhy ?? "") && TO.test(promise) && !/falls back/.test(promise) && listed,
+  check("no --session-id: Check APAD's Resume promise matches the ended session (no id → not resumable, both point to the project dialog's list) (QG-10)", !!ended && ended.canResume === false && TO.test(ended.resumeWhy ?? "") && TO.test(promise) && !/falls back/.test(promise) && listed,
     JSON.stringify({ ended: ended && [ended.canResume, ended.resumeWhy], promise }));
   // QG-04: the Settings helper never starts without its safeguards
   const noDeny = fake("no-deny", { flags: ALL.filter((x) => x !== "--disallowedTools") });
@@ -3081,7 +3089,7 @@ console.log(JSON.stringify(r));`;
     let res: any[] = []; try { res = JSON.parse(doc.stdout.toString().trim().split("\n").pop()!).results ?? []; } catch {}
     const cl = res.find((x) => x.name === "claude"), old = res.find((x) => x.name === "old claude"), sys = res.find((x) => x.name === "systems");
     const rm = Bun.spawnSync([process.execPath, join(F, "server", "runtimes.ts"), "remove-claude"], { stdout: "pipe", stderr: "pipe" });
-    check("old runtime/claude (D77): not used (Claude Code counts as missing here, the official installer is offered), Health names it with Remove it; the removal deletes only it; Health says \"Ready for Linux and Windows\"",
+    check("old runtime/claude (D77): not used (Claude Code counts as missing here, the official installer is offered), Check APAD names it with Remove it; the removal deletes only it; Check APAD says \"Ready for Linux and Windows\"",
       !!cl && cl.ok === false && !/runtime|9\.9\.9/.test(JSON.stringify(cl)) && cl.fix === "task:install-claude" && old?.ok === "warn" && old.fix === "task:remove-old-claude" && sys?.ok === true && /Ready for Linux and Windows/.test(sys.detail)
       && rm.exitCode === 0 && !existsSync(oc) && existsSync(join(rt, mine)) && existsSync(join(rt, other)), JSON.stringify({ cl, old, sys, rm: rm.stdout.toString(), err: doc.stderr.toString().slice(0, 300) }));
   });
@@ -3376,9 +3384,28 @@ process.exit(0);
 
 // ================= D95-D97: what happens when a session starts (Remote Control, git, other sessions) =================
 async function sessionStartPhase() {
-  const { SessionManager, rcName } = await import("./sessions");
+  const { SessionManager, Session, rcName } = await import("./sessions");
   const { loadConfig } = await import("./config");
   let nCfg = 0; const cfgOf = (t: string) => { const f = join(tmp, `ss-cfg-${nCfg++}.md`); writeFileSync(f, t); return loadConfig(f); };
+  { // D141 (h): "End session" takes a session off the list only where nothing is lost by that
+    const { transcriptPath } = await import("./projects");
+    const home = join(tmp, "end-home"), proj = join(tmp, "end projects", "one"), other = join(tmp, "end elsewhere"); for (const d of [proj, other]) mkdirSync(d, { recursive: true });
+    const cfg = cfgOf(`## Claude\n- config_dir: ${home}\n`), mgr = new SessionManager(cfg, join(tmp, "end-state"), { file: (id: string) => join(tmp, "end-usage", `${id}.json`), forget() {}, turn: () => null, closeTurns() {} } as any);
+    mgr.listed = () => [{ path: proj }];
+    let n = 0; const add = (o: any, cwd: string | null = o.path ?? proj) => {
+      const id = `end-${++n}`, sid = `${String(n).padStart(8, "0")}-2222-4333-8444-555555555555`, path = o.path ?? proj, f = transcriptPath(cfg, path, sid);
+      if (cwd) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, `${JSON.stringify({ type: "user", cwd })}\n`); }
+      mgr.sessions.set(id, new Session({ id, path, name: "one", label: "", mode: "new", resumeId: null, extra: [], claudeSessionId: sid, transcriptPath: null, startedAt: "", endedAt: "", exitCode: 0, state: "ended", ...o }, mgr, 80, 24)); return id;
+    };
+    const cases: [string, string, boolean][] = [
+      ...["new", "continue", "resume", "pick"].map((mode): [string, string, boolean] => [mode, add({ mode }), true]),
+      ["no conversation", add({}, null), false], ["the Playbook", add({ mode: "playbook", path: other }), false], ["the APAD folder", add({ mode: "apaddir" }), false],
+      ["an untrusted project's helper", add({ mode: "integrate", integrate: { pb: other, untrusted: true, opening: "x" } }), false], ["a trusted one's", add({ mode: "integrate", integrate: { pb: other, untrusted: false, opening: "x" } }), false],
+      ["a folder that is not listed", add({ path: other }), false], ["options of the user's own", add({ extra: ["--permission-mode", "plan"] }), false], ["a conversation that says another folder", add({}, other), false]];
+    const told = new Map(mgr.list().map((x) => [x.id, x.endRemoves])), got: string[] = [];
+    for (const [what, id, want] of cases) { const r = await mgr.end(id); if (r?.removed !== want || mgr.sessions.has(id) === want || told.get(id) !== want) got.push(`${what}: ${JSON.stringify(r)}, told ${told.get(id)}`); }
+    check("End session: a session leaves the list only where the earlier sessions of a listed project offer its conversation and nothing of its guards is lost; any other stays under Stopped, and the answer and the list say which (D141)", got.length === 0 && (await mgr.end("none")) === null, got.join("; "));
+  }
   // Remote Control (D95): the rules, straight on the method (no server needed)
   const meta = (o: any = {}) => ({ id: "x", path: "/p/proj", name: "proj", label: "fix it", mode: "new", resumeId: null, extra: [], claudeSessionId: null, transcriptPath: null, startedAt: "", endedAt: null, exitCode: null, state: "live", ...o });
   const rc = (cfgText: string, o: { caps?: any; signIn?: any; machineSignIn?: any; meta?: any; env?: Record<string, string>; refused?: boolean } = {}) => {

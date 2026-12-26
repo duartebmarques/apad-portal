@@ -186,7 +186,7 @@ export async function repoint(cfg: Config, dryRun: boolean, pb = playbookDir(), 
       if (ls0 && ls0.code !== 0 && ls0.code !== 1) { entry.status = "skipped"; entry.reason = "git did not answer for this project just now — try again"; continue; } // 1 = untracked; else unknown: never edited on a guess
       if (isGit && !tracked) { entry.reason = "untracked file — edited in place, nothing to commit"; if (!dryRun) writeOver(abs, w.text); continue; } // QC-06
       if (isGit) {
-        if (!hasId) { entry.status = "skipped"; entry.reason = "no git name/e-mail in this repo — set one in APAD menu → Health"; continue; }
+        if (!hasId) { entry.status = "skipped"; entry.reason = "no git name/e-mail in this repo — set one in APAD menu → Check APAD"; continue; }
         const head = await git(pr.path, "show", `HEAD:${f}`);
         const staged = await git(pr.path, "diff", "--cached", "--quiet", "--", f);
         if (head.code !== 0) { entry.status = "skipped"; entry.reason = "added but not committed yet"; continue; }
@@ -214,7 +214,7 @@ export async function repoint(cfg: Config, dryRun: boolean, pb = playbookDir(), 
       const ct = await sh(inFolder("git", guard, pr.path, ["commit-tree", tree, "-p", head, "-m", msg]));
       const commit = ct.out.trim();
       const upd = commit ? await git(pr.path, "update-ref", "-m", "apad playbook repoint", "HEAD", commit, head)
-        : { code: 1, out: "", err: /identity|tell me who you are/i.test(ct.err) ? "no git name/e-mail configured — set one in APAD menu → Health" : ct.err };
+        : { code: 1, out: "", err: /identity|tell me who you are/i.test(ct.err) ? "no git name/e-mail configured — set one in APAD menu → Check APAD" : ct.err };
       rmSync(idx, { force: true });
       if (upd.code === 0) {
         // the real index follows for exactly these paths (they had no staged changes)
@@ -340,7 +340,7 @@ async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<{ ok
   const pb = st.path, G = (...a: string[]) => sh(["git", "-C", pb, ...a], { timeout: limit(180000), env: { GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true", LC_ALL: "C" } });
   if (!st.present || st.state === "no-git" || st.behind === null) return { ok: false, why: "the playbook has no GitHub version to combine with" };
   if (st.dirty && !uncommitted) return { ok: false, why: `the playbook has ${st.dirty} uncommitted change${st.dirty === 1 ? "" : "s"}` };
-  if (st.identity === false) return { ok: false, why: "combining needs a name and e-mail for git (APAD menu → Health → Set name + e-mail)" };
+  if (st.identity === false) return { ok: false, why: "combining needs a name and e-mail for git (APAD menu → Check APAD → Set name + e-mail)" };
   const gd = (await G("rev-parse", "--absolute-git-dir")).out.trim();
   if (!gd || ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"].some((f) => existsSync(join(gd, f)))) return { ok: false, why: "git is in the middle of another step in the playbook (a playbook session can finish it)" };
   const head = (await G("rev-parse", "HEAD")).out.trim(), bk = backupName();
@@ -519,7 +519,7 @@ export function stamp(pb: string, dir: string, withGit: boolean, adopt = false, 
   }
   let gitMissing = false;
   if (withGit && !existsSync(join(dir, ".git"))) { // a file there: a linked worktree or a submodule, whose history is elsewhere
-    if (!Bun.which("git")) { gitMissing = true; out.push("git is not installed: a plain folder (no version history) — APAD menu → Health shows how to add Git"); }
+    if (!Bun.which("git")) { gitMissing = true; out.push("git is not installed: a plain folder (no version history) — APAD menu → Check APAD shows how to add Git"); }
     else if (Bun.spawnSync(["git", "-C", dir, "init", "-q"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any).exitCode === 0) {
       Bun.spawnSync(["git", "-C", dir, "symbolic-ref", "HEAD", "refs/heads/main"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any); // whatever this git calls a first branch
       out.push(`git init (${basename(resolve(dir))})`);
@@ -666,7 +666,7 @@ export async function bump(pb = playbookDir(), unchecked = "") {
     const leftOut = mine.length ? `; not taken: the playbook's changes that are not committed (${mine.slice(0, 3).join(", ")}${mine.length > 3 ? `, ${mine.length} in all` : ""})` : "";
     const fixtureStale = existsSync(fixture) && (fixtureDiff(files, fixture).length > 0 || !!(await git(sup, "status", "--porcelain", "--untracked-files=all", "--", FIXTURE)).out.trim());
     if (rec === head && !fixtureStale) return { ok: true, msg: `already current (${head.slice(0, 7)})${leftOut}` };
-    if (!(await hasIdentity(sup))) return { ok: false, msg: `no git name/e-mail in ${sup} — set one in APAD menu → Health, then try again (nothing was staged)` }; // QC-16
+    if (!(await hasIdentity(sup))) return { ok: false, msg: `no git name/e-mail in ${sup} — set one in APAD menu → Check APAD, then try again (nothing was staged)` }; // QC-16
     const checks = (await git(pb, "ls-tree", head, "--", ".github/workflows")).out.trim() ? await hostedChecks((await git(pb, "remote", "get-url", "origin")).out.trim(), head) : null; // a playbook without workflows has none
     if (checks && "bad" in checks && !unchecked) return { ok: false, msg: `${checks.bad}. Nothing was changed; bump again once it is green. If you, the developer, decide to take this one version all the same, give bump the option --unchecked ${head}${leftOut}` };
     const warn = !checks ? "" : "bad" in checks ? `; WARNING: taken without green checks, as you said: ${checks.bad}` : `; WARNING: ${checks.unknown}`;
@@ -708,7 +708,7 @@ export function playbookMissingMsg(): string {
   let url = "";
   try { url = readFileSync(join(APAD_DIR, ".gitmodules"), "utf8").match(/url\s*=\s*(\S+)/)?.[1] ?? ""; } catch {}
   return clone
-    ? `The playbook folder (${pb}) is missing or empty — APAD menu → Health → Fix downloads it.`
+    ? `The playbook folder (${pb}) is missing or empty — APAD menu → Check APAD → Fix downloads it.`
     : `This APAD folder has no playbook (${pb}), so projects cannot be integrated here yet. Copy the agentic-pipeline-playbook folder of the APAD folder this one was copied from into this one (a copy of the whole folder carries it)${url ? ` (its source: ${url})` : ""}.`;
 }
 

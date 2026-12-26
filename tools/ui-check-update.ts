@@ -105,8 +105,8 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const good = (x: typeof first) => x.text === WHY && x.buttons?.join() === "Retry,OK" && x.free === true && x.under!.length === 0;
     check("update page: while APAD restarts the page says so; a failed update then says what is so now, why, what to do and how many sessions were paused and can be resumed, with Retry, by itself, and stands alone while another notice and the Get started list wait, also in a page opened later", made.ok && bare.ok && waits && failed && good(first) && good(with2) && good(later), JSON.stringify({ session: made.status, waits, failed, first, with2, later }));
     await q.viewport(390, 844, 2, true); await Bun.sleep(400);
-    const phone = JSON.parse(String(await q.ev(`JSON.stringify((()=>{const n=document.getElementById('updnote').getBoundingClientRect(),h=document.querySelector('#home h2').getBoundingClientRect();return [Math.round(n.left-h.left),Math.round(n.left-(innerWidth-n.right)),h.top>=n.bottom,n.width>=innerWidth-40]})())`))); await shot(q, "update-failed-phone"); await q.viewport(1280, 800);
-    check("update page: on a phone the result takes the page's width, between the same margins, and the home page's heading starts under it", JSON.stringify(phone) === "[0,0,true,true]", JSON.stringify(phone));
+    const phone = JSON.parse(String(await q.ev(`JSON.stringify((()=>{const n=document.getElementById('updnote').getBoundingClientRect(),h=document.getElementById('rest-title').getBoundingClientRect();return [Math.round(n.left-h.left),Math.round(n.left-(innerWidth-n.right)),h.top>=n.bottom,n.width>=innerWidth-40]})())`))); await shot(q, "update-failed-phone"); await q.viewport(1280, 800);
+    check("update page: on a phone the result takes the page's width, between the same margins, and the heading of the page with no session starts under it", JSON.stringify(phone) === "[0,0,true,true]", JSON.stringify(phone));
     await press(p, "#updnote button", "OK"); const waited = await p.waitFor(`${topSays} && ${listUp}`, 10000);
     writeFileSync(cfg, settings); rmSync(lock, { force: true }); await p.waitFor(`!(${topSays})`, 15000);
     await p.ev(`(()=>{${openMenu};${openMenuPage("update")};return 1})()`);
@@ -154,7 +154,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const r = await open(), q = await open(), both = [r, q], before = pidNow(); writeFileSync(hold, "");
     // the pages' own long waits run fast here (15 s of "not answering" become 0.15 s) and are counted, so the check waits for them and not for the time
     const mark = (x: Page) => x.ev(`(()=>{window.__before=1;window.__long=0;const st=window.setTimeout;window.setTimeout=(f,ms,...a)=>ms>=5000?st((...x)=>{window.__long++;f(...x)},ms/100,...a):st(f,ms,...a);return 1})()`);
-    const health = (x: Page) => x.ev(`(()=>{${openMenu};return document.getElementById('menu').open})()`);
+    const health = (x: Page) => x.ev(`(()=>{try{${openMenu}}catch{}return document.getElementById('menu').open})()`);
     const restart = async (x: Page) => { await x.ev(`document.getElementById('menu-restart').click()`); await x.waitFor(`document.getElementById('ask').open`, 8000); await x.click("#ask-yes"); };
     const NOT = "/not answering|could not run/", shows = (x: Page) => x.ev(`document.body.innerText.replace(/\\s+/g,' ')`).then(String);
     const loaded = (x: Page) => x.waitFor(`!window.__before && !document.body.classList.contains('locked') && !!${menuButton}`, 15000);

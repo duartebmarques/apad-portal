@@ -214,9 +214,9 @@ try {
     const h = join(base, "home-sys"), sys = join(base, "sys-py"); await standInPython(sys, "Python 3.11.4");
     const s = await startServer(h, join(base, "st-sys"), envFor(h, mirror.url, sys)); await Bun.sleep(3000);
     const t = await s.tasks(), line = await s.health(); await s.stop();
-    check("a working system Python: nothing is downloaded, no task; Health names it", t.length === 0 && mirror.st.requests.length === 0 && !existsSync(pyDirOf(h)) && line?.ok === true && /3\.11\.4/.test(line.detail), JSON.stringify({ t, req: mirror.st.requests, line }));
+    check("a working system Python: nothing is downloaded, no task; Check APAD names it", t.length === 0 && mirror.st.requests.length === 0 && !existsSync(pyDirOf(h)) && line?.ok === true && /3\.11\.4/.test(line.detail), JSON.stringify({ t, req: mirror.st.requests, line }));
   }
-  { // a failed attempt is not repeated at the next start; Health offers it
+  { // a failed attempt is not repeated at the next start; Check APAD offers it
     mirror.st.mode = "fail"; mirror.st.requests.length = 0;
     const h = join(base, "home-fail"), st = join(base, "st-fail");
     const s = await startServer(h, st, envFor(h, mirror.url, NONE));
@@ -226,16 +226,16 @@ try {
     await s.stop(); const n = mirror.st.requests.length;
     const s2 = await startServer(h, st, envFor(h, mirror.url, NONE)); await Bun.sleep(3000);
     const t2 = (await s2.tasks()).filter((t) => !ids.includes(t.id)), line = await s2.health(); await s2.stop();
-    check("a failed attempt (download server down) is not repeated at the next start, nothing installed; Health says so and offers Install Python",
+    check("a failed attempt (download server down) is not repeated at the next start, nothing installed; Check APAD says so and offers Install Python",
       started && ended && n > 0 && mirror.st.requests.length === n && t2.length === 0 && !existsSync(exeOf(h)) && line?.ok === "warn" && line.fix === "task:install-python" && /did not finish/.test(line.detail) && !/optional/i.test(line.detail),
       JSON.stringify({ started, ended, n, after: mirror.st.requests.length, t2, line }));
   }
-  { // downloads switched off (and no stand-in): no attempt, a plain Health line
+  { // downloads switched off (and no stand-in): no attempt, a plain Check APAD line
     mirror.st.requests.length = 0;
     const h = join(base, "home-off");
     const s = await startServer(h, join(base, "st-off"), envFor(h, null, NONE)); await Bun.sleep(3000);
     const t = await s.tasks(), line = await s.health(); await s.stop();
-    check("downloads switched off: no attempt; Health: not installed, what needs it, Install Python (never \"optional\")", t.length === 0 && line?.ok === "warn" && line.fix === "task:install-python" && new RegExp(`Python ${PY.PY_MIN_TEXT.replace(".", "\\.")} or newer`).test(line.detail) && !/optional/i.test(line.detail), JSON.stringify({ t, line }));
+    check("downloads switched off: no attempt; Check APAD: not installed, what needs it, Install Python (never \"optional\")", t.length === 0 && line?.ok === "warn" && line.fix === "task:install-python" && new RegExp(`Python ${PY.PY_MIN_TEXT.replace(".", "\\.")} or newer`).test(line.detail) && !/optional/i.test(line.detail), JSON.stringify({ t, line }));
   }
   { // a program that is there and does not answer in time is slow, not missing: the same stand-ins never answer, then answer, then are gone
     const h = join(base, "home-slow"), bin = join(base, "slow-bin"), gate = join(base, "may-answer"), x = WIN ? ".exe" : ""; mkdirSync(h, { recursive: true });
@@ -251,7 +251,7 @@ try {
     const health = async (dir: string, limitX: string) => { const r = await doctor(dir, limitX, "--json"); try { return JSON.parse(r.out).results as any[]; } catch { return [{ name: "no answer", detail: r.out + r.err }]; } };
     const rows = (r: any[]) => names.map((n) => r.find((l) => l.name === n)), show = (r: any[]) => JSON.stringify(r.map((l) => [l.name, l.ok, l.fix, l.detail]));
     const slow = await health(bin, "0.2");
-    check("Health: git, gh, Python and Claude Code that are there but do not answer in time are a warning that says so, without a button; nothing else is concluded from it",
+    check("Check APAD: git, gh, Python and Claude Code that are there but do not answer in time are a warning that says so, without a button; nothing else is concluded from it",
       rows(slow).every((l) => l?.ok === "warn" && l.slow === true && !l.fix && /^slow to answer\. It is installed\b/.test(l.detail)) && !slow.some((l) => /install-|gh-login|git-identity/.test(l.fix ?? "") || /not installed|not signed in/.test(l.detail)), show(slow));
     { const s = await startServer(h, join(base, "st-slow-auto"), { ...envFor(h, mirror.url, bin), APAD_TEST_LIMIT_X: "0.1" }); mirror.st.mode = "good"; mirror.st.requests.length = 0;
       const said = await until(async () => /python: (one is there|none that runs)/.test(s.log())), t = await s.tasks(); await s.stop();
@@ -260,9 +260,9 @@ try {
       check("the full report: a Claude Code that does not answer in time is a problem (exit code 1), named in the verdict, never \"ready\"", r.code === 1 && /^doctor: \d+ problem\(s\) — Claude Code is slow to answer/.test(last) && /FAIL lines/.test(last) === /^FAIL /m.test(r.out), `${r.code} ${last}`); }
     writeFileSync(gate, "");
     const up = await health(bin, "20");
-    check("Health: the same programs once they answer: each one passes", rows(up).every((l) => l?.ok === true && !l.fix && !l.slow) && /9\.9\.9/.test(rows(up)[1].detail) && /3\.11\.4/.test(rows(up)[3].detail), show(up));
+    check("Check APAD: the same programs once they answer: each one passes", rows(up).every((l) => l?.ok === true && !l.fix && !l.slow) && /9\.9\.9/.test(rows(up)[1].detail) && /3\.11\.4/.test(rows(up)[3].detail), show(up));
     const none = join(base, "nothing"), gone = await health(none, "20"), [c, g, hub, py] = rows(gone);
-    check("Health: programs that are not there are missing, each with its Install button where APAD can install it", py?.fix === "task:install-python" && /^not installed/.test(py.detail) && /^not installed/.test(g?.detail) && /^not installed/.test(hub?.detail)
+    check("Check APAD: programs that are not there are missing, each with its Install button where APAD can install it", py?.fix === "task:install-python" && /^not installed/.test(py.detail) && /^not installed/.test(g?.detail) && /^not installed/.test(hub?.detail)
       && g.fix === (WIN ? "task:install-git" : undefined) && hub.fix === (WIN ? "task:install-gh" : undefined) && /^(task:install-claude$|claude-use:)/.test(c?.fix ?? ""), show(gone)); // claude-use: this computer has one outside any home folder
   }
   mirror.stop();

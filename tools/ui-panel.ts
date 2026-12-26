@@ -1,16 +1,6 @@
 // The one door of the browser checks and the tour to the side panel and a project's dialog (drawer step 3): what a
 // person does there, as in-page JavaScript (text for Page.ev and Page.waitFor) and as CSS selectors (Page.click, a
-// shot's clip). Steps 5 to 7 of the drawer change the panel here, not in each check.
-//
-// The checks of the old rows themselves still read what stands inside a row. They go, or are written anew, in step 6:
-//  ui-check.ts        git info without ↻; D72 Projects header; D81 Tools stay visible; 21 sessions, the fold row and the
-//                     projects' order and names; no green dots while the server is down
-//  ui-check-plain.ts  the ring of a waiting dot; every check that starts "sidebar:"
-//  ui-check-rules.ts  the chips, lines and buttons of the rules files in a project's row
-//  ui-check-gate.ts   the branch beside a name, the tag "self-test fails"
-//  ui-check-backup.ts the tag "not backed up"
-//  ui-check-work.ts   the Work button in a row, its size for a finger
-//  ui-tour.ts         the shots "rail-…", "rules-…" of a row, "work-entry", "home-full-expanded" and the session states
+// shot's clip). Step 7 of the drawer changes a project's page here, not in each check.
 
 const J = JSON.stringify;
 const byId = (id: string) => `document.getElementById('${id}')`;
@@ -18,65 +8,127 @@ const all = (selector: string) => `[...document.querySelectorAll('${selector}')]
 const click = (element: string) => `${element}.click()`;
 
 // ---- the panel as a whole ----
-export const PANEL_ID = "rail";
-export const PANEL_SCROLL = "#rail-scroll";
+export const PANEL_ID = "panel";
+export const PANEL_SCROLL = "#panel-scroll";
 export const thePanel = byId(PANEL_ID);
-export const panelScroll = byId("rail-scroll");
-export const panelHeadings = all("#rail h2");
-export const toolButtons = all("#rail-tools button");
+export const panelScroll = byId("panel-scroll");
 /** On a phone the panel is out of sight until the bar's button opens it. */
-export const PANEL_BUTTON = "#rail-toggle";
-export const pressPanelButton = click(byId("rail-toggle"));
-export const panelIsOpen = "document.body.classList.contains('rail-open')";
+export const PANEL_BUTTON = "#panel-toggle";
+export const pressPanelButton = click(byId("panel-toggle"));
+export const panelIsOpen = "document.body.classList.contains('panel-open')";
 export const openPanel = `${panelIsOpen}||${pressPanelButton}`;
 export const closePanel = `${panelIsOpen}&&${pressPanelButton}`;
 /** Without the button: the page is only told that the panel is open (or not). */
-export const showPanel = "document.body.classList.add('rail-open')";
-export const hidePanel = "document.body.classList.remove('rail-open')";
-export const showPanelIf = (when: string) => `document.body.classList.toggle('rail-open',${when})`;
-export const panelInView = `${thePanel}.getBoundingClientRect().left>=0`;
+export const showPanel = "document.body.classList.add('panel-open')";
+export const hidePanel = "document.body.classList.remove('panel-open')";
+export const showPanelIf = (when: string) => `document.body.classList.toggle('panel-open',${when})`;
+export const panelInView = `(${thePanel}.getBoundingClientRect().left>=0&&getComputedStyle(${thePanel}).visibility==='visible')`;
 export const panelAway = `${thePanel}.getBoundingClientRect().right<=0`;
-export const refreshPanel = click(byId("refresh"));
+/** The page asks for everything again, as after a lost connection (there is no button for it: the panel is current by itself). */
+export const askAgain = "window.apad.refresh()";
+/** APAD does not answer, and the panel says so (after 3 s). */
+export const panelLost = `${thePanel}.classList.contains('lost')`;
+/** The headings, in order. */
+export const panelHeadings = `${all("#panel-list h2")}.map((h)=>h.textContent)`;
+
+// ---- the bar above the page, its menu, and the page with no session open ----
+export const BAR = "#bar";
+export const bar = byId("bar");
+/** The project in the bar, and the line below it: the session's title, or what needs a word ("" = nothing). */
+export const barName = `(${byId("bar-who")}.hidden?'':document.querySelector('#bar-who .b-one').textContent)`;
+export const barSays = `(${byId("bar-who")}.hidden?'':${byId("bar-say")}.textContent)`;
+/** The open session, by its project and its title, whatever the line below says ("" = none is open). */
+export const openSession = `(document.body.classList.contains('has-session')?${byId("bar-who")}.getAttribute('aria-label'):'')`;
+/** How many sessions ask, in the bar's button on a phone ("" = none). */
+export const barAsks = `(${byId("bar-asks")}.hidden?'':${byId("bar-asks")}.textContent)`;
+export const PAGE_MENU = "#bar-more";
+export const openPageMenu = `(()=>{const b=${byId("bar-more")};if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`;
+/** An item of that menu: its second line ("" = it is not there, also in a menu opened anew: an open one takes nothing new in); the menu stays open. */
+export const pageSays = (label: string) => `(()=>{${openPageMenu};const t=${actSays(label)};if(t)return t;${closeSmallMenu};${openPageMenu};return ${actSays(label)}})()`;
+export const pressPage = (label: string) => `(()=>{${openPageMenu};${pressAct(label)};return 1})()`;
+/** The rows of keys under the terminal, shown or hidden from the bar's dots. */
+export const showKeys = pressPage("Show the keys");
+export const closeSmallMenu = `(()=>{if(!${byId("p-menu")}.hidden)${byId("p-menu-under")}.click();return 1})()`;
+export const REST = "#rest";
+export const restHead = `(${byId("rest")}.getClientRects().length?${byId("rest-title")}.textContent:'')`;
+export const restSays = byId("rest-say") + ".textContent";
+export const restButtons = `${all("#rest button")}.filter((b)=>b.getClientRects().length).map((b)=>b.textContent)`;
+export const pressRest = click(byId("rest-go"));
+export const pressRestHave = click(byId("rest-have"));
 
 // ---- sessions ----
-const SESSION_LIST = "#sessions";
-export const sessionList = byId("sessions");
-export const inSessions = (...what: string[]) => what.map((w) => `${SESSION_LIST} ${w}`).join(", ");
-export const sessionRows = all("#sessions li.sess");
-export const sessionButtons = all("#sessions .item");
-/** The row of the session whose words hold `text`. */
-const sessionRow = (text: string) => `${sessionRows}.find((l)=>l.textContent.includes(${J(text)}))`;
-const FIRST_SESSION = "#sessions li.sess .item";
+export const inSessions = (...what: string[]) => what.map((w) => `#panel-list ${w}`).join(", ");
+export const sessionList = byId("panel-list");
+export const sessionRows = all("#panel-list li.p-now");
+export const sessionButtons = all("#panel-list .p-main");
+/** What stands under a heading: a line `project | what it says | time` for each session, `name | time` for each project. */
+export const under = (heading: string) => `(()=>{const g=${all("#panel-list .p-g")}.find((e)=>e.querySelector('h2').textContent===${J(heading)});return g?[...g.querySelectorAll('li')].map((l)=>l.matches('.p-now')?[...l.querySelectorAll('.p-name, .p-lead, .p-say, .p-when')].sort((a,b)=>a.matches('.p-when')-b.matches('.p-when')).map((e)=>e.textContent).join(' | '):[l.querySelector('.nm'),l.querySelector('.p-r')].map((e)=>e.textContent).join(' | ')):[]})()`;
+/** The heading a session with these words stands under ("" = none). */
+export const headingOf = (text: string) => `(${sessionRow(text)}?.closest('.p-g').querySelector('h2').textContent??'')`;
+/** The entry of the session whose words hold `text`. */
+export function sessionRow(text: string) { return `${sessionRows}.find((l)=>l.textContent.includes(${J(text)}))`; }
+const FIRST_SESSION = "#panel-list li.p-now .p-main";
 export const firstSession = `document.querySelector('${FIRST_SESSION}')`;
 export const openFirstSession = click(firstSession);
-export const openSessionRow = (text: string) => click(`${sessionRow(text)}.querySelector('.item')`);
-/** The row under the sessions that folds the ended ones away, and its button. */
-export const foldRow = "document.querySelector('#sessions li.more')";
-export const foldButtons = all("#sessions li.more .item");
-export const FOLD_BUTTON = "#sessions li.more button";
+export const openSessionRow = (text: string) => click(`${sessionRow(text)}.querySelector('.p-main')`);
+export const sessionById = (id: string) => `document.querySelector('#panel-list li[data-sid="${id}"]')`;
+/** The dots of an entry, and the small menu they open: a list, or a step of it (a name to change, a question). */
+export const SESSION_DOTS = "#panel-list .p-dots";
+export const pressDots = (text: string) => click(`${sessionRow(text)}.querySelector('.p-dots')`);
+export const SMALL_MENU = "#p-menu";
+export const smallMenu = byId("p-menu");
+export const smallMenuOpen = `!${smallMenu}.hidden`;
+export const actNames = `${all("#p-menu [role=menuitem]")}.map((b)=>b.firstChild.textContent)`;
+/** The second line of an item: a state in words. */
+export function actSays(label: string) { return `(${all("#p-menu [role=menuitem]")}.find((b)=>b.firstChild.textContent===${J(label)})?.querySelector('small')?.textContent??'')`; }
+export function pressAct(label: string) { return click(`${all("#p-menu [role=menuitem]")}.find((b)=>b.firstChild.textContent===${J(label)})`); }
+/** A button of the step: Save, Cancel, End it, Keep it. */
+export const pressStep = (label: string) => click(`${all("#p-menu .p-btn")}.find((b)=>b.textContent===${J(label)})`);
+export const nameField = byId("p-name");
+/** "Show all N" under Stopped (from four on) and Also open (from six on). */
+export const MORE_STOPPED = "#panel-list .p-more";
+export const moreStopped = `document.querySelector('${MORE_STOPPED}')`;
+export const moreUnder = (heading: string) => `${all("#panel-list .p-g")}.find((e)=>e.querySelector('h2').textContent===${J(heading)})?.querySelector('.p-more')`;
 
-// ---- projects ----
-export const PROJECT_LIST_ID = "projects";
-export const projectList = byId(PROJECT_LIST_ID);
-export const inProjects = (what: string) => `#projects ${what}`;
-export const projectRows = all("#projects li.proj");
-export const projectButtons = all("#projects .item");
-/** The names as the buttons say them, in their order. */
-export const projectNames = `${all("#projects li.proj .item")}.map(b=>b.getAttribute('aria-label')).join(',')`;
-export const firstProjectRow = "document.querySelector('#projects li.proj')";
-export const firstProjectButton = "document.querySelector('#projects li.proj .item')";
-export const projectRow = (name: string) => `${projectRows}.find((l)=>l.querySelector('.nm')?.textContent===${J(name)})`;
-const projectButton = (name: string) => `${projectButtons}.find((b)=>b.querySelector('.nm')?.textContent===${J(name)})`;
+// ---- projects: those without a session stand under Projects / Other projects ----
+export const inProjects = (what: string) => `#panel-list ${what}`;
+export const projectRows = all("#panel-list li[data-project]");
+export const projectButtons = all("#panel-list .p-row");
+export const projectNames = `${projectRows}.map((l)=>l.dataset.project)`;
+export const firstProjectRow = "document.querySelector('#panel-list li[data-project]')";
+export const projectRow = (name: string) => `${projectRows}.find((l)=>l.dataset.project===${J(name)})`;
+/** Is the project in the panel, as a row or by one of its sessions? */
+export const projectKnown = (name: string) => `!!(${projectRow(name)}||${entryOf(name)})`;
+function entryOf(name: string) { return `${sessionRows}.find((l)=>[...l.querySelectorAll('.p-name, .p-say')].some((e)=>e.textContent===${J(name)}))`; }
+/** The line in words where something is wrong with it ("" = nothing). */
+export const projectCare = (name: string) => `(${projectRow(name)}?.querySelector('small.care:not([hidden])')?.textContent??'')`;
+/** the search, offered from nine projects on */
+export const FIND_BUTTON = "#find-open";
+export const findProject = (text: string) => `(()=>{const f=${byId("find")};if(${byId("panel-find")}.hidden)${byId("find-open")}.click();f.value=${J(text)};f.dispatchEvent(new Event('input'));return 1})()`;
+export const endFind = click(byId("find-shut"));
 export const NEW_PROJECT = "#new-project";
 export const pressNewProject = click(byId("new-project"));
-export const ADD_PROJECT = "#integrate-project";
-export const addProjectButton = byId("integrate-project");
-export const pressAddProject = click(addProjectButton);
+
+// ---- the foot, and the cards above it ----
+/** The dialog Usage: `name | what it says | the line below it` for each limit. */
+export const usageRows = `${all("#usage-limits li")}.map((l)=>[...l.querySelectorAll('b, .ul-n, small')].map((e)=>e.textContent).join(' | '))`;
+/** The tightest limit in words, wherever it stands: the foot's row, or the card near the limit. */
+export const usageFoot = `[${byId("u-all")},${byId("panel-limit")}].filter((e)=>!e.hidden).map((e)=>[...e.querySelectorAll('b, small:not([hidden])')].map((x)=>x.textContent).join(' | ')).join()`;
+export const usageNear = `!${byId("panel-limit")}.hidden`;
+/** the second line of Menu: what else waits ("" = nothing) */
+export const menuNews = `(()=>{const e=document.querySelector('#apad-menu small');return e.hidden?'':e.textContent})()`;
+/** APAD's own notice: at most one, `what it says | its button`. */
+export const cards = `(getComputedStyle(${byId("notice")}).display==='none'?[]:${all("#notice .p-card")})`;
+export const cardSays = `${cards}.map((c)=>c.querySelector('p').textContent+' | '+[...c.querySelectorAll('button:not(.act)')].map((b)=>b.textContent).join()).join(' || ')`;
+export const cardAway = "document.querySelector('#notice .act').click()";
+export const cardPress = "document.querySelector('#notice .n-fix').click()";
+export const CARD_FOLDER = "#notice .n-fix";
 
 // ---- a project: its page (start, continue, earlier sessions) and its settings ----
-// Today both are one dialog that a press on the project's row opens.
-export const openProjectPage = (name: string) => click(projectButton(name));
-export const openProjectSettings = (name: string) => click(projectButton(name));
+// Today both are one dialog that a press on the project's row opens
+// (of a project with sessions: from the dots of one of them, as its row is not in the list then).
+export const openProjectPage = (name: string) => `(()=>{const r=${projectRow(name)};if(r){r.querySelector('button').click();return 1}${entryOf(name)}.querySelector('.p-dots').click();${pressAct("Open the project")};return 1})()`;
+export const openProjectSettings = openProjectPage;
 export const PROJECT_DIALOG = "#launch";
 export const projectDialog = byId("launch");
 export const projectDialogOpen = `${projectDialog}.open`;
@@ -94,7 +146,9 @@ export const inEarlier = (what: string) => `#launch-convs ${what}`;
 // ---- the APAD menu ----
 export const MENU_BUTTON = "#apad-menu";
 export const menuButton = byId("apad-menu");
-export const openMenu = click(menuButton);
+/** Menu at the panel's foot opens the small menu; More in it the whole list. */
+export const openSmallMenu = `(()=>{if(${smallMenu}.hidden)${click(menuButton)};return 1})()`;
+export const openMenu = `(()=>{${openSmallMenu};${pressAct("More")};return 1})()`;
 export const MENU_ENTRIES = "#menu .m-go";
 export const menuEntry = (page: string) => `document.querySelector('${MENU_ENTRIES}[data-page="${page}"]')`;
 export const openMenuPage = (page: string) => click(menuEntry(page));
@@ -112,7 +166,8 @@ export const undoAllRules = click(undoAllButton);
 /** What the page answers after an Undo: a line for each project. "" while there is none. */
 export const undoneSays = `(document.getElementById('pbm-undone').hidden?'':document.getElementById('pbm-undone').innerText)`;
 export const rulesNotices = byId("pbm-notices");
-export const USAGE_BUTTON = "#u-all";
+/** What opens the dialog Usage: the foot's row, or the card near a limit. */
+export const USAGE_BUTTON = "#panel-low > :is(#panel-limit, #panel-foot):not([hidden]) :is(#u-all:not([hidden])), #panel-limit:not([hidden])";
 export const openUsage = click(byId("u-all"));
 export const usageDialog = byId("usage-box");
 export const askUsageAgain = byId("usage-again");
@@ -123,3 +178,14 @@ export const ANEW = "#integ-new";
 export const pressHaveOne = click(byId("newproj-have"));
 /** The card of a published page that cannot be opened. */
 export const pageError = byId("artview-card");
+/** "Add a project you already have": New project's other way in. */
+export const pressAddProject = `(()=>{${pressNewProject};${pressHaveOne};return 1})()`;
+/** Which state's heading a project stands under on the page Rules for Claude: choice, error, off, unsaved, undone, waiting, auto, updating, ok, other ("" = none). */
+export const ruleState = (name: string) => `((${ruleOf(name)}?.closest('#pbm-rules > li')??[...document.querySelectorAll('#pbm-rules > li')].find((l)=>(l.querySelector('.pr-who')?.textContent??'').replace(/^No update yet: /,'').split(', ').includes(${J(name)})))?.className.match(/pr-(\\w+)/)?.[1]??'')`;
+/** Why it waits or failed, as the page says it. */
+export const ruleWhy = (name: string) => `(${ruleOf(name)}?.querySelector('.pr-why')?.textContent??'')`;
+export const ruleButton = (name: string) => `${ruleOf(name)}?.querySelector('.rd-now')`;
+/** Choose…, Save… or Update rules… of a project: the one dialog. */
+export const openRuleOf = (name: string) => click(`${ruleOf(name)}.querySelector('.rd-now')`);
+/** The Work page of a project, from the project's dialog, which is closed behind it. */
+export const openWork = (name: string) => `(()=>{${openProjectPage(name)};${click(projectWorkButton)};${closeProject};return 1})()`;
