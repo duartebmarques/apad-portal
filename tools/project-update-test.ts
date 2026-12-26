@@ -341,6 +341,23 @@ try {
     check("... one line taken, the other kept: the kept line keeps its gone folder", "ok" in a2 && txt(f).includes(`${mine}\n`) && !txt(f).includes("MINE TOO") && a2.entry.state === "up-to-date", { a2, t: txt(f) });
   }
 
+  // ---- Undo of the update the person was shown (`at`), and never in the middle of a turn ----
+  if (on(2)) {
+    let ask = "", updating = "", at = "", mid: ReturnType<ProjectUpdates["undo"]> | undefined; // asked at the last look of an update, just before its first change
+    const pu: ProjectUpdates = new ProjectUpdates({ state: join(base, "state"), backups: join(base, "backups"), pb: () => PB, retryMs: 0, onChange: (e) => { if (e.state === "updating") updating = e.path; }, busy: (x) => { if (x === ask && x === updating) { ask = ""; mid = pu.undo(proj(x), at); } return busyFor === x ? "Session 1" : null; } });
+    const d = fixture(AGES[0]), same = (a: Map<string, string>, b: Map<string, string>) => a.size === b.size && [...a].every(([f, x]) => b.get(f) === x);
+    await pu.refresh(proj(d), { auto: true }); at = pu.record(d).last?.at ?? "";
+    g(d, "reset", "-q", "--hard", "HEAD~1"); updating = ""; ask = d; await pu.refresh(proj(d), { auto: true }); const r1 = await mid, l2 = pu.record(d).last, h = head(d), s = snap(d);
+    check("Undo of the update shown while another one runs: refused in one sentence, the new one stays", !!r1 && "error" in r1 && r1.status === 409 && /are being updated right now, so nothing was put back\.$/.test(r1.error) && !!l2?.commit && l2.at !== at && !l2.undone && l2.commit === h, { r1, l2, at });
+    const kept = () => head(d) === h && same(s, snap(d)) && !pu.record(d).last?.undone && !pu.record(d).pending;
+    const r2 = await pu.undo(proj(d), at);
+    check("... and after the other one has landed: refused, nothing changed", "error" in r2 && r2.status === 409 && /were updated again since this was shown, so nothing was put back\.$/.test(r2.error) && kept(), r2);
+    busyFor = d; const r3 = await pu.undo(proj(d)), k3 = kept(), r4 = await pu.undo(proj(d), l2?.at), k4 = kept(); busyFor = "";
+    check("Undo while a session is in the middle of a turn: refused in an update's words, nothing changed (with and without the time)", k3 && k4 && [r3, r4].every((r) => "error" in r && r.status === 409 && r.error === `A session in ${basename(d)} is in the middle of a turn. Try again when it has finished.`), { r3, r4 });
+    const r5 = await pu.undo(proj(d), l2?.at);
+    check("... once it has finished, the update shown is undone", "ok" in r5 && r5.restored.length > 0 && !!pu.record(d).last?.undone && head(d) !== h, r5);
+  }
+
   // ---- Undo holds: an edit not saved yet, saved later, another day ----
   if (on(2)) {
     const pu = mk(), d = fixture(AGES[0]), f = join(d, "CLAUDE.md"); await pu.refresh(proj(d), { auto: true });
@@ -626,9 +643,12 @@ try {
       check("server: apply with the plan's hash and a choice taken → the new line, up to date", ok.status === 200 && ok.j.project.state === "up-to-date" && !txt(join(B, "CLAUDE.md")).includes("MINE"), ok.j);
       const fc = await api(`/api/project-update/file?path=${encodeURIComponent(B)}&file=CLAUDE.md`);
       check("server: what changed in one file of the last update (before/after)", fc.status === 200 && /MINE/.test(fc.j.before) && !/MINE/.test(fc.j.after), fc.j);
-      const un = await api("/api/project-update/undo", "POST", { path: A });
+      const shown = of(await api("/api/project-update"), A)?.last, hA = head(A), u409 = await api("/api/project-update/undo", "POST", { path: A, at: new Date(Date.parse(shown.at) - 1).toISOString() }), u400 = await api("/api/project-update/undo", "POST", { path: A, at: 5 });
+      check("server: undo of another update than the last → 409 with a plain sentence; a malformed time → 400; nothing changed", u409.status === 409 && /updated again since this was shown/.test(u409.j.error) && u400.status === 400 && head(A) === hA, [u409, u400]);
+      check("server: the list tells which updates can be undone and from when (last: at, files, undone)", Date.now() - Date.parse(shown.at) < 7 * 86400e3 && shown.files.length > 0 && !shown.undone, shown);
+      const un = await api("/api/project-update/undo", "POST", { path: A, at: shown.at });
       const after = of(await api("/api/project-update"), A);
-      check("server: undo puts the files back (one new commit) and APAD does not redo it by itself", un.status === 200 && un.j.restored.length > 0 && after?.held === true && after?.state === "can-update", { un: un.j, after });
+      check("server: undo of the update shown puts the files back (one new commit) and APAD does not redo it by itself", un.status === 200 && un.j.restored.length > 0 && after?.held === true && after?.state === "can-update", { un: un.j, after });
       const cn = await api("/api/project-update/check", "POST", { path: A });
       check("server: Check now answers with the project's state (still held after the undo)", cn.status === 200 && cn.j.project.state === "can-update" && cn.j.project.held, cn.j);
       const bads = [await api("/api/project-update/apply", "POST", { path: B, hash: "x" }), await api("/api/project-update/apply", "POST", { path: B, hash: pl.j.entry.hash, take: "all" }),

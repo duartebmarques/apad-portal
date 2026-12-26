@@ -919,7 +919,8 @@ async function projectUpdateApi(req: Request, url: URL, p: string): Promise<Resp
   }
   if (p === "/api/project-update/undo") {
     const pr = puProject(b?.path); if (pr instanceof Response) return pr;
-    const r = await pu.undo(pr);
+    if (b.at !== undefined && typeof b.at !== "string") return json({ error: "at must be the time of the update to undo, as the project's last update gives it" }, 400);
+    const r = await pu.undo(pr, b.at);
     return "error" in r ? json({ error: r.error }, r.status) : json(r);
   }
   if (p === "/api/project-update/auto") {

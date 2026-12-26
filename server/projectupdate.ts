@@ -84,6 +84,8 @@ const CHANGE = new Set(["add", "replace", "remove"]);
 /** A change APAD may make by itself: safe, and something to write (a "same" item is safe too, with nothing to do). */
 const isChange = (i: Item) => i.safe && CHANGE.has(i.action);
 const GIT_OPS: [string, string][] = [["MERGE_HEAD", "A merge"], ["rebase-merge", "A rebase"], ["rebase-apply", "A rebase"], ["CHERRY_PICK_HEAD", "A cherry-pick"], ["REVERT_HEAD", "A revert"]];
+/** a session is in the middle of a turn, said to someone who pressed a button (an update, an Undo) */
+const turnHand = (name: string) => `A session in ${name} is in the middle of a turn. Try again when it has finished.`;
 /** a wait that ends without the user: said so */
 const AGAIN = "Nothing to do here: APAD tries again by itself.";
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
@@ -478,6 +480,7 @@ export class ProjectUpdates {
   private cache = new Map<string, Cached>();
   private entries = new Map<string, Entry>();
   private queue = new Map<string, Promise<unknown>>();
+  /** projects this process is updating right now */ private running = new Set<string>();
   constructor(private o: Opts) {}
   private get recFile() { return join(this.o.state, "project-updates.json"); }
   private get scratch() { return join(this.o.state, "project-updates.tmp"); }
@@ -865,7 +868,8 @@ export class ProjectUpdates {
   }
 
   /** The tool's apply with a new backup folder; written down first, ended by `settle`. */
-  private async applyNow(dir: string, pb: string, plan: Plan, o: { safe: boolean; how: "automatic" | "chosen"; hash?: string; take?: string[] }): Promise<ApplyResult> {
+  private applyNow(...a: Parameters<ProjectUpdates["applyIt"]>): Promise<ApplyResult> { this.running.add(a[0]); return this.applyIt(...a).finally(() => this.running.delete(a[0])); }
+  private async applyIt(dir: string, pb: string, plan: Plan, o: { safe: boolean; how: "automatic" | "chosen"; hash?: string; take?: string[] }): Promise<ApplyResult> {
     const root = join(this.o.backups, slugOf(dir)), name = basename(dir), take = o.take ?? [];
     let bdir = join(root, stampNow());
     for (let n = 2; existsSync(bdir); n++) bdir = join(root, `${stampNow()}-${n}`);
@@ -873,7 +877,7 @@ export class ProjectUpdates {
     const instr = plan.instruction_file ?? null, its = plan.items ?? [];
     // the last look before the first change: checking took a while (no await between here and the claim)
     if (o.how === "automatic" && !this.may(dir)) return { changed: true };
-    if (this.o.busy?.(dir)) return { waiting: `A session in ${name} is in the middle of a turn. ${follow("auto", "it has finished")} Nothing to do here.`, hand: `A session in ${name} is in the middle of a turn. Try again when it has finished.`, cause: "turn" };
+    if (this.o.busy?.(dir)) return { waiting: `A session in ${name} is in the middle of a turn. ${follow("auto", "it has finished")} Nothing to do here.`, hand: turnHand(name), cause: "turn" };
     if (!this.claim(dir, { kind: "update", backup: bdir, at: new Date().toISOString(), pid: process.pid, how: o.how, take, planHash: plan.plan_hash ?? "", instr, have: its.find((i) => i.path === instr && i.have)?.have ?? null,
       items: its.filter((i) => (CHANGE.has(i.action) && (i.safe || !o.safe)) || take.includes(i.id) || (i.path === instr && i.kind !== "precondition")) })) return { waiting: LOCK_WAIT, hand: LOCK_HAND, cause: "history" }; // another update, or its commit still to be made
     const r = await tool(pb, dir, ["--apply", ...(o.safe ? ["--safe"] : []), ...(o.hash ? ["--plan-hash", o.hash] : []), ...take.flatMap((t) => ["--take", t]), "--backup", bdir], 120_000);
@@ -902,8 +906,10 @@ export class ProjectUpdates {
 
   /** Undo the newest update of `dir`: the tool puts back each file still as the update wrote it (a file changed since
    *  stays and is named); in git one new commit records that (no history is rewritten). APAD then does not make the
-   *  same update again by itself. */
-  undo(p: Proj): Promise<{ ok: true; restored: string[]; left: string[]; entry: Entry } | { error: string; status: number }> {
+   *  same update again by itself. `at`: the time of the update the person was shown; another one is never undone in its
+   *  place, and while one runs the answer is no at once (it would only wait for it, to undo that one). */
+  async undo(p: Proj, at?: string): Promise<{ ok: true; restored: string[]; left: string[]; entry: Entry } | { error: string; status: number }> {
+    if (at !== undefined && this.running.has(p.path)) return { error: `${p.name}'s rules files are being updated right now, so nothing was put back.`, status: 409 };
     return this.serial(p.path, async () => {
       const ch = playbookFor(p.path, this.o.pb()), pb = ch.pb ?? this.o.pb(), isGit = gitDir(p.path) !== null;
       const was = await this.settle(p.path, pb);
@@ -911,6 +917,7 @@ export class ProjectUpdates {
       if (was.state === "failed") return { error: was.sentence, status: 500 };
       const last = this.record(p.path).last;
       if (!last || last.undone) return { error: "There is no update of this project's rules files to undo.", status: 409 };
+      if (at !== undefined && last.at !== at) return { error: `${p.name}'s rules files were updated again since this was shown, so nothing was put back.`, status: 409 };
       const man = manifestOf(last.backup);
       if (!man) return { error: "The backup of that update is gone, so it cannot be undone.", status: 409 };
       if (isGit) {
@@ -920,6 +927,7 @@ export class ProjectUpdates {
         if (!(await hasIdentity(p.path))) return { error: NO_ID, status: 409 };
       }
       const now = (rel: string) => { const b = readB(join(p.path, ...rel.split("/"))); return b ? sha(b) : null; };
+      if (this.o.busy?.(p.path)) return { error: turnHand(basename(p.path)), status: 409 }; // as an update: the last look before the first change
       if (!this.claim(p.path, { kind: "undo", backup: last.backup, at: new Date().toISOString(), pid: process.pid, how: last.how, take: [], planHash: last.planHash, instr: null, have: null, items: [],
         pre: man.files.filter((f) => f.after !== f.before && now(f.path) === f.after).map((f) => f.path) }, (r) => r.last?.backup === last.backup && !r.last.undone)) return { error: LOCK_HAND, status: 409 };
       const s = await this.settle(p.path, pb, { code: 0, out: "", err: "" });
