@@ -1534,7 +1534,7 @@
       if (!plans.length) body.append(wEl("p", "dim", "Nothing is planned any more."));
     } else {
       const act = (text, cls, title, run) => { const x = btn(`work-open${cls}`, "", title, run); x.textContent = text; x.dataset.live = ""; x.dataset.wk = `do ${text}`; return x; }, lost = b.notes.filter((n) => !n.left), left = b.notes.filter((n) => n.left), noteList = (l) => l.map((n) => wEl("li", "", n.title && wEl("b", "", `${n.title}: `), n.text));
-      body.append(wEl("h3", "work-line", b.line));
+      body.append(wEl("h3", "work-line", ...b.line.split(/(?<=\.) /).flatMap((s, i) => [...(i ? [" "] : []), wEl("span", "", s)]))); // a line breaks between two sentences first
       if (b.empty) body.append(wEl("div", "work-begin", wEl("p", "", "To begin, start a session and tell Claude what you would like to have."), act("Start a session", " primary", "", () => workStart())));
       if (lost.length) body.append(wEl("div", "art-note work-lost", wEl("b", "", `${plural(lost.length, "thing")} could not be shown`), wEl("ul", "", ...noteList(lost)),
         wEl("p", "", `${b.planned.length || b.progress.length || b.done.length ? "Everything else is here. " : ""}Claude can find out why and put it right with you.`), act("Ask Claude to look at it", "", ASKS, () => workStart("On APAD's Work page some of this project's work could not be shown. It reads the files in agent/tasks/, the list agent/ideas/BACKLOG.md and the project's git history. Find out what is wrong (a file that is too large, not a text file, or a link to somewhere else), tell me in plain words what you would change, and change it only after I agree."))));

@@ -1120,7 +1120,7 @@ dialog#menu, dialog#work, dialog#artview { padding: 0; } dialog#work, dialog#art
 #work-scroll { background: var(--page); } #work-page { font-size: 14px; padding: 20px 14px 32px; } #work-body { padding: 0; }
 @media (min-width: 721px) { #work-scroll { margin: 0 8px 8px; border-radius: var(--r); } } @media (max-width: 720px) { #work { --out: 12px; } #work-page { padding: 12px 8px 28px; } #work-body { margin: 0 -8px; padding: 0 8px; } }
 #work .work-line { color: var(--fg); } #work h4 { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dim); margin: 24px 0 8px; } #work .work-wait h4 { color: var(--warn); } .work-cols h4 { padding-bottom: 0; } #work small { font-size: 13px; line-height: 18px; color: var(--fg2); }
-#work #work-body > :not(.work-wait, .work-cols, .work-parts, .work-map, .work-say.chosen), #work :is(.work-wait, .work-cols, .work-parts) > h4, #work .work-cols h4, .work-rows > .work-all, #work-loading { margin-inline: var(--out); }
+#work #work-body > :not(.work-wait, .work-cols, .work-parts, .work-map, .work-say.chosen, .work-lost), #work :is(.work-wait, .work-cols, .work-parts) > h4, #work .work-cols h4, .work-rows > .work-all, #work-loading { margin-inline: var(--out); }
 #work .work-cols h4 { margin-bottom: 0; } .work-rows { gap: 0; } .work-wait .work-rows { gap: 8px 16px; } .work-parts .work-ask { margin-block: 4px; } .work-rows > .work-all { margin-top: 8px; }
 .work-card { background: none; border-radius: var(--r-m); padding: 12px var(--out); line-height: 20px; } body:not(.offline) :is(button.work-card, .work-in):hover { background: var(--hover); }
 .work-in { border-radius: inherit; padding: 12px var(--out); } .work-in:hover { background: none; } .work-task { padding: 0; } .work-task > .work-open { margin-right: var(--out); }
@@ -1129,6 +1129,7 @@ body.offline #work .work-open { background: var(--off); color: var(--rest, var(-
 .work-map { background: none; border-radius: 0; } @media (max-width: 720px) { .work-map { margin-inline: -8px; } }
 .work-say.chosen { bottom: 8px; background: var(--raised); border-radius: var(--r); padding: 10px var(--out) 12px; box-shadow: 0 0 0 8px var(--page); /* the drawing ends before it, nothing shows at its corners */ } .work-inside li > span { background: none; padding: 7px 0; } .work-inside li > button { border-radius: var(--r-m); }
 #work :is(.work-where, .work-small) { font-size: 14px; } #work .work-key { font-size: 13px; color: var(--fg2); } #work .work-sayhead h4 { color: var(--fg); font-size: 14px; margin: 0; }
+#work .work-line > span { display: inline-block; } #work :is(.work-lost, .art-note) { padding-inline: var(--out); } @media (max-width: 720px), (pointer: coarse) { .work-plan { margin-block: -12px; } } /* its height is for the finger, not for the list */
 /* lines of like length instead of one word left over */ #work :is(.work-line, .work-where, .work-small > span, .work-key, .work-more) { text-wrap: balance; }
 #work .work-more { margin-top: 8px; max-width: 96ch; } .work-parts .work-rows { max-width: 640px; } .work-wait .work-rows { align-items: start; }
 #work .now { color: var(--fg); font-weight: 600; } #work .need:not(.node) { color: var(--warn); font-weight: 600; } .work-steps li > span { font-weight: 600; }

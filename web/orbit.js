@@ -106,7 +106,7 @@ window.apadOrbit = (() => {
     for (const k in n) {
       if (k === "idea" || k === "hub") continue;
       const s = n[k], up = k === "done", [l, r, t, b] = up ? [10.5, 10.5, 15, 11] : [23, 15, 10.5, 10.5], c = [];
-      for (const y of [s.y - s.h - b * size - 3, s.y + s.h + t * size + 3]) for (const dx of [0, 0.6, -0.6, ...(s.round ? [-0.9] : [])].map((f) => f * s.w)) c.push([s.x + dx + (l - r) / 2 * size, y]);
+      for (const y of [s.y - s.h - b * size - 3, s.y + s.h + t * size + 3]) for (const dx of [0, 0.3, -0.3, 0.6, -0.6, ...(s.round ? [-0.9] : [])].map((f) => f * s.w)) c.push([s.x + dx + (l - r) / 2 * size, y]);
       for (const dy of [0, s.h * 0.6, -s.h * 0.6]) c.push([s.x - s.w - r * size - 3, s.y + dy], [s.x + s.w + l * size + 3, s.y + dy]);
       const box = ([x, y]) => [x - l * size, y - t * size, x + r * size, y + b * size], open = c.filter((p) => free(box(p), k === "frontend" ? parked : [])), best = open.find((p) => bare(box(p))) || open[0] || c[0]; // on the head of an arrow only where no other place is
       spots[k] = { x: best[0], y: best[1], deg: up ? -90 : 0 }; if (k === "backend") parked.push(box(best));
