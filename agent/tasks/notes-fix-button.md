@@ -31,6 +31,11 @@ Constraints:
 - A release's checks run on this computer: run no browser, server suite, selftest or `lock take` now. Write the code and its tests, check that they parse (`runtime/bun build --no-bundle`), commit `wip:`, push, and hand back what is still to run; the coordinator says when the computer is free.
 - Work only in this worktree. Commit unfinished work as `wip:` on this branch, never on main.
 
+Screens: the private notes page, a project's opened entry: files not sent, a held name, a failed sync, a refused press.
+Sizes: computer 1280x800, phone 390x844 and 360 wide; Linux and Windows.
+Screenshots: agent/evidence/notes-fix-button/notes-fix-*.png
+
 ## Log
 - 2026-12-26: task written; base is the 1.4.1 branch (rebase on main after the release).
 - 2026-12-26: step 1 written, not run: button, `POST /api/notes/fix`, `fixNotes` in server/say.ts, sync after the session's turn, tests, D101, changelog. Only checked: every changed file parses, and the message's own checks pass alone. Uses no library or outside API. Left: the suites, the browser check with its screenshots, the self-test, qa's real run.
+- 2026-12-26 20:51: built and rebased on 1.4.1; the server, turns, work and notes page checks and the whole selftest pass on Linux. Next: hosted checks, reviewer, ux, then qa with a real file over 1 MB.
