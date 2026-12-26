@@ -16,10 +16,12 @@ export const CONTRAST = `(()=>{${MEASURE}
 
 /** The dark grounds of what is drawn (D3a): none is brown, olive or muddy, a hue of 15 to 130 degrees. Dark: a lightness (HSL) below 35 %,
  *  so the brand's green on a button is none. A near-grey has no hue the eye sees: less than 3 of 255 between its strongest and its weakest
- *  part (the old page #0a0c09 has 3 and counts). Measured as it is drawn: boxes, what stands before and after them, the shapes of a drawing. */
+ *  part (the old page #0a0c09 has 3 and counts). What lies behind an open menu or question is measured as it is dimmed: its words, edges and marks too. Measured as it is drawn: boxes, what stands before and after them, the shapes of a drawing. */
 export const GROUNDS = `(()=>{${MEASURE}
+  const under=rgb(getComputedStyle(document.documentElement).getPropertyValue('--behind').trim()),hid=(e)=>top&&!top.contains(e),dimmed=(e)=>hid(e)||!!e.closest('#panel.behind'),dim=(c,e)=>{const x=mix(c,ground(e),c[3]*solid(e));return hid(e)?mix(under,x):x};
   const see=(c,e,what)=>{const [r,g,b]=c.map(Math.round),x=Math.max(r,g,b),n=Math.min(r,g,b),d=x-n;if(d<3||(x+n)/510>=.35)return;const h=60*(x===r?((g-b)/d+6)%6:x===g?(b-r)/d+2:(r-g)/d+4);if(h>=15&&h<=130)bad.add('ground #'+[r,g,b].map((v)=>v.toString(16).padStart(2,'0')).join('')+' of '+h.toFixed(0)+' degrees: '+((e.closest('[id]')||{}).id||'')+' '+(e.getAttribute('class')||e.tagName)+what)};
-  for(const e of [document.documentElement,document.body,...(top||document.body).querySelectorAll('*')]){if(e.closest('.xterm,iframe')||!e.checkVisibility({visibilityProperty:true,opacityProperty:true}))continue;const s=getComputedStyle(e);
+  for(const e of [document.documentElement,document.body,...document.body.querySelectorAll('*')]){if(e.closest('.xterm,iframe')||!e.checkVisibility({visibilityProperty:true,opacityProperty:true}))continue;const s=getComputedStyle(e);
+    if(dimmed(e)&&!(e instanceof SVGElement)){if([...e.childNodes].some((n)=>n.nodeType===3&&n.data.trim()))see(dim(rgb(s.color),e),e,' (its words, dimmed)');const g=/^(rgba?\\([^)]*\\)|\\S+) .*inset/.exec(s.boxShadow);if(g)see(dim(rgb(g[1]),e),e,' (its edge, dimmed)');if(rgb(s.backgroundColor)[3])see(dim(rgb(s.backgroundColor),e),e,' (dimmed)');for(const p of ['::before','::after']){const q=getComputedStyle(e,p);if(q.content!=='none'&&rgb(q.backgroundColor)[3])see(dim(rgb(q.backgroundColor),e),e,p+' (dimmed)')}continue}
     if(e instanceof SVGElement){if(e.matches('path,circle,rect,ellipse,polygon')&&s.fill!=='none'&&!e.closest('defs,symbol')){const c=rgb(s.fill);see(mix(c,ground(e.closest('svg').parentElement),c[3]*Number(s.fillOpacity)),e,'')}continue}
     if(rgb(s.backgroundColor)[3])see(ground(e),e,'');for(const p of ['::before','::after']){const q=getComputedStyle(e,p),c=rgb(q.backgroundColor);if(q.content!=='none'&&c[3])see(mix(c,ground(e)),e,p)}}
   return [...bad]})()`;
