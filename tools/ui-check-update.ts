@@ -18,6 +18,7 @@ import { transcriptDirName } from "../server/projects";
 import { alive, type Journal, Locked, readJournal, saveJournal, upd, whyNot } from "./swap";
 import { startTestServer } from "./test-server";
 import { testPort } from "./test-port";
+import { menuButton, openMenu, openMenuPage } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const HELD = "web/index.html", MARK = "<!-- ui-check-update: newer -->";
@@ -49,7 +50,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
   try {
     const s = await startTestServer({ apad: A, config: cfg, state, env, onProc: (p) => started.add(p.pid) }).catch((e) => e as Error);
     if (s instanceof Error) { check("update page: the test server started", false, s.message); return; }
-    const open = async () => { const p = await b.page(s.url); pages.push(p); await p.waitFor(`!document.body.classList.contains('locked') && document.getElementById('apad-menu')`, 15000); return p; };
+    const open = async () => { const p = await b.page(s.url); pages.push(p); await p.waitFor(`!document.body.classList.contains('locked') && ${menuButton}`, 15000); return p; };
     const stage = async (version: string) => { as(B, version); const r = await fetch(s.base + "/api/update/stage", { method: "POST", headers: { authorization: `Bearer ${s.token}`, "content-type": "application/json" }, body: JSON.stringify({ source: B }) }); if (!r.ok) throw new Error(`stage ${version}: ${await r.text()}`); };
     const text = async (p: Page, id: string) => String(await p.ev(`(()=>{const e=document.getElementById('${id}');return e&&e.getClientRects().length?e.innerText.replace(/\\s+/g,' ').trim():''})()`));
     const press = (p: Page, sel: string, label: string) => p.ev(`(()=>{const x=[...document.querySelectorAll('${sel}')].find((e)=>e.textContent==='${label}'&&e.getClientRects().length);if(x)x.click();return !!x})()`);
@@ -59,7 +60,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
       free:[...n.querySelectorAll('button')].every((x)=>{const q=x.getBoundingClientRect();return n.contains(document.elementFromPoint(q.x+q.width/2,q.y+q.height/2))}),under,below:under.every((i)=>g(i).getBoundingClientRect().top>=r.bottom)}})())`))) as { text: string; buttons?: string[]; free?: boolean; under?: string[]; below?: boolean };
     const noteIs = (re: string) => `document.getElementById('updnote').getClientRects().length && ${re}.test(document.getElementById('updnote').textContent)`;
     const askIs = (re: string) => `document.getElementById('ask').open && ${re}.test(document.getElementById('ask-text').textContent)`;
-    const form = (p: Page) => p.ev(`(()=>{const m=document.getElementById('menu');if(!m.open)document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=update]').click();document.getElementById('upd-adv').open=true;document.getElementById('upd-folder').click();return 1})()`);
+    const form = (p: Page) => p.ev(`(()=>{const m=document.getElementById('menu');if(!m.open)${openMenu};${openMenuPage("update")};document.getElementById('upd-adv').open=true;document.getElementById('upd-folder').click();return 1})()`);
     const ready = async (p: Page, re: string) => { await form(p); await p.waitFor(`!document.getElementById('updf-ready').hidden && ${re}.test(document.getElementById('updf-ready-text').textContent)`, 8000); return text(p, "updf-ready-text"); };
     const looked = async () => { for (let i = 0; i < 100; i++) { const c = await (await fetch(s.base + "/api/claude", { headers: { authorization: `Bearer ${s.token}` } })).json().catch(() => ({})) as any; if (c.version) break; await Bun.sleep(200); } }; // the server's look at Claude Code has ended
     const p = await open(); // the look at Claude Code after a start ends with a message to every page, which would carry the result too: after it
@@ -108,7 +109,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     check("update page: on a phone the result takes the page's width, between the same margins, and the home page's heading starts under it", JSON.stringify(phone) === "[0,0,true,true]", JSON.stringify(phone));
     await press(p, "#updnote button", "OK"); const waited = await p.waitFor(`${topSays} && ${listUp}`, 10000);
     writeFileSync(cfg, settings); rmSync(lock, { force: true }); await p.waitFor(`!(${topSays})`, 15000);
-    await p.ev(`(()=>{document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=update]').click();return 1})()`);
+    await p.ev(`(()=>{${openMenu};${openMenuPage("update")};return 1})()`);
     const kept = await p.waitFor(`document.getElementById('upd-lead').textContent==='Retry' && document.querySelector('#upd-say b').textContent==='The update to 2026-01-11 ccccccc was not installed' && /^.*, then choose Retry\\. Version 2026-01-10 aaaaaaa still runs; nothing of yours was changed\\.$/.test(document.getElementById('upd-why').textContent) && /not installed/.test(document.getElementById('nav-update').textContent)`, 8000); await shot(p, "update-page-after-ok");
     check("update page: after OK the notices that waited are there, and the Update page still says that the last update did not go in, with Retry", waited && kept, JSON.stringify({ waited, kept }));
 
@@ -133,7 +134,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     await press(p, "#updnote button", "OK"); const gone = await p.waitFor(`document.getElementById('updnote').hidden`, 8000), goneThere = await q.waitFor(`document.getElementById('updnote').hidden`, 8000);
     const r = await open(); await r.waitFor(listUp, 10000); const none = (await seen(r)).text === "";
     check("update page: a finished update says so with the way back, which names its version, by itself, in every open page, on the new version's page; after one OK it is gone there and in a page opened later", d1.buttons?.join() === "OK,Go back to 2026-01-10 aaaaaaa" && d1.free === true && other && fresh === true && gone && goneThere && none, JSON.stringify({ d1, other, fresh, gone, goneThere, none }));
-    await p.ev(`(()=>{document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=update]').click();return 1})()`); await p.waitFor(`document.getElementById('upd-undo').getClientRects().length`, 8000); await p.click("#upd-undo");
+    await p.ev(`(()=>{${openMenu};${openMenuPage("update")};return 1})()`); await p.waitFor(`document.getElementById('upd-undo').getClientRects().length`, 8000); await p.click("#upd-undo");
     const undoAsked = await p.waitFor(askIs("/^Go back to 2026-01-10 aaaaaaa\\? APAD restarts\\./"), 8000); await p.click("#ask-yes"); const undone = await p.waitFor(noteIs("/Went back.*back on version 2026-01-10 aaaaaaa/"), 60000);
     check("update page: going back says that APAD restarts and which version comes back, and it does", undoAsked && undone, JSON.stringify({ undoAsked, undone, note: await seen(p) }));
     // an undo that a held file stopped half-way (its swapper has ended): the reason, until OK; the menu keeps it
@@ -141,7 +142,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const HALF = "Going back to version 2026-01-10 aaaaaaa did not finish. Another program is using a file of APAD. Close other programs that may use this folder, or restart the computer, then quit APAD and start it again: it finishes that then.", ended = readJournal(A)!;
     saveJournal(A, { ...ended, state: "undoing", error: HALF, seen: false, at: new Date(Date.now() - 300_000).toISOString(), swapPid: Bun.spawnSync([process.execPath, "-e", ""]).pid });
     const h = await open(), half = await h.waitFor(noteIs("/Going back did not finish/"), 10000), hn = await seen(h); await shot(h, "undo-half-way"); await press(h, "#updnote button", "OK"); const hid = await h.waitFor(`document.getElementById('updnote').hidden`, 8000);
-    await h.ev(`(()=>{document.getElementById('apad-menu').click();document.querySelector('#menu .m-go[data-page=update]').click();return 1})()`); await h.waitFor(`document.getElementById('upd-why').getClientRects().length`, 8000);
+    await h.ev(`(()=>{${openMenu};${openMenuPage("update")};return 1})()`); await h.waitFor(`document.getElementById('upd-why').getClientRects().length`, 8000);
     const menuSays = await text(h, "upd-why"), nav = await text(h, "nav-update"), file = readJournal(A); await shot(h, "undo-half-way-menu"); saveJournal(A, ended);
     check("update page: an undo stopped half-way says so with what is in the way and what helps; after OK the update page still says it, without Retry", half && hn.text.includes(HALF.replace("quit APAD and start it again", "choose Restart APAD")) && hn.buttons?.join() === "OK" && hn.free === true && hid && menuSays === HALF.replace(/^Going .*? did not finish\. /, "").replace("quit APAD and start it again", "choose Restart APAD") + " Your settings, sessions and projects are untouched." && await h.ev(`document.querySelector('#upd-say b').textContent==='Going back to 2026-01-10 aaaaaaa did not finish'&&document.getElementById('upd-lead').textContent==='Restart APAD'`) === true, JSON.stringify({ half, hn, hid, menuSays, nav, file /* overwritten by the server meanwhile? */, was: ended.state }));
     // ---- Restart APAD on a slow computer: every open page stays, says so, and is loaded again only when a server answers (D130) ----
@@ -149,10 +150,10 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const r = await open(), q = await open(), both = [r, q], before = pidNow(); writeFileSync(hold, "");
     // the pages' own long waits run fast here (15 s of "not answering" become 0.15 s) and are counted, so the check waits for them and not for the time
     const mark = (x: Page) => x.ev(`(()=>{window.__before=1;window.__long=0;const st=window.setTimeout;window.setTimeout=(f,ms,...a)=>ms>=5000?st((...x)=>{window.__long++;f(...x)},ms/100,...a):st(f,ms,...a);return 1})()`);
-    const health = (x: Page) => x.ev(`(()=>{document.getElementById('apad-menu').click();return document.getElementById('menu').open})()`);
+    const health = (x: Page) => x.ev(`(()=>{${openMenu};return document.getElementById('menu').open})()`);
     const restart = async (x: Page) => { await x.ev(`document.getElementById('menu-restart').click()`); await x.waitFor(`document.getElementById('ask').open`, 8000); await x.click("#ask-yes"); };
     const NOT = "/not answering|could not run/", shows = (x: Page) => x.ev(`document.body.innerText.replace(/\\s+/g,' ')`).then(String);
-    const loaded = (x: Page) => x.waitFor(`!window.__before && !document.body.classList.contains('locked') && !!document.getElementById('apad-menu')`, 15000);
+    const loaded = (x: Page) => x.waitFor(`!window.__before && !document.body.classList.contains('locked') && !!${menuButton}`, 15000);
     for (const x of both) { await mark(x); await health(x); }
     await restart(r); // the other page only hears of it
     const gone = await until(async () => !(await fetch(s.base + "/api/alive").then((x) => x.ok, () => false)));

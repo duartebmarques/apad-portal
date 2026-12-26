@@ -22,6 +22,7 @@ import { FaultJournal, places, reportVocab, type FaultRecord } from "../server/f
 import { originRepo } from "../server/reports";
 import { safetyAnswered } from "./safety-answered";
 import { startTestServer } from "./test-server";
+import { menuButton, openMenu, openMenuPage } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 export const CONSENT = "When APAD or its playbook keeps failing in the same way, APAD can tell its developer by opening a public GitHub issue under your GitHub name. A report holds only the versions of APAD, Bun (the program APAD runs on) and Claude Code, your kind of system, the kind of error with its message (cut down to APAD's own words), the place in APAD's program it came from, and roughly how often and since when it happened: never your files, folder names, user or computer name, projects, sessions or secrets. Anyone can read these issues and see who opened them. GitHub does not let you delete an issue you opened, but you can edit it. A problem that touches security goes to the developer privately instead, and only when you choose Send. You see each report before it is sent unless you choose to send automatically, and you can stop at any time here.";
@@ -83,13 +84,13 @@ setInterval(() => {}, 1000);
     // the report names the Claude Code version once the server has looked at Claude Code: wait, so the text stays put
     await until(async () => !(!(await call("GET", "/api/claude")).j?.version));
     const p = await b.page(`${base}/?token=${encodeURIComponent(tok)}`, INIT); pages.push(p);
-    await p.waitFor(`document.getElementById('apad-menu') && !document.body.classList.contains('locked')`, 10000);
+    await p.waitFor(`${menuButton} && !document.body.classList.contains('locked')`, 10000);
     const calls = async (path: string) => Number(await p.ev(`window.__calls.filter((c)=>c.p===${JSON.stringify(path)}).length`));
     const rowSel = (sig: string, cls: string) => `#rep-list li[data-sig="${sig}"] .${cls}`;
     const clickIn = (sel: string) => p.ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return false;e.click();return true})()`);
     const ghCalls = () => gh.seen.filter((x) => x.host === "api").length;
-    await p.ev(`(()=>{document.getElementById('apad-menu').click();return 1})()`); await Bun.sleep(400);
-    await p.ev(`(()=>{document.querySelector('#menu .m-go[data-page=reports]').click();return 1})()`);
+    await p.ev(`(()=>{${openMenu};return 1})()`); await Bun.sleep(400);
+    await p.ev(`(()=>{${openMenuPage("reports")};return 1})()`);
     const listed = await p.waitFor(`document.querySelectorAll('#rep-list li.rep-row').length === 7`, 8000);
 
     // ---- off: the consent card, rows to look at, nothing sendable, nothing to GitHub ----
