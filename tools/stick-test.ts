@@ -52,7 +52,7 @@ try {
   let sys: any = null; try { sys = ((await (await fetch(`http://127.0.0.1:${port2}/api/health`, { headers: { authorization: `Bearer ${tok2}` } })).json()) as any).results.find((x: any) => x.name === "systems"); } catch {}
   mir.stop();
   Bun.spawnSync([join(C2, "runtime", bunName), join(C2, "server", "cli.ts"), "stop"], { cwd: T, env, stdout: "pipe", stderr: "pipe", timeout: CAP_MS });
-  check("a hand copy with one runtime starts and fills in the other system's by itself (checksum verified, version recorded); Health: Ready for Linux and Windows", st2.exitCode === 0 && filled && !!ver[other] && ver[other] === ver[bunName] && sys?.ok === true && /Ready for Linux and Windows/.test(sys.detail), JSON.stringify({ code: st2.exitCode, filled, ver, sys, hits: mir.stats.paths.slice(0, 4) }));
+  check("a hand copy with one runtime starts and fills in the other system's by itself (checksum verified, version recorded); Check APAD: Ready for Linux and Windows", st2.exitCode === 0 && filled && !!ver[other] && ver[other] === ver[bunName] && sys?.ok === true && /Ready for Linux and Windows/.test(sys.detail), JSON.stringify({ code: st2.exitCode, filled, ver, sys, hits: mir.stats.paths.slice(0, 4) }));
 } catch (e) { check("sticktest ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {
   if (existsSync(join(C, "PERSONAL", "state", "apad.pid"))) cli("stop");

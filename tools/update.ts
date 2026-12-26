@@ -23,7 +23,7 @@ if (!existsSync(join(APAD_DIR, ".git"))) {
   say("STATE: plain-copy"); done(0);
 }
 if (!Bun.which("git")) {
-  say("Git is not installed on this computer, so APAD cannot update itself here. Copy a newer APAD folder over this one (everything in its PERSONAL folder stays as it is), or install Git (APAD menu → Health shows how).");
+  say("Git is not installed on this computer, so APAD cannot update itself here. Copy a newer APAD folder over this one (everything in its PERSONAL folder stays as it is), or install Git (APAD menu → Check APAD shows how).");
   say("STATE: no-git"); done(1);
 }
 say("Checking for updates…");

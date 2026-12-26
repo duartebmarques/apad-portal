@@ -74,13 +74,13 @@ export function joinLines(other: Uint8Array, here: Uint8Array): Buffer {
 }
 
 /** The notes that become one: git's own files (two of them would be no use), and the lists and tasks, by their lines. */
-export type Kind = "git" | "lines";
+export type Kind = "git" | "lines" | "index";
 const INDEX = "memory/MEMORY.md", MEMORY = /^memory\/[^/]+\.md$/;
-export const kindOf = (note: string): Kind | null => /(^|\/)\.git(ignore|attributes)$/.test(note) ? "git" : note === INDEX || note === "work/ideas/BACKLOG.md" || /^work\/tasks\/[^/]+\.md$/.test(note) ? "lines" : null;
+export const kindOf = (note: string): Kind | null => /(^|\/)\.git(ignore|attributes)$/.test(note) ? "git" : note === INDEX ? "index" : note === "work/ideas/BACKLOG.md" || /^work\/tasks\/[^/]+\.md$/.test(note) ? "lines" : null;
 
 /** `key`: a number for the line's words under its item and its heading, a tick aside: the same words under two headings are
  *  two lines, a ticked line is the line it was. `gap`: the empty lines before it. `list`: a list line, or one that belongs to it. */
-interface Line { t: string; key: number; gap: number; head: boolean; list: boolean }
+interface Line { t: string; key: number; /** the key of the line it stands under: an item, else its heading (0 = none) */ over: number; gap: number; head: boolean; list: boolean }
 interface Text { s: string; lines: Line[]; /** empty lines at the end */ tail: number; bom: boolean; crlf: boolean | null; /** the last line is ended */ ended: boolean }
 const LINES_MAX = 20_000; // of one version, as MAX_NOTE is for its bytes; all work here grows with the texts, not with lines × lines
 /** what other lines stand under: a heading, or at the margin a word with a colon ("Log:", "State: open") */
@@ -96,9 +96,9 @@ function textOf(s: string, ids: Map<string, number>): Text {
     const t = line.replace(/\r$/, ""); if (!t.trim()) { gap++; continue; }
     const isHead = HEAD.test(t), by = t.match(/^\s*/)![0].replace(/\t/g, "    ").length, goesOn = !by && !gap && !isHead && !ITEM.test(t) && under[0]?.list; // an item that goes on without an indent
     if (isHead) under = []; else if (!goesOn) while (under.length && under.at(-1)!.by >= by) under.pop();
-    const over = isHead ? undefined : goesOn ? under[0] : under.at(-1), name = `${isHead ? 0 : over?.key ?? head}\n${unticked(t)}`, key = ids.get(name) ?? ids.size + 1, list = !isHead && (ITEM.test(t) || !!over?.list); ids.set(name, key);
+    const over = isHead ? undefined : goesOn ? under[0] : under.at(-1), at = isHead ? 0 : over?.key ?? head, name = `${at}\n${unticked(t)}`, key = ids.get(name) ?? ids.size + 1, list = !isHead && (ITEM.test(t) || !!over?.list); ids.set(name, key);
     if (isHead) head = key; else if (!goesOn) under.push({ by, key, list });
-    lines.push({ t, key, gap, head: isHead, list }); gap = 0;
+    lines.push({ t, key, over: at, gap, head: isHead, list }); gap = 0;
   }
   return { s, lines, tail: gap, bom, crlf, ended };
 }
@@ -162,12 +162,27 @@ function joined(ids: Map<string, number>, was: Text, a: Text, b: Text): Text | n
   const r = textOf((either(was.bom, a.bom, b.bom, false) ? "\ufeff" : "") + ts.join(end) + (ts.length && (a.ended || b.ended) ? end : ""), ids);
   return r.lines.length === out.length && r.lines.every((l, i) => l.key === out[i].key) ? r : null;
 }
+/** Two indexes with nothing in common to compare them by, as when each device began its own: each line of both once, under its heading and its item. Only where both have
+ *  the same headings in the same order, each once (or none), and under them nothing but list items and what belongs to these, no line twice. The one that comes first by its
+ *  text gives the order, so every device makes the same of them; one that has all of the other is the answer as it is, so joining again changes nothing. */
+function united(ids: Map<string, number>, a: Text, b: Text): Buffer | null {
+  const [x, y] = Buffer.compare(Buffer.from(a.s), Buffer.from(b.s)) <= 0 ? [a, b] : [b, a], [inX, inY] = [x, y].map((o) => new Map(o.lines.map((l) => [l.key, l]))), heads = (o: Text) => o.lines.filter((l) => l.head).map((l) => l.key).join();
+  if (heads(x) !== heads(y) || inX.size !== x.lines.length || inY.size !== y.lines.length || [...x.lines, ...y.lines].some((l) => !l.head && (block(l.t) || !(ITEM.test(l.t) || (l.list && /^\s/.test(l.t))))) || x.lines.some((l) => (inY.get(l.key) ?? l).t !== l.t)) return null; // the last: ticked on one side
+  const more = y.lines.filter((l) => !inX.has(l.key)); if (!more.length) return Buffer.from(x.s); if (x.lines.every((l) => inY.has(l.key))) return Buffer.from(y.s);
+  const under = new Map<number, Line[]>(), put = (l: Line) => { const at = under.get(l.over); if (at) at.push(l); else under.set(l.over, [l]); }; for (const l of x.lines) if (!l.head) put(l);
+  for (const l of more) { if (!ITEM.test(l.t) && inX.has(l.over) && under.has(l.over)) return null; put(l); } // the rest of an item's text behind what stands under it already
+  const out: Line[] = [], all = (key: number) => { for (const l of under.get(key) ?? []) { out.push(l); all(l.key); } }; all(0); for (const h of x.lines) if (h.head) { out.push({ ...h, gap: Math.max(h.gap, inY.get(h.key)!.gap) }); all(h.key); }
+  const ts = out.flatMap((l, i) => [...Array(inX.has(l.key) || !ITEM.test(l.t) || out[i - 1]?.head ? l.gap : 0).fill(""), l.t]), r = textOf(ts.join("\n"), ids);
+  if (r.lines.length !== out.length || r.lines.some((l, i) => l.key !== out[i].key)) return null; // a line would stand under another item
+  const end = x.crlf && y.crlf ? "\r\n" : "\n"; return Buffer.from(ts.join(end) + end);
+}
 /** One text out of a note's two versions, or null = keep both files. `ancestor`: the version both came from, null = there is none.
- *  "lines": only what is plain: under the headings all three have, each side added lines, or ticked or removed a list line the
+ *  "index": as "lines", and where there is no ancestor, united. "lines": only what is plain: under the headings all three have, each side added lines, or ticked or removed a list line the
  *  other left alone. A move, another order, a line both changed, equal lines whose place is not clear: null. The same bytes
  *  whichever version is GitHub's, and the same again when joined with either of the two once more, as after a sync that was ended. */
 export function joinText(kind: Kind, ancestor: Uint8Array | null, github: Uint8Array, here: Uint8Array): Buffer | null {
   if (kind === "git") return joinLines(github, here);
+  if (kind === "index" && !ancestor) { const ids = new Map<string, number>(), g = read(github, ids), h = g && read(here, ids); return g && h ? united(ids, g, h) : null; }
   const ids = new Map<string, number>(), was = ancestor && read(ancestor, ids), g = was && read(github, ids), h = g && read(here, ids); if (!was || !g || !h) return null;
   if (g.s === h.s) return Buffer.from(g.s);
   const r = joined(ids, was, g, h); return r && ([[h, g], [r, g], [r, h]] as const).every(([a, b]) => joined(ids, was, a, b)?.s === r.s) ? Buffer.from(r.s) : null;

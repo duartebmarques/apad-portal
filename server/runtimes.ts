@@ -348,7 +348,7 @@ export function startKeeper(log: (s: string) => void, dir = APAD_DIR) {
   setTimeout(go, delay).unref?.();
 }
 
-if (import.meta.main) { // bun server/runtimes.ts status | keep | remove-claude | selfcheck | apply | rollback  (developer tooling and the Health tasks)
+if (import.meta.main) { // bun server/runtimes.ts status | keep | remove-claude | selfcheck | apply | rollback  (developer tooling and the Check APAD tasks)
   const c = process.argv[2] ?? "status";
   if (c === "selfcheck") process.exit(await selfCheckMain());
   if (c === "keep") { const r = await keep(); const rp = report(); console.log(r.this || r.other ? `apad: FAIL — ${r.this ?? r.other}` : `apad: ready for Linux and Windows (Linux ${rp.linux}, Windows ${rp.windows}${r.changed.length ? `; added for ${r.changed.join(" and ")}` : ""}${r.staged ? `; Bun ${r.staged} is checked and used from the next start` : ""}${rp.rejected ? `; Bun ${rp.rejected} did not pass the check here: ${rp.rejectedWhy}` : ""}${r.waiting ? `; a newer runtime is not fetched yet: ${r.waiting}` : ""})`); process.exit(r.this || r.other ? 1 : 0); }

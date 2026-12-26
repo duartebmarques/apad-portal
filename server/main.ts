@@ -36,6 +36,7 @@ import { REPORT_NAME, type Report } from "./migrate";
 import { badPathReason, inside as insidePath, nameProblem, permPath, real as realPath, samePath } from "./paths";
 import { asksBeforeStop, childEnv } from "./sessions";
 import { START_MIN, startFile } from "./notes-start";
+import { MEMORY_MIN, memoryFolder, ownMemory } from "./memory";
 import { lookUp, mainOf, noteHomes } from "./place";
 import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
@@ -286,6 +287,7 @@ gatesSoon(); setInterval(() => gatesSoon(), 15 * 60e3).unref?.();
 const penpot = new Penpot({ state: STATE, url: () => cfg.penpotUrl, token: () => (SAFE ? "" : cfg.penpotToken), secrets: logSecrets, ending: () => stopping, running: (id) => !!sessions.sessions.get(id)?.running, say: (path, mockups) => broadcast({ type: "penpot", path, mockups }) });
 const work = new Work(logSecrets, (id) => notes.called(id), (path, id) => looks.has(path, id));
 sessions.hide = (t) => hider(savedForms(logSecrets()))(t); // D131: what a session asks, as every text on the Work page
+sessions.listed = () => projects.names();
 /** The sessions that live on this computer, and whether these are all (D139 a). */
 function livesHere(): Pick<Who, "alive" | "sure"> {
   const mine = sessions.list().filter((s) => s.running && s.mode !== "task").map((s) => ({ sid: s.claudeSessionId, startedAt: Date.parse(s.startedAt) })), listed = cfg.parallelCheck ? sessionsAlive(claudeDir(cfg)) : null;
@@ -388,7 +390,7 @@ const lookRound = () => { looks.all(projects.names().map((p) => p.path)); void s
 setTimeout(lookRound, 0); setInterval(lookRound, 5 * 60e3).unref?.();
 sessions.onStateWarning = () => broadcast({ type: "config", info: configInfo() });
 if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true;
-if (testSwitch("APAD_TEST_TURNS") === "on") sessions.turnsKnown = sessions.startKnown = true;
+if (testSwitch("APAD_TEST_TURNS") === "on") sessions.turnsKnown = sessions.startKnown = sessions.memoryKnown = true;
 sessions.onStarted = (s) => { if (s.argv.some((a) => a.includes("notesstarthook.ts"))) void notes.starts(s.id, s.meta.path, startFile(usage.dir, s.id)); if (GIT_MODES.has(s.meta.mode) || s.meta.integrate) { gitAfterStart(s.meta.path); if (!SAFE) void gates.refresh(s.meta.path).catch(() => {}); } if (GIT_MODES.has(s.meta.mode) && projects.resolve(s.meta.path)) penpot.look(s.meta.path, s.id, true); if (s.meta.mode !== "task") setTimeout(() => void scanMachine(), 3000); };
 // D97: Claude Code sessions on this computer that this APAD did not start, by project (Claude Code's own list)
 let foreign: (Foreign & { project: string })[] = [], foreignKnown = true, scanning = false;
@@ -449,7 +451,7 @@ const pagesOn = (): boolean => !SAFE && (cfg.artifactCopies ?? (pagesBefore ??= 
 const artifacts = new Artifacts({ on: pagesOn, tell: (id, text) => addNote(STATE, id, sessions.sessions.get(id)?.meta.path ?? "", text), safe: SAFE, ...ghCli, may: () => safety.may("pages"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
 // D101 (g) private notes: the page's state and the rounds that sync by themselves; off until the user turns it on
-const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => safety.yesFor(login, ["notes"]), heard: (token, login) => account.heard(token, login), anew: () => { forgetSignIn(); return account.ready(); }, safe: SAFE, ticked: () => looked("notes"), lives: livesHere, use: () => ({ page: eventSockets.size > 0, paths: [...sessions.sessions.values()].flatMap((s) => { const p = s.running && s.meta.path ? projects.resolve(s.meta.path) : null; const main = p && mainOf(p.path); return p ? [p.path, ...(main ? [main] : [])] : []; }) }), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
+const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => safety.yesFor(login, ["notes"]), heard: (token, login) => account.heard(token, login), anew: () => { forgetSignIn(); return account.ready(); }, safe: SAFE, ticked: () => looked("notes"), memory: (path, main) => (ownMemory(cfg, [path, main]) ? null : memoryFolder(cfg, main)), lives: livesHere, use: () => ({ page: eventSockets.size > 0, paths: [...sessions.sessions.values()].flatMap((s) => { const p = s.running && s.meta.path ? projects.resolve(s.meta.path) : null; const main = p && mainOf(p.path); return p ? [p.path, ...(main ? [main] : [])] : []; }) }), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
   projects: () => noteHomes(projects.names()).filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p) ?? noteHomes(projects.names()).find((x) => x.path === p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => { if (s.signin === "settings" && s.trouble?.kind === "signin") void account.look(savedGithub()); broadcast({ type: "notes", notes: s }); safetySoon(); }, told: () => safetySoon(),
   ...(testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {}) });
 notes.start();
@@ -545,6 +547,8 @@ setInterval(() => { for (const id of sessions.faultDirs) collectFaults(id); }, N
 // S10 (G8): at most 10 portal errors a minute are taken
 const clientFaults: number[] = [];
 const SERVER_STARTED = new Date().toISOString();
+/** Which page this server gives: a page that was loaded from another version sees by it that it is not of this one (D130 d). */
+const PAGE_CODE = ((h) => { try { for (const f of readdirSync(WEB, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name).sort()) h.update(`${f}\0`).update(readFileSync(join(WEB, f))); return h.digest("hex").slice(0, 16); } catch { return ""; } })(createHash("sha256")); // "" = cannot tell: no page is loaded again for it
 // Settings form keys: [key, section, multi-valued]
 const SETTINGS: [string, string, boolean][] = [["root", "Projects", true], ["new_projects_root", "Projects", true], ["port", "Portal", false], ["bind", "Portal", false],
   ["scrollback_bytes", "Portal", false], ["command", "Claude", false], ["config_dir", "Claude", false], ["playbook_sync", "Playbook", false], ["playbook_sync_min_hours", "Playbook", false], ["user", "GitHub", false], ["update_prereleases", "Portal", false],
@@ -619,8 +623,8 @@ async function safetyMore() {
 let releases: string | undefined; // the Releases page, for a page that cannot read the news (D122 g); asked once
 function configInfo() {
   const mig = migrationInfo();
-  return { startedAt: SERVER_STARTED, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
-    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, safety: SAFE ? null : safety.view(), notesRecord: notes.untold(), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
+  return { startedAt: SERVER_STARTED, pageCode: PAGE_CODE, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
+    restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, safety: SAFE ? null : safety.view(), notesRecord: notes.untold(), notesMemory: sessions.memoryKnown && notes.memoryAsks(), notesMemoryOut: notes.memoryOut(), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
     playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote(), releases };
 }
 /** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +
@@ -631,9 +635,9 @@ async function safeguardsMissing(kind: "helper" | "sync" | "integrate", untruste
   if (!claudeProbe) await reprobe();
   const pr = claudeProbe;
   const who = kind === "helper" ? "The Settings helper" : kind === "sync" ? "The Playbook sync" : "The integration helper";
-  const instead = kind === "helper" ? "Use the Settings form instead (APAD menu → Settings)" : kind === "sync" ? "Do the sync yourself instead: open a session in the Playbook (Playbook entry in the rail)"
-    : "The plain steps (download, branch, playbook stamp, check) are done without it; update Claude Code from APAD menu → Health to get the helper";
-  if (!pr || (pr.state !== "ok" && pr.state !== "rejects-flags")) return `${who} needs a working Claude Code (${pr?.detail || "not checked yet"}). ${instead}, or install Claude Code from APAD menu → Health.`;
+  const instead = kind === "helper" ? "Use the Settings form instead (APAD menu → Settings)" : kind === "sync" ? "Do the sync yourself instead: open a session in the Playbook (APAD menu → Rules for Claude)"
+    : "The plain steps (download, branch, playbook stamp, check) are done without it; update Claude Code from APAD menu → Check APAD to get the helper";
+  if (!pr || (pr.state !== "ok" && pr.state !== "rejects-flags")) return `${who} needs a working Claude Code (${pr?.detail || "not checked yet"}). ${instead}, or install Claude Code from APAD menu → Check APAD.`;
   const need: [boolean, string][] = [[pr.caps.appendSystemPromptFile, "its instructions file (--append-system-prompt-file)"], [pr.caps.allowedTools, "its list of allowed commands (--allowedTools)"],
     ...(kind !== "sync" ? [[pr.caps.disallowedTools, "its list of denied commands (--disallowedTools), which keeps your secrets out of reach"] as [boolean, string]] : []),
     // R15: a project from someone else: its own Claude settings, hooks and MCP servers must stay off
@@ -722,6 +726,7 @@ function reprobe(): Promise<void> {
       if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true; // tests whose stand-in Claude Code is not a full one
       sessions.turnsKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version)) || testSwitch("APAD_TEST_TURNS") === "on"; // D131
       sessions.startKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version, START_MIN)) || testSwitch("APAD_TEST_TURNS") === "on"; // D101 (k)
+      sessions.memoryKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version, MEMORY_MIN)) || testSwitch("APAD_TEST_TURNS") === "on"; // D101 (m)
       sessions.rejected = apply ? claudeProbe.rejected : [];
       hudRefresh(); hudAuto(); claudeAuto();
       broadcast({ type: "config", info: configInfo() });
@@ -775,7 +780,7 @@ function startError(e: unknown): Response {
   if ((e as any)?.status && (e as any).status < 500) return json({ error: msg }, (e as any).status); // a plain, specific reason (QG-02/11/17)
   console.error("session start failed:", msg);
   const why = /ENOENT|not found|No such file/i.test(msg) ? "command not found" : /EACCES|permission/i.test(msg) ? "permission denied" : "it failed to start";
-  return json({ error: `could not start \`${basename(cfg.command[0] ?? "claude")}\`: ${why} — APAD menu → Health can install Claude Code, or set the Claude command in APAD menu → Settings` }, 500);
+  return json({ error: `could not start \`${basename(cfg.command[0] ?? "claude")}\`: ${why} — APAD menu → Check APAD can install Claude Code, or set the Claude command in APAD menu → Settings` }, 500);
 }
 
 // ---- new project (M5, D25): stamp with the playbook's bin/new-project, then open a session ----
@@ -986,7 +991,7 @@ async function integrateApi(req: Request, p: string): Promise<Response | null> {
       mine = proj.path; adding.add(mine);
       const was = await pu.setUp(proj.path);
       if (was.why) return json({ error: was.why }, 409);
-      if (was.setUp) return json({ error: `${proj.name} is already set up with the playbook. APAD keeps its rules files up to date by itself; what needs your choice is in Update rules, from its line in the sidebar.`, setUp: true }, 409);
+      if (was.setUp) return json({ error: `${proj.name} is already set up with the playbook. APAD keeps its rules files up to date by itself; what needs your choice stands in APAD menu → Rules for Claude.`, setUp: true }, 409);
       rec = { id, createdAt: now, source: "local", untrusted: b.untrusted === true, dir: proj.path, workDir: proj.path, name: proj.name, state: "preparing", steps: {} };
     }
     pih.saveRec(STATE, rec);
@@ -1094,7 +1099,7 @@ async function openSync(cols?: unknown, rows?: unknown) {
   const behindNote = st.behind && (st.ahead || st.dirty) ? ` GitHub has ${st.behind} newer version(s) that could not be combined with them by APAD: combine them first as the prompt says.` : "";
   const pushNote = right === "yes" ? " This computer may push to the playbook's GitHub repository." : right === "no" ? " This computer may NOT push to the playbook's GitHub repository: commit, never push; APAD then offers the user to send the local commits as one suggestion (a pull request)." : " Whether this computer may push is not known: push once; if GitHub refuses, leave the commits and say that APAD offers to send them as a suggestion.";
   const opening = `Playbook sync run ${runId}. Digest: ${digest} . ${changed.length} project(s) changed.${local}${behindNote}${pushNote} When done, create the file ${doneFile} (Write tool) with a one-line summary.`
-    + (st.identity === false ? ` Git identity is MISSING in the playbook repo: do not commit and do not set one; tell the user to set a name and e-mail in the portal's APAD menu → Health (Set name + e-mail).` : "");
+    + (st.identity === false ? ` Git identity is MISSING in the playbook repo: do not commit and do not set one; tell the user to set a name and e-mail in the portal's APAD menu → Check APAD (Set name + e-mail).` : "");
   // permission rules: //path = absolute; on Windows Claude Code matches POSIX-form paths (C:\x → //c/x)
   const abs = permPath;
   const tools = [...cfg.roots.map((r) => `Read(${abs(r)}/**)`), `Read(${abs(pb)}/**)`, `Read(${abs(runDir)}/**)`, `Edit(${abs(pb)}/**)`,
@@ -1204,10 +1209,12 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/conversations" && req.method === "GET") {
     const proj = projects.resolve(url.searchParams.get("path"));
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
-    return json(projects.conversations(proj.path, Math.max(0, Math.min(1e6, Number(url.searchParams.get("from")) || 0))));
+    const r = projects.conversations(proj.path, Math.max(0, Math.min(1e6, Number(url.searchParams.get("from")) || 0)), (t) => sessions.hide(t)); // a last prompt can hold a key (D131 f)
+    return json(r);
   }
   if (p === "/api/notes" && req.method === "GET") return json(await notes.get(url.searchParams.has("nav"))); // D101 (g)
-  if (p.startsWith("/api/notes/") && req.method === "POST") { const told = notes.untold(), r = await notes.call(p.slice(11), await body(req)); if (told !== notes.untold()) broadcast({ type: "config", info: configInfo() }); return json(r.body, r.status); }
+  if (p === "/api/notes/memory" && req.method === "GET") return json(await notes.remembered()); // (m) what would be copied of Claude's memory
+  if (p.startsWith("/api/notes/") && req.method === "POST") { const lines = () => `${notes.untold()} ${notes.memoryAsks()} ${notes.memoryOut()}`, told = lines(), r = await notes.call(p.slice(11), await body(req)); if (told !== lines()) broadcast({ type: "config", info: configInfo() }); return json(r.body, r.status); }
   if (p === "/api/artifacts" && req.method === "GET") return json({ artifacts: artifacts.list(), github: artifacts.canSend(), on: pagesOn() }); // github: copies can be sent (a GitHub sign-in) // the copies on this computer, newest first
   if (p === "/api/artifacts/view" && req.method === "POST") { // a copy's rendered view: a key for /v/ (one folder of one commit, one hour)
     const b = await body(req), folder = b?.folder;
@@ -1308,7 +1315,8 @@ async function api(req: Request, url: URL): Promise<Response> {
     await reprobe();
     return json({ ok: true });
   }
-  const m = p.match(/^\/api\/sessions\/([0-9a-f-]{36})(\/resume|\/kill)?$/);
+  const m = p.match(/^\/api\/sessions\/([0-9a-f-]{36})(\/resume|\/kill|\/end)?$/);
+  if (m && m[2] === "/end" && req.method === "POST") { const r = await sessions.end(m[1]); return r ? json({ ok: true, ...r }) : json({ error: "no such session" }, 404); }
   if (m && m[2] === "/kill" && req.method === "POST") return (await sessions.kill(m[1])) ? json({ ok: true }) : json({ error: "no such session" }, 404);
   if (m && !m[2] && req.method === "DELETE") return (await sessions.remove(m[1])) ? json({ ok: true }) : json({ error: "no such session" }, 404);
   if (m && !m[2] && req.method === "PATCH") {
@@ -1640,7 +1648,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/update/seen" && req.method === "POST") { updateCore.markSeen(); broadcast({ type: "config", info: configInfo() }); return json({ ok: true }); }
   if (p === "/api/apad-session" && req.method === "POST") { // QE-04: "open a session in the APAD folder to sort it out"
     // D60: a session in the APAD folder itself only in a development checkout — in a daily APAD there is nothing to sort out by hand
-    if (kind(APAD_DIR) !== "dev") return json({ error: "A session in the APAD folder itself is only offered in a development folder. Use the APAD menu (Health, Update) instead." }, 409);
+    if (kind(APAD_DIR) !== "dev") return json({ error: "A session in the APAD folder itself is only offered in a development folder. Use the APAD menu (Check APAD, Update) instead." }, 409);
     const b = (await body(req)) ?? {};
     try { const [s, created] = sessions.special("apaddir", APAD_DIR, "APAD folder", null, b.cols, b.rows); return json({ session: s.info(), created }, created ? 201 : 200); }
     catch (e) { return startError(e); }
@@ -1794,7 +1802,7 @@ const serveOptions = {
       if (!tokenOk(headerToken(req) ?? url.searchParams.get("token"))) return new Response("unauthorized", { status: 401 });
       if (!originOk(req)) return new Response("forbidden origin", { status: 403 });
       const id = url.pathname.slice(4);
-      const kind = id === "events" ? "events" : "term";
+      const kind = id === "events" ? "events" : "term", late = kind === "events" && Number(testSwitch("APAD_TEST_EVENTS_LATE_MS")); if (late) await Bun.sleep(late); // tests: a page that is open well before the server can tell it anything
       if (kind === "term" && !sessions.sessions.has(id)) return new Response("no such session", { status: 404 });
       if (srv.upgrade(req, { data: { kind, sessionId: id, nudgePending: false } })) return undefined as unknown as Response;
       return new Response("upgrade failed", { status: 400 });

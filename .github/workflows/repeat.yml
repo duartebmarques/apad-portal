@@ -14,7 +14,7 @@ on:
         options: [windows, linux, both]
         default: windows
       only:
-        description: "selftest phases (names from ./apad selftest --list, comma-separated), or: all = the whole selftest"
+        description: "selftest phases (names from ./apad selftest --list, comma-separated), or: all = the whole selftest, uicheck = the browser checks, uicheck-late = these with each page connected late"
         type: string
         default: update
       count:

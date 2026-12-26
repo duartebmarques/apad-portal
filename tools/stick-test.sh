@@ -40,7 +40,7 @@ printf '#!/bin/sh\necho "9.9.9 (Claude Code)"\n' > "$C/runtime/claude"; chmod 75
 doc="$("${E[@]}" bash "$C/apad" doctor 2>&1)"
 grep -q "this folder's own: runtime/bun" <<<"$doc" && ok "doctor: runs on the vendored bun" || bad "doctor: runs on the vendored bun" "$(head -1 <<<"$doc")"
 grep -q "^FAIL claude .*not installed" <<<"$doc" && ok "doctor: missing claude = plain message (an old runtime/claude is ignored)" || bad "doctor: missing claude = plain message" "$(grep claude <<<"$doc" | head -1)"
-grep -q "^warn old claude .*no longer uses" <<<"$doc" && ok "doctor: names the old Claude Code copy (Health offers Remove it)" || bad "doctor: old Claude Code copy" "$(grep -i 'old claude' <<<"$doc" | head -1)"
+grep -q "^warn old claude .*no longer uses" <<<"$doc" && ok "doctor: names the old Claude Code copy (Check APAD offers Remove it)" || bad "doctor: old Claude Code copy" "$(grep -i 'old claude' <<<"$doc" | head -1)"
 out="$("${E[@]}" bash "$C/apad" start -d 2>&1)"
 grep -q "started in background" <<<"$out" && ok "portal starts from the copy" || bad "portal starts from the copy" "${out%%\?token=*}"
 pid="$(cat "$C/PERSONAL/state/apad.pid" 2>/dev/null)"

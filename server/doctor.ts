@@ -39,7 +39,7 @@ if (mode === "check-config") {
 // "helper" (settings helper) — the portal's Health list turns it into a button (R10). Texts never tell the
 // user to type a command.
 let problems = 0;
-let runtimeReport: unknown = null; // D79: versions for Health → Advanced
+let runtimeReport: unknown = null; // D79: versions for Check APAD → Advanced
 const JSON_OUT = args.includes("--json");
 // D123 test switch (test runs only): the health program crashes, as a defect of its own would
 if (testSwitch("APAD_TEST_FAULT") === "health") (function healthTestFault() { throw new TypeError("test fault switch: the health check crashed"); })();
@@ -151,5 +151,5 @@ else { line(false, "state", "APAD cannot save your settings and sessions: its pr
 }
 if (JSON_OUT) { console.log(JSON.stringify({ problems, results, runtime: runtimeReport })); process.exit(0); }
 const failed = results.some((r) => r.ok === false), stuck = pr.state === "hangs" ? "Claude Code is slow to answer" : "";
-console.log(problems ? `doctor: ${problems} problem(s) — ${[stuck, failed && "fix the FAIL lines above (or use Health in the portal's APAD menu)"].filter(Boolean).join("; ")}` : "doctor: OK — ready");
+console.log(problems ? `doctor: ${problems} problem(s) — ${[stuck, failed && "fix the FAIL lines above (or use Check APAD in the portal's APAD menu)"].filter(Boolean).join("; ")}` : "doctor: OK — ready");
 process.exit(problems ? 1 : 0);
