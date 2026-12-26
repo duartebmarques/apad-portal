@@ -2057,8 +2057,8 @@
         [{ label: "OK", run: () => { recordLine = info.notesRecord = false; setInfo(info); } }, { label: "Open Private notes", quiet: true, run: () => { recordLine = info.notesRecord = false; setInfo(info); openMenu("notes"); } }]); recordShown();
     } else if (info.notesMemory) { // D101 (m), until it is answered: Claude's memory goes with the notes
       const answer = async (a, after) => { try { await api("/api/notes/memory", { method: "POST", body: JSON.stringify({ answer: a }) }); info.notesMemory = false; if (after) actionTopnote(after, []); else setInfo(info); } catch (e) { actionTopnote(`APAD could not save that: ${esc(e.message)}`, []); } };
-      topnote("<span id=\"memory-line\">What Claude remembers about each project now goes with your private notes, so it is known on all your devices. The next session in a project copies what Claude remembers there so far, without passwords or keys; it goes to your private GitHub repository like your notes.</span>",
-        [{ label: "OK", run: () => answer("ok") }, { label: "Leave it out", quiet: true, run: () => answer("out", "Claude's memory is left out of your private notes. Sessions you start from now on keep it on this computer only, as before; one that is open now goes on as it is until it ends. What is already in your notes stays there and stays yours.") }]); memoryShown();
+      topnote("<span id=\"memory-line\">What Claude remembers about each project now goes with your private notes, so it is known on all your devices. The next session in a project copies what Claude remembers there so far; it goes to your private GitHub repository like your notes. What looks like a password or key stays on this computer. Nothing is copied or sent until 15 minutes after this line appeared, unless you press OK or Sync now.</span>",
+        [{ label: "OK", run: () => answer("ok") }, { label: "Leave it out", quiet: true, run: () => answer("out", "Claude's memory is left out of your private notes: nothing more is copied. Sessions you start from now on keep it on this computer only; one that is open now goes on as it is until it ends. What was copied before stays in your notes and on GitHub, and new sessions do not look there by themselves.") }]); memoryShown();
     } else if (safeAsk().length) { // D138, once: the one yes for all that was never answered
       topnote(...safeQuestion(safeAsk()));
     } else if (info.githubWaits && heldBack()) { // after "Not now": the question went away, what it was about did not
@@ -2073,7 +2073,7 @@
     if (recordTells || !info.notesRecord || !lineSeen("record-line")) return;
     recordTells = recordLine = true; try { await api("/api/notes/told", { method: "POST", body: "{}" }); info.notesRecord = false; } catch {} recordTells = false; // not kept: told again with the next change
   }
-  /** The same for the line about Claude's memory: from then on new sessions keep it in the notes. */
+  /** The same for the line about Claude's memory: 15 minutes from then on new sessions keep it in the notes. */
   let memoryTells = false;
   async function memoryShown() {
     if (memoryTells || !lineSeen("memory-line")) return; memoryTells = true; try { await api("/api/notes/memory", { method: "POST", body: JSON.stringify({ answer: "told" }) }); } catch { memoryTells = false; }

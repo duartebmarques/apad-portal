@@ -207,7 +207,7 @@ export function transcriptPath(cfg: Config, projectDir: string, claudeSessionId:
 }
 
 /** The working directory recorded in the transcript (first `"cwd":"…"` within the first 64 KiB). */
-function transcriptCwd(f: string, size: number): string | null {
+export function transcriptCwd(f: string, size: number): string | null {
   const n = Math.min(size, 64 * 1024), buf = Buffer.alloc(n);
   try { const fd = openSync(f, "r"); readSync(fd, buf, 0, n, 0); closeSync(fd); } catch { return null; }
   return cwdIn(buf.toString("utf8"));

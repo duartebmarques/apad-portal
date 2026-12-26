@@ -7,7 +7,7 @@ This session runs under APAD, the program that started it, and the user has priv
 - The notes must never get into the project's own git. Before you write the first one, make the file `agent/private/.gitignore` with the single line `*`, if there is no such file. Never add, commit or push anything from that folder, and never run git inside it.
 - Two files like `plan.md` and `plan (from Desk).md` are one note that was changed on two devices: read both, put everything that still holds into `plan.md`, then delete the other file.
 - APAD brings the notes to the user's other devices by itself (APAD menu → Private notes). You do nothing for that, and you leave the files in the folder whose names begin with a dot, and the folder `work/record/`, as they are.
-- The folder `agent/private/memory/`, where there is one, is your own auto memory of this project, the same on the user's devices. What you remember there needs no note as well.
+- The folder `agent/private/memory/`, where there is one, holds Claude's auto memory of this project from the user's devices. If yours lies there, what you remember needs no note as well; if yours lies elsewhere, read its `MEMORY.md` when past work matters, and write notes as said above.
 - Never write a password, key or token into a note.
 - Rules the project or the user gives about notes come first.
 - Tell the user about a note only when it matters for what they asked, and never suggest a command for it.

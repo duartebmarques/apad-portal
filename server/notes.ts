@@ -34,6 +34,7 @@ import { MARKER, NOTES_REPO, findOrCreate, noAnswer, signIn, stillPrivate, whoam
 import type { Auth } from "./release";
 export { LOCAL_MAX_MS, MAX_NOTE, NET_MAX_MS, NET_STALL_S } from "./notegit";
 import { localValues, Scanner } from "../tools/leak-check";
+import { memoryHolds } from "./memory-secrets";
 
 export const ATTRIBUTES = "* -text\nlog.md merge=union\n*.log.md merge=union\n";
 // the default ignore file (a folder of large or generated files is added to it by hand before the first sync; nested
@@ -64,9 +65,9 @@ export interface Ctx {
   out?: (line: string) => void;
   guards?: Guards;              // what the folders' own git settings said, kept by a caller of several calls (the portal's worker); none = read anew by each call
 }
-export type LeftKind = "secret" | "link" | "repository" | "big" | "name" | "case" | "unreadable" | "listed";
+export type LeftKind = "secret" | "link" | "repository" | "big" | "name" | "case" | "unreadable" | "listed" | /** Claude's memory, while the user was not told that it goes, or left it out */ "unasked";
 /** A file that is not sent, and why; `line` = where a secret seems to be (never its value). */
-export interface Left { path: string; why: string; kind: LeftKind; line?: number; /** (listed, link) another device changed it, or something under it, since this one leaves it out: that is on GitHub and not taken over here */ elsewhere?: true }
+export interface Left { path: string; why: string; kind: LeftKind; line?: number; /** (listed, link, unasked) another device changed it, or something under it, since this one leaves it out: that is on GitHub and not taken over here */ elsewhere?: true }
 /** account: signed in to GitHub as another account (`text` = its name) than the one private notes were turned on for. */
 export type Trouble = { kind: "account" | "offline" | "public" | "right" | "signin" | "gone" | "taken" | "git"; text: string; /** of `offline`: GitHub gave no answer at all, as without a network */ none?: true; /** of `account`, in the page's words: the one signed in now */ account?: string };
 /** What a call did, for a caller that shows it in its own words (the lines are the developer command's).
@@ -115,6 +116,15 @@ export function hereName(mount: string): string { const h = read(join(mount, ".h
  *  where a line on the page told it, none before `recordFrom`: a "no" then comes in time. A clock that was set back holds nothing longer. */
 const recordTold = (c: Ctx): { told: boolean; open: boolean } => { const p = json(read(join(storeOf(c), "portal.json"))), told = p?.recordTold === true; return { told, open: told && !recordHeld(p.recordFrom) }; };
 export const RECORD_WAIT = 15 * 60e3, recordHeld = (from: unknown) => { const left = (Number(from) || 0) - Date.now(); return left > 0 && left <= RECORD_WAIT; };
+/** (m) Does Claude's memory go with the notes, by what is kept in `portal.json`: answered with OK, or told by the line and its wait over, for the repository they are on for now? */
+export const memoryGoes = (p: any): boolean => (p?.memory === "ok" || (p?.memory === "told" && !recordHeld(p.memoryFrom))) && !!p.repo && String(p.memoryFor).toLowerCase() === String(p.repo).toLowerCase();
+/** While it does not: which files under `memory/` wait here. Not those this repository's notes hold already, unless another device changed one meanwhile. */
+const memoryClosed = (c: Ctx) => { if (c.mount) return false; const p = json(read(join(storeOf(c), "portal.json"))); return p?.on === true && !memoryGoes(p); }, memoryWaits = (c: Ctx) => !!stat(join(mountOf(c), "memory"))?.isDirectory() && memoryClosed(c);
+function unasked(c: Ctx, m: GitCtx, M: string): (f: string) => boolean {
+  if (!memoryWaits(c)) return () => false;
+  const r = runGit(m, M, ["ls-tree", "-r", "-z", "--name-only", "HEAD"]), sent = new Set(r.code === 0 ? r.out.split("\0") : []), passed = passedOf(M); return (f) => UNDER_MEMORY.test(f) && (passed.has(f) || !sent.has(f)) && !!stat(join(M, ...f.split("/")));
+}
+const UNDER_MEMORY = /^memory\//i;
 /** This device as it records: the name the user gave it (its entry among the devices), else as before there were any. */
 const me = (c: Ctx): { name: string; email: string; named: boolean } => { const id = deviceId(), d = readDevices(join(storeOf(c), "main")).find((x) => x.id === id); return { name: d?.name ?? deviceName(mountOf(c)), email: deviceEmail(id), named: !!d }; };
 /** The name of this device's own files in a mount: its `.here` (never synced), else the computer's name. */
@@ -347,8 +357,8 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
     if (f.foreign) { f.has = !brief && walkSig(M).has; return f; }
   }
   f.taken = own && runGit(pg, P, ["check-ignore", "-q", "agent/private"]).code === 1 && hasLine(excludeOf(pg, P)); // 1 = git says "not ignored"; anything else is a failure
-  f.here = hereName(M); if (brief) return f; // not its files
-  const s = walkSig(M); f.has = s.has; f.sig = `${s.sig}${f.attached}`;
+  f.here = hereName(M); if (memoryWaits(c)) f.sig = "-"; if (brief) return f; // not its files
+  const s = walkSig(M); f.has = s.has; f.sig = `${s.sig}${f.attached}${f.sig}`;
   if (prev?.sig === f.sig) return { ...f, notes: prev.notes, bytes: prev.bytes, left: prev.left };
   let pl: Plan;
   if (m && f.attached) pl = plan(c, m);
@@ -362,7 +372,7 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
 /** What the page has to know after a sync, without looking again: `f` = the brief look right before it, `files` = the files
  *  as they were before the sync read them (so one edited meanwhile shows as changed at the next look), the counts the
  *  sync's own. null = look again: it did not end in sync, or wrote files here. */
-export const factsAfter = (f: Facts, files: { sig: string; has: boolean }, r: Outcome): Facts | null => (r.state !== "synced" || r.wrote ? null : { ...f, has: files.has, sig: `${files.sig}${f.attached}`, notes: r.notes, bytes: r.bytes, left: r.left });
+export const factsAfter = (f: Facts, files: { sig: string; has: boolean }, r: Outcome): Facts | null => (r.state !== "synced" || r.wrote ? null : { ...f, has: files.has, sig: `${files.sig}${f.attached}${f.sig}`, notes: r.notes, bytes: r.bytes, left: r.left });
 // ---- whose repository the notes folder is: APAD's own say so in their settings, from before they are a repository ----
 const NOT_OURS = "Its notes folder already belongs to something else, which APAD leaves alone.";
 const MADE_KEY = "apad.notes-made", MADE = "[apad]\n\tnotes-made = 1\n";
@@ -415,6 +425,10 @@ export async function attach(c: Ctx, o: { id: string; repo: string; start?: bool
     const [ow, nm] = o.repo.split("/"), url = remoteUrl(ow, nm), set = (k: string, v: string) => { const x = g("config", k, v); return x.code === 0 ? null : stop(`The notes folder could not be set up (${x.why}).`); };
     for (const [k, v] of mountSettings(o.id)) { const bad = set(k, v); if (bad) return bad; }
     if (had && had.toLowerCase() !== o.repo.toLowerCase()) g("update-ref", "-d", `refs/remotes/origin/p/${o.id}`); // what the other repository had says nothing about this one
+    if (had && had.toLowerCase() !== o.repo.toLowerCase() && memoryClosed(c) && g("rev-parse", "--verify", "--quiet", "HEAD").code === 0 && ["memory", "Memory", "MEMORY"].some((d) => { const x = g("log", "-1", "--format=%an", "HEAD", "--", d); return x.code !== 0 || !!x.out.trim(); })) { // Claude's memory went to the other repository, and is not to go to this one: the notes begin anew there, without the commits that hold it, which stay here
+      const h = g("rev-parse", "HEAD").out.trim(), bad = [["update-ref", `refs/apad/before/${h.slice(0, 12)}`, h], ["read-tree", "--empty"], ["update-ref", "-d", "HEAD"]].map((x) => g(...x)).find((x) => x.code !== 0); if (bad) return stop(`The notes folder could not be set up (${bad.why}).`);
+      try { keepPassed(M, new Map()); } catch (e) { return stop((e as Error).message); }
+    }
     if (g("remote", "get-url", "origin").code === 0) g("remote", "set-url", "origin", url); else g("remote", "add", "origin", url);
     const ig = join(M, ".gitignore"), at = stat(ig); if (!at || (at.isFile() && read(ig).trim() === ALL)) writeFileSync(ig, IGNORE);
     writeIfMissing(join(M, ".gitattributes"), ATTRIBUTES, [], ""); const mine = me(c); writeIfMissing(join(M, ".here"), (mine.named ? fileSafe(mine.name) : deviceName(M)) + "\n", [], "");
@@ -530,13 +544,14 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
     if (!/^[HR]$/.test(x[1]) || !/^100(644|755)$/.test(x[2]) || x[4] !== "0") plain = false; else index.set(x[5], { mode: x[2], id: x[3] });
   }
   if (ls.code === 0 && plain) out.index = index;
-  const known = [...all.filter((f) => !others.has(f)), ...[...odd.values()].map((o) => o.rel)], past = [...passedOf(M).keys()], off = leftOutOf(m, M, [...known, ...past]);
-  if (typeof off === "string") out.bad = off; else { for (const f of known) if (off.get(f)?.kind === "listed") out.listed.add(f); for (const f of past) if (off.has(f)) out.past.add(f); }
+  const known = [...all.filter((f) => !others.has(f)), ...[...odd.values()].map((o) => o.rel)], past = [...passedOf(M).keys()], un = unasked(c, m, M), off = leftOutOf(m, M, [...known, ...past], un);
+  if (typeof off === "string") out.bad = off; else { for (const f of known) if ((off.get(f)?.kind ?? "link") !== "link") out.listed.add(f); for (const f of past) if (off.has(f)) out.past.add(f); }
   const sc = new Scanner(c.apad, localValues(c.apad), []); // the guard's secret rules R1-R9 and this folder's secrets by value (not its home path: notes may name it)
-  const seenCase = new Map<string, string>(), above = linkAbove(M), named = new Set<string>(), gone: Buffer[] = [];
+  let saved: string[] | null = null; const seenCase = new Map<string, string>(), above = linkAbove(M), named = new Set<string>(), gone: Buffer[] = [];
   for (const { rel, o } of [...[...new Set(all)].map((rel) => ({ rel, o: undefined })), ...[...odd.values()].map((o) => ({ rel: o.rel, o }))].sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))) {
     const left = (kind: LeftKind, why: string, line?: number, path = rel) => { named.add(path); out.left.push({ path, why, kind, ...(line ? { line } : {}) }); };
     const link = above(rel); if (link) { if (!named.has(link)) left("link", "a link", undefined, link); continue; } // the link is named, once
+    if (un(rel)) { left("unasked", UNASKED_WHY); continue; }
     if (out.listed.has(rel)) {
       left("listed", LISTED_WHY); continue;
     }
@@ -557,15 +572,16 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
     const before = sc.findings.length;
     let bytes: Buffer; try { bytes = readFileSync(p); bytes.toString("utf8").split(/\r?\n/).forEach((l, i) => sc.line(l, i + 1, rel)); } catch { left("unreadable", "could not be read"); continue; }
     if (sc.findings.length > before) { const f = sc.findings[before]; left("secret", `looks like a secret (line ${f.line}, rule ${f.rule}); read it and remove the secret`, f.line); continue; }
+    if (UNDER_MEMORY.test(rel)) { saved ??= [...sc.values, ...knownSecrets(where(c.apad).state, where(c.apad).config), c.token ?? ""].filter((v) => v.length >= 8); const l = memoryHolds(bytes, saved); if (l) { left("secret", `looks like a password or key (line ${l}); read it and take it out`, l); continue; } } // Claude's own notes: nobody chose their words
     out.send.push(rel); if (hash) out.ids.set(rel, objectId("blob", bytes, hash)); if (isNote(rel) && !COPY.test(rel)) { out.notes++; out.bytes += st.size; }
   }
   if (typeof off !== "string") for (const f of out.past) { // named once, by the link or as the file in the listed folder
-    const o = off.get(f)!; let l = out.left.find((x) => x.kind === o.kind && x.path === o.path); if (!l) out.left.push(l = { path: o.path, why: o.kind === "link" ? "a link" : LISTED_WHY, kind: o.kind });
+    const o = off.get(f)!; let l = out.left.find((x) => x.kind === o.kind && x.path === o.path); if (!l) out.left.push(l = { path: o.path, why: o.kind === "link" ? "a link" : o.kind === "unasked" ? UNASKED_WHY : LISTED_WHY, kind: o.kind });
     if (!l.elsewhere) { l.elsewhere = true; l.why = `${l.why.replace(SENT_STAYS, "")}; another device added, changed or deleted it, which is on GitHub and not taken over here`; }
   }
   out.goneBytes = Buffer.concat(gone); return out;
 }
-const SENT_STAYS = "; the version sent before stays on GitHub", LISTED_WHY = `the notes' .gitignore lists it, or its folder${SENT_STAYS}`;
+const SENT_STAYS = "; the version sent before stays on GitHub", LISTED_WHY = `the notes' .gitignore lists it, or its folder${SENT_STAYS}`, UNASKED_WHY = "Claude's memory: the user was not told yet that it goes to this account, or left it out";
 const splitBytes = (b: Uint8Array) => { const out: Uint8Array[] = []; let from = 0; for (let i = b.indexOf(0); i >= 0; from = i + 1, i = b.indexOf(0, from)) out.push(b.subarray(from, i)); return [...out, b.subarray(from)]; };
 /** Of a file's folders the outermost that is a link here ("" = none): the file is then not in the notes folder. */
 const linkAbove = (M: string) => { const is = new Map<string, boolean>(), at = (d: string) => { if (!is.has(d)) { let l = false; try { l = lstatSync(join(M, ...d.split("/"))).isSymbolicLink(); } catch {} is.set(d, l); } return is.get(d)!; }; return (rel: string) => dirsOf(rel).find(at) ?? ""; };
@@ -574,11 +590,11 @@ const dirsOf = (rel: string) => rel.split("/").slice(0, -1).map((_, i, a) => a.s
 /** Which of these names this device leaves out both ways, and what it is that is left out (`path`): a link, or what is under
  *  one, is named by the link; a file the notes' own lists name, or its folder, by itself, also a file's name where a listed
  *  folder is here. Read from the disk now. A string = git could not tell what is listed. */
-function leftOutOf(m: GitCtx, M: string, names: string[]): Map<string, { kind: "link" | "listed"; path: string }> | string {
-  const out = new Map<string, { kind: "link" | "listed"; path: string }>(), above = linkAbove(M), at = new Map(names.map((f) => [f, stat(join(M, ...f.split("/")))])), rest: string[] = [];
+function leftOutOf(m: GitCtx, M: string, names: string[], un: (f: string) => boolean): Map<string, { kind: "link" | "listed" | "unasked"; path: string }> | string {
+  const out = new Map<string, { kind: "link" | "listed" | "unasked"; path: string }>(), above = linkAbove(M), at = new Map(names.map((f) => [f, stat(join(M, ...f.split("/")))])), rest: string[] = [];
   for (const f of at.keys()) { const link = above(f) || (at.get(f)?.isSymbolicLink() ? f : ""); if (link) out.set(f, { kind: "link", path: link }); else rest.push(f); }
   const off = listedOf(m, M, rest, rest.filter((f) => at.get(f)?.isDirectory())); if (typeof off === "string") return off;
-  for (const f of off) out.set(f, { kind: "listed", path: f });
+  for (const f of off) out.set(f, { kind: "listed", path: f }); for (const f of rest) if (!off.has(f) && un(f)) out.set(f, { kind: "unasked", path: f });
   return out;
 }
 const stat = (p: string) => { try { return lstatSync(p); } catch { return null; } };
@@ -880,11 +896,11 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   const bring = (x: string, y: string, second: [string, string][]): { end: Result } | { got: number; /** what this device leaves out */ passed: Change[] } => {
     const no = (why: string) => { resetIndex(); return { end: fail(`notes: the received notes could not be written (${why}); nothing was overwritten and nothing was sent`, why) }; };
     const ch = changesOf(m, M, x, y); if (typeof ch === "string") return no(ch);
-    const off = leftOutOf(m, M, ch.map((e) => e.path)); if (typeof off === "string") return no(off);
+    const un = unasked(c, m, M), off = leftOutOf(m, M, ch.map((e) => e.path), un); if (typeof off === "string") return no(off);
     const mine = ch.filter((e) => off.has(e.path)), take = ch.filter((e) => !off.has(e.path)), names = new Set(take.map((e) => e.path)), added = take.filter((e) => e.how === "A").map((e) => e.path), known = new Set(x ? split(g("ls-tree", "-r", "-z", "--name-only", x).out) : []);
     { // a note received where a folder is: what this device leaves out in that folder is in the way
-      const dirs = added.filter((p) => stat(join(M, ...p.split("/")))?.isDirectory()), inside = leftOutOf(m, M, [...known].filter((f) => dirs.some((d) => f.startsWith(`${d}/`)))); if (typeof inside === "string") return no(inside); for (const f of inside.keys()) known.delete(f); }
-    const own = pl.left.filter((l) => l.kind !== "listed" && l.kind !== "link" && (names.has(l.path) || [...names].some((p) => p.startsWith(l.path.endsWith("/") ? l.path : `${l.path}/`)))).map((l) => l.path);
+      const dirs = added.filter((p) => stat(join(M, ...p.split("/")))?.isDirectory()), inside = leftOutOf(m, M, [...known].filter((f) => dirs.some((d) => f.startsWith(`${d}/`))), un); if (typeof inside === "string") return no(inside); for (const f of inside.keys()) known.delete(f); }
+    const own = pl.left.filter((l) => !["listed", "link", "unasked"].includes(l.kind) && (names.has(l.path) || [...names].some((p) => p.startsWith(l.path.endsWith("/") ? l.path : `${l.path}/`)))).map((l) => l.path);
     const held = [...new Set([...own, ...inTheWay(m, M, added, y, known)])];
     if (held.length) { say(`notes: another device has a different version of a file that is left out here (${held.join(", ")}); nothing was overwritten and nothing was sent. Change, move or remove the file here, then sync again.`); return { end: done(false, { state: "held", held }) }; }
     let from = x; if (mine.length) {
