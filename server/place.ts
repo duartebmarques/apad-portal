@@ -10,7 +10,7 @@ import { sender } from "./hide";
 import { deviceId } from "./notes-devices";
 import { readSmallFile, replaceFile } from "./os";
 import { key, nameProblem, real, samePath } from "./paths";
-import { cut, headingOf, RECORD_MAX, titleOf } from "./workrecord";
+import { cut, headingOf, lives, parseLive, RECORD_MAX, titleOf, type Alive } from "./workrecord";
 
 /** The git folder of a checkout: `.git` itself, or where a worktree's or submodule's `.git` file leads; null = none. */
 export function findGitDir(p: string): string | null {
@@ -32,7 +32,7 @@ export function placeOf(dir: string): { main: string; common: string } | null {
   const main = real(basename(common) === ".git" ? dirname(common) : dir); return main ? { main, common } : null;
 }
 
-const FILE = /^t-(.+)\.jsonl$/, SIGN = 5 * 60e3, KEEP = 14 * 24 * 3600e3, FIRST_CALL = 5 * 60e3, OPEN_MAX = 200;
+const FILE = /^t-(.+)\.jsonl$/, SIGN = 5 * 60e3, KEEP = 14 * 24 * 3600e3, OPEN_MAX = 200;
 const RECORD = ["agent", "private", "work", "record"];
 /** A file of the notes that is a copy of a record, not a note somebody wrote; its first group: whose. */
 export const COPY = /^work\/record\/([0-9a-f]{12})\//i; // a folder `Work` that was there first takes the copies on Windows
@@ -56,24 +56,43 @@ export function writerOf(at: { main: string; common: string }, make = false): st
   }
   return createHash("sha256").update(`apad-record:${deviceId()}:${key(at.main)}:${seeds.join(":")}`).digest("hex").slice(0, 12);
 }
-/** The runs that have not ended, with their last sign to 5 minutes: another device cannot see this one's sessions. */
-function openRuns(live: string, tasks: Set<string>, now: number): Record<string, string> {
-  if (!itself(live)) return {}; const out: [string, number][] = [];
+/** The sessions that live on this computer, and whether that is all of them (server/work.ts `Who`); asked only where a run is open. */
+export type Lives = () => { alive: Alive[]; sure: boolean };
+const begins = new Map<string, number>(); // when a run began never changes
+/** When a run began, as its record says; null = it does not. */
+function beganAt(from: string, task: string, run: string): number | null {
+  const was = begins.get(run); if (was !== undefined) return was;
+  for (const l of own(join(from, `t-${task}.jsonl`), RECORD_MAX)?.text.split("\n") ?? []) if (l.includes(run)) try {
+    const e = JSON.parse(l), t = Date.parse(e.t); if (e.run !== run || e.e !== "start" || !Number.isFinite(t)) continue; if (begins.size >= 1000) begins.clear(); begins.set(run, t); return t;
+  } catch {}
+  return null;
+}
+/** The runs without an end in the record, as this device's own Work page sees them (`lives`), because no other device can see its sessions: `runs`, those that go
+ *  on, with their last sign to 5 minutes; `stopped`, those nobody works on any more, with their last sign. One of which nothing is known is in neither.
+ *  Without `who` (the CLI's sync) each counts as going on. */
+function openRuns(from: string, tasks: Set<string>, now: number, who?: Lives): { runs: Record<string, string>; stopped?: Record<string, string> } {
+  const live = join(from, "live"); if (!itself(live)) return { runs: {} }; const out: { run: string; t: number; over: boolean }[] = []; let is: ReturnType<Lives> | null = null;
   for (const run of filesOf(live)) {
     if (!/^[0-9a-f]{12}$/.test(run)) continue; const at = join(live, run); let t: number; try { t = lstatSync(at).mtimeMs; } catch { continue; } if (now - t > KEEP) continue;
     const r = own(at, 16 * 1024); let j: any = null; if (r) try { j = JSON.parse(r.text); } catch {}
     if (typeof j?.task !== "string" || !tasks.has(j.task) || j.left) continue; // `left`: it has ended, and its end is still to be written
-    if (typeof j.agent !== "string" && !j.pid && now - t > FIRST_CALL) continue; // never made a call: perhaps it was refused
-    out.push([run, Math.round(t / SIGN) * SIGN]);
+    is ??= who?.() ?? { alive: [], sure: false }; const how = lives({ at: t, ...parseLive(j) }, { sid: typeof j.sid === "string" ? j.sid : null, script: (j.role || j.stage) === "scripts", at: beganAt(from, j.task, run) ?? t }, is.alive, is.sure, now);
+    if (how === "never" || (who && how === null)) continue; const over = !!who && how === "stopped"; out.push({ run, t: over ? Math.floor(t / 1000) * 1000 : Math.round(t / SIGN) * SIGN, over });
   }
-  return Object.fromEntries(out.sort((a, b) => b[1] - a[1]).slice(0, OPEN_MAX).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([run, t]) => [run, new Date(t).toISOString()]));
+  const list = out.sort((a, b) => b.t - a.t).slice(0, OPEN_MAX).sort((a, b) => (a.run < b.run ? -1 : 1)), of = (over: boolean) => Object.fromEntries(list.filter((x) => x.over === over).map((x) => [x.run, new Date(x.t).toISOString()])), stopped = of(true);
+  return { runs: of(false), ...(Object.keys(stopped).length ? { stopped } : {}) };
+}
+/** Changes when what a sync would copy of this checkout's record does: the files' sizes and times, and the open runs. "" = no record. */
+export function recordMark(project: string, now = Date.now(), who?: Lives): string {
+  if (!hasRecord(project)) return ""; const from = join(placeOf(project)!.common, "pipeline"), names = filesOf(from).filter((n) => FILE.test(n)).sort();
+  return `${names.map((n) => { try { const s = lstatSync(join(from, n)); return `${n}\0${s.size}\0${s.mtimeMs}`; } catch { return n; } }).join("\n")}\n${JSON.stringify(openRuns(from, new Set(names.map((n) => FILE.exec(n)![1])), now, who))}`;
 }
 // written in the notes' own `.git` first: a write that is cut off leaves nothing among the notes
 /** Lay copies of the project's record into its notes folder, each up to its last whole line, with the task's title behind it, and only when it differs.
  *  `holds`: does this line hold what the leak guard finds? `secrets`: the saved ones. A text that the Work page would hide, and
  *  one that `holds`, never goes (server/hide.ts). A file that another program holds open waits for the next time. Runs without a
  *  task stay here, and so does the whole record of a task whose short name looks like a key. Called with the notes folder's lock held. */
-export function layRecord(project: string, holds: (line: string) => boolean, now = Date.now(), secrets: string[] = []): void {
+export function layRecord(project: string, holds: (line: string) => boolean, now = Date.now(), secrets: string[] = [], who?: Lives): void {
   if (!hasRecord(project)) return; const at = placeOf(project)!, { main, common } = at, from = join(common, "pipeline"), low = new Set<string>();
   const names = filesOf(from).filter((n) => FILE.test(n) && !nameProblem(n)).sort().filter((n) => !low.has(n.toLowerCase()) && !!low.add(n.toLowerCase())); if (!names.length) return; // names every system can hold
   const mount = join(main, "agent", "private"); if (!itself(mount) || !itself(join(mount, ".git"))) return;
@@ -81,7 +100,7 @@ export function layRecord(project: string, holds: (line: string) => boolean, now
   for (const d of ["work", "record", id]) { to = join(to, d); try { mkdirSync(to); } catch {} if (!itself(to)) return; }
   const tmp = join(mount, ".git", "apad-record.tmp"), put = (n: string, bytes: Uint8Array) => { try { writeFileSync(tmp, bytes); replaceFile(tmp, join(to, n)); } catch { try { rmSync(tmp, { force: true }); } catch {} } };
   const there = (n: string) => { const r = own(join(to, n), 2 * RECORD_MAX); return r && Buffer.from(r.bytes); };
-  const open = openRuns(join(from, "live"), new Set(names.map((n) => FILE.exec(n)![1])), now); // before the record: a run that ends meanwhile then has its end there
+  const open = openRuns(from, new Set(names.map((n) => FILE.exec(n)![1])), now, who); // before the record: a run that ends meanwhile then has its end there
   const may = sender(secrets), judged = new Map<string, boolean>(), sends = (t: string) => { let v = judged.get(t); if (v === undefined) judged.set(t, (v = may.text(t))); return v; };
   for (const n of names) {
     const task = FILE.exec(n)![1]; if (!may.name(task)) continue;
@@ -91,7 +110,7 @@ export function layRecord(project: string, holds: (line: string) => boolean, now
     const fit = Buffer.concat([Buffer.from(whole.toString("utf8").split("\n").map((l) => l && screened(l, holds, sends, !title)).filter((l, i, all) => l || i === all.length - 1).join("\n")), title ?? Buffer.alloc(0)]);
     if (!was?.equals(fit)) put(n, fit);
   }
-  const said = Buffer.from(`${JSON.stringify({ v: 1, device: deviceId(), runs: open })}\n`); if (!there("open.json")?.equals(said)) put("open.json", said);
+  const said = Buffer.from(`${JSON.stringify({ v: 1, device: deviceId(), ...open })}\n`); if (!there("open.json")?.equals(said)) put("open.json", said);
 }
 const TASK_MAX = 256 * 1024, lines = (b: Buffer) => b.toString("utf8").split("\n").filter(Boolean).reverse();
 const saysTitle = (l = ""): { t: string; title: string } | null => { if (l.includes('"title"')) try { const e = JSON.parse(l); if (e.e === "title" && typeof e.title === "string") return e; } catch {} return null; };
@@ -128,9 +147,9 @@ export function copiesOf(dir: string): { id: string; at: string }[] {
   const mine = writerOf(place), time = (p: string) => { try { return lstatSync(p).mtimeMs; } catch { return 0; } };
   return filesOf(at).filter((n) => /^[0-9a-f]{12}$/.test(n) && n !== mine && itself(join(at, n))).map((id) => ({ id, at: join(at, id), t: time(join(at, id)) })).sort((a, b) => b.t - a.t || (a.id < b.id ? -1 : 1)).map(({ id, at }) => ({ id, at }));
 }
-/** What a copy's open.json says: whose it is, and the last sign of each run that had not ended. */
-export function parseOpen(text: string): { device: string; runs: Map<string, number> } {
+/** What a copy's open.json says: whose it is, and the last sign of each run without an end: one that went on, and one that stopped (an earlier APAD names none). */
+export function parseOpen(text: string): { device: string; runs: Map<string, number>; stopped: Map<string, number> } {
   let j: any = null; try { j = JSON.parse(text); } catch {}
-  const runs = Object.entries(j?.runs && typeof j.runs === "object" ? j.runs : {}).slice(0, OPEN_MAX).flatMap(([run, t]) => { const at = typeof t === "string" ? Date.parse(t) : NaN; return /^[0-9a-f]{12}$/.test(run) && Number.isFinite(at) ? [[run, at] as const] : []; });
-  return { device: typeof j?.device === "string" && /^[0-9a-f]{12}$/.test(j.device) ? j.device : "", runs: new Map(runs) };
+  const signs = (of: any) => new Map(Object.entries(of && typeof of === "object" ? of : {}).slice(0, OPEN_MAX).flatMap(([run, t]) => { const at = typeof t === "string" ? Date.parse(t) : NaN; return /^[0-9a-f]{12}$/.test(run) && Number.isFinite(at) ? [[run, at] as const] : []; }));
+  return { device: typeof j?.device === "string" && /^[0-9a-f]{12}$/.test(j.device) ? j.device : "", runs: signs(j?.runs), stopped: signs(j?.stopped) };
 }

@@ -1,7 +1,8 @@
 // D101 (f) The user's devices, by the names the user gave them: `devices/<device id>.json` on the private notes
 // repository's `main`, one file per device, written only by that device (or removed from the page), so two devices never
 // edit one file: {"name":"Desk","system":"linux","seen":"2026-12-22","was":["desk-old"]}. `seen` = the last day it
-// synced; `was` = its earlier names and ids (a renamed device, a machine set up again, the name in a folder's `.here`).
+// synced; `was` = its earlier names and ids (a renamed device, a machine set up again, the name in a folder's `.here`);
+// `off`, only where there are any = the projects its user stopped there, so that the others can say so.
 // The id is a hash of the computer's own id, never stored here and never the id itself: two APAD folders on one computer
 // are one device, an APAD folder carried to another computer becomes that computer. What this file reads was written by
 // other computers: names are cleaned on every read, entries that do not fit are skipped; whoever shows a name escapes it.
@@ -13,8 +14,8 @@ import { machineId } from "./os";
 import { nameProblem, plainText } from "./paths";
 
 export type System = "linux" | "windows" | "mac" | "other";
-export interface Device { id: string; name: string; system: System; /** YYYY-MM-DD, "" = not known */ seen: string; was: string[] }
-export const NAME_MAX = 40, WAS_MAX = 50;
+export interface Device { id: string; name: string; system: System; /** YYYY-MM-DD, "" = not known */ seen: string; was: string[]; /** ids of the projects whose notes its user stopped there; none = no such, or an older APAD */ off?: string[] }
+export const NAME_MAX = 40, WAS_MAX = 50, OFF_MAX = 500;
 export const DEVICE_FILE = /^devices\/([0-9a-f]{12})\.json$/;
 export const deviceFile = (id: string) => `devices/${id}.json`;
 
@@ -45,9 +46,12 @@ export function parseDevice(id: string, text: string): Device | null {
   let j: any; try { j = JSON.parse(text); } catch { return null; }
   const name = cut(j?.name); if (!name || nameIssue(name)) return null;
   const was = (Array.isArray(j.was) ? j.was : []).map(cut).filter((w: string) => w && w !== name);
-  return { id, name, system: ["linux", "windows", "mac"].includes(j.system) ? j.system : "other", seen: typeof j.seen === "string" && /^\d{4}-\d{2}-\d{2}$/.test(j.seen) ? j.seen : "", was: [...new Set<string>(was)].slice(0, WAS_MAX) };
+  const off = (Array.isArray(j.off) ? j.off : []).filter((x: unknown) => typeof x === "string" && /^[a-z0-9][a-z0-9._-]{0,99}$/.test(x));
+  return { id, name, system: ["linux", "windows", "mac"].includes(j.system) ? j.system : "other", seen: typeof j.seen === "string" && /^\d{4}-\d{2}-\d{2}$/.test(j.seen) ? j.seen : "", was: [...new Set<string>(was)].slice(0, WAS_MAX), ...offOf(off) };
 }
-export const deviceText = (d: Device) => JSON.stringify({ name: d.name, system: d.system, seen: d.seen, was: d.was }) + "\n";
+/** The stopped projects as they stand in an entry: none = no such field, so an entry without them reads as it always did. */
+export const offOf = (ids: string[]): { off?: string[] } => (ids.length ? { off: [...new Set(ids)].sort().slice(0, OFF_MAX) } : {});
+export const deviceText = (d: Device) => JSON.stringify({ name: d.name, system: d.system, seen: d.seen, was: d.was, ...offOf(d.off ?? []) }) + "\n";
 /** The devices in a clone of `main` (its folder), by name. */
 export function readDevices(reg: string): Device[] {
   const dir = join(reg, "devices"), out: Device[] = [];
@@ -67,16 +71,17 @@ export function entryFor(devices: Device[], me: { id: string; system: System; da
   const name = o.name.trim(), prev = devices.find((d) => d.id === me.id), old = o.sameAs && o.sameAs !== me.id ? devices.find((d) => d.id === o.sameAs) : undefined;
   const clash = namedAs(devices, name, [me.id, ...(old ? [old.id] : [])]); if (clash) return { clash };
   const was = [prev?.name, ...(prev?.was ?? []), old?.name, old?.id, ...(old?.was ?? []), ...(o.was ?? []).map(cut)].filter((w): w is string => !!w && w !== name && w !== me.id);
-  return { entry: { id: me.id, name, system: me.system, seen: prev && prev.seen > me.day ? prev.seen : me.day, was: [...new Set(was)].slice(0, WAS_MAX) }, gone: old ? [old.id] : [] };
+  return { entry: { id: me.id, name, system: me.system, seen: prev && prev.seen > me.day ? prev.seen : me.day, was: [...new Set(was)].slice(0, WAS_MAX), ...offOf(prev?.off ?? []) }, gone: old ? [old.id] : [] };
 }
 
 /** This device's entry recorded here and never sent (`mine`, made from `base`), put on GitHub's (`there`), which another
- *  APAD folder of this computer may have written since: its name stands, unless only the unsent one is a rename. */
+ *  APAD folder of this computer may have written since: its name stands, unless only the unsent one is a rename, and so do its stopped
+ *  projects (what the user stopped or started here is written anew after it: notes.ts, openRound). */
 export function unsentEntry(mine: Device, base: Device | null, there: Device | null): Device {
   if (!there) return mine;
   const renamed = !!base && mine.name !== base.name && there.name === base.name, name = renamed ? mine.name : there.name;
   const was = [...(renamed ? [there.name] : []), ...there.was, ...(renamed ? [] : [mine.name]), ...mine.was].filter((w) => w !== name);
-  return { ...mine, name, seen: mine.seen > there.seen ? mine.seen : there.seen, was: [...new Set(was)].slice(0, WAS_MAX) };
+  return { id: mine.id, system: mine.system, name, seen: mine.seen > there.seen ? mine.seen : there.seen, was: [...new Set(was)].slice(0, WAS_MAX), ...offOf(there.off ?? []) };
 }
 
 /** A commit's author as APAD writes it: the name, and the device by its id. */

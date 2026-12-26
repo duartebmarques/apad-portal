@@ -2,14 +2,15 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-A new, calmer look.
+A new, calmer look, and with private notes on, your devices keep up with each other by themselves.
 
 ### Changed
 - **A new look, the same on every computer.** Quiet dark grounds in place of lines and frames, one clear typeface that comes with APAD, and drawn signs. One color means one thing: green is the next step, amber waits for you, red did not work.
 - **Notices and questions are all built the same way**: first what it is about, then the details, then the buttons. When APAD does not answer, one notice says so and what is old turns grey.
+- **Your devices keep up with each other.** With private notes on, a step recorded on one device is on your other devices within about a minute while APAD is open there; a device you are not using syncs as often as you chose.
 
 ### After updating
-There is nothing to set up.
+There is nothing to set up. If you use private notes on several devices, update APAD on each of them.
 
 ## APAD 1.3.0 (2026-12-26)
 A session now says "finished" only when Claude really is, and with private notes on, the Work page shows your tasks from all your devices.
