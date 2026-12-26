@@ -1,6 +1,12 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD next
+With private notes on, your devices keep up with each other by themselves.
+
+### Changed
+- **Your devices keep up with each other.** With private notes on, a step recorded on one device is on your other devices within about a minute while APAD is open there; a device you are not using syncs as often as you chose.
+
 ## APAD 1.3.0 (2026-12-26)
 A session now says "finished" only when Claude really is, and with private notes on, the Work page shows your tasks from all your devices.
 
@@ -12,7 +18,6 @@ A session now says "finished" only when Claude really is, and with private notes
 - **"Finished" means finished.** While helpers that Claude started are still working, the session says *working* and the done sound waits, because Claude goes on by itself when they are done. With a team of agents the sound still comes each time Claude finishes replying.
 - **Read it once, on any screen.** A result you have read on the computer is no longer marked as new on your phone, and the other way round.
 - **Private notes now also copy the record of steps** of each project: task titles, which steps ran, how each ended, and one line on why. This includes projects without notes, which now appear in the list under *Private notes*. If private notes were already on, the start page tells you once, and no record is copied for 15 minutes unless you press *Sync now*. Steps recorded before your yes go along too, with their times and your devices' names. Stopping a project, or switching private notes off, stops sending and receiving its notes and its record together; the record has no switch of its own. What was already sent stays on GitHub until you delete it there.
-- **Your devices keep up with each other.** With private notes on, a step recorded on one device is on your other devices within about a minute while APAD is open there; a device you are not using syncs as often as you chose.
 - **Planned work is quicker to skim.** On the Work page a long plan shows only its first words; *See the whole list* has the rest.
 
 ### Fixed
