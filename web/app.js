@@ -1846,7 +1846,7 @@
   function topnote(html, actions, kind, head) { note($("topnote"), html, actions, kind, head); }
   function note(n, html, actions, kind, head) { // kind: "bad" (it failed) or "warn" (the person is needed) sets the ground, `head` says what it is (D3a)
     if (!html) { n.hidden = true; n.replaceChildren(); placeNotes(); return; }
-    n.innerHTML = `${head ? `<b class="un-h">${esc(head)}</b>` : ""}<span>${html}</span>`; n.className = kind ? "n-" + kind : "";
+    n.innerHTML = `${head ? `<b class="un-h">${esc(head)}</b> ` : ""}<span>${html}</span>`; n.className = kind ? "n-" + kind : "";
     for (const a of actions || []) n.append(btn("banner-act" + (a.quiet ? " quiet" : ""), esc(a.label), a.label, a.run));
     n.hidden = false;
     placeNotes();
