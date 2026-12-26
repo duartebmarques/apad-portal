@@ -5,7 +5,7 @@ usage: python3 route-gate          (the pending tool call as JSON on standard in
        python3 route-gate --list   (print the table: route file, what triggers it)
        python3 route-gate --rows [<project folder>]   (the guard rows in force there; exit 2: its agent/guards.json is broken)
        python3 route-gate --install <project folder>   (switch the hook on there; prints one line)
-       python3 route-gate --unattended <YYYY-MM-DDTHH:MM> [<project folder>]   (nobody answers until then, local time)
+       python3 route-gate --unattended [<YYYY-MM-DDTHH:MM>] [<project folder>]   (nobody answers until then, local time; else until --attended)
        python3 route-gate --attended [<project folder>]   (somebody answers again)
 
 An agent that has the core rules (CORE.md) often acts from the core rules alone and never opens the file its next step routes to.
@@ -34,7 +34,16 @@ other force-push, deletion of a remote branch or tag, rewriting of history, and 
 to read -> ask (passed: a `git push` that deletes branches of a named remote, when main, master or a branch named by
 "integration" in the agent/guards.json committed on one of these holds each one's tip there, as last fetched, none is
 an integration branch, looks like a release or has a tag's name, and every other git command beside it keeps the refs;
-no such branch known here, or a fetch in the same command: ask. What the remote got since the last fetch is not seen);
+no such branch known here, or a fetch in the same command: ask. What the remote got since the last fetch is not seen.
+Passed too: a push that only deletes branches of origin, each with a lease on the tip known here,
+`git push --force-with-lease=<branch>:<commit> origin :<branch>`, so that git refuses it when the branch has moved; a
+local branch or tag must hold that tip, git's record here must begin with the push that made the branch (else it may be
+a colleague's), and the command may hold beside it only pushes to origin, `git branch -d` of other branches, `cd` and
+programs that print. A plain deletion without the lease is refused with this command where it would pass, else asked);
+CO6 a forced `git branch -d` of a local branch whose tip nothing else is known to hold -> refused with the `git tag` that
+would hold it, asked where that cannot be told or no tag would count (passed: another local branch, a tag or a remote
+branch as last fetched holds it, and stays; beside a git command that may move or prune these, such as a fetch, only a
+remote's main, master or integration branch counts);
 AU3 an edit that adds a permission (an `- allowed:` line of agent/RULES.md, an entry of "permissions" in
 agent/guards.json, of any repository) by an editor tool or a shell command -> ask, any other edit of these files passes
 (see "Permissions written" below);
@@ -45,12 +54,14 @@ there and the command holds no `cd`, `pushd`, `popd` or brackets); VC7 a change 
 a key pass, `gate.state`, `gate.main`) and its `remove` -> ask; SG8 and SG10 a `pgrep -f` or `pkill -f` (also
 `-af`, `--full`) whose pattern the calling shell's own command line holds, so that it always finds that shell -> deny
 (passed: a bracket expression `'[f]oo'`, an anchored or whole match, a variable, no `-f`).
-Unattended: a question nobody answers stops the whole session. `--unattended <end>` says that the user is away: until
-then what would be asked is refused at once, with a reason that tells the agent to leave the step, go on and report it.
+Unattended: a question nobody answers stops the whole session. `--unattended [<end>]` says that nobody answers: until
+then, or without an end until `--attended`, what would be asked is refused at once, with a reason that tells the agent to
+leave the step, go on and report it, and names the whole command that ends the mode for a user who is there after all.
 It lets nothing through that is asked otherwise. After the end, or `--attended`, questions are questions again. It holds
 for the project (default: $CLAUDE_PROJECT_DIR, else that of the current folder) with all its worktrees, not its clones,
 and is kept outside git: one small file in the folder unattended beside the state folder below. Exit 0 with one line
-saying the end and the project; 2 = a time that is unreadable or past, or a bad folder. `--rows` says it too.
+saying the end and the project; 2 = a time that is unreadable or past, or a bad folder. `--rows` and the session line of
+bin/breaches say it too.
 Permissions written: an editor tool is judged by the text that is new in the file, a shell command that writes such a
 file by the words anywhere in it and by the files it reads with cat, head, tail or `git show <commit>:<file>`, a copy
 (also `git checkout <commit> -- <file>`) by the text of its source too. A
@@ -254,9 +265,18 @@ ROWS = [
                 r"|^gh release delete\b.*\s--cleanup-tag\b|^gh api\b(?=.*\bDELETE\b).*\bgit/refs/",
      "except": r"^git push\b.*\s(--dry-run|-[46dfquv]*n\w*)(\s|$)",
      "lifted_by": "nothing-lost",
+     "seen_by": "leased-way",
      "seen": "this command deletes a branch or tag on the remote", "why": _REWRITE_WHY,
-     "instead": "leave it there and name it in your report, or let the user approve the deletion (a branch whose commits the "
-                "integration branch holds, as last fetched, is deleted unasked by a `git push <remote> --delete <branch>` of its own)"},
+     "instead": "leave it there and name it in your report, or let the user approve the deletion (run alone, `git push <remote> "
+                "--delete <branch>` is not asked when the integration branch holds its commits, as last fetched)"},
+    {"id": "CO6", "name": "local branch", "action": "ask",
+     "pattern": r"^git branch\b(?=.*\s(-\w*[dD]\w*|--delete)(\s|$))(?=.*\s(-\w*[Df]\w*|--force)(\s|$))",
+     "except": r"\s(-\w*r\w*|--remotes)(\s|$)",
+     "lifted_by": "held-elsewhere",
+     "seen_by": "tag-way",
+     "seen": "this command deletes a local branch, and no other branch or tag is known to hold its commits", "why": "They would be lost",
+     "instead": "keep the branch and name it in your report, or let the user approve the deletion (run alone, with the "
+                "branch by its name, it is not asked when another branch or a tag holds the commits)"},
     {"id": "CO6", "name": "history rewrite", "action": "ask",
      "pattern": r"^git(-| )filter-(branch|repo)\b", "except": r"\s(--analyze|--dry-run|--help|--version|-h)(\s|$)",
      "seen": "this command rewrites the history", "why": _REWRITE_WHY,
@@ -898,6 +918,7 @@ CHANGE_FOLDER = r"(cd|chdir|pushd|popd|set-location|push-location|pop-location|s
 
 GIT_SECONDS = 4.0  # for all git calls of one tool call together, the counter's too
 git_until = None  # when that time ends: the one deadline, set by find_hits()
+git_said = None  # what git answered already for this tool call, by folder and arguments: several rows ask the same
 
 
 class NoAnswer(Exception):
@@ -905,7 +926,15 @@ class NoAnswer(Exception):
 
 
 def git_out(folder, *args):
-    """git's output there, None when git says no; NoAnswer when it says nothing."""
+    """git's output there, None when git says no; NoAnswer when it says nothing. Within one tool call it is asked once."""
+    if git_said is None:
+        return ask_git(folder, *args)
+    if (folder, args) not in git_said:
+        git_said[folder, args] = ask_git(folder, *args)
+    return git_said[folder, args]
+
+
+def ask_git(folder, *args):
     import subprocess  # loaded only where needed: it costs a tenth of a call, and tempfile as much again
     global git_until
     git_until = git_until or time.monotonic() + GIT_SECONDS
@@ -1147,7 +1176,7 @@ def scratch_repository(ln, lines, cwd):
 def guard_hits(rows, lines, path, judge=lambda question, ln: False):
     """The rows the command's lines (or the path an editor tool writes) hit, in table order. `judge` answers what the
     text alone does not: the question of `lifted_by`, whose yes passes a line, and the one of `only`; a text as its answer to
-    `only` is yes, and replaces what the row says it saw, as a text for `seen_by` does. A row that fails loses no other."""
+    `only` is yes, and replaces what the row says it saw, as a text for `seen_by` does; a dict replaces those keys. A row that fails loses no other."""
     hits = []
     for row in rows:
         pat = row.get("pattern")
@@ -1167,7 +1196,7 @@ def guard_hits(rows, lines, path, judge=lambda question, ln: False):
             fault_record(e)
             continue
         if found:
-            hits.append(dict(row, seen=found) if isinstance(found, str) and not row.get("on") else row)
+            hits.append(dict(row, **found) if isinstance(found, dict) else dict(row, seen=found) if isinstance(found, str) and not row.get("on") else row)
     return hits
 
 
@@ -1180,8 +1209,8 @@ def find_hits(tool, inp, cwd):
         return [], "", None, lines
     root = project_root(cwd)
     own, permitted, named, fault = project_guards(root)
-    global git_until
-    git_until = time.monotonic() + GIT_SECONDS
+    global git_until, git_said
+    git_until, git_said = time.monotonic() + GIT_SECONDS, {}
     base = os.path.abspath(root).replace("\\", "/").rstrip("/") + "/" if root else ""
     rel = path[len(base):] if base and os.path.normcase(path).startswith(os.path.normcase(base)) else path
 
@@ -1198,7 +1227,13 @@ def find_hits(tool, inp, cwd):
                 return f"this push overwrites what the remote holds. {why}" if why else ""
             if question == "nothing-lost":
                 return part().nothing_lost(ln, lines, control, cwd, root, named)
-            return own_topic_lease(ln, lines, control, cwd, root, named)
+            if question == "leased-way":
+                return part().leased_way(ln, lines, control, cwd, root, named)
+            if question == "held-elsewhere":
+                return part().held_elsewhere(ln, lines, control, cwd)
+            if question == "tag-way":
+                return part().tag_way(ln, lines, control, cwd)
+            return own_topic_lease(ln, lines, control, cwd, root, named) or part().leased_deletion(ln, lines, control, cwd, root, named)
         except Exception as e:  # unsure: a refusal stands, and so do the rows that ask, also without bin/route-gate-part
             if not isinstance(e, NoAnswer):
                 fault_record(e)
@@ -1294,7 +1329,7 @@ def part():
 
 
 def unattended(root):
-    """Until when nobody answers in this project, as local time in words, '' when somebody does or it cannot be told."""
+    """Until when nobody answers in this project, in words, '' when somebody does or it cannot be told."""
     try:
         return part().unattended(root)
     except Exception as e:  # the question stays a question
@@ -1308,7 +1343,8 @@ def guard(call, hits, root):
     until = unattended(root) if hits[0]["action"] == "ask" else ""
     if until:
         hits = [dict(r, action="deny", why=f"{r['why'].rstrip('.')}, and nobody is there to answer until {until}",
-                     instead="leave this step, do not reach the same effect another way, go on with the rest and name it in your report")
+                     instead="leave this step, do not reach the same effect another way, go on with the "
+                             f"rest and name it in your report; only when the user is here and asks for it now, run `{part().ending(root)}` first")
                 if r["action"] == "ask" else r for r in hits]
     row = hits[0]
     agent = str(call.get("agent_type") or "") or ("helper" if call.get("agent_id") else "main")
@@ -1353,7 +1389,7 @@ def show_rows(folder):
             print(f"{p['id']} not relaxed: {p['scope']} is not on the integration branch of origin, as last fetched")
     until = unattended(root)
     if until:
-        print(f"unattended until {until}: what would be asked is refused")
+        print(f"unattended until {until}: what would be asked is refused; `{part().ending(root)}` ends it")
     if fault:
         print(f"route-gate: {GUARDS_REL} {fault}", file=sys.stderr)
     if helpers_broken:
@@ -1458,6 +1494,7 @@ def plain_gate(hook):
 
 
 def install(folder):
+    import shutil
     import subprocess
     if not os.path.isdir(folder):
         print(f"route-gate: no folder {folder}", file=sys.stderr)
@@ -1484,11 +1521,34 @@ def install(folder):
                         if isinstance(h, dict) and "route-gate" in str(h.get("command", ""))), None) for event in EVENTS}
     odd = next((f'"hooks" of entry {n} in "{event}" is not a list' for event in EVENTS for n, e in enumerate(hooks.get(event, []), 1)
                 if isinstance(e, dict) and not isinstance(e.get("hooks", []), list)), "")
-    if all(own.values()):
-        print(f"route-gate: already on in {rel}")
-    elif odd:
+    on = all(own.values())
+    if not on and odd:
         print(f'route-gate: {path} is not usable: {odd}: fix it first; nothing written', file=sys.stderr)
         return 2
+    # before the settings file, so a run stopped between the two leaves nothing in git's status; also where on already
+    git = lambda *a: subprocess.run(["git", "-C", folder, *a], capture_output=True, text=True)
+    try:
+        top = git("rev-parse", "--show-toplevel").stdout.strip()
+        mine = top and os.path.realpath(top) == os.path.realpath(folder)  # never a parent repository's exclude
+        if mine and git("check-ignore", "-q", rel).returncode != 0:
+            ex = git("rev-parse", "--git-path", "info/exclude").stdout.strip()
+            ex = ex if os.path.isabs(ex) else os.path.join(folder, ex)
+            os.makedirs(os.path.dirname(ex), exist_ok=True)
+            ex = os.path.realpath(ex)
+            tmp = f"{ex}.{os.getpid()}.tmp"  # in one step: a line cut short could ignore a whole folder
+            try:
+                if os.path.exists(ex):
+                    shutil.copy2(ex, tmp)
+                with open(tmp, "ab") as f:
+                    f.write(b"\n.claude/settings.local.json\n")
+                os.replace(tmp, ex)
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+    except OSError:
+        pass  # no git: nothing to ignore
+    if on:
+        print(f"route-gate: already on in {rel}")
     else:
         script = os.path.abspath(__file__).replace("\\", "/")
         new = {"type": "command", "command": f'"{sys.executable}" "{script}"'.replace("\\", "/")}
@@ -1508,18 +1568,6 @@ def install(folder):
             os.chmod(tmp, mode)
         os.replace(tmp, path)
         print(f"route-gate: switched on in {rel}")
-    git = lambda *a: subprocess.run(["git", "-C", folder, *a], capture_output=True, text=True)
-    try:
-        top = git("rev-parse", "--show-toplevel").stdout.strip()
-        own = top and os.path.realpath(top) == os.path.realpath(folder)  # never a parent repository's exclude
-        if own and git("check-ignore", "-q", rel).returncode != 0:
-            ex = git("rev-parse", "--git-path", "info/exclude").stdout.strip()
-            ex = ex if os.path.isabs(ex) else os.path.join(folder, ex)
-            os.makedirs(os.path.dirname(ex), exist_ok=True)
-            with open(ex, "a", encoding="utf-8") as f:
-                f.write("\n.claude/settings.local.json\n")
-    except OSError:
-        pass  # no git: nothing to ignore
     return 0
 
 

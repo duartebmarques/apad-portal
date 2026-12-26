@@ -880,10 +880,19 @@ def write_file(path, data):
 
 
 def ignore_all(d):
+    """d/.gitignore keeping all of d out of git: made in one step, and made again where a stopped run left it empty or
+    cut. Not by write_file: this also runs before the lock is held, so no other run's temporary file may be removed."""
     ign = os.path.join(d, ".gitignore")
-    if not os.path.exists(ign):
-        with open(ign, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write("*\n")
+    if os.path.exists(ign) and read_bytes(ign) not in (b"", b"*"):
+        return
+    tmp = "%s.update-%d.tmp" % (ign, os.getpid())  # left by a stopped run, it is ignored once ign is there
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(b"*\n")
+        os.replace(tmp, ign)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def new_backup_dir(root, given):
