@@ -8,7 +8,7 @@
 //  sync  the repository still private (else stop) → fetch → upload checks (a secret, a link, a nested repository, a
 //        file over 1 MB, a name Windows cannot hold or two names differing only by case: left out, named with the
 //        reason) → commit as this device → merge (union for log files; histories that began apart too) → push. Of a
-//        note changed on both sides both versions are kept, as two files (server/notes-both.ts). A file changed by
+//        note changed on both sides both versions are kept, as two files, lists and logs of tasks as one (server/notes-both.ts). A file changed by
 //        another program while the sync runs, or one git ignores here, is never overwritten: the sync stops instead.
 //        All notes gone from the folder = a cleanup: they come back from the last commit and no deletion is sent.
 // One APAD at a time in a mount (notegit.takeLock). A project's folder may bring git settings of its own: git calls in
@@ -21,7 +21,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Guards, netRisk, parseZ, REFUSE, repoGuardSync, type Held } from "./gitsafe";
-import { gitEnded, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
+import { gitEnded, MAX_NOTE, runGit, runGitNet, takeLock, type GitCtx } from "./notegit";
 import { DEVICE_FILE, deviceEmail, deviceFile, deviceId, deviceText, entryFor, fileSafe, namedAs, nameIssue, offOf, parseDevice, unsentEntry, readDevices, clashWords, thisSystem, today, type Device } from "./notes-devices";
 import { authorName, endAfter, indexLines, lastBy, treeFrom, treeWith, type Author, type Clash } from "./notes-both";
 import { knownSecrets } from "./config";
@@ -32,10 +32,9 @@ import { nameProblem, real, samePath } from "./paths";
 import { limit, testSwitch } from "./testswitch";
 import { MARKER, NOTES_REPO, findOrCreate, noAnswer, signIn, stillPrivate, whoami, type Found, type Repo } from "./github";
 import type { Auth } from "./release";
-export { LOCAL_MAX_MS, NET_MAX_MS, NET_STALL_S } from "./notegit";
+export { LOCAL_MAX_MS, MAX_NOTE, NET_MAX_MS, NET_STALL_S } from "./notegit";
 import { localValues, Scanner } from "../tools/leak-check";
 
-export const MAX_NOTE = 1024 * 1024;
 export const ATTRIBUTES = "* -text\nlog.md merge=union\n*.log.md merge=union\n";
 // the default ignore file (a folder of large or generated files is added to it by hand before the first sync; nested
 // repositories, links and big files are left out by the upload checks whatever it says)
@@ -700,9 +699,9 @@ function clashes(entries: string[], C: string, R: string): Clash[] {
     const x = e.match(/^\d+ ([0-9a-f]+) ([123])\t([\s\S]+)$/); if (!x) continue;
     // a file here, a folder of that name there: git lists the file as `name~<commit>`
     const cut = [C, R].map((k) => `~${k}`).find((k) => x[3].endsWith(k)), note = cut ? x[3].slice(0, -cut.length) : x[3];
-    const one = by.get(note) ?? { note, here: "", other: "" }; by.set(note, one);
+    const one = by.get(note) ?? { note, was: "", here: "", other: "" }; by.set(note, one);
     if (cut) one.folder = true;
-    if (x[2] !== "1") one[x[2] === "2" ? "here" : "other"] = x[1]; // 1 = the version both came from
+    one[x[2] === "1" ? "was" : x[2] === "2" ? "here" : "other"] = x[1]; // 1 = the version both came from
   }
   return [...by.values()].sort((a, b) => (a.note < b.note ? -1 : 1));
 }
@@ -873,7 +872,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     const mt = g("merge-tree", "--write-tree", "-z", "--no-messages", ...(apart ? ["--allow-unrelated-histories"] : []), C, R), parts = mt.out.split("\0"), clash = mt.code === 1 ? clashes(parts.slice(1), C, R) : [];
     // only 1 with its list is notes changed on both sides; anything else is git failing (128, 129: a git too old for this)
     if (!clash.length) return mt.code === 0 && /^[0-9a-f]{40,64}$/.test(parts[0]) ? { tree: parts[0], both: [], second: [] } : { why: mt.why };
-    const t = treeWith(m, M, parts[0], clash, { C, R, mine: device, theirs: (note) => otherName(c, lastBy(m, M, of, note)) }); return "why" in t ? t : { ...t, second: t.second.filter(([p]) => !isThere(join(M, ...p.split("/")))) };
+    const t = treeWith(m, M, parts[0], clash, { C, R, mine: device, theirs: (note) => otherName(c, lastBy(m, M, of, note)), out: (note) => pl.left.some((l) => l.path === note || note.startsWith(l.path.endsWith("/") ? l.path : `${l.path}/`)) }); return "why" in t ? t : { ...t, second: t.second.filter(([p]) => !isThere(join(M, ...p.split("/")))) };
   };
   /** Write into the folder what differs from version `x` (the index holds it) to `y`: git refuses to overwrite a file that
    *  changed since it was read (another program writing a note just now), and nothing is written then. What this device

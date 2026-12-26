@@ -9,6 +9,7 @@ A new, calmer look, and with private notes on, your devices keep up with each ot
 - **Notices and questions are all built the same way**: first what it is about, then the details, then the buttons. When APAD does not answer, one notice says so and what is old turns grey.
 - **Your devices keep up with each other.** With private notes on, a step recorded on one device is on your other devices within about a minute while APAD is open there; a device you are not using syncs as often as you chose.
 - **A new session starts from your latest notes.** With private notes on, Claude's first answer waits up to 5 seconds for the project's notes from your other devices. If they do not arrive in time, Claude knows how old its notes are.
+- **Lists changed on two devices become one again.** With private notes on, new lines in Claude's list of ideas, in its memory's list or in the log of a task are put together by themselves when two devices added some at the same time. Where that is not certain, both versions are kept as two files, as before.
 
 ### After updating
 There is nothing to set up. If you use private notes on several devices, update APAD on each of them.
