@@ -1,4 +1,10 @@
+/* The typeface (web/vendor/fonts/SOURCE.md), served by APAD itself. Until it is there, and for scripts it lacks, the system's: a common
+   sans-serif is stretched to the same widths and heights, so the page does not move when the typeface arrives. */
+@font-face { font-family: "Inter"; src: url("vendor/fonts/inter-4.1.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: "Inter until loaded"; src: local("Arial"), local("Helvetica Neue"), local("Liberation Sans"), local("Roboto"); size-adjust: 107.12%; ascent-override: 90.44%; descent-override: 22.52%; line-gap-override: 0%; }
+@font-face { font-family: "APAD letters"; src: url("vendor/fonts/adwaita-mono-bold-51.woff2") format("woff2"); font-weight: 700; font-display: block; }
 :root {
+  --sans: "Inter", "Inter until loaded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --letters: "APAD letters", ui-monospace, "Cascadia Code", monospace;
   /* D3a palette: deep ink, cool white, lime accent */
   --bg: #070b12; --panel: #0f1622; --raised: #141d2b; --line: #1f2a3b; --line2: #26344a; --line3: #2c3a50;
   --fg: #eef2f7; --fg2: #c5ceda; --dim: #9aa6b6; --field: #7a889c;
@@ -10,7 +16,7 @@
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg);
-  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  font: 13px/1.4 var(--sans); overflow: hidden; }
 body { display: grid; grid-template: var(--strip-h) 1fr / var(--rail-w) 1fr;
   grid-template-areas: "strip strip" "rail main"; height: 100dvh; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }

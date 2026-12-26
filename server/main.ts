@@ -353,6 +353,8 @@ function serveStatic(pathname: string): Response {
   const file = resolve(WEB, "." + rel);
   if (!file.startsWith(WEB + sep)) return new Response("not found", { status: 404, headers: SEC_HEADERS });
   try { if (!statSync(file).isFile()) throw 0; } catch { return new Response("not found", { status: 404, headers: SEC_HEADERS }); }
+  // the typeface never changes under its name (web/vendor/fonts/SOURCE.md): kept by the browser, and open to the page of an expired view, whose origin is opaque
+  if (file.endsWith(".woff2")) return new Response(Bun.file(file), { headers: { "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable", "access-control-allow-origin": "*", ...SEC_HEADERS } });
   return new Response(Bun.file(file), { headers: { "cache-control": "no-cache", ...SEC_HEADERS } });
 }
 
