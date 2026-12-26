@@ -5,7 +5,7 @@ What changed for people who use APAD, newest version first; earlier versions are
 A new, calmer look, and with private notes on, your devices keep up with each other by themselves.
 
 ### Added
-- **The side panel shows what needs you, first.** Claude's question stands there in full, then what stopped, new results, what Claude works on, and your projects, the latest first.
+- **The side panel shows what needs you, first.** Claude's question stands there in full, then errors, new results, what Claude works on, what stopped, and your projects, the latest first.
 - **What you can do with a session is one press away**, on the dots beside it: rename it, open its project, start another one there, or end it. A session you end moves to the project's earlier conversations, where you can continue it.
 - **A page to come back to.** With no session open, APAD says what needs you or where you were last, with one button to go on.
 - **On a phone**, attaching files and the row of keys are behind the dots at the top. The menu button counts the sessions that ask, and Back closes the menu and the panel step by step.
