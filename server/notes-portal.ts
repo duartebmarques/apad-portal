@@ -318,7 +318,7 @@ export class NotesPortal {
       if (!live() || open.ended || open.failed) { if (open.failed) this.trouble = { kind: "git", text: open.failed }; return; }
       this.take(open); main = !open.main; let local = false, same = false;
       if (!open.ok) { this.trouble = open.trouble; if (open.trouble.kind === "account") this.o.heard?.(set.token, open.trouble.text); if (open.trouble.kind === "signin") await this.o.anew?.(); if (open.trouble.kind !== "offline") return; this.quick.silent(this.now(), open.trouble.none); local = true; } // offline: still recorded here
-      else { this.trouble = null; this.readAt = asks; if (open.tips) this.quick.answered(); if (open.sent) { this.quick.worked(""); this.saidOff(stopped); } else if (!hold) this.quick.failed("", this.now()); }
+      else { this.trouble = null; if (open.tips) { this.readAt = asks; this.quick.answered(); } if (open.sent) { this.quick.worked(""); this.saidOff(stopped); } else if (!hold) this.quick.failed("", this.now()); }
       for (const { p, id } of yes()) {
         if (!live()) return;
         if (!this.judged(p)?.yes) continue; // stopped since

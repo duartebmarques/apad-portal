@@ -3438,9 +3438,9 @@ async function sessionStartPhase() {
     const mGone = metaA({ extra: ["--append-system-prompt-file", join(aBase, "missing.md")] }), aGone = mg.buildArgv(mGone);
     const pv = mg.buildArgv(metaA({ extra: ["--append-system-prompt", "MINE"] }), false), pvFile = pv[pv.indexOf("--append-system-prompt-file") + 1];
     { // D101 (i): with private notes on, a session the user starts in a project gets the notes text too, in the same option
-      const notesP = join(aBase, "notes-prompt.md"), mn = mgrOf(true), asked: string[] = []; writeFileSync(notesP, "NOTES-TEXT"); Object.assign(mn, { notesPrompt: notesP, notesTold: (p: string) => { asked.push(p); return true; } });
+      const notesP = join(aBase, "notes-prompt.md"), mn = mgrOf(true), asked: string[] = []; writeFileSync(notesP, "NOTES-TEXT"); Object.assign(mn, { notesPrompt: notesP, notesTold: (p: string) => { asked.push(p); return { told: true }; } });
       const got = [...kinds, ["playbook", { mode: "playbook", path: aPb }], ["apaddir", { mode: "apaddir" }], ["mine", { extra: ["--append-system-prompt", "MINE"] }]].map(([k, o]: any) => { const a = mn.buildArgv(metaA(o)), t = fileOf(a) ?? ""; return `${k} ${count(a)} ${/NOTES-TEXT/.test(t)}${k === "new" || k === "mine" ? ` ${JSON.stringify(t)}` : ""}`; }), task = mn.buildArgv(metaA({ mode: "task", rawArgv: ["x"] }));
-      Object.assign(mn, { notesTold: () => false }); const offA = mn.buildArgv(metaA({}));
+      Object.assign(mn, { notesTold: () => ({ told: false }) }); const offA = mn.buildArgv(metaA({}));
       check("append: with private notes on, a session in a project is told where to keep notes, in the one option; helpers, the playbook's and the APAD folder's session and a task are not; off → as before",
         got.join("|") === ['new 1 true "APAD-TEXT\\n\\nNOTES-TEXT"', "continue 1 true", "resume 1 true", "pick 1 true", "helper 1 false", "integrate 1 false", "sync 1 false", "playbook 1 false", "apaddir 1 false", 'mine 1 true "MINE\\n\\nAPAD-TEXT\\n\\nNOTES-TEXT"'].join("|") && task.join() === "x" && asked.every((p) => p === aProj) && offA[offA.indexOf("--append-system-prompt-file") + 1] === apadP, `${got.join(" | ")} ${task} ${asked}`);
     }
