@@ -16,12 +16,10 @@ A new, calmer look, and with private notes on, your devices keep up with each ot
 - **A session that a limit held is no error:** after the reset it stands under *Ready to go on*.
 - **A new look, the same on every computer.** Quiet dark grounds in place of lines and frames, one clear typeface, and drawn signs. One color means one thing: green is the next step, amber waits for you, red did not work.
 - **Notices and questions are all built the same way**, and APAD's own stand one at a time at the bottom of the side panel. When APAD does not answer, the page says since when.
-- **Your devices keep up with each other.** With private notes on, a step recorded on one device is on your other devices within about a minute while APAD is open there; a device you are not using syncs as often as you chose.
-- **A new session starts from your latest notes.** With private notes on, Claude's first answer waits up to 5 seconds for the project's notes from your other devices. If they do not arrive in time, Claude knows how old its notes are.
-- **Rules for Claude** in the APAD menu (it was called *Playbook*) shows first the projects that need a choice, then for each project what the last update of its rules did, with *Undo*. *Undo all* takes back the updates of the last 7 days; if one cannot be undone, the others still are, and the page says which and why.
+- **Your devices keep up with each other.** With private notes on, a step recorded on one device is on the others within about a minute while APAD is open there, and a new session waits up to 5 seconds for the latest notes.
+- **Rules for Claude** in the APAD menu (it was called *Playbook*) shows first the projects that need a choice, then for each project what the last update of its rules did, with *Undo*. *Undo all* takes back the updates of the last 7 days.
 - **New project** also leads to adding one you already have, a folder or a GitHub link, and back with the name you typed.
 - **The Menu at the bottom of the side panel** has the pages you need most, each with how it stands; *More* has the rest. *Health* is now called *Check APAD*. Remote Control, git, and who else works on the project are behind the dots at the top right. *Artifacts* is now called *Published pages*, as in *Keep my work safe*.
-- **Private notes say in one line** how many projects are in sync, and when; a press shows what is not, and why.
 - **When an update did not finish**, the notice itself has the button *Restart APAD*, which puts the previous version back.
 
 ### Fixed
