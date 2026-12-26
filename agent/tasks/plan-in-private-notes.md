@@ -32,6 +32,7 @@ Log:
 - Answer: changed, the line that came back is a race that main had too; the repair in the page mends it there.
 - Answer: changed, the size loop of the two-device check waits for the panel now; it waited for a text that never came.
 - 2026-12-26 step 2, the pages' words: Private notes says how many projects wait to be sent and since when, and one newest time; the Work page has one line when steps of other devices may be missing; times on an open task's page move on with the page's 30 s timer. For it the server also gives `trouble` offline after two questions without an answer, and `from.stopped`. Passed: the notes and work parts of uicheck; tried on the stage of two devices.
+- 2026-12-26 step 2, after the tester: a device in use that had no answer from GitHub asks again at most 60 s later; a session that was ended says "Stopped" on the other devices too, within one sync; the notes page says what waits to be sent, and the Work page when steps of others may be missing. Reviewed again: two narrow words left (KNOWN_ISSUES). Hosted checks green on both systems. Left for later: the device's name in the headline of a task that stopped elsewhere.
 
 Open, for the design:
 - decisions (docs/spec) and rules (agent/RULES.md) belong to the code and stay in the project
