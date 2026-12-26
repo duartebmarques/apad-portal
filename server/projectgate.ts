@@ -94,7 +94,7 @@ export class Gates {
   }
   /** A session opens there: where it is on, the copy becomes the playbook's of now. */
   async refresh(dir: string): Promise<void> { if (ownHistory(dir) && known(dir)) await this.script(dir, "refresh"); }
-  /** The switch in the project's dialog; why not, or null. */
+  /** The switch in the project's settings; why not, or null. */
   async tell(dir: string, on: boolean): Promise<string | null> {
     const r = await this.script(dir, on ? "install" : "remove"), s = r?.state; this.own.delete(key(dir));
     if (!on) await this.mark(dir, "chosen", false); else if (s === "on" || s === "partly") { await this.mark(dir, "paused", false); if (!this.wanted(dir)) await this.mark(dir, "chosen", true); }

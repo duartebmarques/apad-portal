@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startTestServer } from "./test-server";
 import type { launchBrowser, Page } from "./ui-shot";
-import { barName, projectRows, projectKnown, openProjectSettings, projectDialog, projectDialogOpen, closeProject, openMenu, openMenuPage } from "./ui-panel";
+import { barName, toList, projectRows, projectKnown, openProjectSettings, projectDialog, projectDialogOpen, closeProject, openMenu, openMenuPage } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -53,7 +53,7 @@ export async function gatePageChecks(o: { b: Awaited<ReturnType<typeof launchBro
     const asked = await pg.waitFor(`!${projectDialogOpen}&&${barName}==='shop'`, 20000), argv = await started();
     check("guardrails: a self-test that failed: the first button asks Claude to fix it, in a new session in that project with the request as its first words; switching the guardrails off is the quiet one", loud === "Ask Claude to fix it,Turn safety checks off (quiet)" && asked && argv[0] === shop && /^The last run of this project's self-test failed\./.test(argv[1]), J([loud, asked, argv.slice(0, 2)]));
     await open("shop"); await says(/^Self-test: fails/);
-    await press(line, "Turn safety checks off"); const off = await says(/^Safety checks off: changes are not checked\. Turn on$/), clear = await pg.waitFor(`${tag}===''`, 10000); await shot(pg, "gate-off"); await press(line, "Turn on"); const again = await says(/^Self-test: never run\./);
+    await press(line, "Turn safety checks off"); const off = await says(/^Safety checks off: changes are not checked\. Turn on$/), clear = await pg.waitFor(`${toList}&&${tag}===''`, 10000); await shot(pg, "gate-off"); await press(line, "Turn on"); const again = await says(/^Self-test: never run\./);
     writeFileSync(join(root, "recipes", "agent", "TOOLS.md"), "- self-test — <what> — `<command>` — <needs>\n"); await open("recipes"); const bare = await says(/^Self-test: none yet\. Until there is one, the main branch takes any code\. Turn safety checks off$/);
     await open("hooked"); const own = await says(/^Safety checks off: this project has checks of its own\.$/);
     check("guardrails: off and on again, one press each, and off takes those words away; without a self-test the line says what that means; a project with hooks of its own is only told", off && clear && again && bare && own && !(await pg.ev(`document.getElementById('ask').open`)), J([off, clear, again, bare, own, await text(line)]));

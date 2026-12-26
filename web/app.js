@@ -1129,7 +1129,7 @@
   let endsSeen = null;
   function setSessions(list) {
     const ends = list.map((s) => `${s.id} ${s.running} ${s.turn && s.turn.s === "done" ? s.turn.at : ""}`).join(); // a session started or ended, or a turn did
-    if (endsSeen !== null && endsSeen !== ends) lookAgain(); endsSeen = ends;
+    const moved = endsSeen !== null && endsSeen !== ends; if (moved) lookAgain(); endsSeen = ends;
     const had = !!current && lastSessions.some((s) => s.id === current.id); lastSessions = list; if (info.update) renderUpdateNote(); // how many the restart paused
     // R10: a finished "Update APAD" task → offer the restart right away
     const upd = list.find((s) => s.taskId === "update" && s.state === "ended" && s.exitCode === 0 && (!info.startedAt || s.endedAt > info.startedAt)); // QE-10: not after the restart
@@ -1147,7 +1147,7 @@
     }
     drawSessions();
     tell.check(); offerTell();
-    renderParallel(); askWork();
+    renderParallel(); askWork(); if (moved) askTalks();
   }
 
   async function resumeSession(s) {
@@ -1222,8 +1222,9 @@
   const panel = window.apadPanel({
     sessions: () => lastSessions, projects: () => lastProjects.projects, loaded: () => lastProjects !== NOT_ASKED, current: () => (current ? current.id : null), now, clock, key: pkey,
     project: (s) => (s.mode === "task" ? null : projOf(s.path)), care: (p) => [copyOf(p) && copyOf(p).needs && "Not backed up", p.git && p.git.fails && "Its self-test fails"].filter(Boolean).join(". "),
-    open: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) attach(s); }, acts: entryActs, menu: apadMenu, askMenu, trail: () => workTrail(), openProject: (path) => { const p = projOf(path); if (p) openLaunch(p); },
-    usage: footUsage, news: menuNews, openUsage: openUsageBox, page: pageNow, pageMenu, openPage: () => { const p = current && projOf(current.path); if (p) openLaunch(p); }, newProject: () => newProject(),
+    open: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) attach(s); }, acts: entryActs, menu: apadMenu, askMenu, trail: () => workTrail(),
+    enter: enterProject, work: projWork, talks: projTalks, older: () => askTalks(true), goOn, startIn: (p) => startSession(p), openWork: (path) => { const p = projOf(path); if (p) openWork(p); }, settings: (path) => { const p = projOf(path); if (p) openLaunch(p); },
+    usage: footUsage, news: menuNews, openUsage: openUsageBox, page: pageNow, pageMenu, openPage: () => { const p = current && projOf(current.path); if (p) panel.project(p.path); }, newProject: () => newProject(),
   });
   function drawSessions() { seeTurn(); const n = lastSessions.filter(waits).length; document.title = n ? `(${n}) APAD` : "APAD"; panel.draw(); renderHome(); }
 
@@ -1235,7 +1236,8 @@
     try { setSessions((await api("/api/sessions")).sessions); } catch {}
   }
   const rename = (s, name) => { if (name !== (s.title || "")) entryDo(`/api/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ label: name }) }); };
-  function entryActs(id) {
+  /** `there`: on the project's own page nothing leads to it */
+  function entryActs(id, there) {
     const s = lastSessions.find((x) => x.id === id); if (!s) return null; const p = s.mode === "task" ? null : projOf(s.path), over = lastSessions.filter((x) => panel.place(x).is === "stopped"), title = s.title || ""; // `over`: what stands under Stopped, not what an error stopped unseen
     const ends = s.mode === "task" ? "The task stops where it is." : ["helper", "sync"].includes(s.mode) ? "Claude stops working on it."
       : s.endRemoves ? `Claude stops working on it. You can continue it later from the project's earlier sessions${s.label ? ", which have Claude's own title for it, not your name" : ""}.`
@@ -1243,7 +1245,7 @@
     return { label: `${s.name}${title && title !== s.name ? `, ${title}` : ""}`, items: [
       ...(!s.running && s.canResume ? [{ label: "Continue", wait: true, run: () => resumeSession(s) }] : []),
       { label: "Rename", form: { key: `name ${id}`, title: "Name of this session", value: title, no: "Cancel", yes: "Save", run: (name) => rename(s, name) } },
-      ...(p ? [{ label: "Open the project", run: () => openLaunch(p) }, { label: "New session in this project", wait: true, run: () => startSession(p) }] : []),
+      ...(p && !there ? [{ label: "Open the project", run: () => panel.project(p.path) }] : []), ...(p ? [{ label: "New session in this project", wait: true, run: () => startSession(p) }] : []),
       ...(s.running ? [{ label: "End session", last: true, end: true, form: { key: `end ${id}`, title: "End this session?", who: [s.name, title === s.name ? "" : title || (p ? "New session" : "")], text: ends, no: "Keep it", yes: "End it", end: true, run: () => endSession(s) } }]
         : [{ label: "Hide from this list", last: true, run: () => hideSession(s) }, ...(over.length > 1 && over.includes(s) ? [{ id: "all", label: `Hide all ${over.length} stopped`, run: async () => { for (const x of over) if (lastSessions.some((y) => y.id === x.id)) await hideSession(x); } }] : [])]) ] };
   }
@@ -1301,7 +1303,7 @@
     // its history may be made while its dialog is open, first the branch and later a commit: asked again until there is a line
     const p = $("launch").open && launchProject, now = p && $("launch-copy").hidden && pr.projects.find((x) => x.path === p.path);
     if (now && now.git) { p.git = p.git || now.git; if (info.projectBackup) loadCopy(p); }
-    const none = !lastProjects.projects.length; lastProjects = pr; if (workWas) workAgain(pr.projects); if (none && pr.projects.length) setInfo(info); if (!changed("projects", { ...pr, projects: pr.projects.map(({ conversations, ...shown }) => shown) })) return; panel.draw(); renderHome(); // that number is not shown
+    const none = !lastProjects.projects.length; lastProjects = pr; if (workWas) workAgain(pr.projects); if (none && pr.projects.length) setInfo(info); talksLook(); if (!changed("projects", pr)) return; panel.draw(); renderHome();
   }
   // QB-01, QC-02: what stands in a visible page stays current. `fresh` (the server looks into the folders now): when the
   // user comes back to the page, after a turn's end and after the user's own step; the timer only asks what the server knows
@@ -1323,7 +1325,7 @@
   let work = null; // { p, board, at, err, gone, plans, more, busy, again, drawn, top, wk, path, view }
   let workAway = null; // the same, left for a session that was opened from it: the browser's Back leads to it again
   const workNew = (p) => ({ p, board: null, at: 0, err: "", gone: false, plans: false, more: new Set(), busy: false, again: false, drawn: "", top: 0, wk: "", path: [], view: null });
-  function openWork(p) { workOpen(workNew(p)); drawWork(); workFocus(); workTrail(); askWork(); }
+  function openWork(p) { const w = workNew(p); w.panel = panel.where(); workOpen(w); drawWork(); workFocus(); workTrail(); askWork(); }
   /** the focus where the reading begins, the page's first line, or on `e`. A ring shows there only while the keyboard is used (`keys`) */
   const workFocus = (e) => (e || $("work-body").querySelector(".work-line") || $("work-title")).focus({ preventScroll: true });
   document.addEventListener("keydown", (e) => { if (!["Shift", "Control", "Alt", "Meta"].includes(e.key)) $("work").classList.add("keys"); }, true); document.addEventListener("pointerdown", () => $("work").classList.remove("keys"), true);
@@ -1342,9 +1344,9 @@
     $("work-scroll").scrollTop = w.top; workFocus([...$("work-body").querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === w.wk)); workTrail(); askWork();
   }
   /** tells the server which project this page shows: it looks for changes there for as long (D139 d); a new connection knows nothing */
-  function workShown() { if (events && events.readyState === WebSocket.OPEN) events.send(JSON.stringify({ type: "work", path: work ? work.p.path : "" })); }
+  function workShown() { if (events && events.readyState === WebSocket.OPEN) events.send(JSON.stringify({ type: "work", path: work ? work.p.path : projOn ? proj.path : "" })); }
   async function askWork() {
-    const w = work; if (!w || (w.path.length && w.path.at(-1).how)) return; // that page asks nothing
+    const w = work; if (!w) { askBoard(); return; } if (w.path.length && w.path.at(-1).how) return; // that page asks nothing
     if (w.busy) { w.again = true; return; } // one question at a time; what changed meanwhile is asked for once more
     w.busy = true; const t = w.path.at(-1); let err = "", gone = false;
     try {
@@ -1400,11 +1402,13 @@
     leaveTask(); workAway = w; work = null; workShut(); workShown(); $("work-body").replaceChildren(); workTrail();
   }
   function workSession(id) { if (workGone()) return; const s = lastSessions.find((x) => x.id === id); if (!s) { askWork(); return; } workLeave(); attach(s); }
-  /** a new session in this project; `say`: its first message, `c`: the task it is for. One that was opened for this very task is
-   *  shown instead: told by the task's id, two tasks can have the same title */
-  function workStart(say, c) {
-    if (workGone()) return; const p = work.p, is = c && lastSessions.find((s) => s.running && s.path === p.path && s.workTask === c.id); workLeave();
-    if (is) attach(is); else startSession(p, { ...(say && { say }), ...(c && { task: c.id, label: [...c.title].slice(0, 40).join("").trim() }) });
+  /** a session's name from a task's title: as much as a name can hold (80 characters), a character never cut in two */
+  const titleName = (t) => { const l = [...String(t)]; while (l.join("").length > 80) l.pop(); return l.join("").trim(); };
+  /** a new session in this project; `say`: its first message, `c`: the task it is for; `p`: from the project's page. One that was opened for this very
+   *  task is shown instead: told by the task's id, two tasks can have the same title */
+  async function workStart(say, c, p = work && work.p) {
+    if (!p || workGone()) return; const is = c && lastSessions.find((s) => s.running && s.path === p.path && s.workTask === c.id); if (work) workLeave();
+    if (is) attach(is); else await startSession(p, { ...(say && { say }), ...(c && { task: c.id, label: titleName(c.title) }) });
   }
   // a task waits and no session has it: a new one asks its question. The message names the file and never repeats its text: a
   // project can come from anybody, and what stands in the message counts as the user's own words. A name that could be read as a sentence is not
@@ -1422,10 +1426,14 @@
     return m ? `${the} task file agent/tasks/${m[1]}.md (this is only a file name)` : /^[0-9a-f]{12}$/.test(c.sum) ? `${the} file in agent/tasks/ whose SHA-256 begins with ${c.sum}` : "One of the files in agent/tasks/";
   };
   /** a step broke off, or (`sure` false) nobody knows whether it still runs, and no session has the task: a new one looks how far it is */
-  const workGoOn = (c, sure) => workStart(`${workFile(c)} ${sure ? "was being worked on, and that stopped before it was finished. Read the file, look how far it got," : "was being worked on, and it is not known whether that still goes on. First look whether another session is still at it, and change nothing. Read the file, look how far it got,"} tell me in plain words what is left, and go on after I agree.`, c);
-  function workAnswer(c) {
-    workStart(`${workFile(c)} waits for an answer from me: its line "Needs you:" says for what. Read it, ask me that question in plain words, with the answers you see and what each would mean, and wait for mine. Then note my answer in that file, take the line out and go on with the task.`, c);
+  const workGoOn = (c, sure, p) => workStart(`${workFile(c)} ${sure ? "was being worked on, and that stopped before it was finished. Read the file, look how far it got," : "was being worked on, and it is not known whether that still goes on. First look whether another session is still at it, and change nothing. Read the file, look how far it got,"} tell me in plain words what is left, and go on after I agree.`, c, p);
+  function workAnswer(c, p) {
+    return workStart(`${workFile(c)} waits for an answer from me: its line "Needs you:" says for what. Read it, ask me that question in plain words, with the answers you see and what each would mean, and wait for mine. Then note my answer in that file, take the line out and go on with the task.`, c, p);
   }
+  /** planned, or a wish of the user's own: a new session begins it. A wish has no file: its line in the list, and that line's first digits, as the list may have moved since */
+  const workBegin = (c, p) => workStart(`${workFile(c)} is planned and not begun. ${BEGIN}`, c, p);
+  const wishBegin = (c, p) => workStart(`Line ${c.line} of the file agent/ideas/BACKLOG.md is something I would like to have; the SHA-256 of that line begins with ${c.sum}, should it stand elsewhere by now. ${BEGIN}`, c, p);
+  const BEGIN = "Read it, tell me in plain words what you will do, and begin after I agree.";
   /** while APAD does not answer nothing can be opened or started */
   function workLive(on = $("work")) { for (const b of on.querySelectorAll("[data-live]")) if (workGone()) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled"); }
   /** a long list starts with its newest ones; `max` null = all of it */
@@ -1528,7 +1536,7 @@
     const w = workNew(p); w.plans = !!s.at.plans; w.path = (Array.isArray(s.at.pages) ? s.at.pages : []).flatMap((t) => (t && t.how ? [{ how: true, id: null, title: HOW, from: Object.hasOwn(STATION, t.from) ? t.from : null }] : t && typeof t.id === "string" ? [{ id: t.id, title: String(t.title), one: null, at: 0, back: true }] : []));
     if (s.away) { workAway = w; workTrail(); } else workReturn(w);
   }
-  addEventListener("popstate", (e) => { const ours = workGoing; workAt = (e.state && e.state.work) || 0; workGoing = true; if (!ours && workAway && !workUpper()) { if (workAt <= pagesOf(workAway)) while (panel.depth()) panel.back(); if (workAt && workAt <= pagesOf(workAway)) workReturn(workAway); else if (!workAt) workAway = null; } if (!ours) while (workDeep() > workAt) workUp(); workGoing = false; workTrail(); }); // Forward leads nowhere: it is taken back
+  addEventListener("popstate", (e) => { const ours = workGoing; workAt = (e.state && e.state.work) || 0; workGoing = true; let under = null; if (!ours && workAway && !workUpper()) { if (workAt <= pagesOf(workAway)) while (panel.depth()) panel.back(); if (workAt && workAt <= pagesOf(workAway)) { under = workAway.panel; workReturn(workAway); } else if (!workAt) workAway = null; } if (!ours) while (workDeep() > workAt) workUp(); if (under && workUpper()) panel.again(under); /* the project's page it was opened from lies below it again */ workGoing = false; workTrail(); }); // Forward leads nowhere: it is taken back
   /** a moment as day and time of day */
   const workSince = (t) => { const d = new Date(t), days = Math.round((new Date(now()).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400e3); return `${days === 0 ? "today" : days === 1 ? "yesterday" : `${d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })},`} ${clock(t)}`; };
   const workMoment = (t) => { const s = workSince(t); return /^today /.test(s) ? s.replace("today", "at") : /^yesterday /.test(s) ? s.replace("yesterday", "yesterday at") : `on ${s}`; };
@@ -1665,6 +1673,59 @@
     setKids(v.el.steps, v.map.legs().filter((l) => l.visit).map((l) => { const x = l.visit, wait = Number.isFinite(x.waited) && x.waited >= 15 ? `began ${apadOrbit.spent(x.waited)} after the step before` : "";
       return wEl("li", "", wEl("span", resultLook(x), `${stationName(l.to)} · ${apadOrbit.roleOf(x)}: ${resultWord(x)}`), wEl("small", "", [apadOrbit.spent(v.map.minutes(x)), x.why, wait].filter(Boolean).join(" · "))); }));
   }
+  // ---- a project's page (web/panel.js draws it, D141 l): its board and its earlier sessions, asked for while the page is in sight ----
+  let proj = null, projOn = false; // { path, board, failed, busy, again; list: earlier sessions or null, next: where older ones begin or null, lost, reading, stale, key }
+  function enterProject(path) {
+    if (path === (projOn ? proj.path : null)) return; projOn = !!path;
+    if (path && !(proj && proj.path === path)) proj = { path, board: null, failed: false, busy: false, again: false, list: null, next: null, lost: false, reading: false, stale: false, key: "" };
+    workShown(); if (projOn) { askBoard(); askTalks(); }
+  }
+  async function askBoard() {
+    const a = proj; if (!projOn || work || !lastProjects.projects.some((p) => p.path === a.path)) return; if (a.busy) { a.again = true; return; }
+    a.busy = true; try { a.board = (await api("/api/work?path=" + encodeURIComponent(a.path))).work; a.failed = false; } catch (e) { if (e.message !== "unauthorized") a.failed = true; }
+    a.busy = false; if (proj === a) panel.draw(); if (a.again) { a.again = false; if (proj === a) askBoard(); }
+  }
+  const talksKey = (path) => { const p = projOf(path); return p ? `${p.last || 0} ${p.conversations}` : ""; }, talksLook = () => { if (projOn && proj.failed) askBoard(); if (projOn && !proj.reading && (proj.lost || proj.key !== talksKey(proj.path))) askTalks(); }; // with each list of projects: what could not be read is tried again
+  /** the newest page of the earlier sessions, or (`older`) the next one. An answer can hold none of this project's: its folder at Claude Code can be shared with another path */
+  async function askTalks(older = false) {
+    const a = proj; if (!projOn || !projOf(a.path) || (older && a.next === null)) return; if (a.reading) { a.stale = a.stale || !older; return; }
+    a.reading = true; a.key = talksKey(a.path); let from = older ? a.next : 0; const got = [];
+    try {
+      do { const r = await api(`/api/conversations?path=${encodeURIComponent(a.path)}&from=${from}`); got.push(...r.conversations); from = r.next; } while (!got.length && from !== null);
+      const old = a.list || [], both = older ? [old, got] : [got, from === null ? [] : old], ids = new Set(both[0].map((c) => c.id)); // what came first counts: a new one moves the others on by a place
+      if (older || a.list === null || from === null) a.next = from; a.list = [...both[0], ...both[1].filter((c) => !ids.has(c.id))]; a.lost = false;
+    } catch (e) { if (e.message !== "unauthorized") a.lost = true; }
+    a.reading = false; if (proj === a) panel.draw(); if (a.stale) { a.stale = false; if (proj === a) await askTalks(); }
+  }
+  /** its earlier sessions without those that stand above as sessions (`shown`: how many of these were left out) */
+  function projTalks(p) {
+    const a = proj && proj.path === p.path ? proj : null, own = new Set(lastSessions.filter((s) => s.mode !== "task" && pkey(s.path) === pkey(p.path)).map((s) => s.claudeSessionId)), all = (a && a.list) || [], list = all.filter((c) => !own.has(c.id));
+    return { known: !!(a && a.list), failed: !!(a && a.lost), list: list.map((c) => ({ id: c.id, title: c.title || "Unnamed session", at: c.mtime })), shown: all.length - list.length, next: !!a && a.next !== null };
+  }
+  /** goes on with a conversation: in its session where one has it, else in a new one; without an id the newest */
+  function goOn(p, id) {
+    const s = id && lastSessions.find((x) => x.mode !== "task" && x.claudeSessionId === id); if (s && s.running) { attach(s); return; } if (s && s.canResume) return resumeSession(s);
+    return startSession(p, id ? { mode: "resume", resumeId: id } : { mode: "continue" });
+  }
+  /** To do and Done. To do: what waits for the user, then what was begun, then what is planned, then the user's own wishes; not what an open session has, as that stands
+   *  above, and not what Claude suggests. null = not known yet; `more`: the Work page has something that neither list says; `unread`: and some of it could not be read */
+  function projWork(p) {
+    const b = proj && proj.path === p.path && proj.board; if (!b) return proj && proj.path === p.path && proj.failed ? { failed: true } : null;
+    const own = lastSessions.filter((s) => s.running && pkey(s.path) === pkey(p.path)), held = (c) => own.some((s) => s.workTask === c.id || s.id === c.session), task = (c) => c.kind === "task" && !!c.id, out = [], page = (c, list) => { openWork(p); openTask(c, list); };
+    const add = (c, x) => out.push({ key: `task ${c.id}`, title: c.title, starts: true, ...x });
+    for (const c of b.waiting.filter(task)) { // one that waits only as smaller ones of it do stands for these
+      const below = Array.isArray(c.below) ? c.below : [], l = (below.length ? below : [c]).filter((x) => !held(x)); if (!l.length) continue;
+      if (smallOnes(c) > 1 && l.length > 1) add(c, { says: c.text, waits: true, does: SHOW, starts: false, run: () => page(c, true) }); else add(c, { says: below.length ? l[0].text : c.text, waits: true, does: "Answer", run: () => workAnswer(l[0], p) });
+    }
+    const begun = b.progress.filter((c) => task(c) && c.state !== "waiting" && !held(c)), now1 = (c) => c.state === "running" || c.state === "working";
+    for (const c of begun.filter((x) => !now1(x))) add(c, { says: c.text, does: "Go on", run: () => workGoOn(c, c.state === "stopped", p) });
+    for (const c of begun.filter(now1)) add(c, { says: c.text, does: "Show it", starts: false, run: () => page(c) }); // a step of it runs somewhere: nothing to start
+    for (const c of b.planned.filter((x) => task(x) && x.state === "planned" && !held(x))) add(c, { says: IN_NEW, does: "Start", run: () => workBegin(c, p) });
+    for (const i of b.planned.filter((x) => x.kind === "idea" && x.by === "user" && Number.isInteger(x.line) && /^[0-9a-f]{12}$/.test(x.sum))) { const c = { ...i, id: `idea ${i.sum}` }; if (!held(c)) add(c, { says: IN_NEW, does: "Start", run: () => wishBegin(c, p) }); }
+    const done = b.done.filter((c) => task(c) && c.state === "done").map((c) => ({ key: `done ${c.id}`, title: c.title, at: c.byFile ? null : c.at, day: c.day, starts: !!c.conv, leads: c.conv ? "Go on with its session" : "Its page in this project's work", run: () => (c.conv ? goOn(p, c.conv) : page(c)) }));
+    return { noted: b.noted, todo: out, done, more: b.notes.length > 0 || b.planned.some((c) => c.by === "claude") || b.done.some((c) => c.state === "off"), unread: b.notes.some((n) => !n.left) };
+  }
+  const IN_NEW = "Claude works on this in a new session.";
   $("launch-work").onclick = () => openWork(launchProject);
   const workIn = () => work && (work.plans || work.path.length > 0);
   $("work-back").onclick = workUp;
@@ -1675,14 +1736,14 @@
   const workPanel = () => !!(work && work.view && work.view.pick) && (shutStation(), true);
   document.addEventListener("keydown", (e) => { const d = e.target.closest && e.target.closest("dialog"); if (e.key === "Escape" && $("work").open && (!d || d === $("work"))) { e.preventDefault(); if (!workPanel()) workUp(); } }); // `closedby` none: Escape is taken here, a phone's Back goes to the browser's entries (popstate)
   $("work").addEventListener("cancel", (e) => { if (workPanel()) e.preventDefault(); else if (workIn()) { e.preventDefault(); workBack(); } }); // a browser that does not know `closedby`
-  $("work").addEventListener("close", () => { workTrail(); if ($("work").open || !work) return; leaveTask(); work = null; workShown(); $("work-body").replaceChildren(); }); // the event comes late: the page may be open again
-  for (const [on, ev] of [[document, "visibilitychange"], [window, "focus"]]) on.addEventListener(ev, () => { if (!document.hidden) askWork(); });
+  $("work").addEventListener("close", () => { workTrail(); if ($("work").open || !work) return; leaveTask(); work = null; workShown(); askBoard(); $("work-body").replaceChildren(); }); // the event comes late: the page may be open again
+  for (const [on, ev] of [[document, "visibilitychange"], [window, "focus"]]) on.addEventListener(ev, () => { if (!document.hidden) { askWork(); askTalks(); } });
 
-  // ---- launch options dialog ----
+  // ---- Project settings: where its files are, git, its copies and rules, and a session started with options ----
   let launchProject = null;
   async function openLaunch(p) {
     launchProject = p;
-    $("launch-title").textContent = p.name;
+    $("launch-name").textContent = p.name;
     const rootName = p.root ? String(p.root).replace(/[\\/]+$/, "").split(/[\\/]/).pop() : ""; // D76: no full path on screen (it is in the tooltip)
     $("launch-path").textContent = `${rootName ? `In ${rootName}` : "Project"}${p.git && p.git.branch ? ` · branch ${p.git.branch}` : ""}`; $("launch-path").title = p.path; $("launch-adv").open = false;
     $("launch-folder").textContent = `Folder: ${p.path}`; // D88: where the files are, in words, and one click to open it
@@ -1703,31 +1764,11 @@
     if (!p.brain) brainPreview(p);
     $("launch-git-wrap").hidden = !!p.git; $("launch-git").checked = false;
     launchRulesWord = { path: "", text: "" }; renderLaunchRules(p); // D124
-    const ul = $("launch-convs"); ul.replaceChildren();
-    const l0 = li("empty"); l0.textContent = "loading…"; ul.append(l0);
     $("launch").showModal();
-    try { await listPast(p, 0); }
-    catch (e) { ul.replaceChildren(); const l = li("empty"); l.textContent = "could not list conversations"; ul.append(l); }
   }
-  // the project's past conversations, a page at a time: "Show older" goes on until all of them are there
-  async function listPast(p, from) {
-      const ul = $("launch-convs");
-      let r = await api(`/api/conversations?path=${encodeURIComponent(p.path)}&from=${from}`); // a page can hold none of this project's (its folder at Claude Code can be shared with another path)
-      while (!r.conversations.length && r.next !== null) r = await api(`/api/conversations?path=${encodeURIComponent(p.path)}&from=${r.next}`);
-      if (launchProject !== p) return;
-      if (!from) { ul.replaceChildren(); launchNoPast = !r.conversations.length; launchButtons(); if (launchNoPast) { const l = li("empty"); l.textContent = "No earlier conversations in this project yet."; ul.append(l); } }
-      for (const c of r.conversations) {
-        const l = li();
-        const d = clock(c.mtime, { month: "short", day: "numeric" });
-        l.append(btn("item", `${esc(c.title || c.id.slice(0, 8))} <small>${d}</small>`, "claude --resume " + c.id, () => launch("resume", c.id)));
-        ul.append(l);
-      }
-      if (r.next !== null) { const l = li("more"), b = btn("item", "Show older", "", async () => { b.disabled = true; try { await listPast(p, r.next); const n = l.nextElementSibling; l.remove(); if (n) n.querySelector("button").focus({ preventScroll: true }); } catch (e) { b.disabled = false; if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } }); l.append(b); ul.append(l); }
-  }
-  async function launch(mode, resumeId) {
+  async function launch() {
     const p = launchProject;
-    const opts = { path: p.path, mode, args: $("launch-args").value, label: $("launch-label").value, cols: term.cols, rows: term.rows };
-    if (resumeId) opts.resumeId = resumeId;
+    const opts = { path: p.path, mode: "new", args: $("launch-args").value, label: $("launch-label").value, cols: term.cols, rows: term.rows };
     try {
       fit.fit(); opts.cols = term.cols; opts.rows = term.rows;
       const r = await api("/api/sessions", { method: "POST", body: JSON.stringify(opts) });
@@ -1736,12 +1777,7 @@
     } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } // QB-02: inline, dialog stays open
   }
   // QB-02: the exact command line, shown before anything runs (positional words = Claude's initial prompt)
-  // Continue needs an earlier conversation in this project; the list below it offers the others
-  let launchNoPast = false, launchRefused = false;
-  function launchButtons() {
-    $("launch-new").disabled = launchRefused;
-    { const b = $("launch-continue"); b.disabled = launchRefused; b.hidden = launchNoPast; }
-  }
+  let launchRefused = false; const launchButtons = () => { $("launch-new").disabled = launchRefused; };
   let previewTimer = null;
   function previewLaunch() {
     clearTimeout(previewTimer);
@@ -1758,8 +1794,7 @@
     }, 200);
   }
   $("launch-args").addEventListener("input", previewLaunch);
-  $("launch-new").onclick = () => launch("new");
-  $("launch-continue").onclick = () => launch("continue");
+  $("launch-new").onclick = () => launch();
   $("launch-cancel").onclick = () => $("launch").close();
 
   // ---- settings helper, first launch, restart notice (M4) ----
@@ -2100,8 +2135,8 @@
   function integSetUp(path) {
     const el = $("integ-error"); el.classList.toggle("info", !!path); if (!path) return; // a fact, not a failure
     const p = (lastProjects.projects || []).find((x) => pkey(x.path) === pkey(path)), e = rulesOf(path);
-    el.textContent = `${p ? p.name : "This folder"} has the rules for Claude already. APAD keeps its rules files current by itself; ${e && CAT[rulesCat(e)].need ? "what needs you is in Update rules." : "its project dialog shows their state."}`;
-    if (p) el.append(" ", btn("banner-act quiet", e && CAT[rulesCat(e)].need ? "Update rules…" : `Open ${esc(p.name)}`, e && CAT[rulesCat(e)].need ? `Update rules for ${p.name}` : `${p.name}'s dialog`, () => { $("integ").close(); if (e && CAT[rulesCat(e)].need) openRules(p.path); else openLaunch(p); }));
+    el.textContent = `${p ? p.name : "This folder"} has the rules for Claude already. APAD keeps its rules files current by itself; ${e && CAT[rulesCat(e)].need ? "what needs you is in Update rules." : "its Project settings show their state."}`;
+    if (p) el.append(" ", btn("banner-act quiet", e && CAT[rulesCat(e)].need ? "Update rules…" : "Project settings", e && CAT[rulesCat(e)].need ? `Update rules for ${p.name}` : `The settings of ${p.name}`, () => { $("integ").close(); if (e && CAT[rulesCat(e)].need) openRules(p.path); else openLaunch(p); }));
   }
   async function integAct(path, body) {
     try { fit.fit(); const r = await api(path, { method: "POST", body: JSON.stringify({ ...body, cols: term.cols, rows: term.rows }) }); if (r.session) { $("integ").close(); attach(r.session); } loadInteg(); }
@@ -4258,10 +4293,10 @@
     events = sock;
     sock.onmessage = (ev) => {
       let m; try { m = JSON.parse(ev.data); } catch { return; }
-      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); followJobs(m.jobs); panel.draw(); foreignSessions = m.foreign || []; renderParallel(); if (work) workShown(); }
+      if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); followJobs(m.jobs); panel.draw(); foreignSessions = m.foreign || []; renderParallel(); if (work || projOn) workShown(); }
       else if (m.type === "git") setGit(m.git);
       else if (m.type === "backup") setCopy(m.path, m.copy); // D132
-      else if (m.type === "work") { if (work && pkey(work.p.path) === pkey(m.path)) askWork(); } // D139
+      else if (m.type === "work") { if (work ? pkey(work.p.path) === pkey(m.path) : projOn && pkey(proj.path) === pkey(m.path)) askWork(); } // D139
       else if (m.type === "penpot") { if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(m.path)) renderMockups(m.mockups); } // D135
       else if (m.type === "parallel") { foreignSessions = m.foreign || []; renderParallel(); }
       else if (m.type === "sessions") { setSessions(m.sessions); if ($("integ").open) { clearTimeout(integTimer); integTimer = setTimeout(loadInteg, 300); } }
@@ -4281,7 +4316,7 @@
       clearTimeout(eventsRetry);
       if (!restarting) eventsRetry = setTimeout(() => refresh(), 2000); // a restart: the page is loaded again when a server answers
     };
-    sock.onopen = () => { if (panel.isLost()) $("gone-say").textContent = "APAD answers again."; document.body.classList.remove("offline"); clearTimeout(lostSoon); goneAt = 0; panel.lost(0); renderHome(); renderUsage(); workLive(); askWork(); };
+    sock.onopen = () => { if (panel.isLost()) $("gone-say").textContent = "APAD answers again."; document.body.classList.remove("offline"); clearTimeout(lostSoon); goneAt = 0; panel.lost(0); renderHome(); renderUsage(); workLive(); askWork(); askTalks(); };
   }
 
   // the panel, the bar and the page with no session say it only where the connection stays away: a loss of less than 3 s is not shown
