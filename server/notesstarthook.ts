@@ -2,7 +2,7 @@
 // project whose notes sync, via `claude --settings`, and started like the done hook (`bun.exe '<this file>' <apad session id>`,
 // server/usage.ts), at a start, a resume and a /clear. Claude Code holds the prompt, not the terminal, until it ends. It ends
 // at the latest WAIT ms after the session's start and exits 0 on every path, also without the server: then with what is known.
-import { existsSync } from "node:fs";
+import { existsSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { hookFault, hookTestFault } from "./hookfault";
 import { pairsIn, PAIRS, startFile, startText, WAIT, waitFor } from "./notes-start";
@@ -16,7 +16,7 @@ try { // the hook's JSON is not read: nothing in it is needed
   if (/^[A-Za-z0-9-]{1,64}$/.test(id)) {
     hookTestFault();
     const s = await waitFor(startFile(dir, id), begun, limit(WAIT));
-    if (s) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: startText(s, pairsIn(s.folder, begun + limit(WAIT) + PAIRS)) } }));
+    if (s) writeSync(1 /* at once: what is still on its way when the program ends is lost on Windows */, JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: startText(s, pairsIn(s.folder, begun + limit(WAIT) + PAIRS)) } }));
   }
 } catch (e) { hookFault(dir, id, e); } // D123 G3: recorded; Claude Code carries on as without it
 process.exit(0);

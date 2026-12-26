@@ -6,7 +6,7 @@
 // interim <same>.ack.json, else a line that the copy is still being made. A call that is not a successful publish (an
 // error answer, a shape it cannot read) writes nothing; one it could not hand over is said and recorded. It never fails the tool call: exit 0 in every case. No token,
 // port or portal key is known here.
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readHook } from "./artifacts";
 import { limit, testSwitch } from "./testswitch";
@@ -17,7 +17,7 @@ const WAIT_MS = Number(testSwitch("APAD_TEST_ARTIFACT_WAIT_MS")) || limit(20_000
 const STILL = "APAD is still making its copy of this artifact. Once made it is listed in the APAD portal (APAD menu → Published pages), with its link to your private GitHub repository.";
 const LOST = "APAD made no copy of this artifact: it could not write to its folder on this computer (is the disk full?). Publish it again, and a copy is made.";
 const say = (text: string): never => {
-  if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } }));
+  if (text) writeSync(1 /* at once: what is still on its way when the program ends is lost on Windows */, JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } }));
   process.exit(0);
 };
 const textOf = (f: string): string | null => { try { const j = JSON.parse(readFileSync(f, "utf8")); return typeof j?.text === "string" ? j.text : null; } catch { return null; } };
