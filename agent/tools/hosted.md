@@ -1,4 +1,5 @@
 # hosted runs and their local counterparts — the detail behind agent/TOOLS.md, one section per line there
+- `repeat.yml` / `repeat-run.ts` with `only=uicheck` runs the browser checks in place of the selftest; `only=uicheck-late` the same with each page connected 3 s late: a check that acts before a page is connected (`connected`, `tools/ui-panel.ts`) fails there each time.
 - `repeat.yml` / `repeat-run.ts` `load`: that many busy programs run beside the tests; limits and hang waits are stretched for it (D128).
 
 ## ci-local

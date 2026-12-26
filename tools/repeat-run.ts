@@ -2,6 +2,8 @@
 //                         [--temp-length L] [--load N] [--selftest FILE]
 // --load N (0-16, default 0): N programs that each keep a processor core busy run beside the tests, for the checks that
 // pass only on a quiet computer.
+// --only uicheck = the browser checks (tools/ui-check.ts) in place of the selftest; uicheck-late = the same with every page's
+// live connection opening late (APAD_TEST_EVENTS_LATE_MS): a check that acts before a page is connected fails there each time.
 // --only all (or no --only) = the whole selftest. --temp-length: each iteration's temp folder has a path of exactly L
 // characters (a longer path moves where a terminal wraps a printed path, and nears Windows' path limit).
 // The selftest's selection run N times (1-50, default 10) one after the other on this machine, never stopping at the
@@ -24,7 +26,7 @@ import { descendants, killTree, waitExit } from "../server/os";
 import { duOf, keepTree } from "./keep-tree";
 
 const APAD_DIR = resolve(import.meta.dir, "..");
-export type Opts = { only?: string; tempLength?: number; load?: number; n: number; out: string; capMb: number; iterationS: number; deadlineMin?: number; selftest: string };
+export type Opts = { only?: string; tempLength?: number; load?: number; n: number; out: string; capMb: number; iterationS: number; deadlineMin?: number; selftest: string; late?: boolean };
 /** the options; every unknown argument, an option without its value and a number out of range refused by name (CQ13) */
 export function parseArgs(a: string[]): Opts | string {
   const o: Opts = { n: 10, out: join(process.cwd(), "repeat-out"), capMb: 400, iterationS: 900, selftest: join(APAD_DIR, "server", "selftest.ts") };
@@ -40,6 +42,7 @@ export function parseArgs(a: string[]): Opts | string {
     const r = num(k, v, lo, hi); if (typeof r === "string") return r;
     if (k === "-n") o.n = r; else if (k === "--cap-mb") o.capMb = r; else if (k === "--iteration-s") o.iterationS = r; else if (k === "--temp-length") o.tempLength = r; else if (k === "--load") o.load = r; else o.deadlineMin = r;
   }
+  if (o.only === "uicheck" || o.only === "uicheck-late") { o.late = o.only === "uicheck-late"; o.selftest = join(APAD_DIR, "tools", "ui-check.ts"); o.only = undefined; }
   return o;
 }
 const failNames = (out: string) => { const j = out.match(/^apad selftest: failed checks: (\[.*\])\r?$/m); if (j) try { return JSON.parse(j[1]).map(String) as string[]; } catch {} return failNamesOfLines(out); };
@@ -64,7 +67,7 @@ async function rounds(o: Opts, say: (s: string) => void): Promise<number> {
     const stem = join(tmpdir(), "apad-t-"), pad = o.tempLength ? o.tempLength - stem.length - 6 : 0; // mkdtemp adds 6
     if (pad < 0) { say(`repeat: --temp-length ${o.tempLength} is shorter than this system's shortest (${stem.length + 6})`); return 2; }
     const runTmp = mkdtempSync(stem + "x".repeat(pad));
-    const env = { ...process.env, APAD_TEST_KEEP_DIR: kept, APAD_TEST_KEEP_CAP_MB: String(budget / MB), APAD_SELFTEST_TMP: runTmp, TMPDIR: runTmp, TEMP: runTmp, TMP: runTmp } as Record<string, string>;
+    const env = { ...process.env, APAD_TEST_KEEP_DIR: kept, APAD_TEST_KEEP_CAP_MB: String(budget / MB), APAD_SELFTEST_TMP: runTmp, TMPDIR: runTmp, TEMP: runTmp, TMP: runTmp, ...(o.late && { APAD_TEST_EVENTS_LATE_MS: "3000" }) } as Record<string, string>;
     const argv = [process.execPath, o.selftest, "-v", ...(o.only ? ["--only", o.only] : [])];
     const t = Date.now(), p = Bun.spawn(argv, { cwd: APAD_DIR, env, stdout: "pipe", stderr: "pipe" });
     let out = "", timedOut = false, left: number[] = [];
@@ -91,7 +94,7 @@ async function rounds(o: Opts, say: (s: string) => void): Promise<number> {
     summary.push(`iteration ${i}: FAIL (${timedOut ? `timed out after ${o.iterationS} s${left.length ? `; still running after the kill: ${left.join(", ")}` : ""}` : `exit ${code}`}, ${secs} s)${names.length ? ` — ${names.join("; ")}` : ""}`); say(summary[summary.length - 1]);
   }
   if (refused) { say(`repeat: the selftest refused the selection: ${refused}`); writeFileSync(join(o.out, "summary.txt"), `refused: ${refused}\n`); return 2; }
-  const line = `repeat: ${failed}/${o.n} failed${ran < o.n ? ` (${ran} of ${o.n} ran: the ${o.deadlineMin}-minute deadline came first)` : ""}${o.only ? ` — --only ${o.only}` : " — the whole selftest"}${o.tempLength ? `, temp path of ${o.tempLength} characters` : ""}`;
+  const line = `repeat: ${failed}/${o.n} failed${ran < o.n ? ` (${ran} of ${o.n} ran: the ${o.deadlineMin}-minute deadline came first)` : ""}${o.only ? ` — --only ${o.only}` : o.selftest.endsWith("ui-check.ts") ? ` — the browser checks${o.late ? ", each page connected late" : ""}` : " — the whole selftest"}${o.tempLength ? `, temp path of ${o.tempLength} characters` : ""}`;
   writeFileSync(join(o.out, "summary.txt"), [...summary, line].join("\n") + "\n");
   say(line);
   return failed || ran < o.n ? 1 : 0;

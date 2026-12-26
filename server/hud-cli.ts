@@ -289,7 +289,7 @@ async function main(): Promise<number> {
     reverse(j);
     j.undone = true; writeJson(join(H, `journal-undone-${Date.now()}.json`), j); rmSync(join(H, "journal.json"), { force: true });
     const c = readChoice(STATE); if (j.kind === "install") c.off = true; delete c.leave; saveChoice(c);
-    say(j.kind === "install" ? "Claude HUD was removed again. APAD does not install it by itself any more; Health offers it." : "The earlier Claude HUD setup is back.");
+    say(j.kind === "install" ? "Claude HUD was removed again. APAD does not install it by itself any more; Check APAD offers it." : "The earlier Claude HUD setup is back.");
     return 0;
   }
   if (action === "update") { // quiet, at most once a day, only when everything is set up: the newest version

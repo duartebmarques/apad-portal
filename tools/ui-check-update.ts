@@ -18,7 +18,7 @@ import { transcriptDirName } from "../server/projects";
 import { alive, type Journal, Locked, readJournal, saveJournal, upd, whyNot } from "./swap";
 import { startTestServer } from "./test-server";
 import { testPort } from "./test-port";
-import { menuButton, openMenu, openMenuPage } from "./ui-panel";
+import { menuButton, openMenu, openMenuPage, EVENTS_INIT, connected } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const HELD = "web/index.html", MARK = "<!-- ui-check-update: newer -->";
@@ -50,7 +50,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
   try {
     const s = await startTestServer({ apad: A, config: cfg, state, env, onProc: (p) => started.add(p.pid) }).catch((e) => e as Error);
     if (s instanceof Error) { check("update page: the test server started", false, s.message); return; }
-    const open = async () => { const p = await b.page(s.url); pages.push(p); await p.waitFor(`!document.body.classList.contains('locked') && ${menuButton}`, 15000); return p; };
+    const open = async () => { const p = await b.page(s.url, EVENTS_INIT); pages.push(p); await p.waitFor(`!document.body.classList.contains('locked') && ${menuButton} && ${connected}`, 15000); return p; };
     const stage = async (version: string) => { as(B, version); const r = await fetch(s.base + "/api/update/stage", { method: "POST", headers: { authorization: `Bearer ${s.token}`, "content-type": "application/json" }, body: JSON.stringify({ source: B }) }); if (!r.ok) throw new Error(`stage ${version}: ${await r.text()}`); };
     const text = async (p: Page, id: string) => String(await p.ev(`(()=>{const e=document.getElementById('${id}');return e&&e.getClientRects().length?e.innerText.replace(/\\s+/g,' ').trim():''})()`));
     const press = (p: Page, sel: string, label: string) => p.ev(`(()=>{const x=[...document.querySelectorAll('${sel}')].find((e)=>e.textContent==='${label}'&&e.getClientRects().length);if(x)x.click();return !!x})()`);
@@ -105,8 +105,8 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const good = (x: typeof first) => x.text === WHY && x.buttons?.join() === "Retry,OK" && x.free === true && x.under!.length === 0;
     check("update page: while APAD restarts the page says so; a failed update then says what is so now, why, what to do and how many sessions were paused and can be resumed, with Retry, by itself, and stands alone while another notice and the Get started list wait, also in a page opened later", made.ok && bare.ok && waits && failed && good(first) && good(with2) && good(later), JSON.stringify({ session: made.status, waits, failed, first, with2, later }));
     await q.viewport(390, 844, 2, true); await Bun.sleep(400);
-    const phone = JSON.parse(String(await q.ev(`JSON.stringify((()=>{const n=document.getElementById('updnote').getBoundingClientRect(),h=document.querySelector('#home h2').getBoundingClientRect();return [Math.round(n.left-h.left),Math.round(n.left-(innerWidth-n.right)),h.top>=n.bottom,n.width>=innerWidth-40]})())`))); await shot(q, "update-failed-phone"); await q.viewport(1280, 800);
-    check("update page: on a phone the result takes the page's width, between the same margins, and the home page's heading starts under it", JSON.stringify(phone) === "[0,0,true,true]", JSON.stringify(phone));
+    const phone = JSON.parse(String(await q.ev(`JSON.stringify((()=>{const n=document.getElementById('updnote').getBoundingClientRect(),h=document.getElementById('rest-title').getBoundingClientRect();return [Math.round(n.left-h.left),Math.round(n.left-(innerWidth-n.right)),h.top>=n.bottom,n.width>=innerWidth-40]})())`))); await shot(q, "update-failed-phone"); await q.viewport(1280, 800);
+    check("update page: on a phone the result takes the page's width, between the same margins, and the heading of the page with no session starts under it", JSON.stringify(phone) === "[0,0,true,true]", JSON.stringify(phone));
     await press(p, "#updnote button", "OK"); const waited = await p.waitFor(`${topSays} && ${listUp}`, 10000);
     writeFileSync(cfg, settings); rmSync(lock, { force: true }); await p.waitFor(`!(${topSays})`, 15000);
     await p.ev(`(()=>{${openMenu};${openMenuPage("update")};return 1})()`);
@@ -126,6 +126,8 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const anew = await p.waitFor(`document.querySelector('#updnote button') && document.querySelector('#updnote button')!==window.__old`, 10000);
     // pressed twice at once: one request, and no "not started" over the one that is on its way
     // Windows can give the new server the process number the old one left: this page is told one number by every server
+    await q.ev(`(()=>{${openMenu};return 1})()`);
+    const t = await open(); await t.ev(`(()=>{const n=document.getElementById('newproj-name');document.getElementById('newproj').showModal();n.value='half a name';n.dispatchEvent(new Event('input'));return 1})()`);
     await p.ev(`(()=>{const f=window.fetch;window.__n=0;window.__before=1;window.fetch=(u,o)=>{if(String(u).includes('/api/update/apply'))window.__n++;return f(u,o).then((r)=>String(u).includes('/api/alive')&&r.ok?new Response('{"pid":7}'):r)};const b=document.querySelector('#updnote button');b.click();b.click();return 1})()`);
     const going = await p.waitFor(noteIs("/Updating APAD/"), 10000), sent = await p.ev("window.__n");
     check("update page: the button of a refused update asks for the copy that is ready now, also when the same version was made ready again, and a double press sends one request", anew && going && sent === 1, JSON.stringify({ anew, going, sent }));
@@ -133,7 +135,12 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     check("update page: a new server that answers with the number the old one had is still told as the new one: the page that asked is loaded again", reloaded, await text(p, "updnote"));
     const done = await p.waitFor(noteIs("/APAD is now version 2026-01-12 ddddddd/"), 60000), d1 = await seen(p), other = await q.waitFor(noteIs("/APAD is now version/"), 30000); await shot(p, "update-done");
     check("update page: another version made ready while the question is open is not put in: refused in a sentence that names it, and one button puts it in without asking again", asked && refused && still && done, JSON.stringify({ asked, refused, still, done, refusal }));
-    const fresh = await p.ev(`[...document.childNodes].some((n)=>n.nodeType===8&&'${MARK}'.includes(n.data))`);
+    const isNew = `[...document.childNodes].some((n)=>n.nodeType===8&&'${MARK}'.includes(n.data))`, fresh = await p.ev(isNew);
+    // every other page asks at its next connection which page the server gives (D130 d): one with only the menu open is loaded again; one with something typed never by itself, it says so
+    const OLDER = "APAD was updated. This page still shows the version before.", others = await q.waitFor(isNew, 30000), noteSaid = await t.waitFor(`${connected} && document.getElementById('topnote').textContent.startsWith(${JSON.stringify(OLDER)})`, 30000);
+    const typed = await t.ev(`document.getElementById('newproj').open && document.getElementById('newproj-name').value === 'half a name' && !(${isNew})`); await t.ev(`document.getElementById('newproj').close(); 1`);
+    const stays = await t.ev(`new Promise((go)=>requestAnimationFrame(()=>requestAnimationFrame(()=>go(!(${isNew})))))`); await press(t, "#topnote button", "Load this page again"); const then = await t.waitFor(isNew, 15000);
+    check("update page: every other open page has the new version's page too, by itself, also with the menu open; one with something typed keeps it, is not loaded again when the dialog closes, and says so with a button that does it", others && noteSaid && typed === true && stays === true && then, JSON.stringify({ others, noteSaid, typed, stays, then }));
     await press(p, "#updnote button", "OK"); const gone = await p.waitFor(`document.getElementById('updnote').hidden`, 8000), goneThere = await q.waitFor(`document.getElementById('updnote').hidden`, 8000);
     const r = await open(); await r.waitFor(listUp, 10000); const none = (await seen(r)).text === "";
     check("update page: a finished update says so with the way back, which names its version, by itself, in every open page, on the new version's page; after one OK it is gone there and in a page opened later", d1.buttons?.join() === "OK,Go back to 2026-01-10 aaaaaaa" && d1.free === true && other && fresh === true && gone && goneThere && none, JSON.stringify({ d1, other, fresh, gone, goneThere, none }));
@@ -154,10 +161,10 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const r = await open(), q = await open(), both = [r, q], before = pidNow(); writeFileSync(hold, "");
     // the pages' own long waits run fast here (15 s of "not answering" become 0.15 s) and are counted, so the check waits for them and not for the time
     const mark = (x: Page) => x.ev(`(()=>{window.__before=1;window.__long=0;const st=window.setTimeout;window.setTimeout=(f,ms,...a)=>ms>=5000?st((...x)=>{window.__long++;f(...x)},ms/100,...a):st(f,ms,...a);return 1})()`);
-    const health = (x: Page) => x.ev(`(()=>{${openMenu};return document.getElementById('menu').open})()`);
+    const health = (x: Page) => x.ev(`(()=>{try{${openMenu}}catch{}return document.getElementById('menu').open})()`);
     const restart = async (x: Page) => { await x.ev(`document.getElementById('menu-restart').click()`); await x.waitFor(`document.getElementById('ask').open`, 8000); await x.click("#ask-yes"); };
     const NOT = "/not answering|could not run/", shows = (x: Page) => x.ev(`document.body.innerText.replace(/\\s+/g,' ')`).then(String);
-    const loaded = (x: Page) => x.waitFor(`!window.__before && !document.body.classList.contains('locked') && !!${menuButton}`, 15000);
+    const loaded = (x: Page) => x.waitFor(`!window.__before && !document.body.classList.contains('locked') && !!${menuButton} && ${connected}`, 15000);
     for (const x of both) { await mark(x); await health(x); }
     await restart(r); // the other page only hears of it
     const gone = await until(async () => !(await fetch(s.base + "/api/alive").then((x) => x.ok, () => false)));

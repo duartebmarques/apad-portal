@@ -14,7 +14,7 @@ const cmd = args[0];
 
 if (cmd === "fetch") { // the playbook that belongs to this APAD checkout (R11: no shell)
   if (!existsSync(join(APAD_DIR, ".git"))) { console.log("This APAD folder is a plain copy: copy the agentic-pipeline-playbook folder from the original APAD folder into it."); process.exit(1); }
-  if (!Bun.which("git")) { console.log("Git is not installed on this computer, so the playbook cannot be fetched from here. Copy the agentic-pipeline-playbook folder from another APAD folder into this one (APAD menu → Health shows how to add Git)."); process.exit(1); }
+  if (!Bun.which("git")) { console.log("Git is not installed on this computer, so the playbook cannot be fetched from here. Copy the agentic-pipeline-playbook folder from another APAD folder into this one (APAD menu → Check APAD shows how to add Git)."); process.exit(1); }
   const r = Bun.spawnSync(["git", "-C", APAD_DIR, "submodule", "update", "--init", "--recursive"], { stdout: "inherit", stderr: "inherit", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
   process.exit(r.exitCode ?? 1);
 }

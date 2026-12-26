@@ -34,6 +34,7 @@ import { MARKER, NOTES_REPO, findOrCreate, noAnswer, signIn, stillPrivate, whoam
 import type { Auth } from "./release";
 export { LOCAL_MAX_MS, MAX_NOTE, NET_MAX_MS, NET_STALL_S } from "./notegit";
 import { localValues, Scanner } from "../tools/leak-check";
+import { memoryHolds } from "./memory-secrets";
 
 export const ATTRIBUTES = "* -text\nlog.md merge=union\n*.log.md merge=union\n";
 // the default ignore file (a folder of large or generated files is added to it by hand before the first sync; nested
@@ -64,7 +65,7 @@ export interface Ctx {
   out?: (line: string) => void;
   guards?: Guards;              // what the folders' own git settings said, kept by a caller of several calls (the portal's worker); none = read anew by each call
 }
-export type LeftKind = "secret" | "link" | "repository" | "big" | "name" | "case" | "unreadable" | "listed";
+export type LeftKind = "secret" | "link" | "repository" | "big" | "name" | "case" | "unreadable" | "listed" | /** Claude's memory, which the user chose to leave out */ "memory-out";
 /** A file that is not sent, and why; `line` = where a secret seems to be (never its value). */
 export interface Left { path: string; why: string; kind: LeftKind; line?: number; /** (listed, link) another device changed it, or something under it, since this one leaves it out: that is on GitHub and not taken over here */ elsewhere?: true }
 /** account: signed in to GitHub as another account (`text` = its name) than the one private notes were turned on for. */
@@ -115,6 +116,10 @@ export function hereName(mount: string): string { const h = read(join(mount, ".h
  *  where a line on the page told it, none before `recordFrom`: a "no" then comes in time. A clock that was set back holds nothing longer. */
 const recordTold = (c: Ctx): { told: boolean; open: boolean } => { const p = json(read(join(storeOf(c), "portal.json"))), told = p?.recordTold === true; return { told, open: told && !recordHeld(p.recordFrom) }; };
 export const RECORD_WAIT = 15 * 60e3, recordHeld = (from: unknown) => { const left = (Number(from) || 0) - Date.now(); return left > 0 && left <= RECORD_WAIT; };
+/** (m) Claude's own memory */
+const UNDER_MEMORY = /^memory\//i;
+/** Did the user, in this APAD folder, leave it out? Then what changes under `memory/` is held here, whoever wrote it; what the last commit has goes where the notes go, what comes from other devices is received. */
+const memoryOut = (c: Ctx) => !c.mount && json(read(join(storeOf(c), "portal.json")))?.memory === "out", MEMORY_OUT_WHY = "Claude's memory, left out by you; what is on GitHub already stays there";
 /** This device as it records: the name the user gave it (its entry among the devices), else as before there were any. */
 const me = (c: Ctx): { name: string; email: string; named: boolean } => { const id = deviceId(), d = readDevices(join(storeOf(c), "main")).find((x) => x.id === id); return { name: d?.name ?? deviceName(mountOf(c)), email: deviceEmail(id), named: !!d }; };
 /** The name of this device's own files in a mount: its `.here` (never synced), else the computer's name. */
@@ -347,8 +352,8 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
     if (f.foreign) { f.has = !brief && walkSig(M).has; return f; }
   }
   f.taken = own && runGit(pg, P, ["check-ignore", "-q", "agent/private"]).code === 1 && hasLine(excludeOf(pg, P)); // 1 = git says "not ignored"; anything else is a failure
-  f.here = hereName(M); if (brief) return f; // not its files
-  const s = walkSig(M); f.has = s.has; f.sig = `${s.sig}${f.attached}`;
+  f.here = hereName(M); if (memoryOut(c)) f.sig = "-"; if (brief) return f; // not its files
+  const s = walkSig(M); f.has = s.has; f.sig = `${s.sig}${f.attached}${f.sig}`;
   if (prev?.sig === f.sig) return { ...f, notes: prev.notes, bytes: prev.bytes, left: prev.left };
   let pl: Plan;
   if (m && f.attached) pl = plan(c, m);
@@ -362,7 +367,7 @@ export function lookAt(c: Ctx, scratch: string, prev?: Facts, brief = false): Fa
 /** What the page has to know after a sync, without looking again: `f` = the brief look right before it, `files` = the files
  *  as they were before the sync read them (so one edited meanwhile shows as changed at the next look), the counts the
  *  sync's own. null = look again: it did not end in sync, or wrote files here. */
-export const factsAfter = (f: Facts, files: { sig: string; has: boolean }, r: Outcome): Facts | null => (r.state !== "synced" || r.wrote ? null : { ...f, has: files.has, sig: `${files.sig}${f.attached}`, notes: r.notes, bytes: r.bytes, left: r.left });
+export const factsAfter = (f: Facts, files: { sig: string; has: boolean }, r: Outcome): Facts | null => (r.state !== "synced" || r.wrote ? null : { ...f, has: files.has, sig: `${files.sig}${f.attached}${f.sig}`, notes: r.notes, bytes: r.bytes, left: r.left });
 // ---- whose repository the notes folder is: APAD's own say so in their settings, from before they are a repository ----
 const NOT_OURS = "Its notes folder already belongs to something else, which APAD leaves alone.";
 const MADE_KEY = "apad.notes-made", MADE = "[apad]\n\tnotes-made = 1\n";
@@ -385,7 +390,7 @@ const excludeOf = (pg: GitCtx, P: string) => resolve(P, runGit(pg, P, ["rev-pars
 const LINE = "/agent/private/", hasLine = (f: string) => read(f).split(/\r?\n/).includes(LINE);
 /** Keep the notes out of the project's git: one line in its local ignore list, only if they are not ignored already
  *  and it is not there yet. "" = they are ignored now; `rules`: the project's own rules undo that line. */
-function keepOut(c: Ctx): { why: string; rules?: true } {
+export function keepOut(c: Ctx): { why: string; rules?: true } {
   const P = projectDir(c), pg = inProject(c); if (keptOut(pg, P)) return { why: "" };
   const f = excludeOf(pg, P);
   try { mkdirSync(dirname(f), { recursive: true }); const t = read(f); if (!hasLine(f)) appendFileSync(f, `${t && !t.endsWith("\n") ? "\n" : ""}${LINE}\n`); } catch (e) { return { why: `The setting that keeps the notes out of the project itself could not be written (${(e as Error).message}).` }; } // added, never rewritten: this may be ended at any moment
@@ -533,13 +538,15 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
   const known = [...all.filter((f) => !others.has(f)), ...[...odd.values()].map((o) => o.rel)], past = [...passedOf(M).keys()], off = leftOutOf(m, M, [...known, ...past]);
   if (typeof off === "string") out.bad = off; else { for (const f of known) if (off.get(f)?.kind === "listed") out.listed.add(f); for (const f of past) if (off.has(f)) out.past.add(f); }
   const sc = new Scanner(c.apad, localValues(c.apad), []); // the guard's secret rules R1-R9 and this folder's secrets by value (not its home path: notes may name it)
-  const seenCase = new Map<string, string>(), above = linkAbove(M), named = new Set<string>(), gone: Buffer[] = [];
+  const noMemory = memoryOut(c), asSent = (rel: string) => { const e = index.get(rel), p = join(M, ...rel.split("/")); try { return !!e && lstatSync(p).isFile() && objectId("blob", readFileSync(p), e.id.length === 64 ? "sha256" : "sha1") === e.id; } catch { return false; } };
+  let saved: string[] | null = null; const seenCase = new Map<string, string>(), above = linkAbove(M), named = new Set<string>(), gone: Buffer[] = [];
   for (const { rel, o } of [...[...new Set(all)].map((rel) => ({ rel, o: undefined })), ...[...odd.values()].map((o) => ({ rel: o.rel, o }))].sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))) {
     const left = (kind: LeftKind, why: string, line?: number, path = rel) => { named.add(path); out.left.push({ path, why, kind, ...(line ? { line } : {}) }); };
     const link = above(rel); if (link) { if (!named.has(link)) left("link", "a link", undefined, link); continue; } // the link is named, once
     if (out.listed.has(rel)) {
       left("listed", LISTED_WHY); continue;
     }
+    if (noMemory && UNDER_MEMORY.test(rel) && (o || !asSent(rel))) { left("memory-out", MEMORY_OUT_WHY); continue; } // as the last commit has it: nothing to hold
     if (o ? o.gone : deleted.has(rel)) { out.gone.push(rel); gone.push(o?.bytes ?? Buffer.from(rel), Buffer.of(0)); continue; }
     if (o) { left("name", "a name Windows cannot hold (not valid UTF-8 text)"); continue; }
     if (rel.endsWith("/")) { left("repository", "a folder that is a git repository of its own"); continue; }
@@ -557,6 +564,7 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
     const before = sc.findings.length;
     let bytes: Buffer; try { bytes = readFileSync(p); bytes.toString("utf8").split(/\r?\n/).forEach((l, i) => sc.line(l, i + 1, rel)); } catch { left("unreadable", "could not be read"); continue; }
     if (sc.findings.length > before) { const f = sc.findings[before]; left("secret", `looks like a secret (line ${f.line}, rule ${f.rule}); read it and remove the secret`, f.line); continue; }
+    if (UNDER_MEMORY.test(rel)) { saved ??= [...sc.values, ...knownSecrets(where(c.apad).state, where(c.apad).config), c.token ?? ""].filter((v) => v.length >= 8); const l = memoryHolds(bytes, saved); if (l) { left("secret", `looks like a password or key (line ${l}); read it and take it out`, l); continue; } } // Claude's own notes: nobody chose their words
     out.send.push(rel); if (hash) out.ids.set(rel, objectId("blob", bytes, hash)); if (isNote(rel) && !COPY.test(rel)) { out.notes++; out.bytes += st.size; }
   }
   if (typeof off !== "string") for (const f of out.past) { // named once, by the link or as the file in the listed folder
@@ -843,15 +851,16 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     // what is sent is decided above: `-f`, or a list outside the notes that names a folder of sent ones would stop it all
     const add = () => pl.send.length ? runGit(m, M, ["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"], { files: true, input: pl.send.join("\0") + "\0" }) : null;
     let ad = add(); if (ad && ad.code !== 0) { resetIndex(); return fail(`notes: git could not record the notes (${ad.why}); nothing was sent`, ad.why); }
+    const away = new Set(pl.left.filter((l) => l.kind === "memory-out" && !stat(join(M, ...l.path.split("/")))).map((l) => l.path)); // deleted here, which is not sent
     { // every note gone (a cleanup of the project's folder): they come back, no deletion is sent. Notes that only moved
       // (their content is still here under other names) and one note deleted by itself are the user's own change
       had = listed ? [...listed.index!].map(([path, e]) => ({ path, blob: e.id })) : headOld ? split(g("ls-tree", "-r", "-z", "HEAD").out).map((l) => { const [i, p] = l.split("\t"); return { path: p, blob: i.split(" ")[2] }; }) : []; const gone = new Set(pl.gone);
-      const place = placeOf(projectDir(c)), own = place && writerOf(place), mine = had.filter((h) => isNote(h.path) && !pl.listed.has(h.path) && COPY.exec(h.path)?.[1].toLowerCase() !== own), written = mine.filter((h) => !COPY.test(h.path)); // this device's copies of the record were laid here a moment ago
+      const place = placeOf(projectDir(c)), own = place && writerOf(place), mine = had.filter((h) => isNote(h.path) && !pl.listed.has(h.path) && !away.has(h.path) && COPY.exec(h.path)?.[1].toLowerCase() !== own), written = mine.filter((h) => !COPY.test(h.path)); // this device's copies of the record were laid here a moment ago
       const notes = written.length ? written : mine, all = notes.length > 0 && notes.every((h) => gone.has(h.path));
       if (all && (notes.length > 1 || gone.has(".gitignore"))) {
         const sending = new Set(pl.send), here = new Set(split(g("ls-files", "-s", "-z").out).map((l) => l.split("\t")).filter(([, p]) => sending.has(p)).map(([i]) => i.split(" ")[1]));
         if (notes.some((h) => !here.has(h.blob))) {
-          out.wrote = true; resetIndex(); const co = runGit(m, M, ["checkout-index", "-q", "-z", "--stdin"], { input: pl.goneBytes });
+          out.wrote = true; resetIndex(); const co = runGit(m, M, ["checkout-index", "-q", "-z", "--stdin"], { input: Buffer.concat([pl.goneBytes, ...[...away].map((f) => Buffer.from(`${f}\0`))]) });
           pl = plan(c, m, undefined, hash); if (pl.bad) return untold(); out.back = notes.filter((h) => existsSync(join(M, ...h.path.split("/")))).length;
           if (co.code !== 0 && out.back < notes.length) return fail(`notes: all notes were gone from this folder and could not all be put back (${co.why}); nothing was sent`, co.why);
           say(`notes: all notes were gone from this folder; ${out.back} came back from the last recorded version, and no deletion was sent`);
@@ -881,9 +890,11 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
     const no = (why: string) => { resetIndex(); return { end: fail(`notes: the received notes could not be written (${why}); nothing was overwritten and nothing was sent`, why) }; };
     const ch = changesOf(m, M, x, y); if (typeof ch === "string") return no(ch);
     const off = leftOutOf(m, M, ch.map((e) => e.path)); if (typeof off === "string") return no(off);
+    const doubtful = new Set(pl.left.filter((l) => l.kind === "memory-out" || (l.kind === "secret" && UNDER_MEMORY.test(l.path))).map((l) => l.path)); // left out by the user, or a doubt, which is often a false alarm: neither stops the project
+    for (const e of ch) if (doubtful.has(e.path) && !off.has(e.path)) off.set(e.path, { kind: "listed", path: e.path });
     const mine = ch.filter((e) => off.has(e.path)), take = ch.filter((e) => !off.has(e.path)), names = new Set(take.map((e) => e.path)), added = take.filter((e) => e.how === "A").map((e) => e.path), known = new Set(x ? split(g("ls-tree", "-r", "-z", "--name-only", x).out) : []);
     { // a note received where a folder is: what this device leaves out in that folder is in the way
-      const dirs = added.filter((p) => stat(join(M, ...p.split("/")))?.isDirectory()), inside = leftOutOf(m, M, [...known].filter((f) => dirs.some((d) => f.startsWith(`${d}/`)))); if (typeof inside === "string") return no(inside); for (const f of inside.keys()) known.delete(f); }
+      const dirs = added.filter((p) => stat(join(M, ...p.split("/")))?.isDirectory()), inside = leftOutOf(m, M, [...known].filter((f) => dirs.some((d) => f.startsWith(`${d}/`)))); if (typeof inside === "string") return no(inside); for (const f of [...inside.keys(), ...doubtful]) known.delete(f); }
     const own = pl.left.filter((l) => l.kind !== "listed" && l.kind !== "link" && (names.has(l.path) || [...names].some((p) => p.startsWith(l.path.endsWith("/") ? l.path : `${l.path}/`)))).map((l) => l.path);
     const held = [...new Set([...own, ...inTheWay(m, M, added, y, known)])];
     if (held.length) { say(`notes: another device has a different version of a file that is left out here (${held.join(", ")}); nothing was overwritten and nothing was sent. Change, move or remove the file here, then sync again.`); return { end: done(false, { state: "held", held }) }; }
@@ -906,10 +917,10 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   // version the file here goes back to, between it and the last commit's
   const passed = passedOf(M), then = new Map(passed);
   if (passed.size) {
-    const inHead = new Map(had.map((h) => [h.path, h.blob])), sending = new Set(pl.send), loose = new Map<string, string>();
+    const inHead = new Map(had.map((h) => [h.path, h.blob])), sending = new Set(pl.send), held = new Set(pl.left.filter((l) => l.kind === "memory-out").map((l) => l.path)), loose = new Map<string, string>();
     for (const [p, was] of passed) {
       const head = inHead.get(p) ?? "", at = stat(join(M, ...p.split("/"))); if (was === head) { then.delete(p); continue; } // as it was before: nothing passed by
-      if (pl.past.has(p) || (!sending.has(p) && at && !(at.isDirectory() && pl.send.some((f) => f.startsWith(`${p}/`))))) continue; // still left out, for whatever reason
+      if (pl.past.has(p) || held.has(p) || (!sending.has(p) && at && !(at.isDirectory() && pl.send.some((f) => f.startsWith(`${p}/`))))) continue; // still left out, for whatever reason
       then.delete(p); if ((sending.has(p) ? pl.ids.get(p) : "") !== head) loose.set(p, was);
     }
     if (loose.size && !still) {

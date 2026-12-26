@@ -194,7 +194,7 @@ async function guardOf(dir: string, all = false): Promise<string[]> {
 async function git(dir: string, args: string[], extra: Record<string, string> = {}, input?: string) { return run(inFolder("git", await guardOf(dir), dir, args), { env: gitEnv({ ...literalPaths(args), ...extra }), timeout: limit(30_000), input }); }
 /** Paths for git's standard input (`-z --stdin`), and its answer of that form. */
 const zIn = (paths: string[]) => paths.map((p) => `${p}\0`).join(""), zOut = (out: string) => out.split("\0").filter(Boolean);
-const noPython = () => `Checking a project's rules files needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD menu → Health → Install Python)" : " (install it with your system's own installer)"}.`;
+const noPython = () => `Checking a project's rules files needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD menu → Check APAD → Install Python)" : " (install it with your system's own installer)"}.`;
 /** The playbook's tool on `dir`. It runs git there itself (`git status`), so it gets the overrides for every program the
  *  folder's own settings name too (R10-11); where those cannot all be read it is not started. */
 async function tool(pb: string, dir: string, args: string[], timeout = limit(60_000)) {
@@ -226,7 +226,7 @@ async function hasIdentity(dir: string) {
   const e = process.env, set = new Map(parseZ((await git(dir, ["config", "-z", "--get-regexp", "^user\\.(name|email)$"])).out).map((s) => [s.key.toLowerCase(), s.value.trim()])); // the last one counts, as for git
   return !!(set.get("user.email") || (e.GIT_AUTHOR_EMAIL && e.GIT_COMMITTER_EMAIL)) && !!(set.get("user.name") || (e.GIT_AUTHOR_NAME && e.GIT_COMMITTER_NAME));
 }
-const NO_ID = "Git has no name and e-mail on this computer yet, so APAD cannot record the update in the project's history. Set them once in Health (Set name and e-mail…).";
+const NO_ID = "Git has no name and e-mail on this computer yet, so APAD cannot record the update in the project's history. Set them once in Check APAD (Set name and e-mail…).";
 
 /** One commit on the current branch (HEAD) of exactly `paths` (relative to `dir`, `/`-separated), built from HEAD in a
  *  throwaway index (git itself reads each file: its mode, its line-end settings) so nothing else staged or changed is swept in (also in other parts of the repository when `dir`
@@ -860,7 +860,7 @@ export class ProjectUpdates {
       if (!branch) return no(`${p.name} is on no branch at the moment (it shows an older or single version), and a change saved there is easily lost. Switch it to a branch first (a session there can do that), then save your change.`);
       if ((await git(p.path, ["ls-files", "-u", ...top])).out.trim()) return no(`${names} still ${j.unsaved.length === 1 ? "has" : "have"} a conflict from combining two versions. Settle it first (a session there can do that), then save your change.`);
       if (this.o.busy?.(p.path)) return no(`a session in ${p.name} is in the middle of a turn and may still be changing files. Try again when it has finished.`);
-      if (!(await hasIdentity(p.path))) return { ...no("git has no name and e-mail on this computer yet. Set them once in Health (Set name and e-mail…), then save your change."), cause: "identity" as const };
+      if (!(await hasIdentity(p.path))) return { ...no("git has no name and e-mail on this computer yet. Set them once in Check APAD (Set name and e-mail…), then save your change."), cause: "identity" as const };
       const c = await commitPaths(p.path, j.unsaved, `chore: save changes to ${names}\n\nSaved from APAD at the user's request (Save my change); only: ${j.unsaved.join(", ")}`, this.scratch, true);
       if (!c.commit && !c.same) return { error: (c.note ?? "Your change was not saved: git made no commit.").replace(/git program\.$/, "git program. Try again in a moment."), status: 409 };
       return { ok: true as const, saved: { files: j.unsaved, branch: (await git(p.path, ["symbolic-ref", "--short", "-q", "HEAD"])).out.trim() || branch }, entry: await this.refreshNow(p, { force: true, auto: this.auto() }).catch((e) => this.threw(p, e)) };
