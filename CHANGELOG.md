@@ -2,7 +2,7 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-APAD has a new, calmer look. What is new can be read at any time, and with private notes on, the Work page shows what ran on all your devices.
+A new, calmer look, what is new in APAD to read at any time, and with private notes on, the Work page shows what ran on all your devices.
 
 ### Added
 - **The way of a task from all your devices.** With private notes on, the steps recorded on one device show on the others after their next sync, as one way. A step that ran or runs elsewhere says so, for example *on Laptop*; when there is no fresh sign of it, the page says that its end is not known here.

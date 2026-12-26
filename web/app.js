@@ -1945,7 +1945,7 @@
     else if (updNoteUp()) {
       if (actionNote) topnote(actionNote.html, actionNoteButtons()); else topnote("");
     } else if (info.restartFailed) {
-      topnote(esc(info.restartFailed), toSettings(info.restartFailed), "bad", "The restart did not work");
+      topnote(esc(info.restartFailed.replace(/^APAD could not restart[.:]\s*(.)/, (_, x) => x.toUpperCase())), toSettings(info.restartFailed), "bad", "APAD could not restart");
     } else if (info.safe) {
       // QC-11: safe mode — defaults, loopback, generated token; repair the file with the helper
       topnote(info.configErrors && info.configErrors.length
