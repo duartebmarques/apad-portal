@@ -9,7 +9,7 @@ import { MOCKUPS } from "../server/penpot";
 import { penpotStandIn } from "./penpot-standin";
 import { startTestServer } from "./test-server";
 import type { launchBrowser, Page } from "./ui-shot";
-import { projectButtons, openProjectSettings, closeProject, openMenu, menuEntry, openMenuPage } from "./ui-panel";
+import { projectKnown, openProjectSettings, closeProject, openMenu, menuEntry, openMenuPage } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -25,7 +25,7 @@ export async function penpotPageChecks(o: { b: Awaited<ReturnType<typeof launchB
     // USERPROFILE stays: Edge does not answer when it names a folder without the user's own AppData
     const srv = await startTestServer({ config: cfg, state: join(S, "state"), onProc: (x) => { proc = x; }, env: { ...process.env, HOME: home, APAD_TEST: "1", APAD_TEST_PENPOT_LIB: pen.lib, APAD_NO_FETCH: "1", APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
     p = await b.page(`${srv.base}/?token=${encodeURIComponent(srv.token)}`); const pg = p, line = `document.getElementById('launch-mockups')`, text = async () => String(await pg.ev(`${line}.textContent`));
-    const open = async (n: string) => { await pg.waitFor(`${projectButtons}.some((e)=>e.textContent.includes(${J(n)}))`, 20000); await pg.ev(`(()=>{for(const d of document.querySelectorAll('dialog'))if(d.open)d.close();${openProjectSettings(n)};return 1})()`); };
+    const open = async (n: string) => { await pg.waitFor(projectKnown(n), 20000); await pg.ev(`(()=>{for(const d of document.querySelectorAll('dialog'))if(d.open)d.close();${openProjectSettings(n)};return 1})()`); };
     await open("garden"); await Bun.sleep(500); const none = await pg.ev(`${line}.hidden`), asked = pen.seen.length;
     await pg.ev(`(()=>{${closeProject};${menuEntry("signin")}||0;${openMenu};${openMenuPage("settings")};return 1})()`); await pg.waitFor(`document.getElementById('secret-penpot_token')`, 10000); await pg.ev(`${openMenuPage("signin")}; 1`);
     const row = String(await pg.ev(`document.querySelector('#secrets li[data-key="penpot_token"]').textContent`)); await pg.ev(`document.getElementById('secrets-more').open=true; document.getElementById('secret-penpot_token').scrollIntoView({block:'center'}); 1`); await shot(pg, "penpot-token");

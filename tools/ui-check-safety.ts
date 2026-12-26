@@ -1,7 +1,7 @@
 // D138 for ./apad uicheck, also alone (`bun tools/ui-check-safety.ts [--shots DIR]`, ~10 s): the one question "Keep my work
 // safe?" as its user sees it, against a real server and the stand-in GitHub:
 //  account: the card named one account and APAD uses another one now (409): the card stays, says so and names the new one
-//  no:      after "No thanks" nothing asks again, also after a reload: no card, no tag, no dot
+//  no:      after "No thanks" nothing asks again, also after a reload: no card, no words in a row, no dot
 //  back:    the quiet lines that stay, in a project's dialog and on the page Published pages, open the same card for their part alone
 //  choice:  on for one account, and another one signs in: each page has the same words, and one press is the yes
 //  parts:   the yes to a sign-in that waits is for the parts its text named; why it was not taken is said on the page where it was pressed
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { notesFixture } from "./notes-fixture";
 import { NO_AGENTS } from "./suite";
 import type { launchBrowser, Page } from "./ui-shot";
-import { inProjects, projectButtons, openProjectSettings, closeProject, openMenu, MENU_ENTRIES, openMenuPage } from "./ui-panel";
+import { inProjects, openProjectSettings, closeProject, openMenu, MENU_ENTRIES, openMenuPage } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -45,9 +45,9 @@ export async function safetyPageChecks(o: { b: Awaited<ReturnType<typeof launchB
 
     // ---- No thanks, and a reload ----
     await press(note, "No thanks"); const fine = await pg.waitFor(`${note}.textContent.startsWith('Fine. If you change your mind: APAD menu → Keep my work safe.')`, 10000), no = answers();
-    await pg.reload(`document.querySelectorAll('${inProjects(".item")}').length>0&&!document.getElementById('nav-safety-go').hidden`, 20000); await pg.ev(`window.apad.withInfo({}); 1`); // drawn once more with the projects there: only then would the card stand
-    const quiet = JSON.parse(String(await pg.ev(`JSON.stringify([${note}.hidden||!/safe/i.test(${note}.textContent),document.querySelectorAll('.copy-due, .gate-due').length,document.body.classList.contains('has-notice'),document.getElementById('nav-safety').textContent])`)));
-    check("keep my work safe: No thanks is kept for all four parts and says where to change it; after a reload nothing asks: no card, no tag, no dot, and the menu says off", fine && no === "new,no,no" && portal().declined === true && J(quiet) === J([true, 0, false, "off"]), J({ fine, no, quiet, portal: portal() }));
+    await pg.reload(`document.querySelectorAll('${inProjects(".p-row")}').length>0&&!document.getElementById('nav-safety-go').hidden`, 20000); await pg.ev(`window.apad.withInfo({}); 1`); // drawn once more with the projects there: only then would the card stand
+    const quiet = JSON.parse(String(await pg.ev(`JSON.stringify([${note}.hidden||!/safe/i.test(${note}.textContent),document.querySelectorAll('#panel small.care:not([hidden])').length,document.body.classList.contains('has-notice'),document.getElementById('nav-safety').textContent])`)));
+    check("keep my work safe: No thanks is kept for all four parts and says where to change it; after a reload nothing asks: no card, no words in a row, no dot, and the menu says off", fine && no === "new,no,no" && portal().declined === true && J(quiet) === J([true, 0, false, "off"]), J({ fine, no, quiet, portal: portal() }));
 
     // ---- the ways back ----
     const line = `document.getElementById('launch-copy')`, shown = `[document.getElementById('safe-title').textContent,${safe}.querySelector('#safe-text p').textContent].join('|')`, shut = () => pg.waitFor(`!${safe}.open`, 10000);
@@ -74,7 +74,7 @@ export async function safetyPageChecks(o: { b: Awaited<ReturnType<typeof launchB
 
     // ---- a sign-in that waits: staged in a page of its own that hears nothing more from the server; the sign-in is taken, the answer after it is not ----
     const WHY = "APAD could not save that in your settings.", q = p2 = await b.page(`${d.s.base}/?token=${encodeURIComponent(d.s.token)}`, `(()=>{const W=window.WebSocket;window.WebSocket=class extends W{constructor(...a){super(...a);if(String(a[0]).includes('/ws/events'))window.__events=this}}})();`);
-    await q.waitFor(`document.querySelectorAll('${inProjects(".item")}').length>0&&window.__events&&window.__events.readyState===1`, 20000);
+    await q.waitFor(`document.querySelectorAll('${inProjects(".p-row")}').length>0&&window.__events&&window.__events.readyState===1`, 20000);
     await q.ev(`(()=>{window.__events.onmessage=null;const f=window.fetch,answer=(status,x)=>new Response(JSON.stringify(x),{status,headers:{'content-type':'application/json'}});window.__sent=[];
       window.fetch=async(u,o)=>{const at=String(u).split('?')[0],post=o&&o.method==='POST';if(at==='/api/backup'&&!post)return answer(200,{copy:window.__copy});if(!post||!['/api/github/sign-in','/api/safety'].includes(at))return f(u,o);
         window.__sent.push([at,JSON.parse(o.body)]);if(window.__now){const i=await(await f('/api/info',{headers:o.headers})).json();return answer(200,{ok:true,info:{...i,...window.__now}})}if(at==='/api/safety')return answer(500,{error:${J(WHY)}});if(window.__down)return answer(502,{error:'GitHub could not be reached.'});window.apad.withInfo({githubWaits:null,safety:{...window.__safe,sign:'ok',login:'mia'}});return answer(200,{ok:true})};return 1})()`);
@@ -110,7 +110,7 @@ export async function safetyPageChecks(o: { b: Awaited<ReturnType<typeof launchB
       await q.ev(`(()=>{const s=window.__safe;window.apad.withInfo({safety:{...s,parts:{...s.parts,notes:{on:true,answered:true}}}});return 1})()`); told[`${page}${down ? ", not taken" : ""}`] = once && await shows(where, why); /* drawn again */ if (!down) await shot(q, `safety-why-${page}`);
       await q.ev(`for(const x of ['health','${page}'])document.querySelector('${MENU_ENTRIES}[data-page='+x+']').click();1`); await q.waitFor(`!(${where}?.textContent??'').includes(${J(why)})`, 10000).then((ok) => { if (!ok) told[`${page}, left`] = false; });
     }
-    await stage(["backup"]); await q.ev(`(()=>{window.__down=false;for(const d of document.querySelectorAll('dialog[open]'))d.close();const e=${projectButtons}.find((e)=>e.textContent.includes('novel'));window.__copy={path:${J(join(d.root, "novel"))},state:'waits',needs:true,why:'x'};e.click();return 1})()`); await q.waitFor(`!!${line}.querySelector('.acc-choice')`, 10000); await q.ev(`${line}.querySelector('.acc-choice button').click();1`); told.launch = await shows(`document.getElementById('launch-err')`); await shot(q, "safety-why-launch");
+    await stage(["backup"]); await q.ev(`(()=>{window.__down=false;for(const d of document.querySelectorAll('dialog[open]'))d.close();window.__copy={path:${J(join(d.root, "novel"))},state:'waits',needs:true,why:'x'};${openProjectSettings("novel")};return 1})()`); await q.waitFor(`!!${line}.querySelector('.acc-choice')`, 10000); await q.ev(`${line}.querySelector('.acc-choice button').click();1`); told.launch = await shows(`document.getElementById('launch-err')`); await shot(q, "safety-why-launch");
     check("keep my work safe: a yes that is not taken, before or after the sign-in was, says why once on the page where it was pressed, also when that page is drawn again, and no longer when it was left", Object.values(told).every(Boolean) && Object.keys(told).length === 7, J(told));
   } catch (e) { check("keep my work safe: the page checks ran to the end", false, String((e as Error).stack ?? e)); }
   finally { await p?.close?.(); await p2?.close?.(); await F.close(); }

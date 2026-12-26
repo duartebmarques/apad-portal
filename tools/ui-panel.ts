@@ -138,3 +138,10 @@ export const pressHaveOne = click(byId("newproj-have"));
 export const pageError = byId("artview-card");
 /** "Add a project you already have": New project's other way in. */
 export const pressAddProject = `(()=>{${pressNewProject};${pressHaveOne};return 1})()`;
+/** Which state's heading a project stands under on the page Rules for Claude: choice, error, off, unsaved, undone, waiting, auto, updating, ok, other ("" = none). */
+export const ruleState = (name: string) => `((${ruleOf(name)}?.closest('#pbm-rules > li')??[...document.querySelectorAll('#pbm-rules > li')].find((l)=>(l.querySelector('.pr-who')?.textContent??'').replace(/^No update yet: /,'').split(', ').includes(${J(name)})))?.className.match(/pr-(\\w+)/)?.[1]??'')`;
+/** Why it waits or failed, as the page says it. */
+export const ruleWhy = (name: string) => `(${ruleOf(name)}?.querySelector('.pr-why')?.textContent??'')`;
+export const ruleButton = (name: string) => `${ruleOf(name)}?.querySelector('.rd-now')`;
+/** Choose…, Save… or Update rules… of a project: the one dialog. */
+export const openRuleOf = (name: string) => click(`${ruleOf(name)}.querySelector('.rd-now')`);

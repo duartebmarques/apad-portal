@@ -613,7 +613,7 @@
   }
   // D132: the project's private copy on GitHub, kept by APAD itself: one line, and a button only where the user decides.
   // What needs the user stands in words in the project's row too
-  const copies = new Map();
+  const copies = new Map(); let copyShow = false; // the dialog was opened for this line
   const copyOf = (p) => copies.get(pkey(p.path));
   function setCopy(path, c) {
     const k = pkey(path), was = copies.get(k); if (c) copies.set(k, c); else copies.delete(k);
@@ -621,6 +621,7 @@
     if ($("launch").open && launchProject && pkey(launchProject.path) === k) renderCopy(c);
   }
   const loadCopy = (p) => api("/api/backup?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderCopy(r.copy); }).catch(() => {});
+  function openCopy(p) { copyShow = true; openLaunch(p); }
   const signInGitHub = () => info.githubSaved ? btn("banner-act", USE_SIGN_IN, "Removes the saved GitHub token; APAD then uses your sign-in to GitHub", useSignIn) : btn("banner-act", "Sign in to GitHub…", "Opens the sign-in to GitHub", () => { if ($("launch").open) $("launch").close(); goGitHub(); });
   // a saved token that is refused, or lacks a right: the plain sign-in takes its place (another account: asked first)
   const USE_SIGN_IN = "Use the sign-in instead";
@@ -701,6 +702,7 @@
     if (c.state === "stopped") acts.append(" ", btn("banner-act quiet", "Start again", "APAD keeps the private copy current again", act({ do: "start" })));
     else if (c.state !== "off") acts.append(" ", btn("banner-act quiet", "Stop", "No more is sent from this project; what is on GitHub stays there", act({ do: "stop" })));
     if (acts.children.length) el.append(" ", acts);
+    if (copyShow) { copyShow = false; el.scrollIntoView({ block: "center" }); }
   }
   // a button that hands the problem to Claude: a new session in the dialog's project, with these words as its first message
   const ASKS = "Opens a Claude Code session in this project and asks it";

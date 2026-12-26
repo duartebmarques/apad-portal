@@ -15,7 +15,7 @@ import { githubStandIn } from "./github-standin";
 import { startTestServer } from "./test-server";
 import type { launchBrowser, Page } from "./ui-shot";
 import { until } from "./wait";
-import { projectRows, projectButtons, openProjectSettings, projectDialog, projectDialogOpen, closeProject, projectTitle, openMenu, openMenuPage } from "./ui-panel";
+import { projectRows, projectKnown, openProjectSettings, projectDialog, projectDialogOpen, closeProject, projectTitle, openMenu, openMenuPage } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -47,9 +47,9 @@ export async function backupPageChecks(o: { b: Awaited<ReturnType<typeof launchB
     await press(note, "Yes, keep it safe"); const gone = await pg.waitFor(`${note}.hidden||!/Keep my work safe/.test(${note}.textContent)`, 10000); // the note of a quick first round may stand in its place already
     check("private copies: the one card lists only what was never answered and names the account, asks GitHub no more than whose the sign-in is before the yes, and goes with it", offered && gone && asked === 0 && /- project_backup: yes/.test(readFileSync(cfg, "utf8")), J([offered, gone, asked]));
     const told = await pg.waitFor(`!${note}.hidden&&${note}.textContent.startsWith('1 project has a private copy on GitHub. 1 waits for you: keys.')`, 20000);
-    const tag = `${projectRows}.filter((l)=>l.querySelector('.copy-due')).map((l)=>l.querySelector('.nm').textContent).join()`, dot = `document.body.classList.contains('has-notice')`, tagged = await pg.ev(tag), dotted = await pg.ev(dot); await shot(pg, "backup-note");
+    const tag = `${projectRows}.filter((l)=>l.querySelector('small.care:not([hidden])')).map((l)=>l.dataset.project+': '+l.querySelector('small.care').textContent).join()`, dot = `document.body.classList.contains('has-notice')`, tagged = await pg.ev(tag), dotted = await pg.ev(dot); await shot(pg, "backup-note");
     await press(note, "Show"); const shown = await pg.waitFor(`${projectDialogOpen}&&${projectTitle}.textContent.includes('keys')&&/waits for you/.test(${line}.textContent)&&${note}.hidden`, 10000);
-    check("private copies: the first round's end is told once, with who waits; that project has the tag \"not backed up\" and the dot, the other has none; Show opens it at the line", told && tagged === "keys" && dotted === true && shown, J([told, tagged, dotted, shown, await text(note)]));
+    check("private copies: the first round's end is told once, with who waits; that project's row says \"Not backed up\", with the dot on a phone's menu button, the other has none; Show opens it at the line", told && tagged === "keys: Not backed up" && dotted === true && shown, J([told, tagged, dotted, shown, await text(note)]));
     await open("recipes"); const ok = await pg.waitFor(`!${line}.hidden&&/^Private copy on GitHub: up to date, branch main \\(\\d/.test(${line}.textContent)&&${line}.querySelector('a')?.href==='https://github.com/sample-user/recipes'`, 20000), git = await pg.waitFor(`/Up to date with origin/.test(document.getElementById('launch-gitstate').textContent)`, 20000); await shot(pg, "backup-line");
     check("private copies: the project's dialog says that its copy is up to date, with the branch, the time and the address, and its git line agrees", ok && git && main("recipes") === g(recipes, "rev-parse", "HEAD") && !(await pg.ev(`document.getElementById('ask').open`)), await text(line));
     check("a project that has a history is not offered one (the box beside Set it up)", await pg.ev(`!document.getElementById('launch-brain').hidden&&getComputedStyle(document.getElementById('launch-git-wrap')).display==='none'`) === true);
@@ -75,10 +75,10 @@ export async function backupPageChecks(o: { b: Awaited<ReturnType<typeof launchB
     await pg.ev(`(()=>{const i=document.getElementById('safe-backup');i.checked=true;i.onchange();return 1})()`); const dlg = await pg.waitFor(`document.getElementById('safe').open&&/in the GitHub account you sign in to next.*Work you made while this was off is sent too\\./.test(document.getElementById('safe-text').textContent)`, 10000); await shot(pg, "backup-again"); await pg.ev(`document.getElementById('safe-yes').click(); 1`);
     await pg.waitFor(`!document.getElementById('safe').open`, 10000); await pg.waitFor(`[...document.querySelectorAll('dialog[open]')].some((d)=>d.id!=='safe')`, 10000); /* the way to the sign-in, which the yes opens */ await pg.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${openMenu};${openMenuPage("safety")};return 1})()`);
     const lacks = await pg.waitFor(`(()=>{const l=document.querySelector('.set-lacks');return !!l&&/^APAD needs your GitHub sign-in for this\\. Sign in to GitHub…$/.test(l.textContent)})()`, 10000); await pg.ev(`document.querySelector('.set-lacks')?.scrollIntoView({block:'center'}); 1`); await shot(pg, "backup-signin");
-    const g2 = project("later", "1\n"); void g2; await pg.ev(`document.getElementById('menu').close(); 1`); await pg.waitFor(`${projectButtons}.some((e)=>e.textContent.includes('later')&&e.closest('li').dataset.git!=='none')`, 35000); await open("later");
+    const g2 = project("later", "1\n"); void g2; await pg.ev(`document.getElementById('menu').close(); 1`); await pg.waitFor(projectKnown("later"), 35000); await open("later");
     const same = await pg.waitFor(`/waits for you\\. APAD needs your GitHub sign-in for this\\./.test(${line}.textContent)&&[...${line}.querySelectorAll('button')].some((b)=>b.textContent==='Sign in to GitHub…')`, 20000);
     // a project that is listed before its history is there (a slow computer): its dialog never shows the project's before it, and gets its own line once there is one
-    const early = join(root, "early"), look = () => pg.ev(`(()=>{window.dispatchEvent(new Event('focus'));return 1})()`); mkdirSync(early); await look(); await pg.waitFor(`${projectButtons}.some((e)=>e.textContent.includes('early'))`, 35000);
+    const early = join(root, "early"), look = () => pg.ev(`(()=>{window.dispatchEvent(new Event('focus'));return 1})()`); mkdirSync(early); await look(); await pg.waitFor(projectKnown("early"), 35000);
     await open("early"); const none2 = await pg.waitFor(`${projectDialogOpen}&&${line}.hidden&&${line}.textContent===''`, 5000); await Bun.sleep(500); const still = await pg.ev(`${line}.hidden&&${line}.textContent===''`);
     // the page looks between `git init` and the first commit: it sees the git folder and asks (only then does it ask again), but the server has no line yet
     const answered = `performance.getEntriesByType('resource').filter((e)=>e.name.includes('/api/backup?path=')).length`, n0 = await pg.ev(answered);
