@@ -2057,8 +2057,9 @@
         [{ label: "OK", run: () => { recordLine = info.notesRecord = false; setInfo(info); } }, { label: "Open Private notes", quiet: true, run: () => { recordLine = info.notesRecord = false; setInfo(info); openMenu("notes"); } }]); recordShown();
     } else if (info.notesMemory) { // D101 (m), until it is answered: Claude's memory goes with the notes
       const answer = async (a, after) => { try { await api("/api/notes/memory", { method: "POST", body: JSON.stringify({ answer: a }) }); info.notesMemory = false; if (after) actionTopnote(after, []); else setInfo(info); } catch (e) { actionTopnote(`APAD could not save that: ${esc(e.message)}`, []); } };
-      topnote("<span id=\"memory-line\">What Claude remembers about each project now goes with your private notes, so it is known on all your devices. The next session in a project copies what Claude remembers there so far; it goes to your private GitHub repository like your notes. What looks like a password or key stays on this computer. Nothing is copied or sent until 15 minutes after this line appeared, unless you press OK or Sync now.</span>",
-        [{ label: "OK", run: () => answer("ok") }, { label: "Leave it out", quiet: true, run: () => answer("out", "Claude's memory is left out of your private notes: nothing more is copied. Sessions you start from now on keep it on this computer only; one that is open now goes on as it is until it ends. What was copied before stays in your notes and on GitHub, and new sessions do not look there by themselves.") }]); memoryShown();
+      const n = memoryCounts(); if (!memoryFiles) loadMemory();
+      topnote(`<span id="memory-line">What Claude remembers about each project now goes with your private notes, so it is known on all your devices: the next session in a project copies it there, and it goes to your private GitHub repository.${n ? ` <b>${n.go ? `${nCount(n.go, "file")} would be copied` : "Nothing would be copied so far"}${n.stay ? `; ${nCount(n.stay, "file")} ${n.stay === 1 ? "stays" : "stay"} on this computer` : ""}.</b>` : ""} APAD holds back what looks like a password or key, but it cannot recognise every one: See them lists the files. Nothing is copied or sent until 15 minutes after this line appeared, unless you press OK or Sync now.</span>`,
+        [{ label: "OK", run: () => answer("ok") }, { label: "See them", quiet: true, run: () => { openMenu("notes"); loadMemory("memory"); } }, { label: "Leave it out", quiet: true, run: () => answer("out", "Claude's memory is left out of your private notes: nothing more is copied. Sessions you start from now on keep it on this computer only; one that is open now goes on as it is until it ends. What was copied before stays in your notes and on GitHub, and new sessions do not look there by themselves.") }]); memoryShown();
     } else if (safeAsk().length) { // D138, once: the one yes for all that was never answered
       topnote(...safeQuestion(safeAsk()));
     } else if (info.githubWaits && heldBack()) { // after "Not now": the question went away, what it was about did not
@@ -2073,10 +2074,17 @@
     if (recordTells || !info.notesRecord || !lineSeen("record-line")) return;
     recordTells = recordLine = true; try { await api("/api/notes/told", { method: "POST", body: "{}" }); info.notesRecord = false; } catch {} recordTells = false; // not kept: told again with the next change
   }
+  /** The files that line is about, as the server names them (GET /api/notes/memory); null = not read yet: until then the line does not count as shown. */
+  let memoryFiles = null, memoryReads = false;
+  async function loadMemory(focus) {
+    if (memoryReads) return; memoryReads = true; let l = null; try { l = (await api("/api/notes/memory")).projects.filter((p) => Array.isArray(p.go) && Array.isArray(p.stay)); } catch {} memoryReads = false;
+    if (l) { memoryFiles = l; if (info.notesMemory) setInfo(info); } if (menuPage === "notes") nDraw(focus); // not read: asked again with the next change, or See them
+  }
+  const memoryCounts = () => memoryFiles && { go: memoryFiles.reduce((n, p) => n + p.go.length, 0), stay: memoryFiles.reduce((n, p) => n + p.stay.length, 0) };
   /** The same for the line about Claude's memory: 15 minutes from then on new sessions keep it in the notes. */
   let memoryTells = false;
   async function memoryShown() {
-    if (memoryTells || !lineSeen("memory-line")) return; memoryTells = true; try { await api("/api/notes/memory", { method: "POST", body: JSON.stringify({ answer: "told" }) }); } catch { memoryTells = false; }
+    if (memoryTells || !memoryFiles || !lineSeen("memory-line")) return; memoryTells = true; try { await api("/api/notes/memory", { method: "POST", body: JSON.stringify({ answer: "told" }) }); } catch { memoryTells = false; }
   }
   for (const on of ["visibilitychange", "close", "transitionend", "click"]) document.addEventListener(on, () => { if ($("record-line")) requestAnimationFrame(recordShown); if ($("memory-line")) requestAnimationFrame(memoryShown); }, true);
   /** Another account, a part switched on or off, or an answer: what is open and speaks of it is drawn again */
@@ -3598,8 +3606,17 @@
     if (all.length > 8) { find = document.createElement("input"); find.type = "search"; find.id = "notes-find"; find.placeholder = "find a project"; find.setAttribute("aria-label", "find a project"); find.value = nUi.q; find.oninput = () => { nUi.q = find.value; nDraw(); }; nKey(find, "find"); }
     return nFold("list", `Projects (${all.length})`, "adv", nUi.list, (open) => { nUi.list = open; }, find, ...group(stopped ? "Stopped for now" : "Syncing", of(hit, "in")), ...group("Not syncing", of(hit, "out"), "list-out"), hit.length ? null : nEl("p", "dim", "No project has that in its name."));
   }
+  /** (m) Until the start page's line is answered: the files of Claude's memory by name, those that would be copied and those that stay */
+  function nMemory() {
+    const n = info.notesMemory && memoryCounts(); if (!n) return [];
+    const list = (title, items) => (items.length ? [nEl("p", "", nEl("b", "", title)), nEl("ul", "notes-list", ...items.map(([name, text]) => nEl("li", "", nEl("div", "notes-n", name), nMeta(text))))] : []);
+    const comes = (p) => p.go.map((f) => (p.cut && f === "MEMORY.md" ? `${f} (without the lines that look like they hold a password or key)` : f));
+    return [nTop(nEl("h4", "notes-g", "What Claude remembers"), "memory"), nEl("p", "", "APAD holds back what looks like a password or key, but it cannot recognise every one, so look through the names. Your answer is asked for on the start page: OK, or Leave it out."),
+      ...(n.go || n.stay ? [] : [nEl("p", "dim", "There is nothing to copy so far.")]), ...list(`Would be copied (${n.go})`, memoryFiles.filter((p) => p.go.length).map((p) => [p.name, nNames(comes(p))])),
+      ...list(`Stay on this computer (${n.stay})`, memoryFiles.filter((p) => p.stay.length).map((p) => [p.name, `${nNames(p.stay)}: ${p.doubt ? "Claude Code's folder for this project may also hold what belongs to another one" : p.stay.length === 1 ? "looks like it holds a password or key" : "look like they hold a password or key"}`]))];
+  }
   function nMain() {
-    return [nEl("p", "m-lead", "Each project's working notes, what Claude remembers about it (unless you left that out), and the record of its tasks (task titles, which steps ran, how each ended and why), the same on all your devices. They never become part of the project itself."), nTrouble(), nHead(), nErr("sync"), ...(nHalted() ? [] : [nEvery(), nErr("every")]), nProjects(),
+    return [nEl("p", "m-lead", "Each project's working notes, what Claude remembers about it (unless you left that out), and the record of its tasks (task titles, which steps ran, how each ended and why), the same on all your devices. They never become part of the project itself."), nTrouble(), nHead(), nErr("sync"), ...(nHalted() ? [] : [nEvery(), nErr("every")]), ...nMemory(), nProjects(),
       nDevices(), nEl("div", "notes-end", notes.trouble && ["gone", "public", "taken", "account"].includes(notes.trouble.kind) ? null : nGithub(`${notes.repo ? notes.repo.name : ""} on GitHub`), nErr("off"),
         nRow(nBtn("Turn off private notes", { k: "off", post: true, wait: "Turning off…" }, async () => {
           if (await ask(`Turn off private notes on ${nMe()}?\nThe notes stay here. They are no longer sent or received. Projects you stopped stay stopped. Your other devices and the GitHub repository are not changed.`, "Turn off")) nPost("on", { on: false }, "off", () => { nReset(); nSay("Private notes are off."); nDraw("on"); }); else nDraw("off");
