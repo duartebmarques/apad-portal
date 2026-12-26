@@ -20,7 +20,7 @@ import { until } from "./wait";
 import { HOMES, SCREEN, STAGE_INIT, staged } from "./ui-panel-states";
 import { LONG, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
-import { panelLost, barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, MORE_STOPPED, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
+import { panelLost, barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, showPast, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off";
@@ -923,8 +923,8 @@ async function fullTour() {
   { const sF = await startServer(join(tmp, "stateF"));
     for (let i = 0; i < 10; i++) { const x = (await sF.api("/api/sessions", { method: "POST", body: J({ path: P(["apad", "data-tools", "notes-app", "website"][i % 4]), label: `sample session ${i + 1}` }) })).session; await Bun.sleep(150); await sF.api(`/api/sessions/${x.id}/kill`, { method: "POST" }); }
     const pF = await b.page(sF.url); await pF.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000); await hideGetStarted(pF);
-    await shoot(pF, "home-full", "ten sessions closed by the user: three stand in the panel");
-    await shoot(pF, "home-full-expanded", "the same after \"Show all 10\" was pressed (a phone: in the opened panel)", async (q) => { await q.ev(`(()=>{if(innerWidth<=720)${showPanel};const b=document.querySelector('${MORE_STOPPED}');if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`); await still(q); });
+    await shoot(pF, "home-full", "ten sessions closed by the user: History, closed, with their number");
+    await shoot(pF, "home-full-expanded", "the same with History opened (a phone: in the opened panel)", async (q) => { await q.ev(`(()=>{if(innerWidth<=720)${showPanel};${showPast};return 1})()`); await still(q); });
     await pF.close(); await stop(sF); }
   await workTour(); await panelTour();
 }

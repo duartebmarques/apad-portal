@@ -39,7 +39,7 @@ window.apadPanel = (app) => {
   }
 
   // ---- a session's place: under which heading, since when, what its second line says ----
-  const HEAD = { asks: "Needs your answer", failed: "Stopped by an error", new: "New result", ready: "Ready to go on", held: "Paused", runs: "Claude is working", idle: "Also open", stopped: "Stopped" };
+  const HEAD = { asks: "Needs your answer", failed: "Stopped by an error", new: "New result", ready: "Ready to go on", held: "Paused", runs: "Claude is working", idle: "Open sessions" }; // what ended is history: below the projects, closed
   function placeOf(s) {
     const t = s.running ? s.turn : null, said = (t && t.text) || [];
     if (!s.running) { const end = Date.parse(s.endedAt || s.startedAt); return s.failed && (s.seenAt || 0) < end ? { is: "failed", at: end, says: ["Claude Code ended with an error. Open the session to see its last screen."] } : { is: "stopped", at: end }; }
@@ -84,7 +84,7 @@ window.apadPanel = (app) => {
     attr(p.dots, "aria-label", `More for ${s.name}${title ? `, ${title}` : ""}`);
     return l;
   }
-  const headOf = (at) => (at.is === "held" ? `Paused until ${until(at.until)}` : HEAD[at.is]);
+  const headOf = (at) => (at.is === "held" ? `Paused until ${until(at.until)}` : HEAD[at.is] || "Ended");
   const until = (t) => app.clock(t, dayOf(t) > dayOf(now()) ? { weekday: "short" } : undefined);
   function group(key, head, kind, els, more) {
     let g = groups.get(key);
@@ -110,7 +110,7 @@ window.apadPanel = (app) => {
   const latest = (a, b) => (b.last || 0) - (a.last || 0) || a.name.localeCompare(b.name);
 
   // ---- the whole ----
-  let finding = null, asked = null; const whole = new Set(), FOLDS = { stopped: 4, idle: 6 }; // from how many on only three stand there; `whole`: the headings that show all
+  let finding = null, asked = null; const whole = new Set(), FOLDS = { idle: 6 }; // from how many on only three stand there; `whole`: the headings that show all
   const scroll = $("panel-scroll"), list = $("panel-list"), calm = $("panel-calm"), note = $("panel-lost");
   /** the entry in use has left: the one that took its place, else the one before; with its heading gone, the next list */
   function beside({ g, i, after, before }) {
@@ -143,6 +143,9 @@ window.apadPanel = (app) => {
         else put(is, is === "new" && mine.length > 1 ? "New results" : HEAD[is], mine);
       }
       if (all.length) out.push(group("projects", "Projects", "", [...all].sort(latest).map(rowOf))); // every one, also those with sessions above: who looks for a project looks here
+      // sessions that ended: a project goes on best in a new session, these are for the rare time one is needed again
+      const past = ses.filter((x) => x.at.is === "stopped").sort((a, b) => b.at.at - a.at.at || a.s.id.localeCompare(b.s.id)), on = whole.has("past");
+      if (past.length) out.push(group("past", "History", "", on ? past.map((x) => drawEntry(x.s, x.at, past.filter((y) => app.key(y.s.path) === app.key(x.s.path)).length > 1)) : [], [on ? "Hide past sessions" : past.length === 1 ? "Show 1 past session" : `Show ${past.length} past sessions`, on, () => { if (!whole.delete("past")) whole.add("past"); draw(); }]));
       text(calm, loaded && !all.length ? "No projects yet." : ""); cls(calm, "p-calm phone");
     }
     hide(calm, !calm.textContent); order(list, out); for (const [k, g] of groups) if (!out.includes(g)) groups.delete(k);
