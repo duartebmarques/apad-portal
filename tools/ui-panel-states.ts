@@ -22,7 +22,7 @@ export const STAGE_INIT = `(() => {
   const f = window.fetch; window.fetch = async (u, o) => { const q = String(u).split("?")[0], put = o && o.method && o.method !== "GET", ok = (j) => new Response(JSON.stringify(j), { status: 200, headers: { "content-type": "application/json" } });
     if (st.down) throw new TypeError("Failed to fetch"); if (put) st.posts.push([o.method, q, o.body || ""]);
     if (q === "/api/projects") return ok({ roots: ["/home/anna/Projects"], projects: st.projects }); if (q === "/api/sessions" && !put) return ok({ sessions: st.sessions }); if (q === "/api/usage") return ok(st.usage);
-    if (/^\\/api\\/sessions\\/[^/]+\\/(seen|kill|end)$/.test(q) || (put && /^\\/api\\/sessions\\/[^/]+$/.test(q))) return ok({ ok: true }); if (st.info && q === "/api/info") { const r = await f(u, o), j = await r.json(); return ok({ ...j, ...st.info }); }
+    if (/^\\/api\\/sessions\\/[^/]+\\/(seen|kill|end)$/.test(q) || (put && /^\\/api\\/sessions\\/[^/]+$/.test(q))) return ok({ ok: true }); if (st.info && q === "/api/info") { const r = await f(u, o), j = await r.json(); return ok({ ...j, claude: { ...j.claude, usable: true }, safety: j.safety && { ...j.safety, ask: [] }, ...st.info }); }
     if (q === "/api/conversations") return ok({ conversations: st.talk ? [{ id: "c0ffee00-0000-4000-8000-000000000001", title: st.talk, mtime: 0 }] : [], next: null });
     return f(u, o); };
 })()`;
