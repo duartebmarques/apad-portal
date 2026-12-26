@@ -20,7 +20,7 @@ import { until } from "./wait";
 import { HOMES, SCREEN, STAGE_INIT, staged } from "./ui-panel-states";
 import { LONG, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
-import { panelLost, barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, showPast, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
+import { panelLost, barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, showPast, hidePast, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off";
@@ -932,7 +932,7 @@ async function fullTour() {
 async function panelTour() {
   if (match && !Object.keys(HOMES).some((n) => match.test(`home-${n}`))) return;
   const s = await startServer(join(tmp, "stateP")), p = await b.page(s.url, STAGE_INIT); await p.waitFor(`window.apad&&window.apad.refresh&&!document.body.classList.contains('locked')`, 15000); await p.send("Emulation.setLocaleOverride", { locale: "en-GB" }); await p.reload(`window.apad&&!document.body.classList.contains('locked')`); await p.ev(SCREEN);
-  for (const [n, make] of Object.entries(HOMES)) await shoot(p, `home-${n}`, `the side panel: ${make().what}`, async (q) => { const r = await q.ev(staged(n)); if (r !== 1) throw new Error(`the panel's state ${n} could not be shown: ${r}`); await q.ev(`document.querySelector('#getstarted button[title^="Hide"]')?.click(); 1`); if (make().focus) { await q.ev(`document.getElementById('new-project').focus(); 1`); await q.key("Tab", { vk: 9 }); } });
+  for (const [n, make] of Object.entries(HOMES)) await shoot(p, `home-${n}`, `the side panel: ${make().what}`, async (q) => { await q.ev(hidePast); const r = await q.ev(staged(n)); if (r !== 1) throw new Error(`the panel's state ${n} could not be shown: ${r}`); await q.ev(`document.querySelector('#getstarted button[title^="Hide"]')?.click(); 1`); if (make().focus) { await q.ev(`document.getElementById('new-project').focus(); 1`); await q.key("Tab", { vk: 9 }); } });
   await p.close(); await stop(s);
 }
 /** D139 (e): the Work page, against projects of its own whose sessions ask, work and rest. */
