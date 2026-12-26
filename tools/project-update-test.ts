@@ -331,7 +331,7 @@ try {
     const f = join(d, "CLAUDE.md"), mine = "Playbook (defaults): /gone/agentic-pipeline-playbook — OUR OWN WORDS, see @/gone/agentic-pipeline-playbook/CORE.md first";
     writeFileSync(f, txt(f).replace(/^Playbook \(defaults\):.*$/m, mine).replace(/^(Playbook state: )/m, "$1MINE — ")); rmSync(join(d, "agent", "LEARNINGS.md")); g(d, "commit", "-qam", "ours");
     const pn = mk(), e = await pn.refresh(proj(d), { auto: false }), v = await pn.view(proj(d)), c = v.groups.choice.find((x) => x.id === "CLAUDE.md#playbook-defaults");
-    check("a line with a gone playbook folder: shown exactly as it stands in the file; the folder is named as what keeping it loses", c?.yours === mine && c?.stalePath === "/gone/agentic-pipeline-playbook" && /\/gone\/agentic-pipeline-playbook, which holds no playbook any more/.test(c?.loses ?? ""), c);
+    check("a line with a gone playbook folder: shown exactly as it stands in the file; the folder is named as what keeping it loses", c?.yours === mine && c?.stalePath === "/gone/agentic-pipeline-playbook" && /\/gone\/agentic-pipeline-playbook, which holds no rules any more/.test(c?.loses ?? ""), c);
     const toolText = [...v.groups.change, ...v.groups.kept, ...v.groups.choice].filter((i) => i.action !== "remove" && /--|run again|commit them|adoption-check|bin\/|update-project/.test(i.reason));
     check("no reason on the page carries a command or a program name of the playbook's tool", v.groups.choice.length === 2 && !toolText.length, { toolText, c: v.groups.choice.map((x) => x.reason) });
     const b0 = read(f)!, a = await pn.apply(proj(d), e.hash!, []), one = "ok" in a ? a.entry.last?.files.map((x) => x.path) : null;
@@ -531,7 +531,7 @@ try {
     check("... after an Undo: the change is saved, the update is not made again by itself", "ok" in sk && sk.entry.held && sk.entry.state === "can-update" && g(k, "log", "-1", "--format=%s").out === "chore: save changes to CLAUDE.md", sk);
     const r = fixture(AGES[0]); g(r, "remote", "add", "origin", "https://example.invalid/x.git"); await pu.refresh(proj(r), { auto: false }); const v = await pu.view(proj(r)), er = await pu.refresh(proj(r), { auto: true });
     const here = PB.split("\\").join("/");
-    check("a project with a server copy: before and after, one sentence says which files name this computer's playbook folder; without one nothing is said", !!v.pathNote && v.pathNote.includes("CLAUDE.md") && v.pathNote.includes(`will name the playbook's folder on this computer (${here})`) && !!er.last?.pathNote?.includes(here) && "ok" in s && s.entry.last?.pathNote === null, { v: v.pathNote, l: er.last?.pathNote });
+    check("a project with a server copy: before and after, one sentence says which files name this computer's playbook folder; without one nothing is said", !!v.pathNote && v.pathNote.includes("CLAUDE.md") && v.pathNote.includes(`will name the folder of APAD's rules on this computer (${here})`) && !!er.last?.pathNote?.includes(here) && "ok" in s && s.entry.last?.pathNote === null, { v: v.pathNote, l: er.last?.pathNote });
   }
 
   // ---- automatic updating off; no git; the cache; two projects at once ----
@@ -580,7 +580,7 @@ try {
     writeFileSync(join(evil, "bin", "update-project"), `open(${JSON.stringify(marker)}, "w").write("ran")\n`);
     const d2 = fixture(AGES[0]); writeFileSync(join(d2, "CLAUDE.md"), `# x\nPlaybook (defaults): ${evil.split("\\").join("/")} — core rules\n`); g(d2, "commit", "-qam", "evil");
     const e2 = await pu.refresh(proj(d2), { auto: true });
-    check("a playbook that is neither this APAD's nor another APAD folder's: its tool is never run; a plain sentence names the switch", e2.state === "other-playbook" && !existsSync(marker) && /switch it to this APAD's playbook/.test(e2.sentence ?? ""), e2);
+    check("a playbook that is neither this APAD's nor another APAD folder's: its tool is never run; a plain sentence names the switch", e2.state === "other-playbook" && !existsSync(marker) && /switch it to this APAD's rules/.test(e2.sentence ?? ""), e2);
   }
 
   // ---- friction 1-5: the integration on a folder already set up hands over: no branch, no worktree, no full adoption ----

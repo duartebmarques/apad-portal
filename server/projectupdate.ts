@@ -100,7 +100,7 @@ const follow = (by: By, when: string) => (by === "auto" ? `APAD updates this pro
 const opWait = (op: string, name: string, by: By) => `${op} is in progress in ${name}. ${follow(by, "it is finished or cancelled")}`;
 /** waits the change key cannot see ending: checked again on a timer */
 const UNSEEN = new Set<Cause | null>(["lock", "turn", "identity", "stopped", "history"]);
-const NO_ANSWER = "the playbook's tool gave no answer";
+const NO_ANSWER = "the tool that updates the rules gave no answer";
 const UNREAD = "APAD starts no git there: ";
 const LOCK_WAIT = `Another update of this project's rules files is running, or one was stopped a moment ago. ${AGAIN}`;
 const LOCK_HAND = "Another update of this project's rules files is running, or one was stopped a moment ago. Try again in a minute.";
@@ -114,7 +114,7 @@ function failWhy(raw: string, file = "its files"): string {
   if (/EBUSY|being used by another process|sharing violation/i.test(raw)) return `another program has ${file} open. Close it there, then press Check now.`;
   if (/bytes changed since|became a link/.test(raw)) return `${file} changed while APAD was writing. Press Check now to try again.`;
   if (/timed out/.test(raw)) return "it took longer than two minutes, which a slow or unplugged disk can cause. Press Check now to try again.";
-  return "the playbook's tool stopped with an error (the details are in APAD's log). Press Check now to try again; updating APAD brings a newer tool.";
+  return "the tool that updates the rules stopped with an error (the details are in APAD's log). Press Check now to try again; updating APAD brings a newer tool.";
 }
 
 /** The same words where Undo, not Check now, tries again. */
@@ -384,10 +384,10 @@ function lockHeld(dir: string): boolean {
 // ---------------- the tool's words, made the page's ----------------
 /** An item's reason without the tool's own commands and file names (D124 (d)): what the portal may show. */
 function plainReason(i: Item): string {
-  if (i.action === "choice") return i.kind === "import" ? `Claude Code reads ${i.path} and not AGENTS.md, which holds the playbook's lines, so its sessions here load no playbook rules; the new text adds the line \`${i.new}\` to ${i.path}, which loads AGENTS.md there`
-    : i.stalePath ? `You changed this line, and the folder it names (${i.stalePath}) holds no playbook any more; the new text names the right folder`
-    : / starts with a list dash/.test(i.reason) ? "Your line holds the whole current line and more, but starts with a list dash, which hides it from the playbook's checks; the new text removes the dash and keeps your words"
-    : "You changed this line; the playbook has a newer text for it";
+  if (i.action === "choice") return i.kind === "import" ? `Claude Code reads ${i.path} and not AGENTS.md, which holds the lines of APAD's rules, so its sessions here load no rules; the new text adds the line \`${i.new}\` to ${i.path}, which loads AGENTS.md there`
+    : i.stalePath ? `You changed this line, and the folder it names (${i.stalePath}) holds no rules any more; the new text names the right folder`
+    : / starts with a list dash/.test(i.reason) ? "Your line holds the whole current line and more, but starts with a list dash, which hides it from the checks; the new text removes the dash and keeps your words"
+    : "You changed this line; APAD has a newer text for it";
   if (i.kind === "retired-line" || i.action === "remove") return i.reason;
   return i.reason.replace(/ \(uncommitted changes in this file: commit them, then run again\)/, " (it has a change that is not saved to the project's history yet)").replace(/: --take .*?(?=;|$)/g, "")
     .replace(/,? then run again/g, ", then press Check now").replace(/\(run again\)/g, "").replace(/ and adoption-check A4 fails,/, ",").replace(/so bin\/route-gate does not change it/, "so APAD does not change it").replace(/ \(bin\/(?:route-gate|record)\)/, "");
@@ -421,9 +421,9 @@ function checkWhy(p: Proj, err: string): { cause: Cause; why: string } {
   }
   if (err.startsWith(UNREAD)) return { cause: "git-read", why: `${err}. Ask a session in ${p.name} to look at that, ${again}` };
   if (/git status fails/.test(err)) return { cause: "git-read", why: /dubious ownership/.test(err) ? `its folder belongs to another user of this computer, so git does not read it. Make your user the owner of the folder, ${again}` : `git could not read the project's state. Ask a session in ${p.name} to run a git status and mend what it reports, ${again}` };
-  if (/is missing next to this tool/.test(err)) return { cause: "playbook", why: `a file of the playbook itself is missing. Get the newer playbook in APAD menu → Rules for Claude, or update APAD, ${again}` };
+  if (/is missing next to this tool/.test(err)) return { cause: "playbook", why: `a file of APAD's rules is missing. Update APAD, ${again}` };
   if (err === NO_ANSWER) return { cause: "tool", why: `${NO_ANSWER}; the computer may be very busy. Press Check now to try again.` };
-  return { cause: "tool", why: "the playbook's tool stopped with an error (the details are in APAD's log). Press Check now to try again; updating APAD brings a newer tool." };
+  return { cause: "tool", why: "the tool that updates the rules stopped with an error (the details are in APAD's log). Press Check now to try again; updating APAD brings a newer tool." };
 }
 
 /** Test switch: this process ends here as if killed (the steps an update can be cut off between). */
@@ -535,7 +535,7 @@ export class ProjectUpdates {
         const raw = Buffer.from(L[i.line - 1]?.[0] ?? "", "latin1").toString("utf8"), at = raw.replace(/^- /, "");
         if (raw) i.yours = raw;
         const p = at.startsWith(DEFAULTS) ? pathIn(at) : "";
-        if (p && !isPb(expand(p, dir))) { i.stalePath = p; i.loses = `the playbook's core rules: your line names the folder ${p}, which holds no playbook any more, so sessions here cannot load them`; }
+        if (p && !isPb(expand(p, dir))) { i.stalePath = p; i.loses = `the rules: your line names the folder ${p}, which holds no rules any more, so sessions here cannot load them`; }
       }
       i.reason = plainReason(i);
     }
@@ -584,8 +584,8 @@ export class ProjectUpdates {
     if (!maybeSetUp(p.path)) return this.publish(base);
     const ch = playbookFor(p.path, this.o.pb());
     if (!ch.pb) return this.publish({ ...base, state: "other-playbook", playbook: ch.at, sentence: ch.kind === "too-old"
-      ? `This project uses the playbook of another APAD folder (${ch.at}), which is too old to update projects: update that APAD, or switch this project to this APAD's playbook (APAD menu → Rules for Claude).`
-      : `This project uses the playbook at ${ch.at}, whose tools APAD does not run: to have its rules files updated, switch it to this APAD's playbook (APAD menu → Rules for Claude).` });
+      ? `This project uses the rules of another APAD folder (${ch.at}), which is too old to update projects: update that APAD, or switch this project to this APAD's rules (APAD menu → Rules for Claude).`
+      : `This project uses the rules at ${ch.at}, whose tools APAD does not run: to have its rules files updated, switch it to this APAD's rules (APAD menu → Rules for Claude).` });
     let plan = await this.plan(p.path, ch.pb, !!o.force);
     if (o.force) this.failed.delete(p.path);
     let entry = this.judge(p, ch.pb, plan);
@@ -730,7 +730,7 @@ export class ProjectUpdates {
   private async pathNote(dir: string, files: string[], will: boolean, value = pointerOf(dir)?.value): Promise<string | null> {
     if (!value || !files.length || !(isAbsolute(value) || value.startsWith("~")) || !(await git(dir, ["config", "--get-regexp", "^remote\\..*\\.url$"])).out.trim()) return null;
     const ign = new Set((await git(dir, ["check-ignore", "--", ...files])).out.split("\n")), f = files.filter((x) => !ign.has(x));
-    return f.length ? `${listNames(f)} ${will ? "will name" : f.length === 1 ? "names" : "name"} the playbook's folder on this computer (${value}). This project has a copy on a git server, so others who get it see that path; on their computers it leads nowhere until an APAD there puts in its own.` : null;
+    return f.length ? `${listNames(f)} ${will ? "will name" : f.length === 1 ? "names" : "name"} the folder of APAD's rules on this computer (${value}). This project has a copy on a git server, so others who get it see that path; on their computers it leads nowhere until an APAD there puts in its own.` : null;
   }
 
   /** What stops APAD from writing now, or null: what it is, what the user can do, what APAD does. */
@@ -775,7 +775,7 @@ export class ProjectUpdates {
     }
     if (waitFiles.length) {
       const one = waitFiles.length === 1, its = one ? "that change is" : "those changes are", due = items.some((i) => CHANGE.has(i.action));
-      return wait("unsaved", `${listNames(waitFiles)} in ${p.name} ${one ? "has a change that is" : "have changes that are"} not saved to the project's history yet, so APAD leaves ${one ? "it" : "them"} alone. ${!due ? `A line of the playbook's that you changed needs your choice once ${its} saved or taken back.` : by === "held" ? "You undid this update, so APAD leaves it to you: save the change first, then press Update rules."
+      return wait("unsaved", `${listNames(waitFiles)} in ${p.name} ${one ? "has a change that is" : "have changes that are"} not saved to the project's history yet, so APAD leaves ${one ? "it" : "them"} alone. ${!due ? `A line of APAD's rules that you changed needs your choice once ${its} saved or taken back.` : by === "held" ? "You undid this update, so APAD leaves it to you: save the change first, then press Update rules."
         : by === "off" ? "Automatic updating is off: save the change first, then press Update rules." : `The update follows by itself once ${its} saved or taken back.`}`);
     }
     if (q && (dirty.length || ((e.counts.change || n) && !e.held))) return wait("history", `APAD could not save its own change to ${p.name}'s rules files in the project's history yet${/in use by another git/.test((q.kind === "undo" ? rec.last?.undone?.note : rec.last?.note) ?? "") ? ": another git program is using the project" : ""}. It tries again by itself; nothing you wrote is affected.`);
@@ -815,7 +815,7 @@ export class ProjectUpdates {
   apply(p: Proj, hash: string, take: string[]): Promise<{ ok: true; entry: Entry } | { changed: true; entry: Entry } | { error: string; status: number }> {
     return this.serial(p.path, async () => {
       const ch = playbookFor(p.path, this.o.pb());
-      if (!ch.pb) return { error: "APAD does not update this project's rules files: it uses another playbook.", status: 409 };
+      if (!ch.pb) return { error: "APAD does not update this project's rules files: it uses other rules.", status: 409 };
       const s = await this.settle(p.path, ch.pb);
       if (s.state === "wait") return { error: s.hand, status: 409 };
       if (s.state === "failed") return { error: s.sentence, status: 500 };

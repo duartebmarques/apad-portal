@@ -67,7 +67,7 @@ line(true, "bun", `${Bun.version} (${vendored ? `this folder's own: ${join("runt
 { // D77: the folder starts on both systems (quiet when it does: one passed check)
   const R = await import("./runtimes"), st = R.runtimeState(), miss = (["linux", "windows"] as const).filter((x) => !st[x].present).map(R.SYS_NAME);
   if (!miss.length) line(true, "systems", "Ready for Linux and Windows: a copy of this folder starts on either, also without internet");
-  else line("warn", "systems", `Not ready for ${miss.join(" and ")} yet. APAD adds the files ${miss.join(" and ")} needs (about 55 MB) by itself the next time this computer is online`, miss.includes(R.SYS_NAME(R.OTHER)) ? "task:runtime-keep" : undefined, true);
+  else line("warn", "systems", `${miss.length * 55} MB still to fetch for ${miss.join(" and ")}, by itself when online`, undefined, true);
   runtimeReport = R.report();
   if (st.oldClaude.length) line("warn", "old claude", `This folder still holds an old copy of Claude Code (about ${st.oldClaudeMB} MB) that APAD no longer uses. Claude Code now comes from Anthropic's installer and updates itself; removing the copy frees that space`, "task:remove-old-claude", true);
 }
