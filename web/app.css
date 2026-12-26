@@ -563,7 +563,7 @@ dialog ul { padding-left: 18px; }
 @media (max-width: 720px), (pointer: coarse) { dialog button, #launch details > summary { min-height: 44px; } }
 /* D76: the Health busy sign */
 @keyframes spin { to { transform: rotate(360deg); } }
-#health li .fix, #health-ok li .fix, #health-opt li .fix { flex: none; margin-left: auto; }
+#health li .fix, #health-ok li .fix, #health-opt li .fix { flex: none; } /* at the right of its text, on a phone below it on the same edge */
 ol.steps { margin: 6px 0 8px; padding-left: 22px; } ol.steps li { margin: 10px 0; font-size: 13px; line-height: 1.45; }
 #menu ol.steps li { display: list-item; padding: 0; justify-content: initial; }
 #token-paste { flex: 1 1 16em; padding: 6px; }
@@ -672,7 +672,7 @@ dialog#artview [hidden] { display: none !important; }
 
 .av-msg { margin: 24px auto; padding: 0 16px; max-width: 40em; font-size: 14px; color: var(--dim); }
 .av-msg p { margin: 0 0 12px; }
-.av-msg.err { color: var(--fg); }
+dialog#artview .art-note { margin: 24px auto; width: calc(100% - 32px); }
 .av-note { margin: 0; padding: 4px 12px; font-size: 12px; color: var(--dim); flex: none; }
 /* light, whatever the portal's scheme: a page or text that follows the colour scheme would otherwise draw light text on the white frame */
 #artview-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; color-scheme: light; }
@@ -929,14 +929,13 @@ body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: d
 /* one task's page: its way as an orbit (web/orbit.js) */
 .work-task { padding: 0; }  .work-in { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 44px; padding: 10px 12px; text-align: left; line-height: 1.35; } .work-in:hover { background: var(--hover); }
 .work-in::after { content: "\203a" / ""; flex: none; color: var(--dim); font-size: 18px; line-height: 1; } .work-task > .work-open { margin-right: 12px; }
-.work-plan { padding: 0; font-weight: 600; text-align: left; text-decoration: underline; text-decoration-color: var(--field); text-underline-offset: 3px; }
 #work .ok { color: var(--ok); } #work .bad { color: var(--bad); }
 .work-where { margin: 6px 0 0; font-size: 15px; line-height: 1.5; } .work-now { display: flex; align-items: flex-start; gap: 12px; margin-top: 6px; } .work-now .work-where { flex: 1; min-width: 0; margin: 0; } .work-where .work-beside { display: block; } .work-again { flex: none; } .work-small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 10px 0; font-size: 15px; line-height: 1.45; } .work-small > span { min-width: 0; } .work-small .work-open { min-height: 34px; }.work-act { margin: 10px 0; } .work-act .work-open { min-height: 34px; } #work .work-key { margin: 12px 0 0; font-size: 13.5px; line-height: 1.45; } #work .work-does { color: var(--fg2); } #work .work-more { margin: 4px 0 0; max-width: 70ch; font-size: 14px; } .work-none { margin: 20px 0 0; }
 .work-kin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; } .work-kin .work-all { max-width: 100%; text-align: left; }
 .work-map { margin-top: 12px; padding: 8px 0; }
 #work-orbit { display: block; width: 100%; height: auto; margin: 0 auto; } #work-orbit.tall { max-width: 460px; }
 #work-orbit text { fill: var(--fg); font-size: 14px; text-anchor: middle; pointer-events: none; } #work-orbit .who { font-size: 13px; font-weight: 600; } #work-orbit .sub { fill: var(--fg2); font-size: 13px; }
-#work-orbit .note { font-size: 13px; fill: var(--fg2); } #work-orbit .tight { font-size: 12px; } #work-orbit .way { font-size: 13px; paint-order: stroke; stroke-width: 4px; stroke-linejoin: round; } #work-orbit .way.no { fill: var(--bad); } #work-orbit .way.hint { fill: var(--fg2); font-size: 12.5px; }
+#work-orbit .note { font-size: 13px; fill: var(--fg2); } #work-orbit.tall .node text { font-size: 13px; } /* one size, so that the longest name fits */ #work-orbit .node .tight { font-size: 12px; } #work-orbit .way { font-size: 14px; } #work-orbit .patch { fill: var(--page); } #work-orbit .way.no { fill: var(--bad); } #work-orbit .way.hint { fill: var(--fg2); }
 #work-orbit .node { cursor: pointer; outline: none; } #work-orbit .hit { fill: transparent; }
 #work-orbit .wire { fill: none; stroke-width: 1.5; } #work-orbit .wire.faint { stroke-dasharray: 3 6; }
 #work-orbit .belt { fill: none; stroke-width: 5; opacity: .55; } #work-orbit .dusk { fill: none; opacity: .45; }
@@ -952,7 +951,7 @@ body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: d
 .work-fold { margin-top: 16px; } .work-fold summary { padding: 10px 0; cursor: pointer; color: var(--fg2); font-size: 14px; }
 .work-steps { margin: 0; padding: 0 0 0 28px; columns: 2 340px; column-gap: 32px; font-size: 14px; line-height: 1.4; } .work-steps li { break-inside: avoid; padding: 6px 0; } .work-steps li::marker { color: var(--dim); }
 @media (max-width: 720px) { #work-body { margin: 0 -16px; padding: 0 16px; } .work-map { margin-left: -16px; margin-right: -16px; } }
-@media (max-width: 720px), (pointer: coarse) { .work-plan, .work-act .work-open, .work-small .work-open, .work-task > .work-open, .work-fold summary { min-height: 44px; } .work-task > .work-open { min-width: 44px; } }
+@media (max-width: 720px), (pointer: coarse) { .work-act .work-open, .work-small .work-open, .work-task > .work-open, .work-fold summary { min-height: 44px; } .work-task > .work-open { min-width: 44px; } }
 }
 
 /* ==== how the parts look: colours, corners, buttons, fields, notices, sizes of text. These rules stand outside the layer
@@ -968,9 +967,9 @@ body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: d
 [hidden] { display: none !important; }
 
 /* ---- buttons: the one leading (lime), ordinary, one that takes something away, resting, busy. Rows that open something are no buttons ---- */
-:where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .home-btn, .home-chip, .u-help, .work-open, .work-all, .av-links a, #keys button, #selview .sv-bar button, #gh-code button, #login button, #launch-work, #gs-chip, a.s-link, a.rep-pv-issue, .notes-a.primary):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-plan, .work-card, .rep-update, .rep-pv-copy, .act)) {
+:where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .home-btn, .home-chip, .u-help, .work-open, .work-all, .av-links a, #keys button, #selview .sv-bar button, #gh-code button, #login button, #launch-work, #gs-chip, a.s-link, a.rep-pv-issue, .notes-a.primary):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-card, .rep-update, .rep-pv-copy, .act)) {
   background: var(--btn); color: var(--fg); border-radius: var(--r-s); font-size: 14px; line-height: 20px; font-weight: 600; min-height: 32px; padding: 6px 14px; text-decoration: none; }
-:where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .home-btn, .home-chip, .u-help, .work-open, .work-all, .av-links a, #keys button, #selview .sv-bar button, #gh-code button, #launch-work, #gs-chip):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-plan, .work-card, .rep-update, .rep-pv-copy, .act)):hover { background: var(--btn2); transition: background .15s; }
+:where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .home-btn, .home-chip, .u-help, .work-open, .work-all, .av-links a, #keys button, #selview .sv-bar button, #gh-code button, #launch-work, #gs-chip):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-card, .rep-update, .rep-pv-copy, .act)):hover { background: var(--btn2); transition: background .15s; }
 :is(button, a, .work-open):is(.primary, .s-link), a.rep-pv-issue, .banner-act:not(.quiet), #gh-code #gh-code-go, #login button { background: var(--accent); color: var(--on-accent); }
 :is(button, a):is(.primary, .s-link):hover, a.rep-pv-issue:hover, .banner-act:not(.quiet):hover, #gh-code #gh-code-go:hover, #login button:hover, button.work-card:hover .work-open.primary { background: var(--accent2); }
 button.danger.danger { background: var(--danger); color: var(--on-danger); } button.danger.danger:hover { background: var(--danger2); }
@@ -984,7 +983,7 @@ button.busy::after, #updnote.n-busy .un-h::after, #menu .h-busy::after { content
 :is(dialog button, .home-btn, .home-chip, .banner-act, .fix, .n-fix, .work-open, .work-all):not(:disabled, .m-go, .act, .b-row, .art-row, .notes-row, .work-in, .work-card):active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { button.busy::after { animation: none; } button:active { transform: none !important; } }
 @media (max-width: 720px), (pointer: coarse) {
-  :where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .home-btn, .home-chip, .u-help, .work-open, .work-all, .av-links a, #gh-code button, #login button, #selview .sv-bar button, #launch-work, a.s-link, a.rep-pv-issue, .notes-a.primary):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-plan, .work-card, .rep-update, .rep-pv-copy, .act)) { min-height: 44px; border-radius: var(--r-m); padding: 6px 16px; }
+  :where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .home-btn, .home-chip, .u-help, .work-open, .work-all, .av-links a, #gh-code button, #login button, #selview .sv-bar button, #launch-work, a.s-link, a.rep-pv-issue, .notes-a.primary):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-card, .rep-update, .rep-pv-copy, .act)) { min-height: 44px; border-radius: var(--r-m); padding: 6px 16px; }
   :is(a.s-link, a.rep-pv-issue, .notes-a.primary) { padding-block: 12px; }
 }
 /* back: an arrow and its word, in the second colour, the same on every page */
@@ -995,7 +994,8 @@ button.busy::after, #updnote.n-busy .un-h::after, #menu .h-busy::after { content
 /* ---- the drawn signs (index.html holds the set; those a rule sets stand here) ---- */
 .ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vertical-align: -5px; }
 .ic.s { width: 16px; height: 16px; vertical-align: -3px; }
-.un-h::before, .b-row.b-dir::before, .work-in::after { background: currentColor; mask: var(--sign) center / contain no-repeat; content: ""; flex: none; display: inline-block; width: 20px; height: 20px; }
+/* a link in a text: one look everywhere */ :where(a) { color: var(--fg); }
+.un-h::before, .b-row.b-dir::before, .work-in::after, #art-list .art-row::after { background: currentColor; mask: var(--sign) center / contain no-repeat; content: ""; flex: none; display: inline-block; width: 20px; height: 20px; }
 .b-row { display: flex; align-items: center; gap: 8px; } .b-row.b-dir::before { --sign: var(--s-folder); color: var(--dim); } .work-in::after { --sign: var(--s-go); color: var(--field); }
 .un-h::before { display: none; } .n-ok .un-h::before { --sign: var(--s-tick); display: inline-block; margin-right: 6px; vertical-align: -4px; }
 
@@ -1083,7 +1083,7 @@ dialog { border: 0; border-radius: var(--r-l); background: var(--panel); color: 
 dialog h2, #launch h2, #newproj h2, #rules h2, #repoint h2, #suggest h2, #task-confirm h2, #browse h2 { font-size: 18px; line-height: 24px; font-weight: 700; margin: 0 0 8px; } dialog :is(h3, .notes-g), #home h3, #launch h3, #menu .notes-g { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dim); }
 dialog :is(p, .dim, small, label, summary, li), #home :is(p, small) { font-size: 13px; line-height: 18px; } dialog :is(.dim, small, label, summary) { color: var(--fg2); } :is(#ask, #task-confirm, #safe) :is(p:not(.dim), li) { font-size: 14px; line-height: 20px; }
 dialog .row.end { margin-top: 20px; } dialog ul { border: 0; } dialog :is(b, strong) { font-weight: 600; }
-@media (max-width: 720px) { dialog { padding: 20px; } :is(#ask, #task-confirm, #safe, #newproj, #browse) .row.end > button { flex: 1 1 0; } }
+@media (max-width: 720px) { dialog { padding: 20px; } :is(#ask, #task-confirm, #safe, #newproj, #browse) .row.end > button { flex: 1 1 0; min-width: fit-content; } #safe .row.end:has(> #safe-back:not([hidden])) { flex-direction: column; align-items: stretch; } #safe .row.end:has(> #safe-back:not([hidden])) > button { flex: none; } } /* three long labels stand one below the other */
 pre, #launch-cmd, #launch-block, #task-line, #repoint ul, #launch ul, #browse-list { background: var(--bg); border-radius: var(--r-s); padding: 10px 12px; font-size: 12px; line-height: 16px; color: var(--fg2); } #selview pre { border-radius: 0; background: none; padding: 4px 0 0 6px; line-height: normal; color: var(--fg); }
 #launch ul, #browse-list { padding: 4px; font-size: 14px; } .b-row, #launch ul button { border-radius: 6px; font-size: 14px; } #launch ul button:not(:disabled) { background: none; font-weight: 400; } #launch ul button:hover { background: var(--hover); } /* a list of conversations is a list, not a stack of buttons */
 details.adv { margin-top: 20px; padding-top: 0; } #launch-work { font-weight: 400; min-height: 44px; } #launch-work small { color: var(--fg2); }
@@ -1106,7 +1106,7 @@ dialog#menu, dialog#work, dialog#artview { padding: 0; } dialog#work, dialog#art
 #menu :is(.rep-card, .rep-pv) { background: var(--raised); border-radius: var(--r); padding: 16px; } #menu :is(.rep-first, .rep-pv .rep-pv-was, .rep-pv .rep-pv-to.private) { padding-left: 0; } #rep-consent, #menu .rep-pv .rep-pv-to, .rep-t, .notes-n, #art-list .art-t { font-size: 14px; line-height: 20px; } #rep-consent dt { color: var(--fg2); }
 @media (max-width: 720px) { #menu .rep-pv > .row.end { background: var(--raised); margin: 0 -16px -16px; padding: 8px 16px 16px; border-radius: 0 0 var(--r) var(--r); } }
 .tag, .rd-chip, .rep-st, #art-list .art-badge { padding: 0; background: none; color: var(--dim); } .rep-st, #art-list .art-badge { font-size: 13px; line-height: 18px; color: var(--fg2); } .rep-st.warn, #art-list .art-badge:not(.local), .rd-need .rd-chip, .rd-chip.rd-need, .tag.pb-uncommitted { color: var(--warn); font-weight: 600; } .tag.pb-missing, .rd-bad .rd-chip, .rd-chip.rd-bad { color: var(--bad); font-weight: 600; } .rd-ready .rd-chip, .rd-chip.rd-ready { color: var(--fg2); }
-#menu .notes-row, #art-list .art-row { border-radius: var(--r-s); } .notes-left details { padding: 0; }
+#menu .notes-row, #art-list .art-row { border-radius: var(--r-s); } #art-list .art-row { position: relative; width: calc(100% + 24px); margin-inline: -12px; padding: 9px 40px 9px 12px; border-radius: var(--r-m); } #art-list .art-row::after { --sign: var(--s-go); position: absolute; right: 10px; top: calc(50% - 10px); color: var(--field); } .notes-left details { padding: 0; }
 #rules .ri { background: var(--raised); border-radius: var(--r-m); padding: 12px 14px; } #rules .ri-opt { background: var(--float); border-radius: var(--r-s); padding: 10px 12px; font-size: 14px; line-height: 20px; } #rules .ri-opt:has(input:checked) { background: var(--picked); } #rules .ri-opt small { color: var(--fg2); } #rules .ri-opt:has(input:checked) small { color: var(--picked-fg2); } #rules .ri-why { opacity: 1; } #rules :is(.rg-path, .rr-path) { padding-left: 0; }
 #rules #rules-btns { background: var(--panel); bottom: -20px; padding: 12px 0 4px; box-shadow: 0 -14px 12px -2px var(--panel); } @media (max-width: 720px) { #rules #rules-btns button { padding: 6px 8px; white-space: nowrap; } }
 
@@ -1120,30 +1120,35 @@ dialog#menu, dialog#work, dialog#artview { padding: 0; } dialog#work, dialog#art
 #work-scroll { background: var(--page); } #work-page { font-size: 14px; padding: 20px 14px 32px; } #work-body { padding: 0; }
 @media (min-width: 721px) { #work-scroll { margin: 0 8px 8px; border-radius: var(--r); } } @media (max-width: 720px) { #work { --out: 12px; } #work-page { padding: 12px 8px 28px; } #work-body { margin: 0 -8px; padding: 0 8px; } }
 #work .work-line { color: var(--fg); } #work h4 { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dim); margin: 24px 0 8px; } #work .work-wait h4 { color: var(--warn); } .work-cols h4 { padding-bottom: 0; } #work small { font-size: 13px; line-height: 18px; color: var(--fg2); }
-#work #work-body > :not(.work-wait, .work-cols, .work-parts, .work-map, .work-say.chosen, .work-lost), #work :is(.work-wait, .work-cols, .work-parts) > h4, #work .work-cols h4, .work-rows > .work-all, #work-loading { margin-inline: var(--out); }
+#work #work-body > :not(.work-wait, .work-cols, .work-plans, .work-parts, .work-map, .work-say.chosen, .work-lost), #work :is(.work-wait, .work-cols, .work-parts, .work-plans) > h4, #work .work-cols h4, .work-rows > .work-all, #work-loading { margin-inline: var(--out); }
 #work .work-cols h4 { margin-bottom: 0; } .work-rows { gap: 0; } .work-wait .work-rows { gap: 8px 16px; } .work-parts .work-ask { margin-block: 4px; } .work-rows > .work-all { margin-top: 8px; }
 .work-card { background: none; border-radius: var(--r-m); padding: 12px var(--out); line-height: 20px; } body:not(.offline) :is(button.work-card, .work-in):hover { background: var(--hover); }
-.work-in { border-radius: inherit; padding: 12px var(--out); } .work-in:hover { background: none; } .work-task { padding: 0; } .work-task > .work-open { margin-right: var(--out); }
-:is(.work-wait .work-card, .work-ask) { background: var(--warn-bg); border-radius: var(--r); } body:not(.offline) :is(.work-wait button.work-card, .work-ask .work-in):hover { background: var(--warn-bg2); } #work :is(.work-wait, .work-ask) :is(.work-need, small) { color: var(--fg); } #work .work-ask > .work-open { margin: 0 var(--out) 14px; }
+.work-in { border-radius: inherit; padding: 12px var(--out); line-height: 20px; } .work-in:hover { background: none; } .work-task { padding: 0; } .work-task > .work-open { margin-right: var(--out); }
+:is(.work-wait .work-card, .work-ask) { background: var(--warn-bg); border-radius: var(--r); } body:not(.offline) :is(.work-wait button.work-card, .work-ask .work-in):hover { background: var(--warn-bg2); } #work :is(.work-wait, .work-ask) :is(.work-need, small) { color: var(--fg); } #work .work-ask > .work-open { margin: 0 var(--out) 14px; } #work button.work-ask { padding-bottom: 14px; } #work button.work-ask > .work-open { margin: 12px 0 0; }
 body.offline #work .work-open { background: var(--off); color: var(--rest, var(--dim)); }
 .work-map { background: none; border-radius: 0; margin-top: 4px; padding: 0 0 8px; } @media (max-width: 720px) { .work-map { margin: 14px -8px 0; } }
-.work-say.chosen { bottom: 8px; background: var(--raised); border-radius: var(--r); padding: 10px var(--out) 12px; box-shadow: 0 0 0 8px var(--page); /* the drawing ends before it, nothing shows at its corners */ } .work-inside li > span { background: none; padding: 7px 0; } .work-inside li > button { border-radius: var(--r-m); }
-#work :is(.work-where, .work-small) { font-size: 14px; } #work .work-key { font-size: 13px; color: var(--fg2); } #work .work-sayhead h4 { color: var(--fg); font-size: 14px; margin: 0; }
-#work .work-line > span { display: inline-block; } #work :is(.work-lost, .art-note) { padding-inline: var(--out); } @media (max-width: 720px), (pointer: coarse) { .work-plan { margin-block: -12px; } } /* its height is for the finger, not for the list */
+.work-say.chosen { --btn: #22261f; --btn2: #30352b; --fg2: var(--picked-fg2); --dim: var(--picked-fg2); --field: #9aa191; bottom: 8px; display: flex; flex-direction: column; overflow: visible; margin-top: 14px; background: var(--picked); border-radius: var(--r); padding: 10px var(--out) 12px; box-shadow: 0 0 0 8px var(--page); /* the drawing ends before it, nothing shows at its corners */ } .work-say.chosen .work-told { min-height: 0; overflow-y: auto; }
+/* a chosen station and what it tells are one: the same lighter ground, and the panel points at it */ .work-say.chosen::before { content: ""; position: absolute; bottom: 100%; left: clamp(28px, var(--at, 50%), calc(100% - 28px)); translate: -50% 0; border: 9px solid transparent; border-top: 0; border-bottom: 8px solid var(--picked); }
+#work .work-role { color: var(--role, inherit); } #work .work-say.chosen .work-role { color: color-mix(in srgb, var(--role) 80%, #fff); } #work-orbit .who { fill: var(--role); } #work-orbit .pick .who { fill: color-mix(in srgb, var(--role) 80%, #fff); } .work-inside li > span { background: none; padding: 7px 0; } .work-inside li > button { border-radius: var(--r-m); }
+#work :is(.work-where, .work-small) { font-size: 14px; } .work-signs { margin-top: 8px; } #work .work-key { margin: 0; max-width: 96ch; font-size: 13px; color: var(--fg2); } #work .work-sayhead h4 { color: var(--fg); font-size: 14px; margin: 0; }
+#work .work-line > span { display: inline-block; } #work :is(.work-lost, .art-note) { padding-inline: var(--out); }
 /* lines of like length instead of one word left over */ #work :is(.work-line, .work-where, .work-small > span, .work-key, .work-more) { text-wrap: balance; }
-#work .work-more { margin-top: 8px; max-width: 96ch; } .work-parts .work-rows { max-width: 640px; } .work-wait .work-rows { align-items: start; }
+#work .work-more { margin-top: 8px; max-width: 96ch; } .work-parts .work-rows { max-width: 640px; } .work-wait .work-rows { align-items: stretch; }
+/* what has no page is quieter than what opens */ #work :is(.work-plans li > b, div.work-card:not(.work-task) b) { font-weight: 400; color: var(--fg2); } #work :is(.work-plans li > small, div.work-card:not(.work-task) small):not(.work-need) { color: var(--dim); } #work .work-plans { max-width: calc(70ch + 2 * var(--out)); } #work .work-plans li { padding: 0; } #work .work-plans li:not(:has(> .work-card)) { padding: 8px var(--out); } #work .work-plans .work-in { padding-block: 8px; }
+body.offline #work .work-in[data-live], body.offline #work .work-in[data-live]:hover { background: none; color: var(--dim); } body.offline #work .work-in[data-live]::after { visibility: hidden; }
+/* the focus is set by the page: its ring shows only while the keyboard is used, and on a title never */ #work :is(h2, h3):focus-visible, #work:not(.keys) :focus-visible { outline: none; }
 #work .now { color: var(--fg); font-weight: 600; } #work .need:not(.node) { color: var(--warn); font-weight: 600; } .work-steps li > span { font-weight: 600; }
 
 /* the drawing (web/orbit.js). A station's ground says how it went, a ring where the task is: light = now, amber = it waits for the person,
    amber and dashed = stopped or no sign. Who works there has a colour of its own, never one of these */
 #work-orbit { --st: #22261f; --st-past: #1b1f18; --st-been: #30352b; --st-ok: #2b3a18; --st-back: #4d2a20; --way: #687060; --way-back: #925a49; overflow: visible; }
-#work-orbit .way { stroke: var(--page); } #work-orbit .back .note { fill: var(--danger); }
+#work-orbit .back .note { fill: var(--danger); }
 #work-orbit .sh { fill: var(--st); stroke: none; stroke-width: 2.5; } #work-orbit .been .sh { fill: var(--st-been); stroke: none; } #work-orbit .past .sh { fill: var(--st-past); stroke: none; } #work-orbit .past text { opacity: 1; fill: var(--dim); }
 #work-orbit .ok .sh { fill: var(--st-ok); stroke: none; } #work-orbit .back .sh { fill: var(--st-back); stroke: none; }
 #work-orbit .cur .sh { fill: var(--st-been); stroke: var(--fg); } #work-orbit :is(.need, .halt, .mute) .sh { fill: var(--warn-bg); stroke: var(--warn); } #work-orbit :is(.halt, .mute) .sh { stroke-dasharray: 7 5; }
 #work-orbit :is(.next, .wait, .unsure) .sh { stroke: var(--field); stroke-width: 2; }
 #work-orbit :is(.ring, .gap) { display: none; fill: none; stroke: var(--fg); stroke-width: 10; pointer-events: none; } #work-orbit .gap { stroke: var(--page); stroke-width: 6; }
-#work-orbit :is(.pick, .node:focus-visible) :is(.ring, .gap) { display: inline; } #work-orbit .node:focus-visible .ring { stroke: var(--accent); } #work-orbit .node:focus-visible { outline: none; } /* its ring is drawn, one is enough */
+#work.keys #work-orbit .node:focus-visible :is(.ring, .gap) { display: inline; } #work-orbit .node.pick .sh { fill: var(--picked); } #work-orbit .pick text:not(.who, .note) { fill: var(--fg); } #work-orbit .node:focus-visible .ring { stroke: var(--accent); } #work-orbit .node:focus-visible { outline: none; } /* its ring is drawn, one is enough */
 @media (hover: hover) { #work-orbit .node:hover:not(.cur, .need, .halt, .mute, .next, .wait, .unsure) .sh { stroke: var(--field); stroke-width: 1.5; } }
 #work-orbit .wire { stroke: var(--way); } #work-orbit .wire.bad { stroke: var(--way-back); } #work-orbit .tip { fill: var(--field); } #work-orbit .belt { stroke: var(--field); } #work-orbit .dusk { stroke: var(--bg); }
 #work-orbit .unknown { stroke: var(--dim); stroke-width: 2; } #work-orbit .unknown.bad { stroke: var(--bad); } #work-orbit .fin { fill: var(--bad); } #work-orbit .flame { fill: var(--warn); } #work-orbit .pulse { fill: var(--fg); }

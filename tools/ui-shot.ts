@@ -23,8 +23,8 @@ await quietNetSelf(); // D109: started directly, it moves into the private test 
 const which = (c: string) => Bun.which(c) ?? "";
 const FLATPAK_IDS = ["org.chromium.Chromium", "com.google.Chrome", "com.brave.Browser"];
 
-export function browserCmd(profile: string, port: number, read: string[] = []): string[] {
-  const flags = ["--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run",
+export function browserCmd(profile: string, port: number, read: string[] = [], more: string[] = []): string[] {
+  const flags = [...more, "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run",
     "--no-default-browser-check", "--disable-gpu", "--hide-scrollbars", "about:blank"];
   if (process.env.APAD_BROWSER) return [...process.env.APAD_BROWSER.split(/\s+/).filter(Boolean), ...flags];
   for (const c of ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "brave-browser", "brave", "microsoft-edge"]) if (which(c)) return [c, ...flags];
@@ -61,15 +61,18 @@ export interface Page {
   close(): Promise<void>;
 }
 
-/** `o.read`: folders the browser must be able to read (files given to a file field); only a Flatpak browser needs them. */
-export async function launchBrowser(scratch: string, o: { read?: string[] } = {}) {
+/** `o.read`: folders the browser must be able to read (files given to a file field); only a Flatpak browser needs them.
+ *  `o.pictures`: for pictures only. A sandboxed frame has a process of its own, which the phone's emulated 2 pixels per point do not
+ *  reach: it is drawn at half its size. Here it shares the page's process; what is checked about its sandbox runs without this. */
+export async function launchBrowser(scratch: string, o: { read?: string[]; pictures?: boolean } = {}) {
   mkdirSync(scratch, { recursive: true });
   const profile = mkdtempSync(join(resolve(scratch), "ui-shot-profile-"));
   const port = await freePort();
   tie("browser", profile);
   // setsid: own process group, so close() can take the whole browser tree down by pgid
   // Windows: no process groups — close() ends the tree with taskkill /T
-  const proc = Bun.spawn(process.platform === "win32" ? browserCmd(profile, port, o.read) : ["setsid", ...browserCmd(profile, port, o.read)], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+  const cmd = browserCmd(profile, port, o.read, o.pictures ? ["--disable-features=IsolateSandboxedIframes"] : []);
+  const proc = Bun.spawn(process.platform === "win32" ? cmd : ["setsid", ...cmd], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
   const base = `http://127.0.0.1:${port}`;
   if (!(await until(async () => (await fetch(`${base}/json/version`)).ok, 20000, 150, "the browser answers"))) throw new Error("the test browser did not start");
   const pages: Page[] = [];
