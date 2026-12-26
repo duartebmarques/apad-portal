@@ -6,6 +6,7 @@ With private notes on, your devices keep up with each other by themselves.
 
 ### Changed
 - **Your devices keep up with each other.** With private notes on, a step recorded on one device is on your other devices within about a minute while APAD is open there; a device you are not using syncs as often as you chose.
+- **A new session starts from your latest notes.** With private notes on, Claude's first answer waits up to 5 seconds for the project's notes from your other devices. If they do not arrive in time, Claude knows how old its notes are.
 
 ### After updating
 There is nothing to set up. If you use private notes on several devices, update APAD on each of them.

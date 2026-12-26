@@ -35,6 +35,8 @@ import { checkWrite, ensurePersonal, kind, ProgramWriteError, stamp, where } fro
 import { REPORT_NAME, type Report } from "./migrate";
 import { badPathReason, inside as insidePath, nameProblem, permPath, real as realPath, samePath } from "./paths";
 import { asksBeforeStop, childEnv } from "./sessions";
+import { START_MIN, startFile } from "./notes-start";
+import { mainOf } from "./place";
 import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
@@ -384,8 +386,8 @@ const lookRound = () => { looks.all(projects.names().map((p) => p.path)); void s
 setTimeout(lookRound, 0); setInterval(lookRound, 5 * 60e3).unref?.();
 sessions.onStateWarning = () => broadcast({ type: "config", info: configInfo() });
 if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true;
-if (testSwitch("APAD_TEST_TURNS") === "on") sessions.turnsKnown = true;
-sessions.onStarted = (s) => { if (GIT_MODES.has(s.meta.mode) || s.meta.integrate) { gitAfterStart(s.meta.path); if (!SAFE) void gates.refresh(s.meta.path).catch(() => {}); } if (GIT_MODES.has(s.meta.mode) && projects.resolve(s.meta.path)) penpot.look(s.meta.path, s.id, true); if (s.meta.mode !== "task") setTimeout(() => void scanMachine(), 3000); };
+if (testSwitch("APAD_TEST_TURNS") === "on") sessions.turnsKnown = sessions.startKnown = true;
+sessions.onStarted = (s) => { if (s.argv.some((a) => a.includes("notesstarthook.ts"))) void notes.starts(s.id, s.meta.path, startFile(usage.dir, s.id)); if (GIT_MODES.has(s.meta.mode) || s.meta.integrate) { gitAfterStart(s.meta.path); if (!SAFE) void gates.refresh(s.meta.path).catch(() => {}); } if (GIT_MODES.has(s.meta.mode) && projects.resolve(s.meta.path)) penpot.look(s.meta.path, s.id, true); if (s.meta.mode !== "task") setTimeout(() => void scanMachine(), 3000); };
 // D97: Claude Code sessions on this computer that this APAD did not start, by project (Claude Code's own list)
 let foreign: (Foreign & { project: string })[] = [], foreignKnown = true, scanning = false;
 const parallelPush = () => broadcast({ type: "parallel", foreign, known: foreignKnown });
@@ -445,7 +447,7 @@ const pagesOn = (): boolean => !SAFE && (cfg.artifactCopies ?? (pagesBefore ??= 
 const artifacts = new Artifacts({ on: pagesOn, tell: (id, text) => addNote(STATE, id, sessions.sessions.get(id)?.meta.path ?? "", text), safe: SAFE, ...ghCli, may: () => safety.may("pages"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
 // D101 (g) private notes: the page's state and the rounds that sync by themselves; off until the user turns it on
-const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => safety.yesFor(login, ["notes"]), heard: (token, login) => account.heard(token, login), anew: () => { forgetSignIn(); return account.ready(); }, safe: SAFE, ticked: () => looked("notes"), lives: livesHere, use: () => ({ page: eventSockets.size > 0, paths: [...sessions.sessions.values()].flatMap((s) => { const p = s.running && s.meta.path ? projects.resolve(s.meta.path) : null; return p ? [p.path] : []; }) }), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
+const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => safety.yesFor(login, ["notes"]), heard: (token, login) => account.heard(token, login), anew: () => { forgetSignIn(); return account.ready(); }, safe: SAFE, ticked: () => looked("notes"), lives: livesHere, use: () => ({ page: eventSockets.size > 0, paths: [...sessions.sessions.values()].flatMap((s) => { const p = s.running && s.meta.path ? projects.resolve(s.meta.path) : null; const main = p && mainOf(p.path); return p ? [p.path, ...(main ? [main] : [])] : []; }) }), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
   projects: () => projects.names().filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => { if (s.signin === "settings" && s.trouble?.kind === "signin") void account.look(savedGithub()); broadcast({ type: "notes", notes: s }); safetySoon(); }, told: () => safetySoon(),
   ...(testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {}) });
 notes.start();
@@ -469,7 +471,7 @@ let safetySent = "";
 function safetySoon() { const t = JSON.stringify(safety.view()); if (t !== safetySent) { safetySent = t; broadcast({ type: "config", info: configInfo() }); } }
 const needsName = () => !SAFE && safety.needsName(); // the card names the account, and a yes is for one
 if (!SAFE) void account.ready(needsName()); // whose the sign-in is, before the first thing that needs it
-sessions.notesTold = (path) => (DEV || !samePath(path, APAD_DIR)) && notes.told(path);
+sessions.notesTold = (path) => (DEV || !samePath(path, APAD_DIR) ? notes.at(path) : { told: false });
 const viewKeys = new ViewKeys(); // the rendered copies' keys: one secret per server start, memory only
 // `/v/<key>/<path>`: a copy's file, read-only, as its own sandboxed document — an opaque origin (no allow-same-origin):
 // it cannot read the portal's storage (the token), its calls to /api and /ws carry no token and a non-GET sends
@@ -535,7 +537,7 @@ setInterval(() => { if (!reporter.outboxEmpty()) void reporter.tick({ outbox: tr
 // and by one slow timer for all sessions as the fallback (nothing to do while no session has a folder)
 const faultSeen = new Set<string>();
 function collectFaults(id: string) { if (collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen)) kickReports(); }
-sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); if (s.meta.exitCode === 0) void account.look(savedGithub(), true); void account.ready(); broadcast({ type: "config", info: configInfo() }); signInCounts(); } notes.sessionEnded(); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
+sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); if (s.meta.exitCode === 0) void account.look(savedGithub(), true); void account.ready(); broadcast({ type: "config", info: configInfo() }); signInCounts(); } notes.sessionEnded(s.id); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
 setInterval(() => { for (const id of sessions.faultDirs) collectFaults(id); }, Number(process.env.APAD_FAULT_POLL_MS) || 10_000).unref?.();
 // S10 (G8): at most 10 portal errors a minute are taken
 const clientFaults: number[] = [];
@@ -716,6 +718,7 @@ function reprobe(): Promise<void> {
       sessions.rcKnown = claudeProbe.state === "ok" ? !!claudeProbe.caps.remoteControl : claudeProbe.state === "rejects-flags" ? false : null;
       if (testSwitch("APAD_TEST_RC") === "on") sessions.rcKnown = true; // tests whose stand-in Claude Code is not a full one
       sessions.turnsKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version)) || testSwitch("APAD_TEST_TURNS") === "on"; // D131
+      sessions.startKnown = (apply && claudeProbe.state === "ok" && turnsKnown(claudeProbe.version, START_MIN)) || testSwitch("APAD_TEST_TURNS") === "on"; // D101 (k)
       sessions.rejected = apply ? claudeProbe.rejected : [];
       hudRefresh(); hudAuto(); claudeAuto();
       broadcast({ type: "config", info: configInfo() });
