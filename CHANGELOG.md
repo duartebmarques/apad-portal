@@ -2,15 +2,15 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-Each project has a page of its own, where one press lets Claude start on a task.
+Each project has a page of its own, and APAD leads you to a fresh session first.
 
 ### Added
 - **Project page:** press a project in the side panel to see its sessions, *To do* and *Done*.
 - **Start**, on something to do, opens a session where Claude says what it will do and waits for your yes.
-- **Earlier sessions**, on the same page: press one to go on with it.
 
 ### Changed
-- **Project settings** is now at the bottom of the project's page.
+- **New session** now comes first on a project's page, because going on with an old session uses more of your limit.
+- **Start page** now opens the project you were in last. Before, it went on with the last session.
 
 ### After updating
 Nothing to do.

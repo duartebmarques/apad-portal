@@ -193,10 +193,10 @@ window.apadPanel = (app) => {
     const w = app.work(p), T = app.talks(p), care = app.care(p), own = ses.length > 0, top = own ? null : T.list[0], has = !own && (T.known ? !!top : (p.conversations === null ? !!p.last : p.conversations > 0)), rest = top ? T.list.slice(1) : T.list, lead = $("proj-lead"), last = $("proj-last"), go = $("proj-continue"), fresh = $("proj-new");
     text($("proj-up").querySelector(".nm"), page.past ? p.name : "All projects"); tile($("proj").querySelector(".p-tile"), p.name, p); name($("proj-name"), p.name); text($("proj-where"), twin ? folderOf(p) : ""); hide($("proj-where"), !twin);
     { const e = $("proj-settings").querySelector("small"); text(e, care); hide(e, !care); }
-    // where one was last, and the way on; with a session of it in the list that stands there instead
+    // where one was last; with a session of it in the list that stands there instead. A new session leads: an old one is read again as a whole, which costs far more
     const when = (top && top.at) || p.last; text(lead, has ? `Last session${when ? `, ${dayWords(when)}` : ""}` : p.last ? "There is no session to go on with. Start one and tell Claude what you want to do." : "No session yet. Start one and tell Claude what you want to make."); hide(lead, own);
     name(last, top ? top.title : "\u00a0"); hide(last, !has || (T.failed && !top)); // its place is kept until the name is there
-    hide(go, !has); text(go, busy === "go on" ? "Opening…" : "Continue"); go.onclick = () => begin("go on", () => app.goOn(p, top ? top.id : null)); cls(fresh, `p-big${has || own ? "" : " go"}`); text(fresh, busy === "new" ? "Opening…" : "New session"); fresh.onclick = () => begin("new", () => app.startIn(p));
+    hide(go, !has); text(go, busy === "go on" ? "Opening…" : "Continue"); go.onclick = () => begin("go on", () => app.goOn(p, top ? top.id : null)); text(fresh, busy === "new" ? "Opening…" : "New session"); fresh.onclick = () => begin("new", () => app.startIn(p));
     // to do and done, where the project keeps such notes
     const on = !!w && !!w.noted, tab = page.tab; hide($("proj-tabs"), !on); hide($("proj-todo"), !on || tab !== "todo"); hide($("proj-done"), !on || tab !== "done"); const wait = $("proj-wait"), says = !w ? "Reading what is to do here…" : w.failed ? "What is to do here could not be read. APAD tries again by itself." : ""; text(wait, says); cls(wait, `p-note${w ? "" : " late"}`); hide(wait, !says);
     if (on) {

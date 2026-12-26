@@ -33,7 +33,7 @@ const t0 = performance.now();
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push({ name, ok, detail }); if (verbose) console.error(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); };
 import { until } from "./wait";
-import { toList, smallMenuOpen, showKeys, cardSays, cardPress, moreStopped, openPageMenu, barSays, openSession as pageSession, pageSays, pressPage, closeSmallMenu, restHead, restSays, restButtons, pressRest, pressRestHave, PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject } from "./ui-panel";
+import { toList, smallMenuOpen, showKeys, cardSays, cardPress, moreStopped, openPageMenu, barSays, openSession as pageSession, pageSays, pressPage, closeSmallMenu, restHead, restSays, restButtons, pressRest, pressRestHave, PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, projectPage, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject } from "./ui-panel";
 
 const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uicheck-"))); // real path (Windows: no 8.3 RUNNER~1 form)
 const root = join(tmp, "roots"), proj = join(root, "demo"), cfgDir = join(tmp, "claudecfg"), rec = join(tmp, "rec.txt"), ctl = join(tmp, "ctl.txt"), ctlOn = join(tmp, "ctl.on");
@@ -671,7 +671,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
       check("home without a project while Claude Code does not work: the Get started list comes first, the page starts below it and has no main button of its own", after, String(await p.ev(`document.getElementById('rest').textContent`)));
       await p.close();
     } finally { two.proc.kill("SIGTERM"); await two.proc.exited; }
-    // one closed session that can be resumed: the page says where one was, and goes on there
+    // one closed session that can be resumed: the page says where one was, and leads to that project
     const label = "MANY WIDE WORDS ".repeat(5).trim(), work = join(root, "demo");
     writeFileSync(cfgH, `## Projects\n- root: ${root}\n## Claude\n- command: bash ${join(tmp, "idle.sh")}\n- config_dir: ${cfgDir}\n`);
     const three = await start("state-names", {}, {});
@@ -681,8 +681,8 @@ echo HELPER-STANDIN; exec cat > /dev/null
       const dir = join(cfgDir, "projects", work.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(dir, { recursive: true });
       await call(`/api/sessions/${id}/kill`, { method: "POST" }); await until(async () => (await now())?.state === "ended"); writeFileSync(join(dir, `${(await now()).claudeSessionId}.jsonl`), "{}\n"); await until(async () => (await now())?.canResume);
       const p = await b.page(three.url); await p.viewport(360, 780, 2, true); const there = await p.waitFor(`${restHead}==='Nothing needs you'&&${restSays}===${JSON.stringify(`Last time you were in demo: ${label}.`)}`, 10000), fits = await p.ev(`document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('#rest *')].every((e)=>e.getBoundingClientRect().right<=innerWidth)`); await shot(p, "home-names-phone");
-      await p.ev(`${pressRest}; 1`); const on = await p.waitFor(`/^Open the project demo\\. This session: MANY WIDE/.test(${pageSession})`, 10000);
-      check("the page without a session says where one was last, with the session's whole name at 360 px, and Continue there goes on with it", there && fits === true && on, JSON.stringify({ there, fits, on, says: await p.ev(restSays) }));
+      await p.ev(`${pressRest}; 1`); const on = await p.waitFor(`${projectPage}==='demo'&&${pageSession}===''`, 10000);
+      check("the page without a session says where one was last, with the session's whole name at 360 px, and its button leads to that project's page, where nothing goes on by itself", there && fits === true && on, JSON.stringify({ there, fits, on, says: await p.ev(restSays) }));
       await p.close();
     } finally { three.proc.kill("SIGTERM"); await three.proc.exited; }
   }

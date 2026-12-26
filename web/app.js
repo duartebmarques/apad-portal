@@ -1271,7 +1271,7 @@
   }
 
   // the page with no session open: one sentence, one button. What asks comes first, what an error stopped next; else where one was last
-  let lastTalk = { key: "", title: "", id: "" }, restGoes = () => {};
+  let lastTalk = { key: "", title: "" }, restGoes = () => {};
   function restNow() {
     if (lastProjects === NOT_ASKED) return null;
     if (panel.isLost() && matchMedia("(max-width: 720px)").matches) return { head: lostWords[0], say: lostWords.slice(1).join(" ") };
@@ -1280,14 +1280,14 @@
     const p = lastProjects.projects.slice().sort((a, b) => (b.last || 0) - (a.last || 0) || a.name.localeCompare(b.name))[0];
     if (!p) return { head: "Start with your first project", say: "A project is a folder that Claude works in. Make one, and Claude is ready in it.", does: "New project", go: () => newProject(), have: true };
     const own = lastSessions.filter((s) => s.mode !== "task" && pkey(s.path) === pkey(p.path) && (s.running || s.canResume)).sort((a, b) => Number(b.running) - Number(a.running) || b.startedAt.localeCompare(a.startedAt))[0];
-    if (!own) askTalk(p); const talk = own || (lastTalk.id && lastTalk.key.startsWith(`${p.path} `) ? lastTalk : null), was = `Last time you were in ${p.name}`, title = talk && talk.title;
-    if (!talk) return { head: "Nothing needs you", say: p.last ? `${was}.` : `No session yet. Start one in ${p.name}, or choose another project.`, does: "New session there", go: () => startSession(p) };
-    return { head: "Nothing needs you", say: title ? `${was}: ${title}${/[.?!…]$/.test(title) ? "" : "."}` : `${was}.`, does: "Continue there", go: () => (!own ? startSession(p, { mode: "resume", resumeId: talk.id }) : own.running ? attach(own) : resumeSession(own)) };
+    if (!own) askTalk(p); const title = own ? own.title : lastTalk.key.startsWith(`${p.path} `) ? lastTalk.title : "", was = `Last time you were in ${p.name}`;
+    if (!own && !p.last && !title) return { head: "Nothing needs you", say: `No session yet. Start one in ${p.name}, or choose another project.`, does: "New session there", go: () => startSession(p) };
+    return { head: "Nothing needs you", say: title ? `${was}: ${title}${/[.?!…]$/.test(title) ? "" : "."}` : `${was}.`, does: `Open ${p.name}`, go: () => panel.project(p.path) }; // nothing old goes on by itself: the project's page offers a new session first
   }
   /** the last conversation of the project one was in last, asked for once for each time it changed */
   async function askTalk(p) {
-    const key = `${p.path} ${p.last || 0}`; if (lastTalk.key === key || current) return; const old = lastTalk; lastTalk = { key, title: "", id: "", ...(old.key.startsWith(`${p.path} `) ? { title: old.title, id: old.id } : {}) };
-    try { const c = (await api(`/api/conversations?path=${encodeURIComponent(p.path)}&from=0`)).conversations[0]; if (lastTalk.key === key) { lastTalk = { key, title: (c && c.title) || "", id: (c && c.id) || "" }; renderHome(); } } catch {}
+    const key = `${p.path} ${p.last || 0}`; if (lastTalk.key === key || current) return; const old = lastTalk; lastTalk = { key, title: old.key.startsWith(`${p.path} `) ? old.title : "" };
+    try { const c = (await api(`/api/conversations?path=${encodeURIComponent(p.path)}&from=0`)).conversations[0]; if (lastTalk.key === key) { lastTalk = { key, title: (c && c.title) || "" }; renderHome(); } } catch {}
   }
   function renderHome() {
     if (current) return; const x = restNow(), text = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; }, go = $("rest-go"); $("rest").hidden = !x; if (!x) return;
