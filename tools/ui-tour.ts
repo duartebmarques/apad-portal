@@ -20,7 +20,7 @@ import { until } from "./wait";
 import { HOMES, SCREEN, STAGE_INIT, staged } from "./ui-panel-states";
 import { LONG, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
-import { barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, MORE_STOPPED, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
+import { panelLost, barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, MORE_STOPPED, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off";
@@ -680,8 +680,8 @@ async function fullTour() {
   // offline: the server is gone (killed, not stopped from the menu) while the page stays open
   s.proc.kill("SIGKILL"); await s.proc.exited;
   await p.waitFor(`document.body.classList.contains('offline')`, 8000);
-  await p.waitFor(`!document.getElementById('topnote').hidden`, 20000); // after a while it says what to do
-  await shoot(p, "session-offline", "the same session page 15 s after APAD stopped answering (server gone, the page keeps trying to reconnect)");
+  await p.waitFor(panelLost, 20000); // after 3 s the panel and the bar say it
+  await shoot(p, "session-offline", "the same session page after APAD stopped answering: the panel and the bar say since when (server gone, the page keeps trying to reconnect)");
   await shoot(p, "usage-offline", "Usage while APAD does not answer: the numbers in grey with their age, Ask again rests", usageOpen, USAGE);
   await p.close();
   // 3) stale: the last good numbers are 3 hours old and Claude Code's answer is no longer understood

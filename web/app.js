@@ -1512,7 +1512,7 @@
   }
   /** what the entry of page `k` holds: enough to open it again after a reload (`at`), and whether it is a session opened from there (`away`) */
   function workNote(k) {
-    const w = work || workAway; k -= below(); if (!w || k < 1) return { work: k + below() }; const n = k - 1 - Number(w.plans); return { work: k + below(), away: w === workAway && k > pagesOf(w), at: { path: w.p.path, plans: w.plans && k > 1, pages: w.path.slice(0, Math.max(0, n)).map((t) => (t.how ? { how: true, from: t.from } : { id: t.id, title: t.title })) } };
+    const w = workUpper() ? work : workAway; k -= below(); if (!w || k < 1) return { work: k + below() }; const n = k - 1 - Number(w.plans); return { work: k + below(), away: w === workAway && k > pagesOf(w), at: { path: w.p.path, plans: w.plans && k > 1, pages: w.path.slice(0, Math.max(0, n)).map((t) => (t.how ? { how: true, from: t.from } : { id: t.id, title: t.title })) } };
   }
   let workWas = history.state && history.state.work && history.state.at ? history.state : null; // the page was loaded again while the Work page was open, or a session opened from it
   /** once the projects are known: back to where one was; a project that is gone leads to the start page */
