@@ -43,8 +43,8 @@ export const openSession = `(document.body.classList.contains('has-session')?${b
 export const barAsks = `(${byId("bar-asks")}.hidden?'':${byId("bar-asks")}.textContent)`;
 export const PAGE_MENU = "#bar-more";
 export const openPageMenu = `(()=>{const b=${byId("bar-more")};if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`;
-/** An item of that menu: its second line ("" = it is not there); the menu stays open. */
-export const pageSays = (label: string) => `(()=>{${openPageMenu};return ${actSays(label)}})()`;
+/** An item of that menu: its second line ("" = it is not there, also in a menu opened anew: an open one takes nothing new in); the menu stays open. */
+export const pageSays = (label: string) => `(()=>{${openPageMenu};const t=${actSays(label)};if(t)return t;${closeSmallMenu};${openPageMenu};return ${actSays(label)}})()`;
 export const pressPage = (label: string) => `(()=>{${openPageMenu};${pressAct(label)};return 1})()`;
 /** The rows of keys under the terminal, shown or hidden from the bar's dots. */
 export const showKeys = pressPage("Show the keys");

@@ -80,7 +80,7 @@ setInterval(() => {}, 1000);
     const rulesText = `document.getElementById('rules').textContent`;
 
     // automatic: what it did stands on the page Rules for Claude, not in the panel; its Undo
-    const quiet = await p.waitFor(`${ruleState("alpha")}==='ok'&&/^Updated (just now|\\d+ min ago): /.test(${ruleSays("alpha")})&&!/rules/i.test(${thePanel}.innerText)`, 15000);
+    const quiet = await p.waitFor(`${ruleState("alpha")}==='ok'&&/^Updated (just now|\\d+ min ago): /.test(${ruleSays("alpha")})&&!/rules/i.test(${thePanel}.innerText.replace(${menuNews},''))`, 15000); // Menu's second line names that page for the other projects, which wait for a choice
     await shot(p, "rules-quiet-line");
     await p.ev(`${undoRuleOf("alpha")}; 1`);
     const asked = await p.waitFor(`document.getElementById('ask').open && /Undo the rules update of alpha/.test((document.getElementById('ask-title').textContent+' '+document.getElementById('ask-text').textContent))`, 5000);
@@ -249,9 +249,9 @@ setInterval(() => {}, 1000);
     // the words: renamed labels; the phone's start screen names the project
     const words = await p.ev(`(()=>({add:document.getElementById('newproj-have').textContent, np:/its newest rules for Claude, .* APAD keeps the rules current and tells you only when a choice is yours\\./.test(document.getElementById('newproj').textContent), old:/\\+ existing|Bring up to date|Bring up to the playbook|stamp/i.test(${thePanel}.textContent+${projectDialog}.textContent)}))()`) as any;
     await p.viewport(390, 844, 2, true); await Bun.sleep(600);
-    const homeOk = await p.waitFor(`/^\\d+ things? needs? you$/.test(${menuNews})`, 10000);
+    const homeOk = await p.waitFor(`${menuNews}==='Rules for Claude'`, 10000);
     await shot(p, "rules-home-phone");
-    check("words: New project leads to \"Add a project you already have\" and says it starts with the newest rules, no \"+ existing\"/\"Bring up to date\"/\"stamp\"; the panel's Menu says that something waits", words?.add === "Add a project you already have" && !!words.np && !words.old && homeOk,
+    check("words: New project leads to \"Add a project you already have\" and says it starts with the newest rules, no \"+ existing\"/\"Bring up to date\"/\"stamp\"; the panel's Menu names the page where something waits", words?.add === "Add a project you already have" && !!words.np && !words.old && homeOk,
       J({ words, says: await p.ev(menuNews) }));
     // a phone: the choice's answers stay in view above one row of buttons
     const foot = await openChip("eps") && await p.ev(`(()=>{const b=document.getElementById('rules-btns').getBoundingClientRect(),bs=[...document.querySelectorAll('#rules-btns button')].filter((x)=>x.getClientRects().length).map((x)=>x.getBoundingClientRect());return {h:Math.round(b.height),n:bs.length,row:new Set(bs.map((x)=>Math.round(x.top))).size,tap:bs.every((x)=>x.height>=44),inside:bs.every((x)=>x.left>=0&&x.right<=innerWidth)}})()`) as any;

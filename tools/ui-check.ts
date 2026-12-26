@@ -324,7 +324,7 @@ try {
     const drop = await after(() => p1.ev(`(()=>{const d=new DataTransfer();d.items.add(${fileJs("report.pdf", pdf, "application/pdf")});d.items.add(${fileJs("b.png", png, "image/png")});const t=document.querySelector('#term .xterm-screen');const o={dataTransfer:d,bubbles:true,cancelable:true};t.dispatchEvent(new DragEvent('dragover',o));t.dispatchEvent(new DragEvent('drop',o));return 0})()`), 1200);
     const pDrop = pathsOf(drop);
     const pick = join(tmp, "picked notes.txt"); writeFileSync(pick, "notes\n");
-    const attachShown = (await p1.ev(`getComputedStyle(document.getElementById('attach')).display !== 'none'`)) === true;
+    const attachShown = (await p1.ev(pageSays("Attach files"))) !== ""; await p1.ev(`${closeSmallMenu}; 0`); // a phone: behind the dots
     const att = await after(async () => { const d = await p1.send("DOM.getDocument", {}); const q = await p1.send("DOM.querySelector", { nodeId: d.result.root.nodeId, selector: "#attach-file" }); await p1.send("DOM.setFileInputFiles", { nodeId: q.result.nodeId, files: [pick] }); }, 900);
     const pAtt = pathsOf(att);
     check("files (D117): a pasted image, two dropped files and a file picked with Attach are each saved outside the APAD folder under their own names, and their paths reach the program as one paste (marked except on Windows)",
@@ -647,7 +647,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const one = await start("state-first", into("1h 45m of 5h"), into("day 2 of 7"));
     try {
       const p = await b.page(one.url);
-      const up = await p.waitFor(`/^Start with/.test(${restHead}) && /^Fable limit: 81 % used/.test(${usageFoot})`, 10000);
+      const up = await p.waitFor(`/^Start with/.test(${restHead}) && /^Model Fable: 81 % used/.test(${usageFoot})`, 10000);
       const home = JSON.parse(String(await p.ev(`JSON.stringify({main:[...document.querySelectorAll('#rest button.primary')].map((e)=>e.textContent),all:${restButtons},title:${restHead},rail:document.getElementById('panel-calm').textContent})`)));
       const wide = await says(p); await shot(p, "home-first-desktop");
       await p.viewport(390, 844, 2, true); await p.waitFor(`innerWidth === 390 && ${thePanel}.getBoundingClientRect().right <= 0`, 5000);
@@ -743,14 +743,14 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const u5 = ocS.url;
     if (!u5) { oc.kill(); throw new Error(`the server for the old-Claude-Code checks did not start: ${(await new Response(oc.stderr).text()).slice(-400)}`); }
     const p5 = await b.page(u5);
-    const reduced = await p5.waitFor(`!document.getElementById('getstarted').hidden && /^Claude Code works in part/.test(document.getElementById('getstarted').textContent) && /usage strip/.test(document.getElementById('getstarted').textContent) && ${usageFoot}==='5-hour limit: not known | Sessions work as usual'`, 10000);
+    const reduced = await p5.waitFor(`!document.getElementById('getstarted').hidden && /^Claude Code works in part/.test(document.getElementById('getstarted').textContent) && /usage strip/.test(document.getElementById('getstarted').textContent) && ${usageFoot}===''`, 10000);
     await shot(p5, "reduced");
     const tok5 = decodeURIComponent(u5.match(/token=([^&]+)/)![1]); const base5 = u5.split("/?")[0];
     const ss5 = await (await fetch(`${base5}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${tok5}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(fakeHome, "Projects", "demo2") }) })).json() as any;
     await p5.waitFor(`${firstSession}`, 5000);
     await p5.ev(`${openFirstSession}; 0`);
-    const quick = await p5.waitFor(`/stopped right away/.test(document.getElementById('banner').textContent) && /Retry without APAD/.test(document.getElementById('banner').textContent)`, 8000);
-    check("old Claude Code: reduced-mode notice + usage strip says why; a session that stops right away offers a retry without APAD's extras (R12)", reduced && quick && !!ss5.session, String(await p5.ev(`document.getElementById('banner').textContent`)));
+    const quick = await p5.waitFor(`/stopped right away/.test(document.getElementById('banner').textContent) && /Retry without APAD/.test(document.getElementById('banner').textContent)`, 8000), cannot = await p5.waitFor(`${usageFoot}==='5-hour limit: not known | Claude Code cannot tell'`, 5000);
+    check("old Claude Code: reduced-mode notice + usage strip says why; the panel's foot says nothing before the first session, and then that it cannot be told; a session that stops right away offers a retry without APAD's extras (R12)", reduced && quick && cannot && !!ss5.session, String(await p5.ev(`document.getElementById('banner').textContent`)));
     await p5.close();
   } finally { oc.kill("SIGTERM"); await Promise.race([oc.exited, Bun.sleep(6000)]); }
   // QG-16: with a session running, the folded Get started takes no terminal rows (a chip in the top strip)

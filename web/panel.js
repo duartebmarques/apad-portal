@@ -46,7 +46,7 @@ window.apadPanel = (app) => {
     if (!t) return { is: "idle", at: Date.parse(s.startedAt) };
     if (t.s === "ask") { const from = t.since || t.at; return { is: "asks", at: from, lasts: true, says: [...(said.length ? said : ["Claude has a question for you. Open the session to read it."]), ...(t.cut ? ["Open the session to read all of it."] : [])] }; }
     if (t.s === "work") { return { is: "runs", at: t.from || t.at, lasts: true }; }
-    if (t.what === "error" && t.until && !t.reset) return { is: "held", until: t.until, at: t.at, lasts: true, then: s.rc && s.rc.on ? "Then open it and tell Claude to go on." : "If Claude does not go on then, tell it to." }; // with Remote Control Claude Code does not go on by itself; without it that is not known
+    if (t.what === "error" && t.until && !t.reset) return { is: "held", until: t.until, at: t.at, lasts: true, then: s.rc && s.rc.on ? "Then open it and tell Claude to go on." : "It may then wait for a word from you." }; // with Remote Control Claude Code does not go on by itself; without it that is not known
     const at = Math.max(t.at, t.reset || 0);
     if (t.s === "done" && (s.seenAt || 0) < at) return t.what === "error" && t.reset ? { is: "ready", at, says: said.length ? said : ["The limit has reset. Open the session and tell Claude to go on."] } : t.what === "error" ? { is: "failed", at, says: said.length ? said : ["Claude stopped because of an error. The session says which."] } : { is: "new", at, says: said.length ? said : null };
     return { is: "idle", at };
@@ -212,7 +212,11 @@ window.apadPanel = (app) => {
   function menuStill() {
     if (!popped) return; const m = popped.get(), is = (x) => x.id || x.label, now1 = m && new Map(m.items.map((x) => [is(x), x]));
     if (!m || !popped.opener.isConnected || m.of !== popped.of || (popped.form ? !m.items.some((x) => x.form && x.form.key === popped.form.key) : popped.items.some((x) => !now1.has(is(x))))) { shut(); return; }
-    if (!popped.form) popped.items.forEach((x, i) => { const e = box.children[i].querySelector("small"), to = now1.get(is(x)); if (!e || to.sub === undefined || (e.textContent === to.sub && e.className === (to.tone || ""))) return; const was = e.textContent, tall = box.scrollHeight; text(e, to.sub); if (box.scrollHeight !== tall) text(e, was); else cls(e, to.tone || ""); });
+    if (!popped.form) popped.items.forEach((x, i) => {
+      const e = box.children[i].querySelector("small"), to = now1.get(is(x)); if (to.label !== x.label) return; // it does what it says
+      if (e && to.sub !== undefined && e.textContent !== to.sub) { const was = e.textContent, tall = box.scrollHeight; text(e, to.sub); if (box.scrollHeight !== tall) { text(e, was); return; } }
+      if (e) cls(e, to.tone || ""); x.run = to.run;
+    });
   }
   under.onclick = () => shut(); addEventListener("resize", () => { if (popped) { popped.at = popped.hold.getBoundingClientRect(); menuPlace(); } });
   box.addEventListener("keydown", (e) => {

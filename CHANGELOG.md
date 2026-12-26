@@ -5,15 +5,17 @@ What changed for people who use APAD, newest version first; earlier versions are
 A new, calmer look, and with private notes on, your devices keep up with each other by themselves.
 
 ### Added
-- **The side panel shows what needs you, first.** Claude's question stands there in full, then what stopped, new results, what Claude works on, and your projects, the latest first. *Show all* opens the longer lists.
-- **What you can do with a session is one press away**, on the dots beside it: rename it in place, open its project, start another one there, or end it. A session you end moves to the project's earlier conversations, where you can continue it.
-- **A page to come back to.** With no session open, APAD says what needs you or where you were last, with one button to go on there.
-- **On a phone**, the menu button counts the sessions that ask, a limit near its end stands at the top, and the phone's Back closes the menu and the panel step by step.
-- **Usage, in full words.** Your tightest limit stands at the bottom of the side panel; press it to see each limit, when it resets, how old the numbers are, and what the open session has used.
+- **The side panel shows what needs you, first.** Claude's question stands there in full, then what stopped, new results, what Claude works on, and your projects, the latest first.
+- **What you can do with a session is one press away**, on the dots beside it: rename it, open its project, start another one there, or end it. A session you end moves to the project's earlier conversations, where you can continue it.
+- **A page to come back to.** With no session open, APAD says what needs you or where you were last, with one button to go on.
+- **On a phone**, attaching files and the row of keys are behind the dots at the top. The menu button counts the sessions that ask, a limit near its end stands at the top, and Back closes the menu and the panel step by step.
+- **Usage, in full words.** Your tightest limit stands at the bottom of the side panel, and when Claude can work again. Press it to see each limit and what the open session has used.
 
 ### Changed
-- **A new look, the same on every computer.** Quiet dark grounds in place of lines and frames, one clear typeface that comes with APAD, and drawn signs. One color means one thing: green is the next step, amber waits for you, red did not work.
-- **Notices and questions are all built the same way**: first what it is about, then the details, then the buttons. When APAD does not answer, the page says since when, and what is old turns grey.
+- **APAD's own notices** stand one at a time at the bottom of the side panel, in plain words, with one button.
+- **A session that a limit held is no error:** after the reset it stands under *Ready to go on*.
+- **A new look, the same on every computer.** Quiet dark grounds in place of lines and frames, one clear typeface, and drawn signs. One color means one thing: green is the next step, amber waits for you, red did not work.
+- **Notices and questions are all built the same way**: first what it is about, then the details, then the buttons. When APAD does not answer, the page says since when.
 - **Your devices keep up with each other.** With private notes on, a step recorded on one device is on your other devices within about a minute while APAD is open there; a device you are not using syncs as often as you chose.
 - **A new session starts from your latest notes.** With private notes on, Claude's first answer waits up to 5 seconds for the project's notes from your other devices. If they do not arrive in time, Claude knows how old its notes are.
 - **Rules for Claude** in the APAD menu (it was called *Playbook*) shows first the projects that need a choice, then for each project what the last update of its rules did, with *Undo*. *Undo all* takes back the updates of the last 7 days; if one cannot be undone, the others still are, and the page says which and why.

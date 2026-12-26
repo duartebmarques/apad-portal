@@ -4257,7 +4257,7 @@
   function showNotice() {
     // the menu's line: a folder that is gone, or something else in them; that Claude Code is missing is Check APAD's to say, and a folder APAD will make is no fault
     const off = (info.warnings || []).filter((w) => !/: command `.*` not found| does not exist yet — APAD makes it /.test(w)), gone = foldersGone(); foldersKey = JSON.stringify(gone);
-    $("nav-settings").textContent = !off.length ? "project folders, notifications" : gone.length === off.length ? `${plural(gone.length, "folder")} not found` : `${plural(off.length, "thing")} to check`; $("nav-settings").className = off.length ? "notes-warn" : "";
+    $("nav-settings").textContent = !off.length ? "project folders, notifications" : off.every((w) => /: projects folder not found: /.test(w)) ? `${plural(off.length, "folder")} not found` : `${plural(off.length, "thing")} to check`; $("nav-settings").className = off.length ? "notes-warn" : "";
     const [bad] = unsaved(), [lost] = putAway() ? [] : gone, n = $("notice"), OK = [{ label: "OK", quiet: true, run: () => topnote("") }];
     const x = bad ? { says: `${bad.head} ${bad.more}`, does: "Check APAD", tip: "What works and what does not", run: () => { healthAt = 0; openMenu("health"); } }
       : lost ? { says: `${missingText(lost)} ${missingWhere(lost)}`, whole: lost, does: FOLDER_DO, tip: "Choose the folder that holds your projects", run: () => chooseFolder(lost), away: ["Hide this until it changes", () => { try { localStorage.setItem("apad.notice", foldersKey); } catch {} showNotice(); }] }
