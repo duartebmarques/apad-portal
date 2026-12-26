@@ -962,7 +962,7 @@ body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: d
 :root:has(dialog[open]:is(#menu, #launch, #integ, #newproj, #rules, #work)) :is(#ask, #task-confirm, #browse, #safe) { --btn: #30352b; --btn2: #41473b; --off: #2b2f27; }
 #usage-help, body.chips-open #chips { --btn: #454b3e; --btn2: #525949; --off: #3a4034; --rest: var(--fg2); }
 #topnote.n-warn, #updnote.n-warn, #notice, #pb-notice, #home-warn, #home-pb:not(.calm), .m-warn, .art-note:not(.notes-good, .art-bad), .s-warn, #gs-chip, .work-wait, .work-ask { --btn: #5a4623; --btn2: #6b542b; --off: #4a3915; --rest: var(--fg2); }
-#topnote.n-bad, #updnote.n-bad, .art-note.art-bad, #rules-fail, #upd-why { --btn: #4d322a; --btn2: #5f3f35; --off: #42291f; }
+#topnote.n-bad, #updnote.n-bad, #banner.n-bad, .art-note.art-bad, #rules-fail, #upd-why { --btn: #4d322a; --btn2: #5f3f35; --off: #42291f; }
 
 [hidden] { display: none !important; }
 
@@ -1024,7 +1024,7 @@ label:is(.choice, .inline) { display: flex; gap: 10px; align-items: flex-start; 
 :is(.m-switch, .set-sw) > input[type=checkbox] { position: relative; width: 36px; height: 20px; margin: 0; border: 0; border-radius: 10px; background: var(--bg); box-shadow: inset 0 0 0 1.5px var(--field); transition: background .15s; }
 :is(.m-switch, .set-sw) > input[type=checkbox]::after { content: ""; position: absolute; left: 4px; top: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--dim); transition: transform .15s; }
 :is(.m-switch, .set-sw) > input[type=checkbox]:checked { background: var(--fg); box-shadow: none; } :is(.m-switch, .set-sw) > input[type=checkbox]:checked::after { transform: translateX(16px); background: var(--panel); }
-.set-row.wait > input[type=checkbox]:checked { background: var(--warn); }
+.set-row.wait > input[type=checkbox]:checked { background: var(--warn); } .set-row.asked > input[type=checkbox]:checked { background: var(--field); } /* the card above asks: the switch only stands back */
 @media (forced-colors: active) { input:is([type=checkbox], [type=radio]), select { appearance: auto; } } /* the system's own contrast colours draw their own marks */
 
 /* ---- the frame: the ground, and the page lying on it ---- */
@@ -1070,8 +1070,8 @@ body.offline #banner { display: none; } /* the one notice says it */
 #updnote, #topnote, #getstarted, #banner, #gh-code { border-radius: var(--r); background: var(--raised); padding: 14px 16px; font-size: 14px; line-height: 20px; box-shadow: 0 12px 32px #0008; color: var(--fg); }
 @media (min-width: 721px) { #updnote, #topnote, #getstarted { width: min(560px, calc(100% - 40px)); max-width: none; } } /* the page's own column */
 :is(#updnote, #topnote) > span { flex: 1 1 100%; } .un-h, #getstarted > b { flex: 1 1 100%; font-size: 16px; line-height: 20px; font-weight: 600; color: var(--fg); }
-#updnote.n-warn, #topnote.n-warn, #notice, #pb-notice, #home-warn, #home-pb:not(.calm), .m-warn, .art-note, .s-warn { background: var(--warn-bg); color: var(--fg); } #updnote.n-bad, #topnote.n-bad, #notice.persistent, .art-note.art-bad, #rules-fail, #upd-why, .m-out.err, .m-err, #copy-msg.err { background: var(--bad-bg); color: var(--fg); }
-.n-warn .un-h, :is(#notice, #pb-notice, #home-warn, #home-pb:not(.calm)) > b { color: var(--warn); } .n-bad .un-h, #notice.persistent > b { color: var(--bad); }
+#updnote.n-warn, #topnote.n-warn, #notice, #pb-notice, #home-warn, #home-pb:not(.calm), .m-warn, .art-note, .s-warn { background: var(--warn-bg); color: var(--fg); } #updnote.n-bad, #topnote.n-bad, #banner.n-bad, #notice.persistent, .art-note.art-bad, #rules-fail, #upd-why, .m-out.err, .m-err, #copy-msg.err { background: var(--bad-bg); color: var(--fg); }
+.n-warn .un-h, :is(#notice, #pb-notice, #home-warn, #home-pb:not(.calm)) > b { color: var(--warn); } .n-bad .un-h, .art-bad .un-h, #notice.persistent > b { color: var(--bad); } .art-note > .un-h { display: block; margin-bottom: 8px; }
 #notice, #pb-notice { border-radius: var(--r-m); padding: 10px 12px; } #home-warn, #home-pb { border-radius: var(--r); padding: 14px 16px; font-size: 14px; line-height: 20px; } #home-pb.calm { background: var(--raised); } :is(#home-warn, #home-pb) > b { display: block; font-size: 16px; font-weight: 600; } .n-fix { margin-top: 8px; }
 .m-warn, .art-note, .s-warn, .s-public, #copy-msg:not(:empty), #rules-result, #rules-fail, #upd-why, .m-out.err, .m-err { border-radius: var(--r-m); padding: 12px 14px; } .art-note.notes-good, .s-public, #copy-msg:not(:empty, .err), #rules-result { background: var(--raised); }
 #suggest .s-warn p { color: var(--fg); } .safe-moved { color: var(--fg); }
@@ -1126,15 +1126,14 @@ dialog#menu, dialog#work, dialog#artview { padding: 0; } dialog#work, dialog#art
 .work-in { border-radius: inherit; padding: 12px var(--out); line-height: 20px; } .work-in:hover { background: none; } .work-task { padding: 0; } .work-task > .work-open { margin-right: var(--out); }
 :is(.work-wait .work-card, .work-ask) { background: var(--warn-bg); border-radius: var(--r); } body:not(.offline) :is(.work-wait button.work-card, .work-ask .work-in):hover { background: var(--warn-bg2); } #work :is(.work-wait, .work-ask) :is(.work-need, small) { color: var(--fg); } #work .work-ask > .work-open { margin: 0 var(--out) 14px; } #work button.work-ask { padding-bottom: 14px; } #work button.work-ask > .work-open { margin: 12px 0 0; }
 body.offline #work .work-open { background: var(--off); color: var(--rest, var(--dim)); }
-.work-map { background: none; border-radius: 0; margin-top: 4px; padding: 0 0 8px; } @media (max-width: 720px) { .work-map { margin: 14px -8px 0; } }
+.work-map { background: none; border-radius: 0; margin-top: 4px; padding: 0; } .work-say:not(.chosen) { margin: 0; } @media (max-width: 720px) { .work-map { margin: 14px -8px 0; } }
 .work-say.chosen { --btn: #22261f; --btn2: #30352b; --fg2: var(--picked-fg2); --dim: var(--picked-fg2); --field: #9aa191; bottom: 8px; display: flex; flex-direction: column; overflow: visible; margin-top: 14px; background: var(--picked); border-radius: var(--r); padding: 10px var(--out) 12px; box-shadow: 0 0 0 8px var(--page); /* the drawing ends before it, nothing shows at its corners */ } .work-say.chosen .work-told { min-height: 0; overflow-y: auto; }
-/* a chosen station and what it tells are one: the same lighter ground, and the panel points at it */ .work-say.chosen::before { content: ""; position: absolute; bottom: 100%; left: clamp(28px, var(--at, 50%), calc(100% - 28px)); translate: -50% 0; border: 9px solid transparent; border-top: 0; border-bottom: 8px solid var(--picked); }
 #work .work-role { color: var(--role, inherit); } #work .work-say.chosen .work-role { color: color-mix(in srgb, var(--role) 80%, #fff); } #work-orbit .who { fill: var(--role); } #work-orbit .pick .who { fill: color-mix(in srgb, var(--role) 80%, #fff); } .work-inside li > span { background: none; padding: 7px 0; } .work-inside li > button { border-radius: var(--r-m); }
-#work :is(.work-where, .work-small) { font-size: 14px; } .work-signs { margin-top: 8px; } #work .work-key { margin: 0; max-width: 96ch; font-size: 13px; color: var(--fg2); } #work .work-sayhead h4 { color: var(--fg); font-size: 14px; margin: 0; }
-#work .work-line > span { display: inline-block; } #work :is(.work-lost, .art-note) { padding-inline: var(--out); }
+#work :is(.work-where, .work-small) { font-size: 14px; } .work-signs { margin-top: 0; } #work .work-key { margin: 0; max-width: 96ch; font-size: 13px; color: var(--fg2); } #work .work-sayhead h4 { color: var(--fg); font-size: 14px; margin: 0; }
+#work .work-line > span { display: inline-block; } #work :is(.work-lost, .art-note) { padding-inline: var(--out); } #work-offline { margin: 0 0 24px; }
 /* lines of like length instead of one word left over */ #work :is(.work-line, .work-where, .work-small > span, .work-key, .work-more) { text-wrap: balance; }
 #work .work-more { margin-top: 8px; max-width: 96ch; } .work-parts .work-rows { max-width: 640px; } .work-wait .work-rows { align-items: stretch; }
-/* what has no page is quieter than what opens */ #work :is(.work-plans li > b, div.work-card:not(.work-task) b) { font-weight: 400; color: var(--fg2); } #work :is(.work-plans li > small, div.work-card:not(.work-task) small):not(.work-need) { color: var(--dim); } #work .work-plans { max-width: calc(70ch + 2 * var(--out)); } #work .work-plans li { padding: 0; } #work .work-plans li:not(:has(> .work-card)) { padding: 8px var(--out); } #work .work-plans .work-in { padding-block: 8px; }
+/* every name looks the same, only the chevron says that it opens; what is over is quieter as a whole */ #work .work-plans b { display: block; font-size: 14px; line-height: 20px; } #work .work-over b { font-weight: 400; color: var(--fg2); } #work .work-over small { color: var(--dim); } #work .work-plans { max-width: calc(70ch + 2 * var(--out)); } #work .work-plans li { padding: 0; } #work .work-plans li:not(:has(> .work-card)) { padding: 8px var(--out); } #work .work-plans .work-in { padding-block: 8px; }
 body.offline #work .work-in[data-live], body.offline #work .work-in[data-live]:hover { background: none; color: var(--dim); } body.offline #work .work-in[data-live]::after { visibility: hidden; }
 /* the focus is set by the page: its ring shows only while the keyboard is used, and on a title never */ #work :is(h2, h3):focus-visible, #work:not(.keys) :focus-visible { outline: none; }
 #work .now { color: var(--fg); font-weight: 600; } #work .need:not(.node) { color: var(--warn); font-weight: 600; } .work-steps li > span { font-weight: 600; }
@@ -1148,13 +1147,13 @@ body.offline #work .work-in[data-live], body.offline #work .work-in[data-live]:h
 #work-orbit .cur .sh { fill: var(--st-been); stroke: var(--fg); } #work-orbit :is(.need, .halt, .mute) .sh { fill: var(--warn-bg); stroke: var(--warn); } #work-orbit :is(.halt, .mute) .sh { stroke-dasharray: 7 5; }
 #work-orbit :is(.next, .wait, .unsure) .sh { stroke: var(--field); stroke-width: 2; }
 #work-orbit :is(.ring, .gap) { display: none; fill: none; stroke: var(--fg); stroke-width: 10; pointer-events: none; } #work-orbit .gap { stroke: var(--page); stroke-width: 6; }
-#work.keys #work-orbit .node:focus-visible :is(.ring, .gap) { display: inline; } #work-orbit .node.pick .sh { fill: var(--picked); } #work-orbit .pick text:not(.who, .note) { fill: var(--fg); } #work-orbit .node:focus-visible .ring { stroke: var(--accent); } #work-orbit .node:focus-visible { outline: none; } /* its ring is drawn, one is enough */
+#work-orbit .pick :is(.ring, .gap), #work.keys #work-orbit .node:focus-visible :is(.ring, .gap) { display: inline; } #work-orbit .pick .ring { stroke-width: 13; } /* the strongest edge of all, clear of the station's own, which goes on to say how it stands */ #work-orbit .node.pick .sh { fill: var(--picked); } #work-orbit .pick text:not(.who, .note) { fill: var(--fg); } #work-orbit .node:focus-visible .ring { stroke: var(--accent); } #work-orbit .node:focus-visible { outline: none; } /* its ring is drawn, one is enough */
 @media (hover: hover) { #work-orbit .node:hover:not(.cur, .need, .halt, .mute, .next, .wait, .unsure) .sh { stroke: var(--field); stroke-width: 1.5; } }
 #work-orbit .wire { stroke: var(--way); } #work-orbit .wire.bad { stroke: var(--way-back); } #work-orbit .tip { fill: var(--field); } #work-orbit .belt { stroke: var(--field); } #work-orbit .dusk { stroke: var(--bg); }
 #work-orbit .unknown { stroke: var(--dim); stroke-width: 2; } #work-orbit .unknown.bad { stroke: var(--bad); } #work-orbit .fin { fill: var(--bad); } #work-orbit .flame { fill: var(--warn); } #work-orbit .pulse { fill: var(--fg); }
 
 /* ---- the locked page ---- */
-#login h1 { font: 700 28px/1 var(--letters); color: var(--fg); } #login h1::after { width: 14px; height: 27px; margin-left: 7px; border-radius: 3px; vertical-align: -4px; } #login p { font-size: 14px; line-height: 20px; } #login button { min-height: 44px; border-radius: var(--r-m); padding: 0 24px; }
+#login h1 { font: 700 28px/1 var(--letters); color: var(--fg); } #login h1::after { width: 14px; height: 27px; margin-left: 7px; border-radius: 3px; vertical-align: -4px; } #login p { font-size: 14px; line-height: 20px; } #login #login-else { margin-top: 24px; font-size: 13px; line-height: 18px; color: var(--fg2); } #login button { min-height: 44px; border-radius: var(--r-m); padding: 0 24px; }
 
 /* ---- small print: only in the panel and the foot ---- */
 #rail :is(small, .br, .tag, .live, .rd-chip, .rules-due, .rules-done, .rules-done button, .rd-acts, .rd-now), #rail li.root, #rail li.more .item, #notice, #pb-notice, #pb-info, #usage, .meters, .u-item { font-size: 12px; } #rail :is(.n-fix, .banner-act) { font-size: 13px; }

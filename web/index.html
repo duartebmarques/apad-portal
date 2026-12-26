@@ -289,7 +289,7 @@
   </section>
   <section class="m-page" data-page="artifacts" id="artifacts-sec" hidden><h3>Artifacts</h3>
     <p class="m-lead" id="art-lead">When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy. Open one to see it here.</p>
-    <p class="art-note" id="art-offline">APAD is not answering, so this list may be out of date.</p>
+    <p class="art-note art-bad" id="art-offline"><b class="un-h">APAD is not answering</b> This page keeps trying. The list may be out of date.</p>
     <div class="art-note" id="art-nosend" hidden><p>APAD has no GitHub sign-in, so copies stay on this computer. With one, APAD sends them to your private GitHub repository.</p><div class="row"><button type="button" id="art-signin">Sign in to GitHub…</button></div></div>
     <div class="art-note" id="art-hold" role="status" hidden></div>
     <div id="art-off" hidden><div class="row"><button type="button" id="art-on" class="banner-act quiet">Keep private copies on GitHub too…</button></div></div>
@@ -300,7 +300,7 @@
   </section>
   <section class="m-page" data-page="notes" id="notes-sec" hidden><h3>Private notes</h3>
     <p id="notes-say" role="status"></p>
-    <p class="art-note" id="notes-offline">APAD is not answering, so this page may be out of date.</p>
+    <p class="art-note art-bad" id="notes-offline"><b class="un-h">APAD is not answering</b> This page keeps trying. What you see may be out of date.</p>
     <div id="notes-err" class="art-note art-bad" role="alert" hidden><p id="notes-err-text"></p><div class="row"><button type="button" id="notes-retry">Try again</button></div></div>
     <div id="notes-body"></div>
   </section>
@@ -374,8 +374,8 @@
 <dialog id="work" aria-labelledby="work-title" closedby="none">
   <div class="av-top"><button type="button" id="work-back" class="av-back back"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg>Back</button><h2 id="work-title" tabindex="-1"></h2></div>
   <div id="work-scroll"><div id="work-page">
-    <p id="work-offline" class="art-note" role="status" hidden></p>
-    <div id="work-err" class="art-note art-bad" role="alert" hidden><p id="work-err-text"></p><div class="row"><button type="button" id="work-retry">Try again</button><button type="button" id="work-settings" hidden>Open Settings</button><button type="button" id="work-leave" hidden>Back to your projects</button></div></div>
+    <p id="work-offline" class="art-note art-bad" role="status" hidden><b class="un-h">APAD is not answering</b> <span id="work-offline-text"></span></p>
+    <div id="work-err" class="art-note art-bad" role="alert" hidden><b id="work-err-head" class="un-h" hidden>APAD is not answering</b> <p id="work-err-text"></p><div class="row"><button type="button" id="work-retry">Try again</button><button type="button" id="work-settings" class="primary" hidden>Open Settings</button></div></div>
     <p id="work-from" class="dim" role="status" hidden></p>
     <p id="work-loading" class="dim" role="status">Loading…</p>
     <div id="work-body"></div>
@@ -395,10 +395,12 @@
 <div id="login" hidden>
   <form id="login-form">
     <h1>APAD</h1>
-    <p>Double-click <b>APAD</b> in the APAD folder: it opens this page signed in. If you made a password for this page, you can type it here instead.</p>
+    <p id="login-lead">Type the password for this page to open it.</p>
+    <p id="login-here" hidden>Double-click <b>APAD</b> in the APAD folder: it opens this page signed in. If you made a password for this page, you can type it here instead.</p>
     <input id="login-token" type="password" autocomplete="current-password" placeholder="password for this page" aria-label="Password for this page" required>
     <button type="submit">Open</button>
     <p id="login-error" class="err"></p>
+    <p id="login-else">If you have none or forgot it, make one on the computer that runs APAD: double-click <b>APAD</b> there, then <b>APAD menu → Sign-in &amp; secrets → Password for this page</b>.</p>
   </form>
 </div>
 <script src="vendor/xterm/xterm.js"></script>

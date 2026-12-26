@@ -1073,7 +1073,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
     const listed = await p1.waitFor(`document.querySelectorAll('#art-list .art-row').length === 2`, 5000);
     const rows = String(await p1.ev(`[...document.querySelectorAll('#art-list .art-row')].map((b)=>b.textContent).join(' | ')`));
     check("artifacts: APAD menu → Artifacts lists the copies (title, kind, version count, date; newest first), says so when there are none", emptySaid && listed && probe.ok && page.ok
-      && /^Release notes for the team.*Page · 3 versions/.test(rows) && /Isolation probe.*1 version\b/.test(rows) && /On this computer only/.test(rows) && /APAD has no GitHub sign-in/.test(String(await p1.ev(`document.getElementById('art-nosend').hidden ? '' : document.getElementById('art-nosend').textContent`))), JSON.stringify({ emptySaid, listed, rows, probe: probe.text, page: page.text }));
+      && /^Release notes for the team.*3 versions · /.test(rows) && !/Page ·/.test(rows) && /Isolation probe.*1 version\b/.test(rows) && /On this computer only/.test(rows) && /APAD has no GitHub sign-in/.test(String(await p1.ev(`document.getElementById('art-nosend').hidden ? '' : document.getElementById('art-nosend').textContent`))), JSON.stringify({ emptySaid, listed, rows, probe: probe.text, page: page.text }));
     { // as a user reaches it: real pointer events (press and release at the centre of what is on top), desktop and phone;
       // on a phone the rows and the menu's buttons are at least 44 px
       const pointer = async (sel: string) => {

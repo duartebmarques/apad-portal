@@ -116,7 +116,7 @@ window.apadOrbit = (() => {
       const box = ([x, y]) => [x - l * size, y - t * size, x + r * size, y + b * size], open = c.filter((p) => free(box(p), k === "frontend" ? parked : [])), best = open.find((p) => bare(box(p))) || open[0] || c[0]; // on the head of an arrow only where no other place is
       spots[k] = { x: best[0], y: best[1], deg: up ? -90 : 0 }; if (k === "backend") parked.push(box(best));
     }
-    return { n, ways, drawn, labels, spots, size, box: tall ? `-4 0 ${W + 10} ${H}` : `0 -14 ${W} ${H + 14}` }; // the same margin on both sides, with room for the ring round a station in focus; above, for the smoke past the mockup
+    return { n, ways, drawn, labels, spots, size, box: tall ? `-4 0 ${W + 10} ${H}` : `0 -14 ${W} ${H - 8}` }; // the same margin on both sides, with room for the ring round a station in focus; above, for the smoke past the mockup
   }
   const forms = {}, form = (tall) => forms[tall] ||= layout(tall), one = (v) => +v.toFixed(1);
 
@@ -175,7 +175,7 @@ window.apadOrbit = (() => {
     const c = (sx, sy) => [`${x + sx * (w - 18)} ${y + sy * h}`, `${x + sx * (w - 12)} ${y + sy * h} ${x + sx * (w - 9)} ${y + sy * (h - 5)}`], side = (sx, sy) => `L${x + sx * (w - 1)} ${y + sy * 5}Q${x + sx * (w + 1)} ${y} ${x + sx * (w - 1)} ${y - sy * 5}L${x + sx * (w - 9)} ${y - sy * (h - 5)}Q${x + sx * (w - 12)} ${y - sy * h} ${x + sx * (w - 18)} ${y - sy * h}`; // six sides, soft corners
     return [S("path", { class: "sh", d: `M${c(-1, -1)[0]}H${x + w - 18}Q${c(1, -1)[1]}${side(1, -1)}H${x - w + 18}Q${c(-1, 1)[1]}${side(-1, 1)}Z` })];
   }
-  /** round a station in focus: a ring that stands off from it, so that it is not taken for the one that says "now" */
+  /** round the station chosen or in focus: a ring that stands off from it, so that it is not taken for the one that says "now" */
   const ringed = (parts) => parts.flatMap((e) => { if (e.getAttribute("class") !== "sh") return [e]; const [a, b] = ["ring", "gap"].map((c) => { const x = e.cloneNode(); x.setAttribute("class", c); return x; }); return [a, b, e]; });
   function rocket() {
     const flame = S("g", { class: "fire" }, S("circle", { class: "pulse", r: 15 }), S("path", { class: "flame", d: "M-9-3.6C-17-3-20 0-23 0C-20 0-17 3-9 3.6Z" }), S("path", { class: "flame hot", d: "M-9-1.8C-13-1.6-15 0-16 0C-15 0-13 1.6-9 1.8Z" }));
@@ -188,7 +188,7 @@ window.apadOrbit = (() => {
     let task = null, came = 0, passed = new Set(), list = [], tall = null, L = null, at = 0, pos = 0, frame = 0, timer = 0, picked = "", put = null, keep = null;
     /** a step that runs, but gave no sign for long: each one of those side by side for itself */
     const silent = (v) => v.result === "running" && (!!v.quiet || (!!task.now && !!task.now.quiet && v.station === task.now.station)), works = (v) => v.result === "running" && !!task.now && task.now.state === "running" && !silent(v);
-    /** left out because the change does not need it: only where the record names what it needs */
+    /** left out and the record proves that the change does not need it; the station says "skipped" either way, its panel which of the two */
     const skipped = (k) => passed.has(k) && Array.isArray(task.due) && !task.due.includes(k) && ["design", "docs", "checks", "review", "use", "looks", "words", "release"].includes(k);
     /** no step that runs at this station gives signs */
     const mute = (k) => { const at_ = list.filter((l) => l.to === k && l.visit && l.visit.result === "running"); return at_.length ? at_.every((l) => silent(l.visit)) : !!task.now.quiet && k === task.now.station; };
@@ -239,11 +239,11 @@ window.apadOrbit = (() => {
       const { g, rows } = put.nodes[k], s = L.n[k], here = list.slice(0, at).filter((l) => l.to === k && l.visit).map((l) => l.visit), last = here[here.length - 1], role = last ? roleOf(last) : STATION[k][1];
       const hush = !!last && last.result === "running" && !!task.now && task.now.state === "running" && mute(k), times = hush ? [] : here.map(minutes).filter((m) => m !== null), often = here.length > 1 ? `${here.length}×` : "", time = here.length ? [times.length ? spent(times.reduce((a, m) => a + m, 0)) : often || hush ? "" : "not timed", often].filter(Boolean).join(" · ") : k === "hub" ? "sends it on" : "";
       const state = cls || (k === "done" || !last ? (passed.has(k) && !last ? "past" : "") : last.result === "pass" ? "ok" : last.result === "fail" ? "back" : last.result === "stopped" ? "halt" : "been");
-      const texts = [STATION[k][0], role || "", time, { back: "found a problem", next: "next", unsure: "end not known", mute: "no sign", past: skipped(k) ? "skipped" : "passed by" }[state] || ""], shown = texts.filter(Boolean).length, high = shown < 4 ? 18 : s.h > 36 ? 16 : 15; let i = 0; // what a problem says stands in the middle of a six-sided one, where it is widest
+      const texts = [STATION[k][0], role || "", time, { back: "found a problem", next: "next", unsure: "end not known", mute: "no sign", past: "skipped" }[state] || ""], shown = texts.filter(Boolean).length, high = shown < 4 ? 18 : s.h > 36 ? 16 : 15; let i = 0; // what a problem says stands in the middle of a six-sided one, where it is widest
       for (const r of [0, 1, 3, 2]) { const e = rows[r]; if (e.textContent !== texts[r]) e.textContent = texts[r]; if (!texts[r]) continue; e.setAttribute("x", one(s.x)); e.setAttribute("y", one(s.y + (shown > 3 ? 5.5 : 4.5) + (i++ - (shown - 1) / 2) * high)); } rows[2].classList.toggle("tight", tall && ASK.includes(k) && time.length > 14); rows[3].classList.toggle("tight", tall && texts[3].length > 13); if (role) rows[1].style.setProperty("--role", HUE[role] || "var(--fg2)");
       g.setAttribute("class", `node${state ? ` ${state}` : ""}${picked === k ? " pick" : ""}`); g.setAttribute("aria-pressed", String(picked === k));
       const said = here.length ? [here.length > 1 ? `${here.length} times` : "", times.length ? spent(times.reduce((a, m) => a + m, 0)) : hush ? "" : "time not recorded", { pass: "done", fail: "found a problem", running: cls === "wait" || cls === "mute" ? "" : "now", stopped: "stopped" }[last.result] ?? "result not recorded"] : [];
-      g.setAttribute("aria-label", [nameOf(k), role, ...said, { wait: "waiting", mute: "no sign for a while", next: "next", past: skipped(k) ? "skipped" : "passed by" }[state] || ""].filter(Boolean).join(", "));
+      g.setAttribute("aria-label", [nameOf(k), role, ...said, { wait: "waiting", mute: "no sign for a while", next: "next", past: "skipped" }[state] || ""].filter(Boolean).join(", "));
     }
     /** how a station stands once the rocket has arrived */
     const standing = (k) => (at < list.length || frame ? "" : stands(k));

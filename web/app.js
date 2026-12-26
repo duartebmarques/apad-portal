@@ -6,6 +6,8 @@
   // The browser says "closed" of a dialog only with its next frame. One that is open again by then is a new question: the late word is not about it
   document.addEventListener("close", (e) => { if (e.target instanceof HTMLDialogElement && e.target.open) e.stopImmediatePropagation(); }, true);
   const enc = new TextEncoder();
+  /** Every time of day on the page, as the person's own language writes it; `day`: with it, the parts of the date (DAY: all of them) */
+  const DAY = { year: "numeric", month: "short", day: "numeric" }, clock = (t, day) => new Date(t).toLocaleString(undefined, { ...day, hour: "numeric", minute: "2-digit" });
 
   // ---- token: ?token= once, then localStorage — stored only once the server accepted it ----
   let token = "", tokenSaved = false;
@@ -18,11 +20,14 @@
     history.replaceState(null, "", location.pathname + (qs.toString() ? "?" + qs : "") + location.hash);
   }
 
+  /** Is the page surely on the computer that runs APAD, where a double-click opens it signed in? Decides the words of the locked page and nothing else */
+  const onComputer = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && !matchMedia("(max-width: 720px), (pointer: coarse)").matches;
   function showLogin(msg) {
+    const here = onComputer(); $("login-here").hidden = !here; $("login-lead").hidden = $("login-else").hidden = here;
     $("login").hidden = false;
     let changed = false; try { changed = localStorage.getItem("apad.tokenChanged") === "1"; } catch {}
     // QC-13: after a restart that changed the token, say so and where the new login URL is
-    $("login-error").textContent = changed ? "The password for this page changed with the restart. Double-click APAD in the APAD folder, or type the new one." : msg || "";
+    $("login-error").textContent = changed ? `The password for this page changed with the restart. ${here ? "Double-click APAD in the APAD folder, or type the new one" : "Type the new one"}.` : msg || "";
     $("login-token").focus();
   }
   $("login-form").addEventListener("submit", (e) => {
@@ -506,8 +511,9 @@
   applyKeys();
 
   // ---- banner (ended / interrupted / reconnecting) ----
-  function banner(text, action) {
-    const b = $("banner");
+  /** `bad`: APAD itself does not answer, in the red it is said in everywhere */
+  function banner(text, action, bad) {
+    const b = $("banner"); b.classList.toggle("n-bad", !!bad);
     b.replaceChildren();
     if (!text) { b.hidden = true; return; }
     const span = document.createElement("span"); span.textContent = text; b.append(span);
@@ -682,8 +688,8 @@
   async function goGitHub(as) { if (!info.ghCli && !tasks.length) await loadTasks(); if (info.ghCli) confirmTask("gh-login", typeof as === "string" ? as : ""); else if (tasks.some((t) => t.id === "install-gh")) confirmTask("install-gh"); else openMenu("signin"); }
   function renderCopy(c) {
     const el = $("launch-copy"); el.hidden = !c; el.replaceChildren(); if (!c) { onlyHere = false; return; }
-    const time = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), last = c.at ? `, last copy ${new Date(c.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
-    const word = { ok: `up to date, branch ${c.branch} (${time(c.at)}).`, working: c.url ? "new commits are being sent." : "being made.", stopped: `stopped for this project${last}.`, off: `switched off${last}.` }[c.state] || (c.needs || c.signin ? "waits for you." : "waits, APAD tries again by itself.");
+    const last = c.at ? `, last copy ${clock(c.at, DAY)}` : "";
+    const word = { ok: `up to date, branch ${c.branch} (${clock(c.at)}).`, working: c.url ? "new commits are being sent." : "being made.", stopped: `stopped for this project${last}.`, off: `switched off${last}.` }[c.state] || (c.needs || c.signin ? "waits for you." : "waits, APAD tries again by itself.");
     const only = c.state === "off" && !c.at, pick = c.state === "waits" && accountChoice(["backup"]) ? accountChoice() : null; if (only !== onlyHere) { onlyHere = only; if (launchGitView && pkey(launchGitView.path) === pkey(c.path)) renderLaunchGit(launchGitView); }
     if (pick) { el.append("Private copy on GitHub: waits for you. ", choiceEl(pick, (why) => { $("launch-err").textContent = why; if (!why && launchProject) loadCopy(launchProject); })); return; }
     const acts = nEl("span", "ln-acts"); // the buttons, on a line of their own
@@ -708,7 +714,7 @@
   const loadGate = (p) => api("/api/gate?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderGate(r.gate); }).catch(() => {});
   function renderGate(v) {
     const el = $("launch-gate"); el.hidden = !v; el.replaceChildren(); if (!v) return; const part = v.state === "partly", on = part || v.state === "on";
-    const when = v.at ? new Date(v.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+    const when = v.at ? clock(v.at, DAY) : "";
     const test = { passes: `passes (${when}).`, fails: `fails (${when}).`, changed: `passed on ${when}, but files changed since.`, never: "never run.", none: "none yet. Until there is one, the main branch takes any code." }[v.test];
     el.append(on ? `Self-test: ${test}${v.branch ? ` The latest work is on the branch ${v.branch}, not on ${v.main} yet.` : ""}${part ? ` ${partly(v.missing || [])}` : ""}` : v.state === "own" ? "Safety checks off: this project has checks of its own." : `Safety checks off: ${v.why || "changes are not checked"}.`); if (v.state === "own") return;
     const acts = nEl("span", "ln-acts"); el.append(" ", acts); if (on && v.test === "fails") acts.append(askLine("Ask Claude to fix it", "The last run of this project's self-test failed. Its command is in agent/TOOLS.md. Run it with git selftest, find the cause and fix it without making the test weaker. Run it again until it passes, save the work in the project's history, and tell me in plain words what was wrong."));
@@ -803,7 +809,7 @@
       let account = ""; // the one the text names: the yes is for that one, whatever this page learned meanwhile
       let was = ""; // that account, once the server said that it is another one now
       const d = $("safe"), back = $("safe-back"), draw = (why = "") => {
-        account = info.safety.login; const m = safeMoved(parts, was), b = m && backTo(m.back); $("safe-title").textContent = parts.length === 1 ? SAFE_TITLE[parts[0]] : "Keep my work safe?";
+        account = info.safety.login; const m = safeMoved(parts, was), b = m && backTo(m.back); $("safe-title").textContent = m && account ? `${keepIn(parts, account)}?` : parts.length === 1 ? SAFE_TITLE[parts[0]] : "Keep my work safe?";
         $("safe-err").innerHTML = m ? m.html : esc(why); $("safe-err").className = m ? "safe-moved" : "err"; $("safe-yes").textContent = m && account ? keepIn(parts, account) : "Yes, turn on";
         back.hidden = !b; back.textContent = b ? b.label : ""; back.onclick = () => { end(false); b.run(); };
         $("safe-text").innerHTML = safeText(parts, more); for (const b of d.querySelectorAll("[data-stopped]")) b.onclick = () => { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(b.dataset.stopped)); if (!p) return; end(false); if ($("menu").open) $("menu").close(); if ($("launch").open) $("launch").close(); openLaunch(p); }; };
@@ -820,7 +826,7 @@
   function safeQuestion(parts) {
     const account = info.safety.login, m = safeMoved(parts, safeWas), said = m ? m.html : esc(safeWhy), back = m && backTo(m.back), again = (p) => info.safety.parts[p].again !== undefined, had = parts.some(again), all = m && account && parts.every(again); // all of it was on: then only what changed is said
     return [safeNote(`${said ? `<p class="${m ? "safe-moved" : "safe-why"}" role="alert">${said}</p> ` : ""}${all ? `<p>${goesTo(parts, account, m.back)}</p>` : `${safeText(parts)}${had && m && account ? ` <p>${!m.back && parts.includes("backup") ? `New work in projects whose private copy is in ${esc(account)} already goes there too. ` : ""}${leftIn(m.back)}</p>` : ""}`}`), [{ label: m && account ? keepIn(parts, account) : "Yes, keep it safe", run: () => safeCard("yes", parts, account, !all) }, ...(back ? [{ ...back, quiet: true }] : []),
-      { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts, account)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined, "Keep my work safe?"];
+      { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts, account)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined, m && account ? `${keepIn(parts, account)}?` : "Keep my work safe?"];
   }
   let safeRead = ""; // the result whose button was pressed, while the server is told: what it says meanwhile still holds that one, and does not bring it back
   /** what the start page says of the last yes: topnote's arguments, or null */
@@ -847,12 +853,13 @@
     const s = info.safety, nav = $("nav-safety"); $("nav-safety-go").hidden = !s; if (!s) return;
     const on = SAFE_UI.filter(([p]) => safeOn(p)).map(([p]) => p), hub = on.some((p) => p !== "gate"), off = SAFE_UI.map(([p]) => p).filter((p) => !on.includes(p)), held = on.filter((p) => s.parts[p].again !== undefined);
     const holds = on.map(safeHold).filter(Boolean), need = holds.filter((h) => h[1]), away = hubAway();
-    nav.textContent = held.length ? `${held.length} of 4 on hold` : need.length ? `${need.length} of 4 needs you` : (on.length === 4 ? "all on" : on.length ? `${on.length} of 4 on` : "off") + (holds.length && (s.sign !== "ok" || away) ? `, ${holds[0][0]}` : "");
+    const c = hub ? accountChoice() : null; // the card then says it once; the menu only that it needs the user
+    nav.textContent = held.length ? `${held.length} of 4 on hold` : need.length ? `${need.length} of 4 needs you` : (on.length === 4 ? "all on" : on.length ? `${on.length} of 4 on` : "off") + (holds.length && (s.sign !== "ok" || away) ? `, ${c ? "needs you" : holds[0][0]}` : "");
     nav.className = need.length && !held.length ? "notes-bad" : held.length || s.sign !== "ok" && holds.length ? "notes-warn" : ""; nNavWord();
-    const c = hub ? accountChoice() : null, now = JSON.stringify([s, info.githubSaved, info.githubWaits, SAFE_UI.map(([p]) => safeHold(p)), away]); if (now === safeDrawn) return; safeDrawn = now; const had = document.activeElement && document.activeElement.id, box = $("safety-rows"); box.replaceChildren();
+    const now = JSON.stringify([s, info.githubSaved, info.githubWaits, SAFE_UI.map(([p]) => safeHold(p)), away]); if (now === safeDrawn) return; safeDrawn = now; const had = document.activeElement && document.activeElement.id, box = $("safety-rows"); box.replaceChildren();
     const err = (why) => { if (!why) return; const e = document.createElement("p"); e.className = "err"; e.setAttribute("role", "alert"); e.textContent = why; box.append(e); };
     const again = async (parts) => { let why = ""; await safeLater(parts, (m) => { why = m; }); safeDrawn = ""; renderSafety(); err(why); };
-    if (c) { const l = choiceEl(c, (why) => { yesBad = why; safeDrawn = ""; renderSafety(); }); l.classList.add("art-note"); l.setAttribute("role", "status"); box.append(l); } // the switches stay as they are; nothing goes until the user says which account
+    if (c) { const l = choiceEl(c, (why) => { yesBad = why; safeDrawn = ""; renderSafety(); }); l.classList.add("art-note"); l.setAttribute("role", "status"); l.id = "safe-choice"; box.append(l); } // the switches stay as they are; nothing goes until the user says which account
     else if (hub && s.sign !== "ok") { const l = document.createElement("p"); l.className = "set-lacks"; l.setAttribute("role", "status"); l.append(nEl("span", "", "APAD needs your GitHub sign-in for this."), " ", signInGitHub()); box.append(l); }
     else if (hub && away) { const l = nEl("p", "art-note", "GitHub cannot be reached right now. APAD keeps trying; you need do nothing."); l.setAttribute("role", "status"); box.append(l); }
     else if (hub && s.login) { const l = document.createElement("p"); l.className = "safe-where"; l.append("Kept in your GitHub account ", nEl("b", "", s.login), "."); box.append(l); }
@@ -862,7 +869,7 @@
         let why = ""; const ok = want ? await safeLater([p], (m) => { why = m; }) : await safeAnswer("off", [p], "", (m) => { why = m; }); if (why) throw new Error(why);
         safeDrawn = ""; renderSafety(); const said = $(`safe-${p}`).closest(".set-row").querySelector(".set-ok"); if (safeHold(p)) return ""; said.textContent = !ok ? "" : want ? "On" : p === "gate" ? "Off" : "Off. What is on GitHub stays there."; said.classList.toggle("off", !want); return said.textContent;
       });
-      const hold = safeHold(p); if (hold) { const w = row.querySelector(".set-ok"); w.textContent = hold[0]; w.id = `safe-${p}-hold`; w.className = `set-ok wait${hold[1] ? " bad" : ""}`; row.classList.add("wait"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-${p}-hold`); }
+      const hold = safeHold(p); if (hold && c && hold[0] === N_CHOOSE) { row.classList.add("wait", "asked"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-choice`); } else if (hold) { const w = row.querySelector(".set-ok"); w.textContent = hold[0]; w.id = `safe-${p}-hold`; w.className = `set-ok wait${hold[1] ? " bad" : ""}`; row.classList.add("wait"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-${p}-hold`); }
       if (p === "gate" && x.some && !x.on) { const m = document.createElement("div"); m.className = "set-act"; m.append(nEl("small", "", "On only in the projects made with APAD."), btn("banner-act quiet", "Turn off there too", "Safety checks: off in every project", async () => { await safeAnswer("off", ["gate"]); renderSafety(); })); row.append(m); }
       if (p === "notes") { const m = document.createElement("div"); m.className = "set-act"; m.append(btn("banner-act quiet", "Open Private notes", "The page Private notes", () => menuGo("notes"))); row.append(m); }
       box.append(row);
@@ -988,7 +995,7 @@
       if (!wantOpen) return;
       // QA-02: a dead connection never looks live — dim the terminal and say so
       stale(true);
-      banner(e.code === 4404 ? "session no longer exists" : "APAD is not answering. This page keeps trying.");
+      banner(e.code === 4404 ? "session no longer exists" : "APAD is not answering. This page keeps trying.", undefined, e.code !== 4404);
       clearTimeout(retry);
       if (e.code === 4404) { wantOpen = false; return; }
       retry = setTimeout(async () => {
@@ -1065,9 +1072,9 @@
     const name = `<b class="m-name${label.replace(/<.*/, "").length > 8 ? " m-long" : ""}">${label}</b>`; // m-long: folded on a phone, a long name is cut before the reset time
     if (!x) return `<span class="meter m-none" title="${esc(full)}: not reported">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span></span>`;
     const left = x.resetsAt ? x.resetsAt - now() : null;
-    if (left !== null && left <= 0) return `<span class="meter m-none" title="${esc(full)}: renewed at ${new Date(x.resetsAt).toLocaleString()}; fresh numbers are on their way">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span><small class="m-reset">window reset · new number soon</small></span>`;
+    if (left !== null && left <= 0) return `<span class="meter m-none" title="${esc(full)}: renewed at ${clock(x.resetsAt, DAY)}; fresh numbers are on their way">${name}<span class="m-bar"><i></i></span><span class="m-pct">–</span><small class="m-reset">window reset · new number soon</small></span>`;
     if (!(x.pct >= 0 && x.pct <= 1000) || (left !== null && left > span * 1.1)) return `<span class="meter warn" title="${esc(full)}: implausible value from Claude Code (${esc(String(x.pct))}%)">${name}<span class="m-bar"><i></i></span><span class="m-pct">?</span></span>`;
-    const lim = x.pct >= 100, lv = lim ? " bad" : level(x.pct), flag = lim || x.pct >= 75 ? `<span class="m-flag" aria-hidden="true">!</span>` : "", at = x.resetsAt ? new Date(x.resetsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    const lim = x.pct >= 100, lv = lim ? " bad" : level(x.pct), flag = lim || x.pct >= 75 ? `<span class="m-flag" aria-hidden="true">!</span>` : "", at = x.resetsAt ? clock(x.resetsAt, { weekday: "short" }) : "";
     // the time into the window as Claude Code said it (D71): only while that is recent, and not once the limit is reached
     const into = !lim && !oldData && left !== null && x.into && now() - x.into.at < 15 * 60e3 ? esc(x.into.text) : "";
     const tip = `${full}: ${Math.round(x.pct)}% used${lim ? " — limit reached" : ""}${into ? `, time into the window: ${x.into.text}` : ""}${at ? `, resets ${at} (in ${dur(left)})` : ""}`;
@@ -1108,7 +1115,7 @@
       const whole = offline ? `numbers from ${ago(shown, dur)}` : busy ? "updating…" : old ? "Try again" : from + ago(age, dur); // old: the age is already said first
       const brief = busy && !offline ? "asking…" : ago(shown, durShort), ageTxt = `<span class="u-ul">${whole}</span><span class="u-ph">${brief}</span>`;
       const note = offline ? "" : why && !busy ? why : "";
-      const until = (x) => `${new Date(x.resetsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}<span class="u-xl"> (in ${dur(x.resetsAt - now())})</span>`;
+      const until = (x) => `${clock(x.resetsAt, { weekday: "short" })}<span class="u-xl"> (in ${dur(x.resetsAt - now())})</span>`;
       const hit = (x) => x && x.pct >= 100 && x.resetsAt && x.resetsAt > now();
       const near = (x) => x && x.pct >= 90 && x.pct < 100 && x.resetsAt && x.resetsAt > now();
       const lim = old ? [] : [hit(a.fiveHour) && `5-hour limit reached — Claude Code can't answer until ${until(a.fiveHour)}`,
@@ -1252,8 +1259,8 @@
     function row(s) {
       const l = li((isCurrent(s) ? "active " : "") + "sess");
       l.dataset.sid = s.id;
-      const t = new Date(s.startedAt), turn = turnOf(s), own = s.label && s.label !== s.name ? s.label : "";
-      const tip = `${fullTitle(s)}\n${s.path}\nstarted ${t.toLocaleString()}${s.endedAt ? `\n${s.state} ${new Date(s.endedAt).toLocaleString()}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
+      const turn = turnOf(s), own = s.label && s.label !== s.name ? s.label : "";
+      const tip = `${fullTitle(s)}\n${s.path}\nstarted ${clock(s.startedAt, DAY)}${s.endedAt ? `\n${s.state} ${clock(s.endedAt, DAY)}` : ""}${s.exitCode != null ? ` · exit ${s.exitCode}` : ""}${s.resumeWhy ? `\n${s.resumeWhy}` : ""}`;
       const top = `<span class="dot ${esc(s.state)}${turn ? ` turn-${turn.kind}` : ""}"></span><span class="nm">${esc(s.name)}</span>${own ? ` <span class="own">${esc(own)}</span>` : ""}`;
       const sb = btn("item", `<span class="s-top">${top}</span><small>${rowLine(s)}</small>`, tip, () => attach(s));
       sb.setAttribute("aria-label", `${fullTitle(s, ", ")} — ${turn ? turn.text : s.state}`); // accessible name = project, name (QB-10)
@@ -1285,7 +1292,7 @@
     const turn = turnOf(s), su = usage && usage.sessions[s.id];
     const nums = su ? [su.ctxPct != null && `${pct(su.ctxPct)} context`, su.costUsd != null && money(su.costUsd)].filter(Boolean).join(" · ") : "";
     const state = turn ? `<span class="turn-${turn.kind}">${turn.text}</span>` : `<span class="st-${esc(s.state)}">${s.state === "live" ? "running" : esc((s.state === "ended" && s.endReason) || s.state)}</span>`;
-    const bits = [today ? e.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : e.toLocaleDateString([], { month: "short", day: "numeric" })];
+    const bits = [today ? clock(e) : e.toLocaleDateString([], { month: "short", day: "numeric" })];
     if (nums) bits.push(`<span class="mini" title="context used · cost (${billingNote()})">${nums}</span>`);
     return `<span class="s-state">${state}</span><span class="s-nums">${bits.join(" · ")}</span>`;
   }
@@ -1482,7 +1489,7 @@
     }
     if (!c.session) return wEl("div", "work-card", text);
     const b = btn(waits ? "work-card work-ask" : "work-in", "", "", () => workSession(c.session)); b.dataset.wk = `${waits ? "wait" : "col"} ${c.session}`; b.dataset.live = ""; b.append(text);
-    if (!waits) return wEl("div", "work-card work-task", b); b.append(wEl("span", `work-open${first === 0 ? " primary" : ""}`, "Open")); return b;
+    if (!waits) return wEl("div", "work-card work-task", b); b.append(wEl("span", `work-open${first === 0 ? " primary" : ""}`, ANSWER_THERE)); return b;
   }
   const workGone = () => document.body.classList.contains("offline"), workShut = () => { $("work").close(); if ($("launch").open) $("launch").close(); };
   /** closed for a session: the browser's Back returns to where one was */
@@ -1530,13 +1537,14 @@
     w.plans = on; drawWork(); s.scrollTop = on ? 0 : w.top;
     workFocus(!on && $("work-body").querySelector("[data-wk=plans]")); workTrail();
   }
+  const oneList = matchMedia("(max-width: 720px)"); oneList.addEventListener("change", () => { if (work && $("work").open) drawWork(); });
   function drawWork() {
     const w = work, t = w.path.at(-1), b = w.board, has = t ? t.how || t.one : b, body = $("work-body"), from = w.path.at(-2);
-    $("work-loading").hidden = !!has || !!w.err; $("work-err").hidden = !w.err; $("work-err-text").textContent = w.err && w.gone ? "This project is not here any more: its folder was moved, renamed or deleted, or it is in none of the projects folders in Settings." : w.err ? `${t ? "This task" : "The work of this project"} could not be read. ${w.err}` : ""; $("work-leave").hidden = !w.err || !w.gone; $("work-err").classList.toggle("over", !!has); $("work-settings").hidden = !w.gone;
-    $("work-offline").hidden = !has || !!(t && t.how); $("work-offline").textContent = has ? `APAD is not answering. This is how it stood at ${workClock((t || w).at)}. Trying again by itself.` : "";
+    $("work-loading").hidden = !!has || !!w.err; $("work-err").hidden = !w.err; const cut = w.err === NOT_ANSWERING; $("work-err-head").hidden = !cut; $("work-err-text").textContent = w.err && w.gone ? "This project is not here any more: its folder was moved, renamed or deleted, or it is in none of the projects folders in Settings." : w.err ? `${t ? "This task" : "The work of this project"} could not be read${cut ? " yet. This page keeps trying." : `. ${w.err}`}` : ""; $("work-err").classList.toggle("over", !!has); $("work-settings").hidden = !w.gone;
+    $("work-offline").hidden = !has || !!(t && t.how); $("work-offline-text").textContent = has ? `This page keeps trying. What you see is how it stood at ${clock((t || w).at)}.` : "";
     workFrom(); $("work-back").setAttribute("aria-label", from ? `Back to ${from.title}` : t ? `Back to ${w.plans ? "the list of plans" : "the board"}` : w.plans ? "Back to the board" : "Back");
     if (t) { if (t.how) drawHow(t); else drawTask(t); return; }
-    const sign = JSON.stringify([b, w.plans, [...w.more]]); if (w.drawn === sign) { workAges(); return; } w.drawn = sign;
+    const sign = JSON.stringify([b, w.plans, [...w.more], oneList.matches]); if (w.drawn === sign) { workAges(); return; } w.drawn = sign;
     const had = body.contains(document.activeElement) && document.activeElement.dataset.wk, top = $("work-scroll").scrollTop; body.replaceChildren();
     if (!b) return;
     // the user's own wishes first, in the column and in the list
@@ -1558,15 +1566,15 @@
         if (plans.length > l.length || plans.some((c) => c.more)) { const all = btn("work-all", "", "", () => workPlans(true)); all.dataset.wk = "plans"; all.textContent = plans.length === 1 ? "More about it" : "See the whole list"; box.append(all); }
         cols.push([["Planned", counted ? 0 : open(plans).length, box]]); }
       if (open(b.progress).length) cols.push([["In progress", 0, workRows("progress", open(b.progress), WORK_ROWS, (c) => !/^In progress\b/.test(c.text))]]);
+      if (oneList.matches) cols.reverse(); // one below the other: what goes on now before what comes later
       const off = b.done.filter((c) => c.state === "off"), done = open(b.done).filter((c) => c.state !== "off"), last = []; // what was dropped was not done
-      if (done.length) last.push(["Done", done.length, workRows("done", done, WORK_ROWS, () => false)]); if (off.length) last.push(["Dropped, not done", off.length, workRows("off", off, WORK_PLANS, () => false)]); if (last.length) cols.push(last);
-      if (cols.length) { const grid = wEl("div", "work-cols", ...cols.map((col) => wEl("div", "", ...col.map(([head, n, box]) => wEl("section", "", wEl("h4", "", n ? `${head} (${n})` : head), box))))); grid.style.setProperty("--n", cols.length); body.append(grid); }
+      if (done.length) last.push(["Done", done.length, workRows("done", done, WORK_ROWS, () => false), "work-over"]); if (off.length) last.push(["Dropped, not done", off.length, workRows("off", off, WORK_PLANS, () => false), "work-over"]); if (last.length) cols.push(last);
+      if (cols.length) { const grid = wEl("div", "work-cols", ...cols.map((col) => wEl("div", "", ...col.map(([head, n, box, cls]) => wEl("section", cls || "", wEl("h4", "", n ? `${head} (${n})` : head), box))))); grid.style.setProperty("--n", cols.length); body.append(grid); }
       if (left.length) body.append(wEl("ul", "work-notes", ...noteList(left)));
     }
     workLive(); $("work-scroll").scrollTop = top;
     if (had) workFocus([...body.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had));
   }
-  const workClock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   /** a line of the whole list: what it brings below its title; a task opens its page, a wish has none */
   const planRow = (c) => {
     const kids = [wEl("b", "", c.title), c.more && wEl("small", "", c.more), c.state === "waiting" && wEl("small", "work-need", "Waits for you")]; if (c.kind !== "task" || !c.id) return kids;
@@ -1618,7 +1626,7 @@
   }
   addEventListener("popstate", (e) => { const ours = workGoing; workAt = (e.state && e.state.work) || 0; workGoing = true; if (!ours && workAway) { if (workAt && workAt <= pagesOf(workAway)) workReturn(workAway); else if (!workAt) workAway = null; } if (!ours) while (workDeep() > workAt) workUp(); workGoing = false; workTrail(); }); // Forward leads nowhere: it is taken back
   /** a moment as day and time of day */
-  const workSince = (t) => { const d = new Date(t), days = Math.round((new Date(now()).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400e3); return `${days === 0 ? "today" : days === 1 ? "yesterday" : `${d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })},`} ${workClock(t)}`; };
+  const workSince = (t) => { const d = new Date(t), days = Math.round((new Date(now()).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400e3); return `${days === 0 ? "today" : days === 1 ? "yesterday" : `${d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })},`} ${clock(t)}`; };
   const workMoment = (t) => { const s = workSince(t); return /^today /.test(s) ? s.replace("today", "at") : /^yesterday /.test(s) ? s.replace("yesterday", "yesterday at") : `on ${s}`; };
   const orbitFor = (t) => Number.isFinite(t) ? apadOrbit.spent(Math.max(0, now() - t) / 60e3) : "";
   /** where the task is and who has it. What the server says stands for itself where the record does not say it better */
@@ -1711,7 +1719,7 @@
   /** what a station tells: its head with Close, and below it `say` */
   function sayBox(v, head, say) {
     const E = v.el.say; E.classList.toggle("chosen", !!v.pick); if (!E.childElementCount) { v.told = wEl("div", "work-told"); v.head = wEl("h4", ""); const x = btn("work-all", "", "", shutStation); x.textContent = "Close"; v.bar = wEl("div", "work-sayhead", v.head, x); E.append(v.bar, v.told); }
-    v.bar.hidden = !v.pick; if (v.pick) { const a = $("work-orbit").querySelector(`[data-n="${v.pick}"] .sh`).getBoundingClientRect(), b = E.getBoundingClientRect(); E.style.setProperty("--at", `${((a.left + a.width / 2 - b.left) / b.width * 100).toFixed(1)}%`); } if (v.head.textContent !== head) v.head.textContent = head; setKids(v.told, say);
+    v.bar.hidden = !v.pick; if (v.head.textContent !== head) v.head.textContent = head; setKids(v.told, say);
   }
   function shutStation() { const g = $("work-orbit").querySelector(`[data-n="${work.view.pick}"]`); pickStation(""); g.focus({ preventScroll: true }); }
   function pickStation(k) { const v = work.view; v.pick = k; v.map.choose(k); taskTold(); if (!k) return;
@@ -1727,7 +1735,7 @@
       const s = STATION[k], here = seen.filter((l) => l.to === k); head = [stationName(k), s[1]].filter(Boolean).join(" · ");
       if (k === "hub") say = seen.flatMap((l) => l.fixes.map((i) => wEl("div", "", `${apadOrbit.roleOf(seen[i].visit)} found a problem${seen[i].visit.why ? `: ${seen[i].visit.why.replace(/\.$/, "")}` : ""}. Sent to ${apadOrbit.roleOf(l.visit)}.`)));
       else if (k === "you") say = t.one.state === "waiting" || t.one.state === "working" ? [wEl("div", t.one.state === "waiting" ? "need" : "now", t.one.text)] : [];
-      else if (k === "idea") say = seen.length && Number.isFinite(seen[0].visit.at) ? [wEl("div", "", `Taken up ${new Date(seen[0].visit.at).toLocaleDateString([], { month: "short", day: "numeric" })}, ${workClock(seen[0].visit.at)}.`)] : [];
+      else if (k === "idea") say = seen.length && Number.isFinite(seen[0].visit.at) ? [wEl("div", "", `Taken up ${new Date(seen[0].visit.at).toLocaleDateString([], { month: "short", day: "numeric" })}, ${clock(seen[0].visit.at)}.`)] : [];
       else if (k === "done") say = legs.at(-1).to !== "done" ? [] : [wEl("div", "", t.one.text || "Done.")];
       else {
         const times = here.map((l) => v.map.minutes(l.visit)), bad = here.filter((l) => l.visit.result === "fail").length, sum = here.length > 1 && [`${here.length} visits`, !t.one.cut && times.every((m) => m !== null) && `${apadOrbit.spent(times.reduce((a, m) => a + m, 0))} in all`, bad && `${bad} ${bad === 1 ? "problem" : "problems"} found`].filter(Boolean).join(", ");
@@ -1741,10 +1749,10 @@
     if (v.el.key.textContent !== key) v.el.key.textContent = key;
     sayBox(v, head, say); taskSteps();
   }
-  /** why there is nothing to tell of a station; "skipped" only where the record names what the change needs */
+  /** why there is nothing to tell of a station: only here it says whether the record names that the change does not need it */
   function passedBy(one, k, by) {
     if (one.now && one.now.next === k) return "This comes next."; if (!by) return "This task has not been here.";
-    return work.view.map.skipped(k) ? "Skipped: this change does not need it." : "Passed by: no stop recorded here.";
+    return work.view.map.skipped(k) ? "Skipped: this change does not need it." : "Skipped: no stop recorded here.";
   }
   const resultLook = (x) => ({ pass: "ok", fail: "bad", running: work.view.map.silent(x) ? "need" : "now", stopped: "need" }[x.result] || "dim"); // amber only for what waits or stopped
   const resultWord = (x) => (work.view.map.silent(x) ? "no sign for a while" : x.on ? (x.result ? `${RESULT[x.result]}, on ${x.on}` : `ran ${x.on === "this computer" ? "in another copy of this project" : `on ${x.on}`}; ending not known here`) : RESULT[x.result] || "result not recorded");
@@ -1758,7 +1766,6 @@
   $("work-back").onclick = workUp;
   $("work-body").addEventListener("click", (e) => { const b = e.target.closest("button[data-wk]"); if (b && document.activeElement !== b) b.focus({ preventScroll: true }); }, true); // Safari gives a pressed button no focus: Back returns to it
   $("work-retry").onclick = () => { workFocus(); work.err = ""; drawWork(); askWork(); };
-  $("work-leave").onclick = () => workShut();
   $("work-settings").onclick = () => { workShut(); openMenu("settings"); };
   /** Escape first closes what a chosen station tells */
   const workPanel = () => !!(work && work.view && work.view.pick) && (shutStation(), true);
@@ -1807,7 +1814,7 @@
       if (!from) { ul.replaceChildren(); launchNoPast = !r.conversations.length; launchButtons(); if (launchNoPast) { const l = li("empty"); l.textContent = "No earlier conversations in this project yet."; ul.append(l); } }
       for (const c of r.conversations) {
         const l = li();
-        const d = new Date(c.mtime).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+        const d = clock(c.mtime, { month: "short", day: "numeric" });
         l.append(btn("item", `${esc(c.title || c.id.slice(0, 8))} <small>${d}</small>`, "claude --resume " + c.id, () => launch("resume", c.id)));
         ul.append(l);
       }
@@ -3144,8 +3151,8 @@
   const ART_COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/, ART_FOLDER = /^(artifacts|docs)\/[a-z0-9-]{1,50}--[0-9a-f]{8,32}$/;
   // today: the time; this year: day and time; else the day with its year
   const artWhen = (iso) => { const d = new Date(iso); if (isNaN(d)) return "date unknown"; const n = new Date();
-    if (d.toDateString() === n.toDateString()) return `today ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
-    return d.getFullYear() === n.getFullYear() ? d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString(undefined, { dateStyle: "medium" }); };
+    if (d.toDateString() === n.toDateString()) return `today ${clock(d)}`;
+    return d.getFullYear() === n.getFullYear() ? clock(d, { month: "short", day: "numeric" }) : d.toLocaleDateString(undefined, { dateStyle: "medium" }); };
   const artName = (folder) => String(folder).replace(/^.*\/|--[0-9a-f]+$/g, "").replace(/-/g, " ") || "artifact";
   // from the list: the server's link (the version GitHub has); from a link that names a commit (sent when the link was
   // given): the GitHub file of that very commit
@@ -3177,7 +3184,7 @@
       // a copy GitHub lacks gets a badge (with a sign-in: sent later; without: kept here, said once above the list)
       const there = pick && a.github ? (/^https:\/\/github\.com\/([^/]+)\//.exec(a.github) || [])[1] || "" : ""; // the first account has it too
       const badge = there ? `<span class="art-badge local">${a.sent ? "Also in" : "An older version is in"} ${esc(there)}</span>` : a.sent ? "" : !send && a.github ? `<span class="art-badge local">Newest version on this computer only</span>` : !send ? `<span class="art-badge local">On this computer only</span>` : a.github ? `<span class="art-badge">Newest version not on GitHub yet</span>` : `<span class="art-badge">Not on GitHub yet</span>`;
-      b.innerHTML = `<span class="art-t">${esc(a.title || artName(a.folder))}</span><small>${a.kind === "doc" ? "Doc" : "Page"} · ${v} · ${esc(artWhen(a.updated))}</small>${badge}`;
+      b.innerHTML = `<span class="art-t">${esc(a.title || artName(a.folder))}</span><small>${a.kind === "doc" ? "Doc · " : ""}${v} · ${esc(artWhen(a.updated))}</small>${badge}`;
       b.setAttribute("aria-label", `Open ${a.title || artName(a.folder)}${there ? ` (${a.sent ? "also" : "an older version"} in ${there})` : a.sent ? "" : !send ? " (on this computer only)" : " (not on GitHub yet)"}`);
       b.onclick = () => openArtifact(a, true);
       l.append(b); ul.append(l);
@@ -3267,7 +3274,7 @@
 
   const N_NOSIGN = "waiting for your GitHub sign-in", N_CHOOSE = "waiting until you choose the GitHub account", nOther = () => !!(info.githubWaits && info.githubWaits.now), nHeld = () => !!info.safety && info.safety.parts.notes.again !== undefined;
   /** the menu's word while they are not on, and its colour: off, or a yes that waits (D138). What APAD tries again by itself does not need the user */
-  const nIdle = (n) => (!n.want ? ["off", ""] : nHeld() ? ["on hold", "notes-warn"] : nOther() ? [N_CHOOSE, "notes-warn"] : n.signin === "none" ? [N_NOSIGN, "notes-warn"] : !n.why ? ["starting", ""] : n.cause === "offline" ? ["waiting for GitHub", "notes-warn"] : n.cause && n.cause !== "git" ? ["needs you", "notes-bad"] : ["trying again", "notes-warn"]);
+  const nIdle = (n) => (!n.want ? ["off", ""] : nHeld() ? ["on hold", "notes-warn"] : nOther() ? ["needs you", "notes-warn"] : n.signin === "none" ? [N_NOSIGN, "notes-warn"] : !n.why ? ["starting", ""] : n.cause === "offline" ? ["waiting for GitHub", "notes-warn"] : n.cause && n.cause !== "git" ? ["needs you", "notes-bad"] : ["trying again", "notes-warn"]);
   const N_STOPPED = "stopped for now", nHalted = (n = notes) => !!n.trouble && n.trouble.kind !== "offline"; // a trouble that stops everything
   function nNavWord() {
     const n = notes || nLast, s = $("nav-notes"); if (!n || !n.available || nLost) return; const t = n.on && n.trouble;
@@ -3333,7 +3340,7 @@
     if (pick) return [lead, nBox("", ...nChoice(pick, "want", async () => { nUi.err = null; nUi.busy = "want"; nDraw(); await pick.run((why, other) => { if (!other) nUi.err = { k: "want", text: why }; }); nUi.busy = null; nDraw("want"); }))];
     if (notes.signin === "none") return [lead, nBox("", nEl("p", "", "Your yes is kept. Private notes start by themselves once APAD has your GitHub sign-in."), nRow(nBtn("Sign in to GitHub…", { k: "signin", main: true }, () => goGitHub())))];
     if (!notes.why) return [lead, nEl("p", "", "Your yes is kept. APAD is turning private notes on.")];
-    return [lead, nBox(nIdle(notes)[1] === "notes-bad" ? "art-bad" : "", nEl("p", "", nEl("b", "", notes.why)), nEl("p", "", pub ? N_HELP.public() : `Your yes is kept, and APAD tries again by itself${notes.next ? ` at about ${new Date(notes.next).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}.`), nErr("want"), nRow(pub ? nGithub("Open the repository on GitHub", "primary") : null, nBtn(pub ? "Check again" : "Try again", { k: "want", main: !pub, post: true, wait: pub ? "Checking…" : "Trying…" }, async () => {
+    return [lead, nBox(nIdle(notes)[1] === "notes-bad" ? "art-bad" : "", nEl("p", "", nEl("b", "", notes.why)), nEl("p", "", pub ? N_HELP.public() : `Your yes is kept, and APAD tries again by itself${notes.next ? ` at about ${clock(notes.next)}` : ""}.`), nErr("want"), nRow(pub ? nGithub("Open the repository on GitHub", "primary") : null, nBtn(pub ? "Check again" : "Try again", { k: "want", main: !pub, post: true, wait: pub ? "Checking…" : "Trying…" }, async () => {
       nUi.err = null; nUi.busy = "want"; nDraw(); let no = false; await safeAnswer("yes", ["notes"], null, () => { no = true; }); nUi.busy = null; nDraw("want");
       if (no) { await safeLater(["notes"], (why) => { nUi.err = { k: "want", text: why }; }); nDraw("want"); } })))]; // not taken, for example as the account is another one now: the card says where the notes would go
   }
@@ -3492,6 +3499,7 @@
   const repIssue = (x, label) => x.issue && repHttps(x.issue.url) ? `<a class="rep-link" href="${esc(x.issue.url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
   const repWhen = (t) => artWhen(new Date(t));
   // the row's badge (HTML): what the state means now, in agreement with the lines at the top (off, not eligible, paused)
+  const REP_READY = "ready to send";
   function repBadge(x, r) {
     const on = r.mode === "ask" || r.mode === "auto", n = x.issue && x.issue.n, open = ["waiting", "ready", "signin", "queued", "opened"].includes(x.state) || (x.state === "held" && x.reason === "no-manifest");
     if (open && !on) return ["", "seen on this computer — nothing is sent"];
@@ -3510,7 +3518,7 @@
       case "held": return x.reason === "no-manifest" ? [" warn", "held: this copy could not be checked yet"] : ["", "held: not sure it comes from APAD"];
       case "privacy": return [" warn", "held by the privacy check"];
       case "signin": return [" warn", "waiting for a GitHub sign-in"];
-      case "ready": return ["", "ready to send"];
+      case "ready": return ["", REP_READY];
       case "waiting": return ["", "waiting for a repeat"];
       default: return ["", esc(x.stateText || x.state)];
     }
@@ -3564,10 +3572,10 @@
     for (const x of r.rows) {
       const l = li("rep-row"); l.dataset.sig = x.sig;
       const send = on && x.canSend && r.eligible !== false && !repNotOurs(x) && (r.mode === "ask" || !r.firstSendConfirmed || x.security || !r.signin || r.signin.kind === "none" || x.state === "signin" || x.state === "opened");
-      const done = REP_DONE.includes(x.state), [cls, badge] = repBadge(x, r), why = on ? repWhy(x) : "";
+      const done = REP_DONE.includes(x.state), [cls, state] = repBadge(x, r), badge = send && state === REP_READY ? "" : state /* its button says it */, why = on ? repWhy(x) : "";
       const open = repPv && repPv.sig === x.sig;
       const label = send ? "Review and send" : ["sent", "commented", "private", "fix-coming", "fixed"].includes(x.state) ? "Show what a report holds now" : "Show what a report would hold";
-      l.innerHTML = `<div class="rep-h"><span class="rep-t">${esc(repTitle(x))}</span><span class="rep-st${cls}">${badge}</span></div>`
+      l.innerHTML = `<div class="rep-h"><span class="rep-t">${esc(repTitle(x))}</span>${badge && `<span class="rep-st${cls}">${badge}</span>`}</div>`
         + `<small>${repPlace(x) ? `In ${esc(repPlace(x))} · s` : "S"}een ${esc(x.count)} ${x.count === 1 ? "time" : "times"} · last ${esc(repWhen(x.last))}</small>` + (why ? `<small class="rep-why">${esc(why)}</small>` : "")
         + `<div class="row"><button type="button" class="${send ? "rep-send" : "rep-show"}" aria-expanded="${open}">${open ? "Hide" : label}</button>${on && x.state === "dismissed" ? ` <button type="button" class="rep-undo">Undo</button>` : ""}</div>`;
       if (repNote && repNote.sig === x.sig) {
