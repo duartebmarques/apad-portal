@@ -204,12 +204,12 @@ try {
   const box = await p1.waitFor(`/5-hour limit\\s*!?limit reached/.test(${usageWords}) && /Weekly limit, all models\\s*reset/.test(${usageWords}) && ${usageWords}.includes('$' + '1.2k')`, 5000), boxText = await p1.ev(usageWords); await p1.ev(`${usageDialog}.close(); 1`);
   check("usage: a limit that is reached is a card at the panel's foot that says from when Claude works again; in the dialog Usage a passed reset gives no number, and a big cost is compact", strip && box, String(await p1.ev(usageFoot)) + " / " + String(boxText));
   { // D74d the same numbers pushed again (new mtime) change nothing on the page
-    await p1.ev(`(()=>{window.__stripMut=0;window.__stripWhat=[];window.__stripObs=new MutationObserver((l)=>{window.__stripMut+=l.length;for(const m of l)window.__stripWhat.push([m.type,m.target.id||m.target.className||m.target.nodeName,m.attributeName||String(m.target.textContent).slice(0,60)].join(" "))});window.__stripObs.observe(document.getElementById('panel-low'),{childList:true,subtree:true,attributes:true,characterData:true});return 1})()`);
+    await p1.ev(`(()=>{window.__stripMut=0;window.__stripWhat=[];window.__stripObs=new MutationObserver((l)=>{window.__stripMut+=l.length;for(const m of l)window.__stripWhat.push([m.type,m.target.id||m.target.className||m.target.nodeName,m.attributeName||String(m.target.textContent).slice(0,60)].join(" "))});for(const i of ['u-all','panel-limit'])window.__stripObs.observe(document.getElementById(i),{childList:true,subtree:true,attributes:true,characterData:true});return 1})()`);
     const capF = join(state, "usage", `${sess.id}.json`), capT = readFileSync(capF, "utf8");
     for (let i = 0; i < 3; i++) { await Bun.sleep(700); writeFileSync(capF, capT); }
     await Bun.sleep(1500);
     const muts = Number(await p1.ev(`window.__stripMut`)); await p1.ev("window.__stripObs.disconnect();1");
-    check("usage (D74d): an unchanged push does not change the panel's foot", muts === 0, `${muts}: ${await p1.ev("window.__stripWhat.join(' | ')")}`);
+    check("usage (D74d): an unchanged push does not change the usage at the panel's foot", muts === 0, `${muts}: ${await p1.ev("window.__stripWhat.join(' | ')")}`);
   }
   // ---- D72 layout: nothing wider than the screen, the home panel without a session ----
   const layout = async (pg: Page) => pg.ev(`JSON.stringify({docW:document.documentElement.scrollWidth,vw:innerWidth,over:[...${thePanel}.querySelectorAll('*')].filter((e)=>e.getClientRects().length&&!e.closest('svg')&&e.getBoundingClientRect().right>${thePanel}.getBoundingClientRect().right+.5).map((e)=>e.className||e.id)})`).then((t: any) => JSON.parse(t));

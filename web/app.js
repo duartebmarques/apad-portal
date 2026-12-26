@@ -2401,7 +2401,7 @@
       rulesButtons({ close: "Not now", check: "Check now", go: saveLabel(e) }); return;
     }
     if (c === "waiting") { // the other waits need nothing from the user, except git's name and e-mail
-      const a = rulesAction(e); if (a) { const row = document.createElement("div"); row.className = "row"; row.append(btn("", a.label, a.title, a.run)); body.append(row); }
+      const a = rulesAction(e); if (a) { const row = document.createElement("div"); row.className = "row"; row.append(covExcept("only where a project that is open here begins to wait for git's name meanwhile", btn("", a.label, a.title, a.run))); body.append(row); }
       rulesButtons({ close: "Close", check: "Check now" }); return;
     }
     // a failure: its cause and what to do, the one action that fits, and Check now (the only thing that tries again)
