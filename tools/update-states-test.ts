@@ -51,7 +51,7 @@ try {
     "alive, unreadable, journal written just now": { pid: P.unrelated, words: "nocmd", live: true }, "alive, unreadable, journal written 11 min ago": { pid: P.unrelated, words: "nocmd", written: 11 * MIN, live: false } };
   const MOVING = "An update is being put in place right now.", FIN = "The last update is still being finished. Try again in a moment.", CUT = "The last update was interrupted. Start APAD again: it puts the previous version back first.";
   const HALF = "Going back to version n did not finish. Quit APAD and start it again: it finishes that then.";
-  const STOP = "The last update did not finish. Quit APAD and start it again: the previous version is put back then, and Retry is offered.", NOUNDO = "There is no update to undo.";
+  const STOP = "The last update did not finish. Quit APAD and start it again: the previous version is put back then, and Retry is offered.", NOUNDO = "There is no version to go back to.";
   type Row = { start: "nothing" | "hold" | "put back"; status: string; stage: string; apply: string; undo: string };
   const mid = { live: { start: "hold", status: "busy", stage: `${MOVING} Wait until APAD has restarted.`, apply: MOVING, undo: MOVING }, gone: { start: "put back", status: "interrupted", stage: CUT, apply: STOP, undo: STOP } } as const;
   const over = { live: { start: "hold", status: "free", stage: "ok", apply: "ok", undo: NOUNDO }, gone: { start: "nothing", status: "free", stage: "ok", apply: "ok", undo: NOUNDO } } as const;
@@ -120,6 +120,17 @@ try {
       if (x !== "new\n" || (end === "another update" ? k.state !== "swapping" || k.at === j.at || !r?.hold : k.state !== end || k.error !== "its own words" || r?.hold)) bad.push(`${end}: file ${x.trim()} journal ${k.state} (${k.error ?? ""}) answer ${JSON.stringify(r)}`);
     }
     check("a start that waits for a running swapper leaves what that swapper finished as it is (done; put back with its own reason; another update begun meanwhile)", bad.length === 0, bad.join(" || ")); }
+
+  // a swapper, or the owner of a left staging lock, that ends in the middle of a question about it: alive when asked
+  // whether it lives, gone when its command line is read. Each question of a stage in turn is made that one.
+  { const bad: string[] = [], kill = process.kill; let asks = 0;
+    for (const whose of ["swapper", "lock"] as const) for (let nth = 1, n = nth; n >= nth; nth++) {
+      reset("done", { ...SWAPPERS.ended, at: () => Date.now() - 60e3 - nth * 1000 }, false); /* a time of its own each: Windows keeps an answer for each start */ if (whose === "lock") { const j = JSON.parse(read(J)); delete j.swapPid; writeFileSync(J, JSON.stringify(j)); put(join(U, "stage.lock", `${P.dead}-${Date.now()}-00cc00cc`), ""); }
+      n = 0; process.kill = ((pid: number, s?: any) => pid === P.dead && ++n === nth ? true : kill.call(process, pid, s)) as typeof process.kill;
+      let r; try { await core.waitFinished(D, HANG_MS); r = await core.stage(src, D); } finally { process.kill = kill; }
+      if (n >= nth) asks++; if (!r.ok) bad.push(`${whose}, ended during question ${nth}: ${r.error}`);
+    }
+    check("a finished update's swapper, or a staging lock's owner, that ends just while the server asks about it is not taken for a running one: the stage goes in", asks >= 4 && bad.length === 0, `${asks} asked; ${bad.join(" || ")}`); }
 
   // ---- 3: whose process it is ----
   { const N = (SW as any).names as undefined | typeof SW.names, bad: string[] = [], t = (what: string, want: boolean | null, got: boolean | null | undefined) => { if (got !== want) bad.push(`${what}: ${got}`); };

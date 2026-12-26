@@ -13,6 +13,7 @@ import { Backups, copyOwners, copyStopped } from "./backup";
 import { Safety, type Held, type Part } from "./safety";
 import { Gates } from "./projectgate";
 import { Penpot } from "./penpot";
+import { addNote } from "./penpotnote";
 import { hider, savedForms, Work, type Who } from "./work";
 import { LOGIN_RE, signIn } from "./github";
 import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
@@ -429,7 +430,7 @@ setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound && 
 // D138: only after the yes (`artifact_copies`). Never answered, on a computer that sent copies before there was a switch: that goes on
 let portalOrigin = ""; // the scheme and Host of the last request that carried a valid token (the address the user reaches)
 const pagesOn = (): boolean => !SAFE && (cfg.artifactCopies ?? (pagesBefore ??= artifacts.sentBefore())); let pagesBefore: boolean | null = null; // safe mode does not know the answers
-const artifacts = new Artifacts({ on: pagesOn, safe: SAFE, ...ghCli, may: () => safety.may("pages"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
+const artifacts = new Artifacts({ on: pagesOn, tell: (id, text) => addNote(STATE, id, sessions.sessions.get(id)?.meta.path ?? "", text), safe: SAFE, ...ghCli, may: () => safety.may("pages"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(),
   deny: () => [...sessions.denyDirs(), claudeDir(cfg)], origin: () => portalOrigin || `http://127.0.0.1:${BOUND_PORT}` });
 // D101 (g) private notes: the page's state and the rounds that sync by themselves; off until the user turns it on
 const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => safety.yesFor(login, ["notes"]), heard: (token, login) => account.heard(token, login), anew: () => { forgetSignIn(); return account.ready(); }, safe: SAFE, ticked: () => looked("notes"), apad: APAD_DIR, store: join(opt("--state") ? dirname(STATE) : W.personal, "notes"), token: () => githubToken(), state: STATE, exclusive: (f) => artifacts.exclusive(f), deviceName: () => cfg.deviceName,
@@ -598,11 +599,12 @@ async function safetyMore() {
     backup: { earlier: copyOwners(listed.map((x) => x.path)).length > 0, stopped: listed.filter((x) => copyStopped(x.path)).map(own) }, notes: { earlier: notes.asked().earlier, stopped: n.projects.filter((x) => x.state === "out").map((x) => ({ name: x.name, path: x.project })) } };
   return { safety: safety.view(), more };
 }
+let releases: string | undefined; // the Releases page, for a page that cannot read the news (D122 g); asked once
 function configInfo() {
   const mig = migrationInfo();
   return { startedAt: SERVER_STARTED, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
     restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, safety: SAFE ? null : safety.view(), notesRecord: notes.untold(), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
-    playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote() };
+    playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote(), releases };
 }
 /** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +
  *  allowed/denied tools). Without them, or without a working Claude Code, they do not start: a plain reason
@@ -1305,7 +1307,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     try { return json({ session: (await sessions.resume(m[1], b.cols, b.rows)).info() }, 201); }
     catch (e) { return json({ error: (e as Error).message }, (e as any).status ?? 500); }
   }
-  if (p === "/api/info" && req.method === "GET") return json({ name: "APAD", os: WIN ? "windows" : "linux", command: cfg.command[0], billing: billing(), signIn: cfg.apiKey ? "api_key" : cfg.oauthToken ? "portable_token" : "machine", ...configInfo() });
+  if (p === "/api/info" && req.method === "GET") { releases ??= (await import("./news")).releasesPage(); return json({ name: "APAD", os: WIN ? "windows" : "linux", command: cfg.command[0], billing: billing(), signIn: cfg.apiKey ? "api_key" : cfg.oauthToken ? "portable_token" : "machine", ...configInfo() }); }
   if (p === "/api/helper" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     const why = await safeguardsMissing("helper"); if (why) return json({ error: why, fallback: "settings-form" }, 409);
@@ -1553,11 +1555,11 @@ async function api(req: Request, url: URL): Promise<Response> {
       const R = await import("./release");
       // tests: APAD_NO_FETCH never reaches the real GitHub — not even a click or the page opening (only a stand-in set by APAD_TEST_GITHUB_API)
       if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return json({ checkout: false, skipped: true, ok: false, core: updateStatus(), text: "Checking for updates is switched off (test run)." });
-      if (!R.installed().repo) return json({ checkout: false, ok: false, core: updateStatus(), release: { state: "error" }, text: R.NO_REPO }); // QK-09: the same plain way as Download and check
-      const c = url.searchParams.get("auto") === "1" ? await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Date.parse(SERVER_STARTED)) : await R.check(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
+      if (!R.installed().repo) return json({ checkout: false, ok: false, core: updateStatus(), release: { state: "error" }, text: R.NO_REPO }); // QK-09: the same plain way as the download
+      const c = url.searchParams.get("auto") === "1" ? await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Date.parse(SERVER_STARTED)) : await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Infinity); // a press always asks afresh; its answer is the kept one from then on
       // D123 h: the newest release's machine lines (fixed and suppressed report signatures) reach the reports, no request of their own
       const fixesReported = c.state !== "error" && reporter.learnRelease(c) && c.state === "available";
-      return json({ checkout: false, ok: c.state !== "error", core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
+      return json({ checkout: false, ok: c.state !== "error", at: c.at ?? Date.now(), lastAt: c.lastAt, offline: c.text === R.OFFLINE, core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, news: c.md ? (await import("./news")).shownOf(c.md) : null, date: c.published?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "", size: c.size ?? 0, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
     }
     const r = await runCapture([process.execPath, join(APAD_DIR, "tools", "update.ts"), "--check"], limit(30000));
     const states = [...r.out.matchAll(/^STATE: (\S+)/gm)].map((m) => m[1]);
@@ -1591,6 +1593,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   // D60 update core: Update from a folder… → stage + verify; apply / undo swap after this server stops
   if (p === "/api/update/core" && req.method === "GET") return json(updateStatus());
+  if (p === "/api/update/news" && req.method === "GET") return json((await import("./news")).news()); // D122 g: from the program's own CHANGELOG.md, no connection
   if (p === "/api/update/stage" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     if (typeof b.source !== "string" || !b.source.trim()) return json({ error: "Choose the newer APAD folder to take the program from." }, 400);
@@ -1598,12 +1601,12 @@ async function api(req: Request, url: URL): Promise<Response> {
     const r = await updateCore.stage(resolvePath(b.source.trim(), APAD_DIR));
     return json(r.ok ? { ok: true, staged: r.staged, text: `Version ${r.staged!.version} is ready. Restart to update.` } : { error: r.error }, r.ok ? 200 : 400);
   }
-  if (p === "/api/update/release" && req.method === "POST") { // D68 Download and check: the latest release → its checksum → unpacked → stage() as above
+  if (p === "/api/update/release" && req.method === "POST") { // D68 Download ‹version›: the latest release → its checksum → unpacked → stage() as above
     if (existsSync(join(APAD_DIR, ".git"))) return json({ error: "This is a development folder: it is updated with git (Check for updates)." }, 409);
     if (!(await updateCore.waitFinished(APAD_DIR))) return json({ error: updateCore.STILL_FINISHING }, 400);
     return startJob("release", async () => {
-      const r = await (await import("./release")).download(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
-      return json(r.ok ? { ok: true, staged: r.staged, text: `Version ${r.staged!.version} is ready. Restart to update.` } : { error: r.error }, r.ok ? 200 : 400);
+      const R = await import("./release"), r = await R.download(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
+      return json(r.ok ? { ok: true, staged: r.staged, text: `Version ${r.staged!.version} is ready. Restart to update.` } : { error: r.error, offline: r.error === R.OFFLINE }, r.ok ? 200 : 400);
     });
   }
   if ((p === "/api/update/apply" || p === "/api/update/undo") && req.method === "POST") {
@@ -1914,6 +1917,8 @@ async function shutdown(sig: string, restart = false) {
     // portal "restart" (D24): a fresh background server with the same arguments (minus --safe); it writes
     // the new pid/url. QC-01: if it does not come up, this server takes its old address back.
     // D60: the moved folder's state folder by the same rule as at start (where.fresh: PERSONAL/state, or an old root state/)
+    // an update cut off half-way: put back before the new server starts, as the launcher does (D60); APAD starts again also when that fails
+    if (!movedTo) try { if (updateCore.status().interrupted) { const r = updateCore.recover(); if (r.say) console.error(`apad: ${r.say}`); } } catch (e) { console.error(`apad: the interrupted update could not be put back (${(e as Error).message}); the next start tries again`); }
     const stateNow = () => (movedTo && movedTo !== "?" && !opt("--state") ? where.fresh(movedTo).state : STATE);
     const log = join(stateNow(), "server.log");
     try { writeFileSync(log, "", { flag: "a", mode: 0o600 }); chmodSync(log, 0o600); } catch {}

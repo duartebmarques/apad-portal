@@ -141,7 +141,7 @@ const ghCache = new Map<string, { at: number; auth: Auth | null }>();
 
 // ---------------- talking to GitHub ----------------
 type Got = { ok: true; status: number; headers: Headers; body: Uint8Array } | { ok: false; error: string };
-const OFFLINE = "APAD could not reach GitHub (no internet connection?). Nothing was changed.";
+export const OFFLINE = "APAD could not reach GitHub (no internet connection?). Nothing was changed.";
 /** One GET, redirects followed by hand: the token only to the API's own origin, the body read up to `max` bytes. */
 async function get(url: string, a: Auth | null, accept: string, max: number, ms: number, what = "The update package"): Promise<Got> {
   // QK-01: a test run (APAD_NO_FETCH) never reaches the real GitHub — only a stand-in named by APAD_TEST_GITHUB_API
@@ -186,7 +186,7 @@ function refused(status: number, headers: Headers, a: Auth | null, repo: string)
 }
 
 export interface Asset { name: string; size: number; url: string }
-export interface Release { tag: string; version: string; notes: string; sha7: string; date: string; published?: string; pre?: boolean; pkg: Asset | null; sums: Asset | null; fixes: Fix[]; suppressed: string[] }
+export interface Release { tag: string; version: string; notes: string; sha7: string; date: string; published?: string; pre?: boolean; /** the same with its marks, for the Update page (server/news.ts cuts it into pieces); "" = none */ md: string; pkg: Asset | null; sums: Asset | null; fixes: Fix[]; suppressed: string[] }
 /** `v1.2.0` → version "1.2.0"; before D136 `v2026.01.02-abc1234` → "2026-01-02 abc1234" (each the manifest's own form), its date and short commit. */
 export function parseTag(tag: string): { version: string; date: string; sha7: string } {
   const m = tag.match(/^v(\d{4})\.(\d{2})\.(\d{2})-([0-9a-f]{7,40})$/);
@@ -222,13 +222,17 @@ export const NOTES_MAX = 4000;
  *  and bold as plain words, a first line that only names the release (its title, or the one line an older release
  *  tool wrote) dropped. Nothing left → one sentence that the release has no notes, with its Releases page. */
 export function plain(s: unknown, repo = ""): string {
+  const out = marked(s).split("\n").map((l) => l.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "$1")).join("\n").slice(0, NOTES_MAX).trim();
+  return out || `This release has no notes on what changed.${repo ? ` Its Releases page on GitHub: https://github.com/${repo}/releases` : ""}`;
+}
+/** The same notes with Markdown's marks still in them; "" when there are none. */
+export function marked(s: unknown): string {
   let t = String(s ?? "").replace(/\r\n?/g, "\n");
   const cut = t.indexOf(PAGE_ONLY); if (cut >= 0) t = t.slice(0, cut);
-  const lines = t.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").split("\n").filter((l) => !MACHINE_RE.test(l)).map((l) => l.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "$1"));
+  const lines = t.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").split("\n").filter((l) => !MACHINE_RE.test(l));
   while (lines.length && !lines[0].trim()) lines.shift();
-  if (lines.length && /^APAD (\d{4}-\d{2}-\d{2} [0-9a-f]{7,40}|\d+\.\d+\.\d+(-pre\.\d+)?)( \(pre-release\))?( — .*)?$/.test(lines[0].trim())) lines.shift();
-  const out = lines.join("\n").slice(0, NOTES_MAX).trim();
-  return out || `This release has no notes on what changed.${repo ? ` Its Releases page on GitHub: https://github.com/${repo}/releases` : ""}`;
+  if (lines.length && /^\s{0,3}(?:#{1,6}\s+)?(?:\*\*)?APAD (\d{4}-\d{2}-\d{2} [0-9a-f]{7,40}|\d+\.\d+\.\d+(-pre\.\d+)?)( \(pre-release\))?( — .*)?(?:\*\*)?$/.test(lines[0].trim())) lines.shift();
+  return lines.join("\n").slice(0, NOTES_MAX * 2).trim(); // the marks count too; plain() cuts at what is shown
 }
 
 /** The release this install updates to. GitHub's "latest" never is a pre-release; an install that takes pre-releases
@@ -250,7 +254,7 @@ async function latest(repo: string, a: Auth | null, pre = false): Promise<{ ok: 
   const assets: Asset[] = (Array.isArray(j.assets) ? j.assets : []).filter((x: any) => typeof x?.name === "string" && typeof x?.url === "string").map((x: any) => ({ name: x.name, size: Number(x.size) || 0, url: x.url }));
   const pkgs = assets.filter((x) => x.name.endsWith(PKG_EXT));
   const t = parseTag(tag); if (!t.sha7 && /^[0-9a-f]{40}$/.test(String(j.target_commitish))) t.sha7 = j.target_commitish.slice(0, 7); // a version number names no commit: the release does
-  return { ok: true, release: { tag, ...t, published: typeof j.published_at === "string" ? j.published_at : undefined, pre: j.prerelease === true, notes: plain(j.body, repo), pkg: pkgs.length === 1 ? pkgs[0] : null, sums: assets.find((x) => x.name === SUMS) ?? null, ...reportLines(j.body, tag) } };
+  return { ok: true, release: { tag, ...t, published: typeof j.published_at === "string" ? j.published_at : undefined, pre: j.prerelease === true, notes: plain(j.body, repo), md: marked(j.body), pkg: pkgs.length === 1 ? pkgs[0] : null, sums: assets.find((x) => x.name === SUMS) ?? null, ...reportLines(j.body, tag) } };
 }
 
 /** D123 Q7: the program manifest of the published release `tag` of `repo`, as the update core trusts a release: its
@@ -326,7 +330,8 @@ export function movedTo(repo: string, dir = APAD_DIR): string {
   }
   return cur;
 }
-const dayOf = (i: Installed) => (i.committed || i.version || "").match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
+/** The day this install's version was made; "" = not known. */
+export const dayOf = (i: Installed) => (i.committed || i.version || "").match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
 /** Two version numbers: by the numbers (D136). With a date version on one side, or
  *  one number on two commits (a withdrawn build): by commit time and publication.
  *  current: the release is this version; older: this APAD is newer than the release; else available. */
@@ -340,9 +345,9 @@ export function compare(i: Installed, r: Pick<Release, "sha7" | "date" | "publis
   return !Number.isNaN(ic) && !Number.isNaN(rp) && ic > rp ? "older" : "available";
 }
 /** D90: said wherever a pre-release is offered. */
-export const PRE_NOTE = " It is a pre-release: checked on Linux only, not yet on Windows.";
+export const PRE_NOTE = " It is an early version: checked on Linux only, not yet on Windows.";
 export const NO_REPO = "This APAD does not know where its updates are published (it was made before APAD could update itself from GitHub). Use Update from a folder… once with a newer APAD; after that, Check for updates works.";
-export interface Check { state: "available" | "current" | "older" | "error"; text: string; version?: string; notes?: string; tag?: string; pre?: boolean; /** D123 h */ fixes?: Fix[]; suppressed?: string[] }
+export interface Check { state: "available" | "current" | "older" | "error"; text: string; version?: string; notes?: string; md?: string; /** when it was published, as GitHub says it */ published?: string; /** the package's size in bytes, 0 = not known */ size?: number; tag?: string; pre?: boolean; /** D123 h */ fixes?: Fix[]; suppressed?: string[] }
 export interface Opts { token?: string; /** D90: also take pre-releases */ pre?: boolean; gh?: string[] | null; limits?: Limits }
 const authOf = (o: Opts) => auth(o.token ?? "", o.gh === undefined ? (Bun.which("gh") ? [Bun.which("gh")!] : null) : o.gh);
 
@@ -355,7 +360,7 @@ async function checkFull(dir: string, o: Opts): Promise<Check & { release?: Rele
   const r = l.release, c = compare(i, r);
   const text = c === "current" ? `APAD is up to date (version ${i.version ?? r.version}).`
     : c === "older" ? `This APAD (version ${i.version}) is newer than the latest release (${r.version}).` : `Version ${r.version} is available.${r.pre ? PRE_NOTE : ""}`;
-  return { state: c, text, version: r.version, notes: r.notes, tag: r.tag, pre: r.pre || undefined, fixes: r.fixes, suppressed: r.suppressed, release: r, auth: a };
+  return { state: c, text, version: r.version, notes: r.notes, md: r.md, published: r.published, size: r.pkg?.size, tag: r.tag, pre: r.pre || undefined, fixes: r.fixes, suppressed: r.suppressed, release: r, auth: a };
 }
 
 /** The portal opening (D118): a kept answer is reused only when it was taken after this server started (`since`) and
@@ -370,16 +375,19 @@ export function isPrerelease(dir = APAD_DIR): boolean {
   const i = installed(dir); if (numbered(i.version ?? "")) return i.version!.includes("-pre.");
   return last?.commit === installed(dir).commit && last?.result?.state === "current" && last?.result?.pre === true;
 }
-export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promise<Check & { cached?: boolean }> {
+export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promise<Check & { cached?: boolean; /** when GitHub was asked */ at?: number; /** no answer now: when GitHub answered last */ lastAt?: number }> {
   const f = join(dir, "PERSONAL", "update", "release-check.json"), last = readJson(f), at = last?.at ? Date.parse(last.at) : NaN;
-  if (at >= since && Date.now() - at < KEEP_MS && last.result && last.commit === installed(dir).commit && !!last.pre === !!o.pre) return { ...last.result, cached: true };
-  const c = await check(dir, o), result: Check = { state: c.state, text: c.text, version: c.version, notes: c.notes, tag: c.tag, pre: c.pre, fixes: c.fixes, suppressed: c.suppressed };
-  if (c.state === "error") { rmSync(f, { force: true }); return result; }
+  if (at >= since && Date.now() - at < KEEP_MS && last.result && last.commit === installed(dir).commit && !!last.pre === !!o.pre) return { ...last.result, cached: true, at };
+  const c = await check(dir, o), result: Check = { state: c.state, text: c.text, version: c.version, notes: c.notes, md: c.md, published: c.published, size: c.size, tag: c.tag, pre: c.pre, fixes: c.fixes, suppressed: c.suppressed };
+  if (c.state === "error") { // no answer is not kept, only when the last one came
+    const lastAt = last?.commit === installed(dir).commit && at > 0 ? at : undefined; if (lastAt) { try { writeFileSync(f, JSON.stringify({ at: last.at, commit: last.commit }) + "\n", { mode: 0o600 }); } catch {} } else rmSync(f, { force: true });
+    return { ...result, lastAt };
+  }
   try { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeFileSync(f, JSON.stringify({ at: new Date().toISOString(), commit: installed(dir).commit, pre: !!o.pre, result }, null, 1) + "\n", { mode: 0o600 }); } catch {}
   return result;
 }
 
-/** "Download and check": the package and its checksum, both bounded; the hash; unpacked into a temp folder; staged. */
+/** "Download ‹version›": the package and its checksum, both bounded; the hash; unpacked into a temp folder; staged. */
 export async function download(dir = APAD_DIR, o: Opts = {}): Promise<{ ok: boolean; error?: string; staged?: Staged }> {
   const lim = o.limits ?? LIMITS;
   const c = await checkFull(dir, o);

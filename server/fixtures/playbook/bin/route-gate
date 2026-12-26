@@ -82,6 +82,10 @@ branch as git knows it in the folder the command runs in. The names are compared
 branch is judged by the current one; where git answers that it cannot tell, the push asks like any other. All git calls of
 one tool call share 4 seconds; a git that is missing or does not answer in them refuses the push that needed its answer. No
 permission reaches the integration branch.
+What a helper costs: agent/helpers.json of the project names its slow checks and the files of its screens (a file of its own:
+an older copy of this tool would take a new key of agent/guards.json for a broken file); bin/route-gate-helpers
+then refuses a helper that runs or waits for those checks, a brief that asks for it, a backend that writes a screen and
+a new round for an old conversation. It says how, and what it cannot see. A project without that file is not looked at; a broken one is told once and guards nothing.
 They only add: no row changes a generic one and the strongest action wins. What restricts ("rows", "integration") holds as
 the union of the working tree and the files committed on the remote's integration branch (below), so a change on a branch
 takes no name and no row away; the committed ones are read for a git command that can change something and for a
@@ -298,6 +302,7 @@ ROWS = [
 ACTIONS = ("note", "ask", "deny")  # weakest first
 OPENING = {"deny": "Refused", "ask": "Ask the user", "note": "Note"}
 GUARDS_REL = "agent/guards.json"
+HELPERS_REL = "agent/helpers.json"
 GUARDS_MAX = 64 * 1024
 ROW_TEXTS = {"id": 6, "name": 40, "pattern": 500, "action": 4, "seen": 200, "why": 200, "instead": 300}  # max length
 ROW_OPTIONAL = {"except": 500, "on": 7}
@@ -404,8 +409,7 @@ def read_guards(raw, rules):
         data = json.loads(raw.decode("utf-8-sig"))
     except (ValueError, RecursionError) as e:
         return [], [], [], f"is no UTF-8 JSON (line {getattr(e, 'lineno', '?')})"
-    if not isinstance(data, dict) or set(data) - {"rows", "permissions", "integration"} or not all(
-            isinstance(v, list) for v in data.values()):
+    if not isinstance(data, dict) or set(data) - {"rows", "permissions", "integration"} or not all(isinstance(v, list) for v in data.values()):
         return [], [], [], 'must hold only the lists "rows", "permissions" and "integration"'
     good, first = {"rows": [], "permissions": [], "integration": []}, None
     for kind in good:
@@ -420,6 +424,69 @@ def read_guards(raw, rules):
             elif not first:
                 first = f"{kind.rstrip('s')} {i} {fault}"
     return good["rows"], good["permissions"], good["integration"], first
+
+
+def helpers_fault(named):
+    """What is wrong with the content of an agent/helpers.json, or None."""
+    if not isinstance(named, dict) or set(named) - {"slow", "screens"}:
+        return 'must hold only the lists "slow" and "screens"'
+    for k, v in named.items():
+        if not isinstance(v, list) or not 1 <= len(v) <= 20 or not all(isinstance(p, str) and 0 < len(p) <= 500 for p in v):
+            return f"needs {k!r} as 1 to 20 patterns of 1 to 500 characters"
+        try:
+            if any(re.search(p, "") for p in v):
+                return f"has a pattern in {k!r} that fits everything"
+        except re.error as e:
+            return f"has a pattern in {k!r} that is no regular expression ({e})"
+    return None
+
+
+def helpers_read(root):
+    """(what the project's agent/helpers.json names, its fault or None); a broken file names nothing, as no file does."""
+    path = os.path.join(root, *HELPERS_REL.split("/")) if root else ""
+    if not root or not os.path.lexists(path):
+        return {}, None
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(GUARDS_MAX + 1)
+    except OSError as e:
+        return {}, f"cannot be read ({type(e).__name__})"
+    if len(raw) > GUARDS_MAX:
+        return {}, f"is larger than {GUARDS_MAX // 1024} KB"
+    try:
+        named = json.loads(raw.decode("utf-8-sig"))
+    except (ValueError, RecursionError) as e:
+        return {}, f"is no UTF-8 JSON (line {getattr(e, 'lineno', '?')})"
+    fault = helpers_fault(named)
+    return ({} if fault else named), fault
+
+
+def helpers_named(root):
+    return helpers_read(root)[0]
+
+
+def wait_file(call):
+    """Where the time a helper has only waited is kept, beside its state."""
+    sid, aid = (re.sub(r"[^A-Za-z0-9_-]", "", str(call.get(k) or ""))[:60] for k in ("session_id", "agent_id"))
+    return os.path.join(data_dir("route-gate"), f"{sid or 'session'}.{aid}.wait.json")
+
+
+def helper_call(call, tool):
+    """True for a call bin/route-gate-helpers judges."""
+    return bool(call.get("agent_id") or tool in ("Agent", "Task", "SendMessage") or str(call.get("agent_type") or "").lower() == "backend")
+
+
+def helper_hits(call, tool, inp, cwd, lines):
+    """The rows of bin/route-gate-helpers a call hits; none when that part fails."""
+    if not helper_call(call, tool):
+        return []
+    try:
+        root = project_root(cwd)
+        named = helpers_named(root)
+        return load_kept("route-gate-helpers", Here()).judge(call, tool, inp, cwd, lines, root, named) if named else []
+    except Exception as e:
+        fault_record(e)
+        return []
 
 
 ALLOWED_LINE = r"(?m)^[ \t]*[-*] allowed:.*?\r?$"
@@ -1179,25 +1246,39 @@ def load_tool(name, keep=False):
     return mod
 
 
-def load_record():
-    """bin/record, compiled once and kept beside this hook's state: compiling it takes longer than noting a call."""
+def load_kept(name, here=None):
+    """A tool of this folder, compiled once and kept beside this hook's state: compiling it takes longer than its work.
+    `here` becomes its `gate`."""
     from importlib.util import cache_from_source
     kept = sys.pycache_prefix
     made = ""
     try:
         sys.pycache_prefix = os.path.join(data_dir("route-gate"), "compiled")
-        made = cache_from_source(os.path.join(os.path.dirname(os.path.abspath(__file__)), "record"))
-        return load_tool("record", keep=True)
+        made = cache_from_source(os.path.join(os.path.dirname(os.path.abspath(__file__)), name))
+        mod = load_tool(name, keep=True)
     except Exception:  # no usable state folder, or a damaged compiled file, which Python would never make anew
         sys.pycache_prefix = kept
         try:
             os.remove(made)
         except OSError:
             pass
-        return load_tool("record")
+        mod = load_tool(name)
     finally:
         sys.pycache_prefix = kept  # else each later import looks for its compiled file there
         sys.dont_write_bytecode = True
+    if here:
+        mod.gate = here
+    return mod
+
+
+def load_record():
+    return load_kept("record")
+
+
+class Here:
+    """The names of this file, for its parts."""
+    def __getattr__(self, name):
+        return globals()[name]
 
 
 _part = None
@@ -1207,9 +1288,6 @@ def part():
     """bin/route-gate-part, loaded once; it uses the names of this file."""
     global _part
     if not _part:
-        class Here:
-            def __getattr__(self, name):
-                return globals()[name]
         _part = load_tool("route-gate-part")
         _part.gate = Here()
     return _part
@@ -1263,6 +1341,9 @@ def show_rows(folder):
     for where, rows in (("playbook", ROWS), (GUARDS_REL, own), (f"{GUARDS_REL}, only on the integration branch", [r for r in more if r not in own])):
         for r in rows:
             print(f"{r['id']} {r['name']}: {r['action']} ({where})")
+    named_helpers, helpers_broken = helpers_read(root)
+    if named_helpers:
+        print(f"helpers: {', '.join(sorted(named_helpers))} named ({HELPERS_REL})")
     if named or names:
         print(f"integration branch: also {', '.join(dict.fromkeys(named + names))}")
     for p in valid:
@@ -1275,7 +1356,9 @@ def show_rows(folder):
         print(f"unattended until {until}: what would be asked is refused")
     if fault:
         print(f"route-gate: {GUARDS_REL} {fault}", file=sys.stderr)
-    return 2 if fault else 0
+    if helpers_broken:
+        print(f"route-gate: {HELPERS_REL} {helpers_broken}", file=sys.stderr)
+    return 2 if fault or helpers_broken else 0
 
 
 def path_of(stem):
@@ -1467,12 +1550,16 @@ def main():
     call = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))  # UTF-8 on every system
     if call.get("hook_event_name") == "SubagentStop":  # a word or another exit code would send the helper back to work
         try:
+            if os.path.exists(wait_file(call)):
+                os.remove(wait_file(call))
             load_record().hook(call, project_root(str(call.get("cwd") or "")), True)
         except Exception as e:
             fault_record(e)
         return 0
     tool, inp = str(call.get("tool_name", "")), call.get("tool_input") or {}
     hits, root, fault, lines = find_hits(tool, inp, str(call.get("cwd") or ""))
+    more = helper_hits(call, tool, inp, str(call.get("cwd") or ""), lines)
+    hits, root = hits + more, root or more and project_root(str(call.get("cwd") or ""))
     code, noted = guard(call, hits, root) if hits else (0, None)
     asks = noted and "permissionDecision" in noted["hookSpecificOutput"]
     try:
@@ -1513,13 +1600,19 @@ def untold(call, tool, inp, lines, fault):
     todo = [s for s in routes_for(tool, inp, lines) if s not in st["read"] and s not in st["told"] and os.path.exists(path_of(s))]
     coord = coordinator_due(call, tool, inp) and COORD not in st["told"]
     broken = bool(fault) and GUARDS_REL not in st["told"]
+    unread = None  # the fault of agent/helpers.json
+    if HELPERS_REL not in st["told"] and helper_call(call, tool):
+        try:
+            unread = helpers_read(project_root(str(call.get("cwd") or "")))[1]
+        except Exception as e:
+            fault_record(e)
     lone = ""
     if TASKLESS not in st["told"] and tool in ("Agent", "Task"):
         try:
             lone = load_record().taskless(tool, inp, project_root(str(call.get("cwd") or "")))
         except Exception as e:  # the routes are told all the same
             fault_record(e)
-    st["told"] += todo + ([TASKLESS] if lone else []) + ([COORD] if coord else []) + ([GUARDS_REL] if broken else [])
+    st["told"] += todo + ([TASKLESS] if lone else []) + ([COORD] if coord else []) + ([GUARDS_REL] if broken else []) + ([HELPERS_REL] if unread else [])
     tmp = f"{state_file}.{os.getpid()}.tmp"
     with open(tmp, "w") as f:
         json.dump(st, f)
@@ -1530,6 +1623,9 @@ def untold(call, tool, inp, lines, fault):
     if broken:
         said.append(f"{GUARDS_REL} {fault}: fix it (check: python3 {os.path.join(PLAYBOOK, 'bin', 'route-gate')} --rows <project "
                     "folder>). Its valid rows and every generic guard row stay in force. Told once per session: repeat the step.")
+    if unread:
+        said.append(f"{HELPERS_REL} {unread}: fix it (check: python3 {os.path.join(PLAYBOOK, 'bin', 'route-gate')} --rows <project "
+                    "folder>). Until then nothing it names is guarded. Told once per session: repeat the step.")
     if coord:
         said.append(COORD_LINE.format(profile=os.path.join(PLAYBOOK, "agents", "coordinator", "PROFILE.md"), dl=path_of(HELPERS[0])))
     if todo:

@@ -10,6 +10,8 @@
 //  settings: short rows; a switch or a choice is saved as it is changed, and the row says so
 //  to do:   the list before the first session is called by what it is about
 //  phone:   a bar for fingers with one chip; the usage shows every limit and can be folded to one line
+//  update:  the one step that leads on (check, download, restart) in each state, and what is new in this version, a
+//           waiting one and earlier ones: at a glance, whole, by keyboard, on a phone
 //  words:   the locked page names a way that works from there; an APAD that stopped is "not answering"
 import "./help";
 import { NO_AGENTS } from "./suite";
@@ -22,6 +24,180 @@ import type { launchBrowser, Page } from "./ui-shot";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
+
+/** A changelog of the test's own, so that no wording of the real one decides here: a version not numbered yet, long and
+ *  short entries, leads that say nothing alone, and versions named by date. */
+const SAMPLE = `# Changelog
+What changed.
+
+## APAD next
+See what every project needs from you at a glance, and keep your work safe with a single yes.
+
+### Added
+- **Work** shows what is planned, in progress and done in a project, with what waits for you on top. Open it with *Work* beside the project.
+- **Follow a task on its way.** Choose a task and see it go from step to step: a longer step has a bigger mark, and one that was sent back is red. Earlier tasks show less.
+- **What is new, always at hand**: APAD menu → Update shows the news of your version and of the earlier ones, also without a connection.
+- **APAD menu → Keep my work safe** has a switch for each part. Switching a part off leaves the copies where they are.
+
+### Changed
+- **On a phone**, the button for fresh numbers is at the right of your limits. It is there too when the usage is folded to one line.
+- **Private notes** no longer ask you to name this computer first. It gets a name by itself, which you can change.
+- **Planned work has short titles.** A long plan shows its first words; *See the whole list* has the rest.
+
+### Fixed
+- **Health is right about slow programs.** On a busy computer it says that a program is slow to answer, and offers *Check again*.
+- **A question stays open** until you answer it, and an opened list stays unfolded, on a slow computer too.
+- APAD's log no longer grows without end. The oldest part goes first.
+
+### After updating
+Nothing to do.
+
+${["1.1.1", "1.1.0", "1.0.0"].map((v, i) => `## APAD ${v} (2026-01-${20 - i})\n${["A page left open costs next to nothing.", "The start page shows which sessions wait for you, and a problem comes with one button that solves it.", "Every version has a number, and an update can be taken back."][i]}\n\n### Fixed\n- **An open page rests.** It looks through your projects only when you come back to it.\n- **Sessions no longer stand still** while a copy is made.\n\n### After updating\nNothing to do.\n`).join("\n")}
+${["2026-01-12", "2026-01-11", "2026-01-10"].map((d) => `## APAD ${d}\nYour projects have private copies on GitHub.\n\n### Added\n- Private copies of your projects.\n\n### After updating\nNothing to do.\n`).join("\n")}`;
+const NEXT = `Answer Claude from the list of projects, without opening the session.
+
+### Added
+- **Answer from the list.** A question of Claude shows under its project with its choices. Choose one and Claude goes on.
+- **Quiet hours** keep notifications away while you sleep. Set them in Settings.
+
+### Fixed
+- **A failed copy can be made again** at once, with *Try again*. No restart is needed.
+
+### After updating
+Your notifications stay as they are.`;
+
+/** Notes with long lists, and one entry whose words must stay as they are. */
+const LONG = `Your phone does everything the computer does, and long lists are quick to read.
+
+### Added
+${["**Dictate an answer.** Hold the microphone beside the text and speak.", "**Pick up where you were.** The start page opens the session you used last.", "**A quiet night.** Notifications wait until the morning you choose.", "**Search your notes** by any word in them.", "**Colors for projects** that you choose.", "**A page for each project** with its sessions and copies."].map((x) => `- ${x} It works on every device you use.`).join("\n")}
+
+### Changed
+${["**Lists of folders** open where you were.", "**Private copies** are made while you are away.", "**Large pictures** are shown at once.", "**The Work page** loads in half the time.", "**Your settings** say what they change."].map((x) => `- ${x} Nothing needs to be set.`).join("\n")}
+
+### Fixed
+- **Sessions keep their names** after a restart.
+- **A copy takes *.md and *.ts files too**, whatever their size.
+
+### After updating
+Your notifications stay as they are.`;
+
+/** What each earlier version of a long history brought, newest first. */
+const PAST = ["A page left open costs next to nothing.", "The start page shows which sessions wait for you.", "A phone has room for the session again.", "Private notes travel between your computers.", "A problem comes with one button that solves it.", "Pages Claude publishes are kept on this computer.", "The usage line shows every limit.", "Folders open where you were.", "One sign-in to GitHub for everything.", "Sessions can be named.", "A copy of APAD fits on a stick.", "Settings are saved as you change them.", "Health marks only what does not work.", "The playbook updates itself.", "Dialogs fit on a phone.", "Every version has a number."];
+
+/** The Update page of an installed APAD: every state its top can be in, then the news below it. */
+async function newsChecks({ b, url, check, shot, size }: { b: Awaited<ReturnType<typeof launchBrowser>>; url: string; check: Check; shot: (p: Page, name: string) => Promise<void>; size: (pg: Page, phone: boolean) => Promise<void> }) {
+  const { sections, shownOf } = await import("../server/news"), page = "https://github.com/test-owner/APAD/releases", own = { sections: sections(SAMPLE, "1.2.0", "2026-01-22"), releases: page };
+  const evil = "<img src=x onerror=window.__evil=1>", HOUR = 3600e3, last = { kind: "update", state: "done", version: "1.2.0", fromVersion: "1.1.1" };
+  const core = { version: "1.2.0", staged: null, last, canUndo: true } as Record<string, unknown>, ready = (version: string, relation = "newer") => ({ id: version, version, relation, changed: 12, added: 2, removed: 0 });
+  const avail = (news: object | null, o: { notes?: string; version?: string; core?: object; also?: string } = {}) => { const version = o.version ?? "1.3.0"; return { checkout: false, ok: true, core: o.core ?? core, release: { state: "available", version, tag: `v${version}`, notes: o.notes ?? "", news, date: "2026-02-03", size: 3_140_000 }, text: `Version ${version} is available.${o.also ?? ""}` }; };
+  const newest = { checkout: false, ok: true, core, release: { state: "current", version: "1.2.0" }, text: "APAD is up to date (version 1.2.0)." }, offline = { checkout: false, ok: false, offline: true, core, release: { state: "error" }, text: "APAD could not reach GitHub (no internet connection?). Nothing was changed." };
+  // the page as an install shows it: only what it asks about updates is answered here; window.__says changes an answer, window.__hold keeps one back
+  const open = async (news: object | null, next: object | null, o: { core?: object; early?: boolean } = {}) => {
+    const says: Record<string, object | null> = { "/api/update/news": news, "/api/update/core": o.core ?? core, "/api/update": next ?? newest };
+    const p = await b.page(url, `(()=>{const S=window.__says=${J(says)},H=window.__hold={${o.early ? `'/api/update':new Promise((r)=>{window.__go=r})` : ""}},f=window.fetch,A=(x,s=200)=>new Response(JSON.stringify(x),{status:s,headers:{'content-type':'application/json'}});window.fetch=async(u,o)=>{const k=String(u).split('?')[0];if(k in H)await H[k];if(k in S)setTimeout(()=>{(window.__told=window.__told||{})[k]=(window.__told[k]||0)+1});if(k==='/api/restart')window.__restarts=(window.__restarts||0)+1;if(k==='/api/update/release'||k==='/api/restart'||k in S&&!(o&&o.method==='POST'))return S[k]&&!S[k].error?A(S[k]):A({...S[k],error:(S[k]||{}).error||'cannot read'},500);if(k!=='/api/info')return f(u,o);return A({...await(await f(u,o)).json(),devFolder:false,releases:${J(page)}}) }})()`);
+    await p.waitFor(`window.apad&&document.getElementById('apad-menu')&&document.querySelector('#projects li')`, 15000);
+    if (!o.early) await p.waitFor(`(window.__told||{})['/api/update']>=1`, 15000);
+    await p.ev(`window.__told={};document.getElementById('apad-menu').click();document.querySelector('.m-go[data-page=update]').click();1`); await p.waitFor(`document.querySelector('#upd-news h4')&&document.querySelector('#upd-say b').textContent&&window.__told['/api/update/core']>=1`, 15000); return p;
+  };
+  const X = `document.getElementById('upd-news')`, words = (p: Page) => p.ev(`(${X}.innerText+" "+document.getElementById("upd-old").innerText).replace(/\\s+/g,' ').trim()`).then(String), set = (p: Page, k: string, v: object | null) => p.ev(`window.__says[${J(k)}]=${J(v)};1`);
+  const hold = (p: Page, k: string) => p.ev(`window.__hold[${J(k)}]=new Promise((r)=>{window.__go=r});1`), letGo = (p: Page) => p.ev(`window.__go();for(const k in window.__hold)delete window.__hold[k];1`), at = (p: Page, key: string) => p.waitFor(`document.getElementById('update-sec').dataset.state===${J(key)}`, 10000);
+  const noNote = (p: Page) => p.ev(`document.getElementById('topnote').hidden=true;document.activeElement.blur();1`), toTop = (p: Page) => p.ev(`document.querySelector('.m-pages').scrollTop=0;1`), toEnd = (p: Page) => p.ev(`document.querySelector('.m-pages').scrollTop=1e6;1`);
+  const both = async (p: Page, name: string, place: (p: Page) => Promise<unknown> = toTop) => { await noNote(p); await place(p); await shot(p, `update-${name}-desktop`); await size(p, true); await place(p); await shot(p, `update-${name}-phone`); await size(p, false); };
+  /** the top of the page: what it says, the filled buttons, those that rest, the quiet ones, why, what else, the menu's line, whether a newer version is shown below */
+  const top = async (p: Page) => JSON.parse(String(await p.ev(`JSON.stringify((()=>{const T=(i)=>{const e=document.getElementById(i);return e.getClientRects().length?e.textContent.trim():''},accent=(e)=>{const x=document.createElement('i');x.style.color='var(--accent)';document.body.append(x);const c=getComputedStyle(x).color;x.remove();return getComputedStyle(e).backgroundColor===c},all=[...document.querySelectorAll('#update-sec button')].filter((e)=>e.getClientRects().length&&!e.closest('.news, #upd-adv')),off=(e)=>e.getAttribute('aria-disabled')==='true';return {say:T('upd-say'),lead:all.filter((e)=>accent(e)&&!off(e)).map((e)=>e.textContent).join(),rests:all.filter(off).map((e)=>e.textContent).join(),quiet:all.filter((e)=>!accent(e)&&!off(e)).map((e)=>e.textContent).join(),why:T('upd-why'),also:T('upd-also'),note:T('upd-note'),menu:document.getElementById('nav-update').textContent,next:!!document.querySelector('.news-next')}})())`)));
+
+  // ---- every state of the top: [what it says, the one filled button, those that rest, the quiet ones, why, what else, the menu's line, a newer version below] ----
+  const CHECK = "Check for updates", BACK = "Go back to 1.1.1", STAY = "Your settings and sign-in stay as they are.", FAILED = "GitHub did not answer in time. Try again later. Nothing was changed.", PRE = "It is an early version: checked on Linux only, not yet on Windows.", CONNECT = "This computer has no connection to GitHub. Connect it, then try again.", SAFE = "Your settings, sessions and projects are untouched.", NEWER = "a new version is out", NOT = "the last update was not installed";
+  const rolled = { ...last, state: "rolledback", version: "1.3.0", fromVersion: "1.2.0", stagedId: "1.3.0", error: "Another program is using a file of APAD. Close it, then choose Retry. Version 1.2.0 still runs; nothing of yours was changed." }, cut = { ...core, canUndo: false, last: { ...rolled, state: "swapping", error: null }, interrupted: "The last update was interrupted. Start APAD again: it puts the previous version back first." };
+  type State = [name: string, key: string, news: object | null, o: { core?: object; early?: boolean }, act: ((p: Page) => Promise<unknown>) | null, want: [string, string, string, string, string, string, string, boolean]];
+  const N = shownOf(NEXT), out = avail(N), press = (p: Page) => p.click("#upd-check"), loads = async (p: Page) => { await hold(p, "/api/update/release"); await p.click("#upd-lead"); }, W = "This APAD is version 1.2.0";
+  const bare = { version: null, staged: null, last: null, canUndo: false }, devel = (p: Page) => p.ev(`window.apad.withInfo({devFolder:true});document.getElementById('menu').close();document.getElementById('apad-menu').click();document.querySelector('.m-go[data-page=update]').click();1`);
+  const states: State[] = [
+    ["unknown", "unknown", null, { early: true }, null, [W, CHECK, "", BACK, "", "", "get the newest APAD", false]],
+    ["checking", "unknown", null, { early: true }, press, [W, "", "Checking…", BACK, "", "", "get the newest APAD", false]],
+    ["newest", "newest", null, {}, null, ["You have the newest version, 1.2.0 Checked just now", "", "", `${CHECK},${BACK}`, "", "", "up to date", false]],
+    ["checked-days-ago", "newest", { ...newest, at: Date.now() - 50 * HOUR }, {}, null, ["You have the newest version, 1.2.0 Checked 2 days ago", "", "", `${CHECK},${BACK}`, "", "", "up to date", false]],
+    ["offline", "offline", { ...offline, lastAt: Date.now() - 50 * HOUR }, {}, null, ["Could not check for updates, you have 1.2.0 Last answer from GitHub 2 days ago", "", "", `${CHECK},${BACK}`, CONNECT, "", "get the newest APAD", false]],
+    ["no-answer", "offline", { ...offline, offline: false, text: FAILED }, {}, null, ["Could not check for updates, you have 1.2.0", "", "", `${CHECK},${BACK}`, FAILED, "", "get the newest APAD", false]],
+    ["out", "out", out, {}, null, ["1.3.0 is out, you have 1.2.0 Checked just now", "Download", "", `${CHECK},${BACK}`, "", "|Downloading changes nothing yet.", NEWER, true]],
+    ["pre-release", "out", avail(N, { also: ` ${PRE}` }), {}, null, ["1.3.0 is out, you have 1.2.0 Checked just now", "Download", "", `${CHECK},${BACK}`, "", `${PRE}|Downloading changes nothing yet.`, NEWER, true]],
+    ["out-offline", "out", { ...out, at: Date.now() - 3 * HOUR }, {}, async (p) => { await set(p, "/api/update", offline); await press(p); await p.waitFor(`!document.getElementById('upd-why').hidden`, 5000); }, ["1.3.0 is out, you have 1.2.0 Last answer from GitHub 3 hours ago", "", "", `Download,${CHECK},${BACK}`, `Could not check again. ${CONNECT}`, "|", NEWER, true]],
+    ["downloading", "downloading", out, {}, loads, ["1.3.0 is out, you have 1.2.0", "", "Downloading 3.1 MB…", "", "", "|", "downloading…", true]],
+    ["download-failed", "failed", out, {}, async (p) => { await set(p, "/api/update/release", { error: FAILED }); await p.click("#upd-lead"); }, ["1.3.0 was not downloaded, you have 1.2.0", "Download", "", `${CHECK},${BACK}`, FAILED, "|", NEWER, true]],
+    ["download-offline", "failed", out, {}, async (p) => { await set(p, "/api/update/release", { error: offline.text, offline: true }); await p.click("#upd-lead"); }, ["1.3.0 was not downloaded, you have 1.2.0", "", "", `Download,${CHECK},${BACK}`, CONNECT, "|", NEWER, true]],
+    ["ready", "ready", avail(N, { core: { ...core, staged: ready("1.3.0") } }), { core: { ...core, staged: ready("1.3.0") } }, null, ["1.3.0 is ready, you have 1.2.0", "Restart to update", "", `${CHECK},${BACK}`, "", `|${STAY}`, "ready to restart", true]],
+    ["", "out", avail(N, { core: { ...core, staged: ready("1.2.5") } }), { core: { ...core, staged: ready("1.2.5") } }, null, ["1.3.0 is out, you have 1.2.0 Checked just now", "Download", "", `${CHECK},${BACK}`, "", "|Downloading changes nothing yet.", NEWER, true]], // an older copy that is ready is not offered: the same as `out`, so no picture
+    ["interrupted", "interrupted", avail(N, { core: cut }), { core: cut }, null, ["The update to 1.3.0 did not finish", "Restart APAD", "", "", `Restarting APAD brings 1.2.0 back. ${SAFE}`, "", "the last update did not finish", false]],
+    ["rolled-back", "rolledback", avail(N, { core: { ...core, canUndo: false, last: rolled, staged: ready("1.3.0") } }), { core: { ...core, canUndo: false, last: rolled, staged: ready("1.3.0") } }, null, ["The update to 1.3.0 was not installed", "Retry", "", CHECK, rolled.error, "", NOT, true]],
+    ["rolled-back-no-copy", "rolledback", { ...newest, core: { ...core, canUndo: false, last: rolled } }, { core: { ...core, canUndo: false, last: rolled } }, null, ["The update to 1.3.0 was not installed", CHECK, "", "", rolled.error.replace("choose Retry", "update again"), "", NOT, false]],
+    ["busy", "busy", avail(N, { core: { ...core, busy: true } }), { core: { ...core, busy: true } }, null, ["The last update is being finished", "", "", "", "", "|This takes a moment.", "being finished", false]],
+    ["development", "development", { checkout: true, skipped: true }, { core: bare }, devel, ["This is a development copy", CHECK, "", "", "", "", "get the newest APAD", false]],
+    ["development-changes", "development", { checkout: true, skipped: true }, { core: bare }, async (p) => { await devel(p); await set(p, "/api/update", { checkout: true, ok: true, incoming: true, text: "2 new changes:\n  the start page is quicker\n  a dialog fits on a phone" }); await press(p); await p.waitFor(`!document.getElementById('upd-go').hidden`, 5000); }, ["This is a development copy Checked just now", "Update now", "", CHECK, "", "", "get the newest APAD", false]],
+  ];
+  const wrong: string[] = [], seenStates = new Set<string>(); for (const [name, key, next, o, act, want] of states) { const p = await open(own, next, o); try {
+    await at(p, name === "checking" || !act ? key : key === "development" ? "unknown" : "out"); if (act) { await act(p); await at(p, key); } const t = await top(p); seenStates.add(key); if (name) await both(p, name);
+    const got = [t.say, t.lead, t.rests, t.quiet, t.why, t.also || t.note || want[5] === "|" ? `${t.also}|${t.note}` : "", t.menu, t.next]; if (J(got) !== J(want)) wrong.push(`${name}: ${J(got)} instead of ${J(want)}`);
+    if (o.early) await letGo(p);
+  } finally { await p.close(); } }
+  check("Update page: in each of its states the top says where the person stands, with at most one filled button, the one that leads on; the rest is quiet or gone, the menu's line agrees, and a newer version is not advertised while an update must be put right first", !wrong.length, wrong.join(" // "));
+  { const src = readFileSync(join(import.meta.dir, "..", "web", "app.js"), "utf8"), fn = src.slice(src.indexOf("function updState()"), src.indexOf("function drawUpd()")), keys = [...new Set([...fn.matchAll(/return \{ key: ([^,]+),/g)].flatMap((m) => [...m[1].matchAll(/"([a-z]+)"/g)].map((x) => x[1])))].sort(); check("Update page: the walk above has a case for every state the page knows", J(keys) === J([...seenStates].sort()) && keys.length >= 11, J([keys, [...seenStates]])); }
+
+  // ---- from one state to the next ----
+  const w = await open(own, null, { early: true }); try {
+    await set(w, "/api/update", out); await letGo(w); const late = await at(w, "out"); await w.waitFor(`!!document.querySelector('.news-next')`, 5000); await set(w, "/api/update", newest); await press(w); const gone = await at(w, "newest") && await w.ev(`!document.querySelector('.news-next')`);
+    check("Update page: GitHub's answer reaches a page that stands open, the button with the news; an answer without a newer version takes both away", late && gone === true, J([late, gone]));
+    // by keyboard: the download rests, also for a page opened again meanwhile; a newer one was published since: that one stands there then, never the button of the older one
+    await set(w, "/api/update", out); await press(w); await at(w, "out"); await hold(w, "/api/update/release"); await set(w, "/api/update/release", { ok: true, staged: ready("1.3.1"), text: "Version 1.3.1 is ready. Restart to update." });
+    await w.ev(`document.getElementById('upd-lead').focus();1`); await w.key("Enter", { vk: 13, text: "\r" }); await at(w, "downloading"); await w.ev(`window.__told={};document.getElementById('menu').close();document.getElementById('apad-menu').click();document.querySelector('.m-go[data-page=update]').click();1`); await w.waitFor(`window.__told['/api/update/core']>=1`, 5000); const again = await top(w); await w.ev(`document.getElementById('upd-lead').focus();1`);
+    const c2 = { ...core, staged: ready("1.3.1") }; await set(w, "/api/update/core", c2); await set(w, "/api/update", avail(N, { version: "1.3.1", core: c2 })); await letGo(w); const done = await at(w, "ready"), t = await top(w), kept = await w.ev(`document.activeElement.id`), head = await w.ev(`document.querySelector('.news-next h4').textContent`);
+    check("Update page: a download rests its button until it is done, also when the page is opened again; then Restart to update stands in its place with the keyboard on it; when a newer version came meanwhile, that one is named", again.rests === "Downloading 3.1 MB…" && again.lead === "" && done && t.say === "1.3.1 is ready, you have 1.2.0" && t.lead === "Restart to update" && kept === "upd-lead" && head === "New in 1.3.1", J([again, done, t, kept, head]));
+    await w.click("#upd-lead"); await w.waitFor(`document.getElementById('ask').open`, 5000); const ask = String(await w.ev(`document.getElementById('ask-text').textContent`)); await shot(w, "update-confirm-desktop"); await size(w, true); await shot(w, "update-confirm-phone"); await size(w, false); await w.click("#ask-no");
+    check("Update page: Restart to update asks once: the version, and what happens to the sessions", ask === "Restart APAD now to update to version 1.3.1? 4 running sessions will pause; you can resume them afterwards.", ask);
+    await w.click("#upd-undo"); await w.waitFor(`document.getElementById('ask').open`, 5000); const back = await w.ev(`document.getElementById('ask-text').textContent+"|"+document.getElementById('ask-yes').textContent`); check("Update page: going back has one name, on the page, in the question and on its button", back === `${BACK}? APAD restarts. 4 running sessions will pause; you can resume them afterwards.|${BACK}`, String(back)); await shot(w, "update-go-back-desktop"); await size(w, true); await shot(w, "update-go-back-phone"); await size(w, false); await w.click("#ask-no");
+  } finally { await w.close(); }
+  { const q = await open(own, avail(N, { core: cut }), { core: cut }); try { await set(q, "/api/restart", { error: "Restart refused (test)." }); const quietNote = await q.ev(`document.getElementById('topnote').hidden||!/available/.test(document.getElementById('topnote').textContent)`); await q.click("#upd-lead"); await q.waitFor(`document.getElementById('ask').open`, 5000); const ask = String(await q.ev(`document.getElementById('ask-text').textContent`)); await q.click("#ask-yes"); const sent = await q.waitFor(`window.__restarts===1`, 5000);
+    check("Update page: after an unfinished update Restart APAD asks once and restarts; the start page does not offer a newer version meanwhile", quietNote === true && /^Restart APAD now\? 4 running sessions will pause/.test(ask) && sent, J([quietNote, ask, sent])); } finally { await q.close(); } }
+
+  // ---- the news ----
+  const look = async (p: Page) => JSON.parse(String(await p.ev(`JSON.stringify((()=>{const x=${X},q=(s)=>[...document.querySelectorAll('#update-sec .news')].flatMap((n)=>[...n.querySelectorAll(s)]),m=document.querySelector('#menu .m-pages'),cut=q('.news-sum').filter((e)=>e.scrollWidth>e.clientWidth+1).length;return {heads:q('h4').map((e)=>e.textContent),dates:q('.news-head .news-date').map((e)=>e.textContent),first:[...x.querySelector('section').querySelectorAll('li')].filter((e)=>e.getClientRects().length).map((e)=>e.textContent),nothing:/Nothing to do/.test(x.textContent),folds:q('#news-old > details').map((d)=>[d.open,d.querySelector('summary').innerText.replace(/\\s+/g,' ').trim()]),cut,older:q('.news-older > details').map((d)=>d.querySelector('summary').innerText.replace(/\\s+/g,' ').trim()),before:[x,document.getElementById('upd-undo'),document.getElementById('upd-adv'),document.getElementById('news-old')].every((e,i,a)=>!i||!!(a[i-1].compareDocumentPosition(e)&4)),link:q('a').map((a)=>[a.textContent,a.href,a.rel]),wide:m.scrollWidth>m.clientWidth,tall:[...document.querySelectorAll('#update-sec summary, #update-sec a, #update-sec button')].filter((e)=>e.getClientRects().length).map((e)=>e.getBoundingClientRect().height)}})())`))) as any;
+  const p = await open(own, null); try {
+    const day = async (d: string) => String(await p.ev(`(()=>{const [y,m,n]=${J(d)}.split('-').map(Number);return new Date(y,m-1,n).toLocaleDateString(undefined,{dateStyle:'medium'})})()`)), a = await look(p), days: Record<string, string> = {}; for (const d of ["2026-01-12", "2026-01-11", "2026-01-10"]) days[d] = await day(d);
+    check("Update page: with nothing waiting it says what is new in this version and when it was made, its first entries whole; then the way back and Advanced, before the history: the latest five versions as closed rows with number, day and what each brought, not cut, and the others behind one row; the Releases page", a.heads.join("|") === "What is new in 1.2.0|Earlier versions" && a.dates.join() === await day("2026-01-22") && a.first.length === 5 && a.first[1] === "Follow a task on its way. Choose a task and see it go from step to step: a longer step has a bigger mark, and one that was sent back is red. Earlier tasks show less."
+      && !a.nothing && a.before && !a.cut && J(a.folds) === J([[false, `1.1.1 ${await day("2026-01-20")} A page left open costs next to nothing.`], [false, `1.1.0 ${await day("2026-01-19")} The start page shows which sessions wait for you, and a problem comes with one button that solves it.`], [false, `1.0.0 ${await day("2026-01-18")} Every version has a number, and an update can be taken back.`], ...["2026-01-12", "2026-01-11", "2026-01-10"].map((d) => d).map((d) => [false, `@${d} Your projects have private copies on GitHub.`])].map(([o, s]) => [o, String(s)])).replace(/@(\d{4}-\d{2}-\d{2})/g, (_, d) => days[d]) && J(a.link) === J([["All versions on GitHub", page, "noopener noreferrer"]]), J(a));
+    const left = await p.ev(`['#upd-say','#upd-check','.news-head','#upd-undo','#news-old h4','#upd-old a'].map((s)=>Math.round(document.querySelector('#update-sec '+s).getBoundingClientRect().left)).join()`), one = new Set(String(left).split(","));
+    check("Update page: what stands above, below and between the news begins on one edge", one.size === 1, String(left));
+    // by keyboard: the whole text and back, the reader's place kept; a version opens
+    const active = (sel: string) => p.ev(`document.activeElement===document.querySelector(${J(sel)})`), tabTo = async (sel: string) => { for (let i = 0; i < 14; i++) { if (await active(sel) === true) return true; await p.key("Tab", { vk: 9 }); } return false; }, enter = () => p.key("Enter", { vk: 13, text: "\r" });
+    // where the button and the entries stand, against each other only: no number that depends on a font
+    const where = async () => JSON.parse(String(await p.ev(`JSON.stringify((()=>{const b=document.querySelector('.news-all'),T=(e)=>Math.round(e.getBoundingClientRect().top),l=[...b.closest('section').querySelectorAll('li')].filter((e)=>e.getClientRects().length);return {button:T(b),name:b.textContent,open:b.getAttribute('aria-expanded'),focus:document.activeElement===b,entries:l.map(T),last:l.at(-1).textContent,scroll:document.querySelector('.m-pages').scrollTop}})())`))) as { button: number; name: string; open: string; focus: boolean; entries: number[]; last: string; scroll: number };
+    await p.ev(`document.getElementById('upd-check').focus();1`); const r = await tabTo(".news-all"), w0 = await where(); await enter(); const w1 = await where();
+    await both(p, "whole-text"); await both(p, "whole-text-end", (q) => q.ev(`document.querySelector('.news-all').scrollIntoView({block:'center'});1`)); await p.ev(`document.querySelector('.news-all').scrollIntoView({block:'center'});document.querySelector('.news-all').focus({preventScroll:true});1`); const w2 = await where(); await enter(); const w3 = await where();
+    check("Update page: Show all, with the number of entries, stands where the shown ones end; what it adds stands below them, and nothing above it moves; as Show less it folds again and stays under the reader's finger", r && w0.name === "Show all 10" && w0.open === "false" && w0.entries.length === 5 && w0.button > w0.entries[4] && w1.name === "Show less" && w1.open === "true" && w1.entries.length === 10 && J(w1.entries.slice(0, 5)) === J(w0.entries) && w1.entries[5] > w1.entries[4] && w1.button > w1.entries[9] && w1.last.startsWith("APAD's log no longer") && w3.name === "Show all 10" && w3.entries.length === 5 && w3.focus && (Math.abs(w3.button - w2.button) <= 1 || w3.scroll === 0), J([r, w0, w1, w2, w3]));
+    const f = await tabTo("#news-old details summary"); await enter(); const opened = await p.waitFor(`document.querySelector('#news-old details').open`, 5000), once = await p.ev(`document.querySelector('#news-old details').innerText.split('A page left open').length`); await p.ev(`document.getElementById('news-old').scrollIntoView();1`); await shot(p, "update-by-keyboard-desktop"); await enter(); const shut = await p.waitFor(`!document.querySelector('#news-old details').open`, 5000);
+    check("Update page: by keyboard, an earlier version opens and closes with Enter, and its first line is not said twice", f && opened && once === 2 && shut, J([f, opened, once, shut]));
+    const mouse = async (sel: string) => { const at = JSON.parse(String(await p.ev(`JSON.stringify((()=>{const e=document.querySelector(${J(sel)});e.scrollIntoView({block:"center"});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})())`))); for (const type of ["mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 }); };
+    await p.ev(`document.activeElement.blur();1`); await mouse("#news-old details summary"); const ring = await p.ev(`document.activeElement.tagName+document.activeElement.matches(':focus-visible')`); await both(p, "earlier", (q) => q.ev(`document.getElementById('news-old').scrollIntoView();1`)); await p.ev(`document.querySelector('#news-old details').open=false;1`); await mouse(".news-all"); const ring2 = await p.ev(`document.activeElement.className+document.activeElement.matches(':focus-visible')`); await mouse(".news-all");
+    check("Update page: a press with a finger or a mouse draws no ring round what was pressed", ring === "SUMMARYfalse" && ring2 === "news-allfalse", J([ring, ring2]));
+    await both(p, "newest-end", toEnd); await p.ev(`document.getElementById('upd-adv').open=true;1`); const adv = (q: Page) => q.ev(`document.getElementById('upd-undo').scrollIntoView();1`); await both(p, "advanced", adv); await p.click("#upd-folder"); await both(p, "from-folder", adv); await size(p, true); const field = await p.ev(`(()=>{const [a,b]=['#updf-source','#updf-form .browse-btn'].map((s)=>document.querySelector(s).getBoundingClientRect());return [a.top===b.top,a.bottom===b.bottom,a.height>=44].join()})()`); await size(p, false); check("Update page: the field for another APAD folder and its button are one line, high enough for a finger", field === "true,true,true", String(field)); await p.ev(`document.getElementById('updf-cancel').click();document.getElementById('upd-adv').open=false;1`);
+    await size(p, true); const ph = await look(p); await p.viewport(360, 740, 2, true); await p.waitFor(`innerWidth===360`, 5000); const slim = await look(p);
+    check("Update page: at 390 and 360 px nothing leaves the page or is cut, and every row, button and link is high enough for a finger", [ph, slim].every((x) => !x.wide && !x.cut && x.tall.length > 5 && x.tall.every((n: number) => n >= 43.5)), J([ph.wide, ph.tall, slim.wide, slim.tall]));
+  } finally { await p.close(); }
+  // a long history, long lists, versions skipped
+  const many = `## APAD next\n${LONG}\n\n${PAST.map((s, i) => `## APAD 1.${15 - i}.0 (2025-${String(12 - Math.floor(i / 2)).padStart(2, "0")}-${i % 2 ? "08" : "21"})\n${s}\n\n### Added\n- **${s.split(" ").slice(0, 3).join(" ")}** and more of it.\n`).join("\n")}`, full = { sections: sections(many + "\n## APAD 2024-12-12\nThe first one.\n\n### Added\n- Private copies.\n", "1.16.0", "2026-01-22"), releases: page }, fullCore = { ...core, version: "1.16.0", last: { ...last, version: "1.16.0", fromVersion: "1.15.0" } };
+  const l = await open(full, avail(shownOf(LONG.replace(/^.*$/m, "Work goes on wherever you are, and long lists are quick to read.")), { version: "1.20.0", core: fullCore }), { core: fullCore }); try { const a = await look(l), btn = String(await l.ev(`document.querySelector('.news-all').textContent`)); await both(l, "full"); await both(l, "full-end", toEnd); await toTop(l); await l.click(".news-all"); const whole = (await look(l)).first; await both(l, "full-whole-text"); await l.ev(`document.querySelector('.news-older').open=true;1`); await both(l, "full-older", (q) => q.ev(`document.querySelector('.news-older').scrollIntoView();1`)); const b = await look(l), oldest = String(await l.ev(`new Date(2024,11,12).toLocaleDateString(undefined,{dateStyle:'medium'})`));
+    check("Update page: of long news the first five entries are shown, and the button says how many there are, a star in a file's name as it is; the installed version is the first of the latest five below a newer one, the others are behind one row that counts them, one named by its day too", a.heads.join("|") === "New in 1.20.0|Earlier versions" && /^1\.16\.0, yours /.test(a.folds[0][1]) && a.folds.length === 6 && a.folds[5][1] === "13 older versions" && b.older.length === 13 && b.older[12] === `${oldest} The first one.` && a.first.length === 5 && btn === "Show all 13" && whole.length === 13 && whole.includes("A copy takes *.md and *.ts files too, whatever their size."), J([a.heads, a.folds, b.older, a.first, btn, whole])); } finally { await l.close(); }
+  // what the file or a release says is text, whatever it says; no file; a request that failed; a release without notes
+  const bad = { version: evil, date: "", ...shownOf(`${evil}\n\n### ${evil}\n- **${evil}** ${evil}. And ${evil}\n`) };
+  const e = await open({ sections: [bad, bad], releases: page }, avail(bad, { notes: evil, also: ` ${evil}` })); try { await e.waitFor(`!!document.querySelector('.news-next')`, 5000); await e.ev(`for(const x of document.querySelectorAll('.news-all'))x.click();for(const x of document.querySelectorAll('#update-sec .news details'))x.open=true;1`); check("Update page: HTML in the news and in what GitHub's answer says is shown as text", await e.ev(`!document.querySelector('#update-sec img, #update-sec script')&&!window.__evil&&document.getElementById('update-sec').textContent.split(${J(evil)}).length>8&&document.getElementById('upd-also').textContent===${J(evil)}`) === true, await words(e)); } finally { await e.close(); }
+  const said: string[] = []; for (const [n, news, next] of [["no-list", { sections: [], releases: page }, null], ["unknown", { sections: [], releases: "" }, null], ["news-failed", null, null], ["no-notes", { sections: [], releases: "" }, avail(null, { notes: "This release has no notes on what changed." })]] as [string, object | null, object | null][]) {
+    const q = await open(news, next); try { if (n === "news-failed") await q.waitFor(`document.querySelector('#upd-old a')`, 10000); said.push((await words(q)).replace(/ (\w+ \d+, 2026|\d+ \w+ 2026) /, " ")); if (n === "no-list" || n === "news-failed") await both(q, n); if (n !== "news-failed") continue;
+      await hold(q, "/api/update/news"); await q.ev(`${X}.querySelector('button').focus();1`); await q.key("Enter", { vk: 13, text: "\r" }); const tries = await q.waitFor(`${X}.querySelector('button').textContent==='Trying again…'`, 5000); await letGo(q); const still = await q.waitFor(`${X}.querySelector('button').textContent==='Try again'&&document.activeElement===${X}.querySelector('button')`, 5000);
+      await set(q, "/api/update/news", own); await q.key("Enter", { vk: 13, text: "\r" }); const back = await q.waitFor(`${X}.querySelector('h4').textContent==='What is new in 1.2.0'&&document.activeElement===${X}.querySelector('h4')`, 5000);
+      check("Update page: news that could not be read are asked again with Try again, by keyboard, as often as needed", tries && still && back, J([tries, still, back, await words(q)]));
+    } finally { await q.close(); } }
+  check("Update page: no file, a failed request and a release without notes each give one sentence, with the Releases page when it is known", J(said) === J(["What is new The list of changes is missing from this copy. All versions on GitHub", "What is new The list of changes is missing from this copy.", "What is new APAD could not read what is new just now. Try again All versions on GitHub", "New in 1.3.0 This release has no notes on what changed."]), J(said));
+}
 
 export async function plainPageChecks(o: { b: Awaited<ReturnType<typeof launchBrowser>>; tmp: string; check: Check; shot: (p: Page, name: string) => Promise<void> }) {
   const { b, check, shot } = o, S = join(o.tmp, "plain"), home = join(S, "home"), root = join(S, "projects"), gone = join(S, "old", "drive", "my-old-projects"), found = join(home, "Work"), cfg = join(S, "cfg.md"), fake = join(S, "fake-claude.ts"), state = join(S, "state");
@@ -90,6 +266,13 @@ export async function plainPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     const m2 = await pg.ev(hit), last = await pg.ev(`(()=>{const e=[...document.querySelectorAll('.m-go')].filter((x)=>x.getClientRects().length).at(-1).getBoundingClientRect();return e.bottom<=document.querySelector('.m-power').getBoundingClientRect().top+1})()`); await pg.ev(`${list}.scrollTop=0; 1`);
     await size(pg, true); await pg.ev(`document.getElementById('menu').classList.remove('m-paged'); 1`); const m3 = await pg.ev(hit); await shot(pg, "menu-phone"); await size(pg, false);
     check("APAD menu: Restart and Stop can be pressed at 1280x800, before and after the list is scrolled, and on a phone; the list's last entry scrolls clear of them", m1 === true && m2 === true && last === true && m3 === true, J([m1, m2, last, m3]));
+
+    // ---- the Update page: what is new, always (D122 g) ----
+    await pg.ev(`document.querySelector('.m-go[data-page=update]').click(); 1`);
+    { const real = await pg.waitFor(`document.querySelector('#upd-news h4')&&document.querySelectorAll('#upd-news li').length`, 15000);
+      check("Update page: the program's own list of what changed is drawn, without a mark of Markdown", real && await pg.ev(`!/\\*\\*|\`|\\]\\(|^#/m.test(document.getElementById('upd-news').textContent)`) === true); }
+    await pg.ev(`document.querySelector('.m-go[data-page=health]').click(); 1`);
+    await newsChecks({ b, url: `${srv.base}/?token=${encodeURIComponent(srv.token)}`, check, shot, size });
 
     // ---- a missing projects folder ----
     const SAY = "Projects folder not found: my-old-projects";

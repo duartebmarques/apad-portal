@@ -1,0 +1,9 @@
+{
+  "slow": [
+    "^([^\\s]*[/\\\\])?apad(\\.cmd)?\\s+(selftest|uicheck)\\b(?!.*\\s--(only|shard|list|help)\\b)",
+    "^([^\\s]*[/\\\\])?apad(\\.cmd)?\\s+ui-tour\\b(?!.*\\s--(only|shots|pictures|help)\\b)"
+  ],
+  "screens": [
+    "^web/"
+  ]
+}

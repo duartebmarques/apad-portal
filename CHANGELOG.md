@@ -6,15 +6,22 @@ The Work page is easier to skim, with private notes on it shows the steps from a
 
 ### Added
 - **The way of a task from all your devices.** With private notes on, the steps recorded on one device show on the others after their next sync, as one way. A step that runs elsewhere says so, for example *on Laptop*; when there is no fresh sign of it, the page says that its end is not known here.
+What is new in APAD can be read at any time, and the Work page is easier to skim.
+
+### Added
+- **What is new, always at hand**: APAD menu → Update shows the news of your version and of the earlier ones, also without a connection.
 
 ### Changed
 - **Private notes also carry the record of steps** of each project (titles, which steps ran, how each ended, and one line on why); the record also covers projects that have no notes, so they now appear in the list under *Private notes*. If private notes were on already, the start page tells you once, and nothing of the record is copied until 15 minutes after that, or until you press *Sync now*. Stopping a project, or turning private notes off, stops its notes and its record together; there is no switch for the record alone. What was already sent stays on GitHub until you delete it there.
 - **Planned work has short titles.** A long plan shows its first words; *See the whole list* has the rest.
+- **The Update page says where you stand**: the newest version, a newer one, or an update that needs something from you, with one button for the next step. Going back to the previous version has one name everywhere.
 - **A session is "finished" only when Claude really is.** While helpers that Claude started still work, it says *working*, and the done sound waits too: Claude goes on by itself when they are done.
 - **Seen once is seen everywhere.** A result you have read on the computer is no longer marked as new on your phone, and the other way round.
 
 ### Fixed
-- **A task's path could miss its last checks** when they ran on a branch of their own, and a station stayed red though all was well. New runs land on the right task.
+- **A published page no longer misses its copy on Windows** when another program, such as a virus scanner, holds APAD's note about it for a moment: APAD makes the copy as soon as it can, and says so when it cannot.
+- **Restart APAD puts the previous version back** when an update was cut off half-way. Quitting and starting APAD is no longer needed for that.
+- **A task's path shows its last checks too**, also when they ran on a branch of their own, and a station no longer stays red once all is well. This holds for new runs.
 
 ### After updating
 If you use private notes on several devices, update APAD on each of them.
