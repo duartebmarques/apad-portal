@@ -23,13 +23,28 @@
   <header id="panel-top">
     <div id="panel-home"><span id="panel-brand">APAD</span><span id="dev-chip" title="This APAD runs from its development folder: tests and trials only, no secrets" hidden>Development folder</span><button id="find-open" class="p-round" type="button" aria-label="Find a project"><svg class="ic" aria-hidden="true"><use href="#i-find"/></svg></button><button id="new-project" class="p-add" type="button">New project</button></div>
     <div id="panel-find" hidden><input id="find" type="search" placeholder="Find a project" aria-label="Find a project" autocomplete="off" spellcheck="false"><button id="find-shut" class="p-round" type="button" aria-label="Close the search"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div id="panel-up" hidden><button id="proj-up" type="button"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg><span class="nm"></span></button></div>
   </header>
+  <button id="proj-asks" type="button" hidden><span class="nm"></span><svg class="p-go" viewBox="0 0 20 16" aria-hidden="true"><path d="m13.5 3 5 5-5 5"/></svg></button>
   <div id="panel-scroll">
     <div id="panel-lost" hidden></div>
     <p id="panel-calm" hidden></p>
     <div id="panel-list"></div>
+    <div id="proj" hidden>
+      <div class="p-id"><div class="p-hd"><span class="p-tile" aria-hidden="true"></span><h1 id="proj-name"></h1></div><p id="proj-where" hidden></p><p id="proj-lead" hidden></p><p id="proj-last" hidden></p></div>
+      <div id="proj-now"></div>
+      <div id="proj-go"><button id="proj-continue" class="p-big go" type="button">Continue</button><button id="proj-new" class="p-big" type="button">New session</button></div>
+      <div id="proj-tabs" role="tablist" aria-label="Work in this project"><button id="proj-tab-todo" type="button" role="tab" aria-controls="proj-todo">To do <span></span></button><button id="proj-tab-done" type="button" role="tab" aria-controls="proj-done">Done <span></span></button></div>
+      <div id="proj-todo" role="tabpanel" aria-labelledby="proj-tab-todo"></div>
+      <div id="proj-done" role="tabpanel" aria-labelledby="proj-tab-done"></div>
+      <p id="proj-wait" class="p-note" role="status"></p>
+      <div id="proj-past"><div class="p-hrow"><h2 id="proj-past-h">Earlier sessions <span></span></h2><button id="proj-all" type="button" aria-label="Show all earlier sessions">Show all<svg class="p-go" viewBox="0 0 20 16" aria-hidden="true"><path d="m13.5 3 5 5-5 5"/></svg></button></div><ul aria-labelledby="proj-past-h"></ul></div>
+      <p id="proj-past-say" class="p-note"></p>
+    </div>
+    <div id="talks" hidden><div class="p-id"><h1 id="talks-h">Earlier sessions</h1></div><ul aria-labelledby="talks-h"></ul><p class="p-note"></p></div>
   </div>
   <div id="panel-low">
+    <button id="proj-settings" type="button" hidden><span><b>Project settings</b><small hidden></small></span><svg class="p-go" viewBox="0 0 20 16" aria-hidden="true"><path d="m13.5 3 5 5-5 5"/></svg></button>
     <div id="notice" hidden></div>
     <button id="panel-limit" type="button" hidden><span><b></b><small></small></span></button>
     <div id="panel-foot"><button id="apad-menu" type="button" aria-haspopup="menu" aria-expanded="false"><b>Menu</b><small hidden></small></button><button id="u-all" type="button"><span><b></b><small></small></span></button></div>
@@ -64,7 +79,8 @@
   <button type="button" tabindex="-1" data-k="hide" aria-label="Hide key bar" title="Hide (Show the keys, behind the dots at the top, brings them back)">Hide</button>
 </div>
 <dialog id="launch" aria-labelledby="launch-title">
-  <h2 id="launch-title"></h2>
+  <h2 id="launch-title">Project settings</h2>
+  <p id="launch-name"></p>
   <button id="launch-work" type="button"><b>Work</b> <small>what is planned, in progress and done here</small></button>
   <p id="launch-path" class="dim"></p>
   <p class="dim where-line"><span id="launch-folder"></span> <button id="launch-open-folder" type="button" title="Open this project's folder in your file manager">Open folder</button></p>
@@ -74,25 +90,20 @@
   <p id="launch-mockups" class="dim" role="status" hidden></p>
   <div id="launch-rules" hidden></div>
   <div id="launch-others" hidden></div>
-  <div class="row">
-    <button id="launch-new" type="button" class="primary">New session</button>
-    <button id="launch-continue" type="button" title="Continue the most recent conversation in this project">Continue the last conversation</button>
-  </div>
-  <h3>Resume a past conversation</h3>
-  <ul id="launch-convs"></ul>
   <div id="launch-brain" hidden><p class="lb-text" id="launch-brain-text">This project is not set up for Claude yet: it has no place where sessions keep its status and lessons.</p>
     <p class="lb-opt"><label class="inline" id="launch-git-wrap"><input id="launch-git" type="checkbox"> also keep a history of its changes (git), so any change can be undone</label></p>
     <div id="launch-append-wrap" hidden><p class="dim">It already has instructions for Claude (CLAUDE.md), which APAD never rewrites. To make sessions read the notes, this text can be <b>added at its end</b>:</p><pre id="launch-block"></pre><label class="inline"><input id="launch-append" type="checkbox" data-cov-except="only for a project that has its own CLAUDE.md but no notes folder yet"> add this text at the end</label></div>
     <div class="row"><button id="launch-addbrain" type="button">Set it up</button></div>
     <p id="launch-brain-msg" class="dim"></p></div>
-  <details class="adv" id="launch-adv"><summary>Advanced</summary>
   <p class="dim" id="launch-integrate-wrap"><button id="launch-integrate" type="button">Set it up with the playbook…</button> a Claude Code helper sets this project up with the playbook (APAD's working rules for a project), step by step, with your approval.</p>
+  <details class="adv" id="launch-adv"><summary>Start a session with options</summary>
   <label>Name for the session <input id="launch-label" type="text" maxlength="80" placeholder="optional"></label>
   <label>Options for Claude Code <input id="launch-args" type="text" placeholder="for example --model sonnet" autocomplete="off" spellcheck="false"></label>
   <details><summary>Show details</summary><p class="dim cmd-label">How Claude Code is started in this project, with your options in it (a word without a leading <code>-</code> becomes Claude's first message):</p>
-  <pre id="launch-cmd"></pre></details></details>
+  <pre id="launch-cmd"></pre></details>
+  <div class="row"><button id="launch-new" type="button">Start the session</button></div></details>
   <p id="launch-err" class="err"></p>
-  <div class="row end"><button id="launch-cancel" type="button">Cancel</button></div>
+  <div class="row end"><button id="launch-cancel" type="button">Close</button></div>
 </dialog>
 <dialog id="rules" aria-labelledby="rules-title">
   <h2 id="rules-title">Update rules</h2>

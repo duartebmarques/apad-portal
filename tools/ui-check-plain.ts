@@ -22,7 +22,7 @@ import { githubStandIn } from "./github-standin";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
 import type { launchBrowser, Page } from "./ui-shot";
-import { pressAddProject, pressRestHave, BAR, barName, barSays, openSession, openPageMenu, actNames, pressAct, restHead, restSays, restButtons, panelLost, pressPanelButton, closePanel, showPanel, hidePanel, panelInView, panelAway, askAgain, panelHeadings, inSessions, under, inProjects, projectKnown, pressNewProject, usageFoot, cardSays, cards, CARD_FOLDER, openProjectPage, PROJECT_DIALOG, closeProject, EARLIER_MORE, inEarlier, menuButton, openMenu, MENU_ENTRIES, menuEntry, openMenuPage, USAGE_BUTTON, usageDialog, askUsageAgain, usageWords, HAVE_ONE, ANEW, pageError } from "./ui-panel";
+import { pressAddProject, pressRestHave, BAR, barName, barSays, openSession, openPageMenu, actNames, pressAct, restHead, restSays, restButtons, panelLost, pressPanelButton, closePanel, showPanel, hidePanel, panelInView, panelAway, askAgain, panelHeadings, inSessions, under, inProjects, projectKnown, pressNewProject, usageFoot, cardSays, cards, CARD_FOLDER, openProjectPage, PROJECT_DIALOG, EARLIER_MORE, earlier, earlierHead, pressEarlierAll, toList, menuButton, openMenu, MENU_ENTRIES, menuEntry, openMenuPage, USAGE_BUTTON, usageDialog, askUsageAgain, usageWords, HAVE_ONE, ANEW, pageError } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -413,9 +413,9 @@ export async function plainPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     }
 
     // ---- past conversations ----
-    await pg.ev(`${openProjectPage("recipes")}; 1`); const talk = `[...document.querySelectorAll('${inEarlier("li:not(.more) .item")}')].map((e)=>e.textContent)`, t1 = await pg.waitFor(`${talk}.length===25&&${talk}[0].startsWith('talk 27')&&!!document.querySelector('${EARLIER_MORE}')`, 8000); await pg.ev(`document.querySelector('${EARLIER_MORE} .item').click(); 1`);
-    const t2 = await pg.waitFor(`${talk}.length===27&&${talk}[26].startsWith('talk 1 ')&&!document.querySelector('${EARLIER_MORE}')&&document.activeElement.textContent.startsWith('talk 2 ')`, 8000); await pg.ev(`${closeProject}; 1`);
-    check("the project's dialog: past conversations, the newest first; Show older goes on until every one is there", t1 && t2, J([t1, t2, await pg.ev(`${talk}.join('|')`)]));
+    await pg.ev(`${openProjectPage("recipes")}; 1`); const t0 = await pg.waitFor(`${earlier}.length===3&&${earlier}[0].startsWith('talk 27 ')&&${earlierHead}==='Earlier sessions 27'`, 8000); await pg.ev(`${pressEarlierAll}; 1`); const t1 = await pg.waitFor(`${earlier}.length===25&&!!document.querySelector('${EARLIER_MORE}')`, 8000); await pg.ev(`document.querySelector('${EARLIER_MORE}').focus();document.querySelector('${EARLIER_MORE}').click(); 1`);
+    const t2 = await pg.waitFor(`${earlier}.length===27&&${earlier}[26].startsWith('talk 1 ')&&!document.querySelector('${EARLIER_MORE}')&&document.activeElement.textContent.startsWith('talk 2')`, 8000);
+    check("a project's page: its earlier sessions, the newest first, three of them and how many there are; Show all and Show older go on until every one is there", t0 && t1 && t2, J([t0, t1, t2, await pg.ev(earlierHead), await pg.ev(`${earlier}.join('|')`)])); await pg.ev(`${toList}; 1`);
 
     // ---- what is still to do before a session can start (staged): called by what it is about ----
     // staged and read in one step: news of the real server would replace what is staged before a second one

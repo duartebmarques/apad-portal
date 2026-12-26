@@ -7,7 +7,7 @@ const J = JSON.stringify, MIN = 60e3;
 const at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).getTime(), NOW = at(25, 14, 32), RESET = at(25, 15, 40), ago = (m: number) => NOW - m * MIN;
 
 export const STAGE_INIT = `(() => {
-  const st = window.__stage = { projects: [], sessions: [], usage: {}, down: false, sent: [], posts: [] }, Real = window.WebSocket, live = new Set();
+  const st = window.__stage = { projects: [], sessions: [], usage: {}, down: false, sent: [], posts: [], work: {}, talks: {}, tasks: {}, asked: [], made: 0 }, Real = window.WebSocket, live = new Set();
   addEventListener("error", (e) => (st.errors = st.errors || []).push(String(e.error && e.error.stack || e.message))); addEventListener("unhandledrejection", (e) => (st.errors = st.errors || []).push(String(e.reason && e.reason.stack || e.reason)));
   class Fake extends EventTarget { constructor(url) { super(); this.url = url; this.readyState = 0; live.add(this);
       setTimeout(() => { if (st.down) return this.end(); this.readyState = 1; this.say("open", {}); if (url.includes("/ws/events")) this.data({ type: "hello", usage: st.usage, sessions: st.sessions, git: st.git || [], copies: [], jobs: [], foreign: st.foreign || [] });
@@ -23,6 +23,11 @@ export const STAGE_INIT = `(() => {
     if (st.down) throw new TypeError("Failed to fetch"); if (put) st.posts.push([o.method, q, o.body || ""]);
     if (q === "/api/projects") return ok({ roots: ["/home/anna/Projects"], projects: st.projects }); if (q === "/api/sessions" && !put) return ok({ sessions: st.sessions }); if (q === "/api/usage") return ok(st.usage);
     if (/^\\/api\\/sessions\\/[^/]+\\/(seen|kill|end)$/.test(q) || (put && /^\\/api\\/sessions\\/[^/]+$/.test(q))) return ok({ ok: true }); if (st.info && q === "/api/info") { const r = await f(u, o), j = await r.json(); return ok({ ...j, ...st.info }); }
+    const of = new URLSearchParams(String(u).split("?")[1] || ""), at = of.get("path"); if (q === "/api/work") st.asked.push(String(u)); if (st.hold && (q === "/api/work" || q === "/api/conversations")) await st.hold;
+    if (st.broken && (q === "/api/work" || q === "/api/conversations")) return new Response('{"error":"no"}', { status: 500, headers: { "content-type": "application/json" } });
+    if (q === "/api/work" && at in st.work) return ok(of.get("task") ? { task: st.tasks[of.get("task")] } : { work: st.work[at] }); if (q === "/api/work" && at.startsWith("/home/anna/")) return ok({ work: { line: "", empty: true, noted: false, waiting: [], planned: [], progress: [], done: [], notes: [] } });
+    if (st.starts && put && q === "/api/sessions") { const b = JSON.parse(o.body), s = { ...st.starts, id: "new" + ++st.made + "-" + b.path.split("/").pop(), name: b.path.split("/").pop(), path: b.path, label: b.label || "", title: b.label || null, workTask: b.task || null, claudeSessionId: b.resumeId || null }; st.sessions = [...st.sessions, s]; window.__push({ type: "sessions", sessions: st.sessions }); return ok({ session: s }); }
+    if (q === "/api/conversations" && at in st.talks) { const l = st.talks[at], from = Number(of.get("from")); return ok({ conversations: l.slice(from, from + 25), next: from + 25 < l.length ? from + 25 : null }); }
     if (q === "/api/conversations") return ok({ conversations: st.talk ? [{ id: "c0ffee00-0000-4000-8000-000000000001", title: st.talk, mtime: 0 }] : [], next: null });
     return f(u, o); };
 })()`;
@@ -42,19 +47,47 @@ export const asks = (min: number, ...text: string[]) => ({ ...TURN, s: "ask", wh
 export const done = (t: number, text: string[] | null = null) => ({ ...TURN, s: "done", at: t, text }), broke = (t: number, text: string | null, x: object = {}) => ({ ...TURN, s: "done", what: "error", error: "server_error", at: t, text: text ? [text] : null, ...x });
 const gone = (p: string, title: string | null, t: number, x: object = {}) => session(p, title, null, { running: false, state: "ended", endedAt: new Date(t).toISOString(), exitCode: 0, ...x });
 const seen = (p: string, title: string | null, t: number, x: object = {}) => session(p, title, done(t), { seenAt: t, ...x });
-const disk = (min = 4) => session("home-lab", "Set up the two new disks", asks(min, "Which disk should I set up first?")), subs = () => session("film-export", "Subtitles in two languages", works(1));
+const disk = (min = 4) => session("home-lab", "Set up the two new disks", asks(min, "Which disk should I set up first?"), { claudeSessionId: uuid(1) }), subs = () => session("film-export", "Subtitles in two languages", works(1), { claudeSessionId: uuid(1) });
 const tax = () => session("tax-letters", "Letter to the tax office", asks(11, "May I read the folder “Scans 2025”? The letter you mean is not in this project."));
 const failed = () => session("bike-log", "Rides from the old watch", broke(at(25, 14, 12), "Claude could not be reached. Open the session to try again.")), result = (p: string, title: string, h: number, m: number) => session(p, title, done(at(25, h, m)));
 export const usage = (five: number | null, more: object = {}, x: object = {}) => ({ billing: "subscription", now: NOW, sessions: {}, native: { state: "ok" }, account: five === null ? null : { at: NOW - MIN, from: "native", fiveHour: { pct: five, resetsAt: RESET }, sevenDay: { pct: 9, resetsAt: at(28, 9) }, models: [], ...more }, ...x });
 const GONE = "settings.md line 4: projects folder not found: /media/stick/Projects — plug it in, or change it in APAD menu → Settings";
 const LONG = "Compare the three ways to keep the photographs and write down which one costs least over ten years";
 
+// ---- what a project's page shows: its board as the server tells it (server/work.ts), its earlier sessions ----
+export const uuid = (n: number) => `c0ffee00-0000-4000-8000-${String(n).padStart(12, "0")}`, sum12 = (n: number) => `ab${String(n).padStart(10, "0")}`;
+const BLANK = { kind: "task", id: null as string | null, title: "", text: "", more: null, state: "planned", at: null as number | null, day: false, session: null, by: null, steps: null };
+export const card = (id: string, title: string, state = "planned", x: object = {}) => ({ ...BLANK, id, title, state, text: { planned: "Planned, not started.", done: "Done.", stopped: "Stopped during the review.", running: "Being built: the screens (Frontend).", progress: "In progress, steps not recorded." }[state] ?? "", sum: sum12(7), ...x });
+export const wish = (n: number, title: string, by = "user") => ({ ...BLANK, kind: "idea", title, text: by === "user" ? "Asked for by you." : "Suggested by Claude.", by, line: n, sum: sum12(n) });
+type Card = ReturnType<typeof card> | ReturnType<typeof wish>;
+export const board = (x: { waiting?: Card[]; progress?: Card[]; planned?: Card[]; done?: Card[]; notes?: object[]; noted?: boolean }) => ({ line: "", empty: false, noted: true, waiting: [], progress: [], planned: [], done: [], notes: [], ...x });
+export interface Holds { board: ReturnType<typeof board>; talks: { id: string; title: string | null; mtime: number }[] }
+const OLD: [string, number][] = [["A first look at the old files", at(17, 9)], ["Why is the list empty on Mondays?", at(11, 9)], ["Colours for the evening", at(2, 9)], ["Make the search faster", at(-2, 9)], ["Names for the parts", at(-5, 9)], ["A plan for the first version", at(-10, 9)], ["Move everything to the new folder", at(-11, 9)], ["Start", at(-12, 9)]];
+/** `n` earlier sessions after the last one, the sample's titles over and over with a number from the second round on */
+export const talksOf = (last: string, when: number, n: number) => [{ id: uuid(1), title: last, mtime: when }, ...Array.from({ length: n }, (_, i) => ({ id: uuid(i + 2), title: `${OLD[i % 8][0]}${i > 7 ? ` (${Math.floor(i / 8) + 1})` : ""}`, mtime: OLD[i % 8][1] - Math.floor(i / 8) * 30 * 86400e3 }))];
+const tasks = (l: string[]) => l.map((t, i) => card(`plan-${i + 1}`, t)), over = (l: [string, number, string?][]) => l.map(([t, d, conv], i) => card(`ready-${i + 1}`, t, "done", { at: at(d, 0), day: true, ...(conv && { conv }) }));
+const holdsOf = (name: string): Holds => ({
+  "home-lab": { board: board({ planned: tasks(["Nightly copy to the second disk", "Mail me when a disk fails"]), done: over([["Quiet fans at night", 22, uuid(2)], ["Fixed address for the server", 17]]) }), talks: talksOf("Set up the two new disks", ago(4), 13) },
+  "film-export": { board: board({ planned: tasks(["Smaller files for the phone"]), done: over([["Export in 4K", 20], ["Chapters from markers", 12]]) }), talks: talksOf("Subtitles in two languages", ago(1), 5) },
+  "recipe-box": { board: board({ planned: [...tasks(["Scale a recipe to more people", "Photo for each recipe", "Import from a web page"]), wish(4, "Print on one page")], done: over([["Search by ingredient", 19, uuid(3)], ["Shopping list", 12], ["Dark colours", 2]]) }), talks: talksOf("Sort the shopping list by aisle", at(24, 18), 8) },
+  "family-photo-archive-1987-to-2024": { board: board({ planned: tasks(["Find photographs that are in the archive twice and ask me before one of them is deleted", "Read the date from the back of the scanned prints"]), done: over([["First version", 2]]) }), talks: talksOf(LONG, at(24, 12), 111) },
+  "letters-to-anna": { board: board({ noted: false }), talks: [] },
+} as Record<string, Holds>)[name] ?? { board: board({ planned: tasks(["Check the page on a phone", "Write a short introduction"]), done: over([["First version", 2]]) }), talks: talksOf("Tidy up the first page", at(21, 9), 2) };
+/** a project after weeks of use: something of every kind, more of each than stands there */
+const BUSY: Holds = { board: board({
+  waiting: [card("frost", "Warn when frost is coming", "waiting", { text: "Choose where the weather comes from: your town, or the phone's place." }), card("boxes", "Boxes for the herbs", "waiting", { text: "2 smaller tasks wait for you.", below: [{ id: "size", title: "How large the boxes are", text: "Choose 60 or 80 centimetres.", session: null }, { id: "wood", title: "Which wood lasts outside", text: "Oak or larch?", session: null }], belowCount: 2 })],
+  progress: [card("print", "Print the plan of the garden on one page", "stopped", { text: "Stopped during the review." }), card("water", "Reminders for watering", "running")], planned: [card("photos", "A photo for each plant"), wish(2, "Use it on the phone in the garden, also without a connection"), wish(5, "Show last year's beds beside this year's"), wish(3, "Suggest which plants grow well side by side", "claude")],
+  done: [...over([["Days left until harvest", 25, uuid(2)], ["A bed can be turned", 23], ["Rain counts as watering", 22], ["Each plant knows when it is ripe", 18], ["The list keeps its order", 12], ["Colours for each kind of plant", 8], ["First version", 2]]), card("mail", "Send the plan by mail", "off")] }), talks: talksOf("Which beds rest next year", at(25, 11), 40) };
+
 export interface State { what: string; projects: P[]; sessions: ReturnType<typeof session>[]; /** the session on the screen */ on?: number; usage?: object; find?: string; end?: boolean; lost?: boolean; info?: object; focus?: boolean;
   /** notifications were not offered yet */ offer?: boolean; /** the panel is shut (a phone) */ shut?: boolean; /** the small menu that is open: of the entry with these words, "apad", or "page" (the open session's) */ menu?: string; /** and the step taken in it */ step?: string;
+  /** the project whose page is open, by its name; its earlier sessions; the half of the switch, the to-do opened */ page?: string; past?: boolean; tab?: "done"; task?: string;
+  /** what a project holds instead of the sample's */ holds?: Record<string, Holds>; /** its answers are held back, or fail */ hold?: boolean; broken?: boolean;
   /** what git says of the projects, who else is at work, the last conversation of the project one was in last */ git?: object[]; foreign?: object[]; talk?: string }
 const day = (x: Partial<State> = {}): Omit<State, "what"> => ({ projects: few(), sessions: [disk(), subs()], on: 1, ...x });
 const atWork = () => { const s = subs(); return day({ sessions: [disk(), { ...s, rc: { on: true, link: "https://claude.ai/code/session_1", name: "Desk · film-export", own: false } }], usage: { ...usage(12), sessions: { [s.id]: { model: "Opus 5.6", ctxPct: 34, costUsd: 1.2 } } },
   foreign: [{ project: s.path, startedAt: new Date(ago(20)).toISOString(), status: "" }], git: [{ path: s.path, at: NOW, state: "behind", branch: "main", upstream: "origin/main", ahead: 0, behind: 3, dirty: 0, canUpdate: true, text: "origin/main has 3 newer commits not in this folder.", short: "↓3" }] }); };
+const calm = (x: Partial<State> = {}) => day({ sessions: [subs()], on: 0, page: "recipe-box", ...x }), started = () => session("recipe-box", "Photo for each recipe", works(1), { label: "Photo for each recipe", workTask: "plan-2" });
 /** Each home of the mockup under its own name, then those it does not draw */
 export const HOMES: Record<string, () => State> = {
   "everyday": () => ({ what: "an ordinary day", ...day() }),
@@ -91,7 +124,30 @@ export const HOMES: Record<string, () => State> = {
   "menu-end": () => ({ what: "the question before a session ends", ...day({ menu: "Subtitles in two", step: "End session" }) }),
   "menu-near-the-end": () => ({ ...HOMES["several-sessions"](), what: "the menu of an entry near the lower edge", menu: "Fixed address" }),
   "menu-of-apad": () => ({ what: "Menu at the foot", ...day({ menu: "apad" }) }),
+  // a project's page
+  "project": () => ({ what: "a project's page: where one was last, what is to do, its earlier sessions", ...calm() }),
+  "project-item-open": () => ({ what: "the same, something to do opened: one button", ...calm({ task: "Photo for each recipe" }) }),
+  "project-another-asks": () => ({ what: "the same while another project asks", ...day({ page: "recipe-box" }) }),
+  "project-done-list": () => ({ what: "the same, what is done", ...calm({ tab: "done" }) }),
+  "to-do-started": () => ({ what: "after Start: the session on the screen", ...calm({ sessions: [started(), subs()], on: 0, page: undefined, shut: true }) }),
+  "to-do-started-project": () => ({ what: "after Start: the project's page has the session, and it is not to do any more", ...calm({ sessions: [started(), subs()] }) }),
+  "project-asking": () => ({ what: "the page of a project that asks", ...day({ page: "home-lab" }) }),
+  "project-several-sessions": () => ({ ...HOMES["several-sessions"](), what: "the page of a project with several sessions", page: "home-lab" }),
+  "project-long-texts": () => ({ ...HOMES["long-texts"](), what: "a project's page with a long name and long texts", page: "family-photo-archive-1987-to-2024" }),
+  "project-new": () => ({ what: "the page of a project just made", ...day({ projects: [project("letters-to-anna", null, "weather-station"), ...few()], page: "letters-to-anna" }) }),
+  "past-sessions": () => ({ what: "a project's earlier sessions, all of them", ...calm({ past: true }) }),
   // not in the mockup
+  "project-weeks-of-use": () => ({ what: "a project's page after weeks of use: more to do than stands there, sessions that work and that stopped, a copy or self-test that needs care", ...day({ projects: [{ ...project("garden-planner", ago(3)), git: { main: true, branch: "main", dirty: false, fails: true } }, project("garden-planner", at(3, 9), "podcast-cutter", "/home/anna/Old projects"), ...few().filter((p) => p.name !== "garden-planner")], holds: { "garden-planner": BUSY }, page: "garden-planner", on: 1,
+    sessions: [disk(), session("garden-planner", "Rain and watering", works(12)), gone("garden-planner", "Rows for the beans", at(25, 11, 15)), gone("garden-planner", "Seeds that are left", at(24, 20)), gone("garden-planner", "Colours for the beds", at(23, 20)), gone("garden-planner", "A plan for the winter", at(22, 20))] }) }),
+  "project-weeks-of-use-end": () => ({ ...HOMES["project-weeks-of-use"](), what: "the same, its end", end: true }),
+  "project-waits": () => ({ what: "a task that waits for the user, opened: its question and Answer", ...calm({ page: "garden-planner", holds: { "garden-planner": BUSY }, task: "Warn when frost" }) }),
+  "project-busy-done": () => ({ what: "more done than stands there", ...calm({ page: "garden-planner", holds: { "garden-planner": BUSY }, tab: "done" }) }),
+  "project-nothing-noted": () => ({ what: "a project with notes in which nothing is open", ...calm({ page: "bike-log", holds: { "bike-log": { board: board({}), talks: talksOf("Rides from the old watch", at(21, 9), 1) } } }) }),
+  "project-loading": () => ({ what: "a project's page while APAD reads what is to do and its earlier sessions", ...calm({ hold: true }) }),
+  "project-unread": () => ({ what: "what is to do and the earlier sessions could not be read", ...calm({ broken: true }) }),
+  "project-lost": () => ({ what: "APAD does not answer while a project's page is open", ...calm({ lost: true }) }),
+  "project-menu": () => ({ what: "the menu of a session on its project's page", ...day({ page: "home-lab", menu: "Which disk" }) }),
+  "past-sessions-many": () => ({ what: "27 earlier sessions: the end of the first page, with Show older", ...calm({ past: true, end: true, holds: { "recipe-box": { ...holdsOf("recipe-box"), talks: talksOf("Sort the shopping list by aisle", at(24, 18), 27) } } }) }),
   "page-asks": () => ({ what: "no session open while one asks: its question and the way there", ...day({ on: undefined, shut: true }) }),
   "page-limit": () => ({ what: "a limit near its end, on a phone with the panel shut", ...day({ usage: usage(92), shut: true }) }),
   "page-limit-no-session": () => ({ what: "the same with no session open", projects: few(), sessions: [], usage: usage(92), shut: true }),
@@ -110,15 +166,18 @@ export const HOMES: Record<string, () => State> = {
 };
 /** Staged in the page: the answers hold the state, the page asks for them again and opens its session */
 export function staged(name: string | State): string {
-  const s = typeof name === "string" ? HOMES[name]() : name, on = s.on === undefined ? "" : s.sessions[s.on].id;
+  const s0 = typeof name === "string" ? HOMES[name]() : name, held = s0.page ? Object.fromEntries(s0.projects.map((p) => [p.path, s0.holds?.[p.name] ?? holdsOf(p.name)])) : {}, s = { ...s0, holds: undefined, projects: s0.projects.map((p) => (held[p.path] ? { ...p, conversations: held[p.path].talks.length } : p)) }, on = s.on === undefined ? "" : s.sessions[s.on].id;
   return `(async () => { const st = window.__stage, s = ${J({ ...s, usage: s.usage ?? usage(12) })}, wait = (f) => new Promise((ok) => { const t = setInterval(() => { if (f()) { clearInterval(t); ok(1); } }, 20); setTimeout(() => { clearInterval(t); ok(0); }, 8000); });
-    if (!document.getElementById("p-menu").hidden) document.getElementById("p-menu-under").click(); for (const d of document.querySelectorAll("dialog[open]")) d.close(); if (st.down) { window.__down(false); await window.apad.refresh(); await wait(() => !document.getElementById("panel").classList.contains("lost")); } if (!document.getElementById("panel-find").hidden) document.getElementById("find-shut").click(); try { localStorage.removeItem("apad.notice"); if (s.offer) localStorage.removeItem("apad.tellme"); else localStorage.setItem("apad.tellme", "no"); } catch {}
+    if (!document.getElementById("p-menu").hidden) document.getElementById("p-menu-under").click(); for (const d of document.querySelectorAll("dialog[open]")) d.close(); if (st.release) st.release(); st.hold = st.release = null; st.broken = false; st.starts = null; if (st.down) { window.__down(false); await window.apad.refresh(); await wait(() => !document.getElementById("panel").classList.contains("lost")); } for (let i = 0, b = document.getElementById("proj-up"); i < 2 && b.getClientRects().length; i++) b.click(); st.work = ${J(Object.fromEntries(Object.entries(held).map(([k, v]) => [k, v.board])))}; st.talks = ${J(Object.fromEntries(Object.entries(held).map(([k, v]) => [k, v.talks])))}; if (!document.getElementById("panel-find").hidden) document.getElementById("find-shut").click(); try { localStorage.removeItem("apad.notice"); if (s.offer) localStorage.removeItem("apad.tellme"); else localStorage.setItem("apad.tellme", "no"); } catch {}
     st.projects = s.projects; st.sessions = s.sessions; st.usage = s.usage; for (const g of st.git || []) window.__push({ type: "git", git: { ...g, state: "no-remote", short: "", canUpdate: false } }); st.git = s.git; st.foreign = s.foreign; st.talk = s.talk ?? (s.projects.length ? "Set up the two new disks" : ""); st.info = s.info || { warnings: [], stateWarnings: [] }; await window.apad.refresh(); await wait(() => s.sessions.length ? !!document.querySelector('#panel [data-sid="' + s.sessions[0].id + '"]') : !document.querySelector("#panel .p-now"));
     if (${J(on)}) { document.querySelector('#panel [data-sid="${on}"] .p-main').click(); await wait(() => document.getElementById("placeholder").hidden); } else window.apad.leave();
     for (const g of st.git || []) window.__push({ type: "git", git: g }); window.__push({ type: "parallel", foreign: st.foreign || [] }); document.body.classList.toggle("panel-open", !s.shut); const sc = document.getElementById("panel-scroll"); sc.scrollTop = 0; if (document.activeElement) document.activeElement.blur();
     if (s.find !== undefined) { document.getElementById("find-open").click(); const f = document.getElementById("find"); f.value = s.find; f.dispatchEvent(new Event("input")); }
+    if (s.page) { const $ = (id) => document.getElementById(id); if (s.hold) st.hold = new Promise((ok) => { st.release = ok; }); st.broken = !!s.broken; st.asked = [];
+      const r = [...document.querySelectorAll("#panel-list li[data-project]")].find((e) => e.dataset.project === s.page); if (r) r.querySelector("button").click(); else { [...document.querySelectorAll("#panel-list li.p-now")].find((e) => [...e.querySelectorAll(".p-name, .p-say")].some((x) => x.textContent === s.page)).querySelector(".p-dots").click(); [...document.querySelectorAll("#p-menu button")].find((e) => e.textContent === "Open the project").click(); }
+      if (!s.hold) await wait(() => (s.broken ? /could not/.test($("proj-wait").textContent) : $("proj-wait").hidden) && ($("proj-last").hidden || $("proj-last").textContent.trim())); if (s.tab) $("proj-tab-" + s.tab).click(); if (s.task) [...document.querySelectorAll("#proj-todo .p-row")].find((e) => e.textContent.includes(s.task)).click(); if (s.past) $("proj-all").click(); sc.scrollTop = 0; if (document.activeElement) document.activeElement.blur(); }
     if (s.lost) { window.__down(true); await wait(() => document.getElementById("panel").classList.contains("lost")); } if (s.end) sc.scrollTop = 1e6; await wait(() => document.getElementById("placeholder").hidden || !document.getElementById("rest").hidden);
-    if (s.menu) { const l = [...document.querySelectorAll("#panel-list li.p-now")].find((e) => e.textContent.includes(s.menu)), b = s.menu === "apad" ? document.getElementById("apad-menu") : s.menu === "page" ? document.getElementById("bar-more") : l.querySelector(".p-dots"); b.scrollIntoView({ block: "nearest" }); b.click(); if (s.step) [...document.querySelectorAll("#p-menu button")].find((e) => e.textContent === s.step).click(); if (s.step !== "Rename") document.activeElement.blur(); } // a finger sees no focus ring
+    if (s.menu) { const l = [...document.querySelectorAll("#panel-list li.p-now, #proj-now li.p-now")].find((e) => e.textContent.includes(s.menu)), b = s.menu === "apad" ? document.getElementById("apad-menu") : s.menu === "page" ? document.getElementById("bar-more") : l.querySelector(".p-dots"); b.scrollIntoView({ block: "nearest" }); b.click(); if (s.step) [...document.querySelectorAll("#p-menu button")].find((e) => e.textContent === s.step).click(); if (s.step !== "Rename") document.activeElement.blur(); } // a finger sees no focus ring
     return 1; })().catch((e) => [String(e && e.stack), ...(window.__stage.errors || [])].join(" | "))`;
 }
 /** what the mockup's terminal shows, near enough */

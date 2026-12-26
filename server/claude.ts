@@ -25,7 +25,7 @@ export const CAP_FLAGS: Record<Cap, RegExp> = {
 // what each missing capability costs the user (plain words)
 export const CAP_EFFECT: Record<Cap, string> = {
   settings: "the usage strip (APAD cannot read Claude Code's status updates)",
-  sessionId: "choosing the conversation id up front (Resume after a restart works only once Claude Code has reported its conversation through the usage strip; otherwise the project's dialog lists its past conversations)",
+  sessionId: "choosing the conversation id up front (Resume after a restart works only once Claude Code has reported its conversation through the usage strip; otherwise the project's page lists its earlier sessions)",
   resume: "Resume and \"pick a past conversation\"",
   continue: "\"Continue last\"",
   appendSystemPromptFile: "the Settings helper's instructions file (falls back to passing the text directly, if possible)",

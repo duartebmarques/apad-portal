@@ -20,7 +20,7 @@ import { until } from "./wait";
 import { HOMES, SCREEN, STAGE_INIT, staged } from "./ui-panel-states";
 import { LONG, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
-import { panelLost, barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, MORE_STOPPED, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
+import { panelLost, barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, MORE_STOPPED, pressNewProject, usageFoot, usageNear, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows, toList } from "./ui-panel";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off";
@@ -163,7 +163,7 @@ async function shoot(p: Page, name: string, what: string, prep?: (p: Page, size:
 // ---- D76: every dialog, every page of the APAD menu, each confirmation open — scrolled to the end, both sizes ----
 const J = JSON.stringify;
 const TOUR_GH_TOKEN = "gh" + "p_tourSampleNotARealToken1234"; // a sample GitHub token (the tour never reaches GitHub)
-const closeAll = `(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${closeSmallMenu};${hidePanel};return 1})()`;
+const closeAll = `(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${closeSmallMenu};${toList};${hidePanel};return 1})()`;
 // the menu on one page (desktop: the list and the page; a phone: the page with Back); `adv` opens its Advanced and "Show …" parts
 const menuAt = (page: string, adv = false, extra = "") => async (pg: Page) => {
   await pg.ev(closeAll); await pg.ev(`${openMenu}; 1`); await still(pg);
@@ -460,17 +460,16 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   await shoot(p, "playbook-repoint", "APAD menu → Rules for Claude → Advanced → Find project files that point to an old playbook…", async (q) => { await confirmOf("playbook", "#pbm-repoint", true)(q); await q.waitFor(`!/checking/.test(document.getElementById('repoint-msg').textContent)`, 10000); }, "#repoint");
   if (fixes.some(([c]) => c === "claude hud")) await shoot(p, "hud-dialog", "APAD menu → Check APAD → Set up Claude HUD…", async (q) => { await confirmOf("health", `#health-sec li[data-check="claude hud"] button.fix`)(q); await still(q); }, "#hud");
   // the other dialogs
-  const proj = async (q: Page, sub = "") => { await q.ev(closeAll); await q.ev(`${openProjectPage("data-tools")}; 1`); await still(q); if (sub) { await q.ev(sub); await still(q); } };
+  const proj = async (q: Page, sub = "") => { await q.ev(closeAll); await q.ev(`${openProjectSettings("data-tools")}; 1`); await still(q); if (sub) { await q.ev(sub); await still(q); } };
   if (!(await p.reload(`!document.body.classList.contains('locked') && ${projectRows}.length > 0`, 15000))) throw new Error("the page did not come back"); // without the answers that were staged before
-  await shoot(p, "project-dialog", "a project's dialog (a click on data-tools in the sidebar): its past conversations to continue or pick", (q) => proj(q), PROJECT_DIALOG);
-  await shoot(p, "project-dialog-older", "the end of its list of past conversations: Show older brings the next ones", async (q) => { await proj(q); await q.waitFor(`!!document.querySelector('${EARLIER_MORE}')`, 8000); await q.ev(`document.querySelector('${EARLIER_MORE}').scrollIntoView({block:'end'}); 1`); });
-  await shoot(p, "project-dialog-advanced", "a project's dialog with Advanced and Show details opened", (q) => proj(q, `(()=>{for(const d of document.querySelectorAll('${PROJECT_DIALOG} details'))d.open=true;return 1})()`), PROJECT_DIALOG);
+  await shoot(p, "project-dialog", "Project settings, from the foot of a project's page: its folder, git, rules and a session with options", (q) => proj(q), PROJECT_DIALOG);
+  await shoot(p, "project-dialog-advanced", "Project settings with Start a session with options and Show details opened", (q) => proj(q, `(()=>{for(const d of document.querySelectorAll('${PROJECT_DIALOG} details'))d.open=true;return 1})()`), PROJECT_DIALOG);
   await shoot(p, "project-dialog-not-set-up", "the dialog of a project without a history (git) that is not set up for Claude yet: Set it up, with the box for a history", async (q) => { await q.ev(closeAll); await q.ev(`${openProjectSettings("notes-app")}; 1`); await q.waitFor(`document.getElementById('launch-git').getClientRects().length > 0`, 5000); }, PROJECT_DIALOG);
   // D132: the answers about the private copies staged (a tour never reaches GitHub): the page's own render of each state
   const copyLine = (c: Record<string, unknown>) => async (q: Page) => { await q.ev(closeAll); await q.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=(u,o)=>String(u).startsWith('/api/backup?')?Promise.resolve(new Response(JSON.stringify({copy:{path:decodeURIComponent(String(u).split('path=')[1]),...${J(c)}}}),{status:200,headers:{'content-type':'application/json'}})):f(u,o);
     ${openProjectSettings("website")};return 1})()`); await q.waitFor(`!document.getElementById('launch-copy').hidden`, 5000); await q.ev(`window.fetch=window.__realFetch; 1`); };
   const at = new Date(); at.setHours(18, 2, 0, 0); const web = "https://github.com/sample-user/website";
-  await shoot(p, "project-dialog-copy", "a project's dialog with private copies on: its copy is up to date, with the address and Stop", copyLine({ state: "ok", at: at.getTime(), url: web, branch: "main" }), PROJECT_DIALOG);
+  await shoot(p, "project-dialog-copy", "Project settings with private copies on: its copy is up to date, with the address and Stop", copyLine({ state: "ok", at: at.getTime(), url: web, branch: "main" }), PROJECT_DIALOG);
   await shoot(p, "project-dialog-copy-found", "the same when the history holds what looks like a key: it waits, and why; Claude can take it out, or it is sent as it is", copyLine({ state: "found", needs: true, claude: "-", head: "1a2b3c4", why: "The history holds what looks like a key or a password file: config.ini (commit 1a2b3c4)." }), PROJECT_DIALOG);
   await shoot(p, "project-dialog-copy-waits", "the same when GitHub cannot be reached: it waits and tries again by itself", copyLine({ state: "waits", why: "GitHub could not be reached (no internet connection?)." }), PROJECT_DIALOG);
   await shoot(p, "project-dialog-copy-stopped", "the same after Stop: Start again", copyLine({ state: "stopped", at: at.getTime(), url: web }), PROJECT_DIALOG);
@@ -479,11 +478,11 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   // D135: the line about the mockups in Penpot, staged in the same way
   const mockupLine = (m: Record<string, unknown>) => async (q: Page) => { await q.ev(closeAll); await q.ev(`(()=>{const f=window.fetch;window.__f=f;window.fetch=(u,o)=>String(u).startsWith('/api/penpot?')?Promise.resolve(new Response(JSON.stringify({mockups:{url:'https://design.penpot.app/#/dashboard/files',...${J(m)}}}),{status:200,headers:{'content-type':'application/json'}})):f(u,o);
     ${openProjectSettings("website")};return 1})()`); await q.waitFor(`!document.getElementById('launch-mockups').hidden`, 5000); await q.ev(`window.fetch=window.__f; 1`); };
-  await shoot(p, "project-dialog-mockups", "a project's dialog with a Penpot token saved: how many of its mockups are in the user's Penpot, and the way there", mockupLine({ n: 3, state: "ok" }), PROJECT_DIALOG);
+  await shoot(p, "project-dialog-mockups", "Project settings with a Penpot token saved: how many of its mockups are in the user's Penpot, and the way there", mockupLine({ n: 3, state: "ok" }), PROJECT_DIALOG);
   await shoot(p, "project-dialog-mockups-waits", "the same when a new mockup waits because Penpot cannot be reached", mockupLine({ n: 3, state: "waits", why: "Penpot could not be reached. APAD tries again after Claude's next turn." }), PROJECT_DIALOG);
   const gateLine = (v: Record<string, unknown>) => async (q: Page) => { await q.ev(closeAll); await q.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=(u,o)=>String(u).startsWith('/api/gate?')?Promise.resolve(new Response(JSON.stringify({gate:{path:decodeURIComponent(String(u).split('path=')[1]),...${J(v)}}}),{status:200,headers:{'content-type':'application/json'}})):f(u,o);
     ${openProjectSettings("website")};return 1})()`); await q.waitFor(`!document.getElementById('launch-gate').hidden`, 5000); await q.ev(`window.fetch=window.__realFetch; 1`); };
-  await shoot(p, "project-dialog-gate-passes", "a project's dialog with guardrails (D134): its self-test passes, and the switch", gateLine({ state: "on", test: "passes", at: at.getTime() }), PROJECT_DIALOG);
+  await shoot(p, "project-dialog-gate-passes", "Project settings with guardrails (D134): its self-test passes, and the switch", gateLine({ state: "on", test: "passes", at: at.getTime() }), PROJECT_DIALOG);
   await shoot(p, "project-dialog-gate-fails", "the same when the last self-test failed and the work is kept on another branch", gateLine({ state: "on", test: "fails", at: at.getTime(), branch: "unfinished-login", main: "main" }), PROJECT_DIALOG);
   await shoot(p, "project-dialog-gate-changed", "the same when files changed after the run that passed", gateLine({ state: "on", test: "changed", at: at.getTime() }), PROJECT_DIALOG);
   await shoot(p, "project-dialog-gate-partly", "the same after another program put its own hook in place of one of APAD's: what still works", gateLine({ state: "partly", missing: ["pre-push"], test: "passes", at: at.getTime() }), PROJECT_DIALOG);
@@ -666,8 +665,8 @@ async function fullTour() {
   await shoot(p, "session-parallel", "the same session while another session of this APAD and a Claude Code session started in a terminal work in the same project: the chip with the warning sign and 2 (D97)");
   await shoot(p, "session-parallel-note", "Others at work in the session's menu pressed: who else works on the project, with Open it (D97)", async (q) => { await q.ev(`${pressPage("Others at work")}; 0`); await still(q); });
   await p.ev(`[...document.querySelectorAll('#topnote button')].pop()?.click(); 0`);
-  await shoot(p, "project-dialog-parallel", "the project's dialog when sessions already work in it: each named, Open it for this APAD's (D97); the git line (D96)", async (q) => {
-    await q.ev(`${projectDialogOpen} || ${openProjectPage("apad")}; 0`); await still(q); }, PROJECT_DIALOG);
+  await shoot(p, "project-dialog-parallel", "Project settings when sessions already work in it: each named, Open it for this APAD's (D97); the git line (D96)", async (q) => {
+    await q.ev(`${projectDialogOpen} || ${openProjectSettings("apad")}; 0`); await still(q); }, PROJECT_DIALOG);
   await p.ev(`${closeProject}; 0`);
   await s.api(`/api/sessions/${second.id}`, { method: "DELETE" }); rmSync(join(cfgDir, "sessions", `${process.pid}.json`), { force: true });
   await p.ev(`window.apad.attachId(${JSON.stringify(live.id)}); 0`);
@@ -815,7 +814,7 @@ async function fullTour() {
       await shoot(pU, "rules-switch-off-rows", "automatic updating switched off (staged): zeta's row says so, with Update rules…", async (pg, size) => { await rail(pg, size); await staged(pg, sayPatch("zeta", "can-update", null, "j.auto=false;")); }, PAGES);
       await shoot(pU, "menu-playbook-switch-off", "APAD menu → Rules for Claude with automatic updating off (staged): the switch off and the line Ready, automatic updating is off", async (pg) => { await staged(pg, sayPatch("zeta", "can-update", null, "j.auto=false;")); await menuAt("playbook")(pg); }, PAGES);
       await pU.ev(`(()=>{if(window.__realFetch)window.fetch=window.__realFetch;window.dispatchEvent(new Event('focus'));return 1})()`); await still(pU);
-      await shoot(pU, "project-dialog-rules-checking", "Check now in alpha's dialog while the check runs (the answer held): Checking…", async (pg) => { await pg.ev(closeAll); await pg.ev(`${openProjectPage("alpha")}; 1`); await still(pg);
+      await shoot(pU, "project-dialog-rules-checking", "Check now in alpha's dialog while the check runs (the answer held): Checking…", async (pg) => { await pg.ev(closeAll); await pg.ev(`${openProjectSettings("alpha")}; 1`); await still(pg);
         await pg.ev(`(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;window.fetch=(u,o)=>String(u).split('?')[0]==='/api/project-update/check'?new Promise(()=>{}):f(u,o);[...document.querySelectorAll('#launch-rules button')].find((x)=>x.textContent==='Check now').click();return 1})()`); await still(pg); }, PROJECT_DIALOG);
       await pU.ev(`(()=>{if(window.__realFetch)window.fetch=window.__realFetch;return 1})()`);
       await shoot(pU, "menu-playbook-check-error", "Check all now when one project could not be checked (the answer staged): the answer and the lines agree", async (pg) => { await menuAt("playbook")(pg);
@@ -825,7 +824,7 @@ async function fullTour() {
       await shoot(pU, "rules-nogit-result", "nogit (no history: git) after its automatic update: the result card says there is no commit and Undo uses the restore point", async (pg, size) => { await rail(pg, size); await pg.ev(`${seeRuleOf("nogit")}; 1`); await still(pg); }, "#rules");
       await pU.ev(unfake); await pU.ev(`window.dispatchEvent(new Event('focus')); 1`); await still(pU);
       await shoot(pU, "rules-home-notice", "the start screen: the panel's Menu says that something waits; on a phone, where the panel is closed, a line on the start screen counts the projects", async (pg) => { await pg.ev(closeAll); });
-      const launch = (n: string) => async (pg: Page) => { await pg.ev(closeAll); await pg.ev(`${openProjectPage(n)}; 1`); await still(pg); };
+      const launch = (n: string) => async (pg: Page) => { await pg.ev(closeAll); await pg.ev(`${openProjectSettings(n)}; 1`); await still(pg); };
       await shoot(pU, "project-dialog-rules-due", "beta's project dialog: its rules line (needs your choice, Choose…, Check now)", launch("beta"), PROJECT_DIALOG);
       await shoot(pU, "project-dialog-rules-updated", "alpha's project dialog after its automatic update: up to date, Rules updated (N files, by itself) with See what changed and Undo", launch("alpha"), PROJECT_DIALOG);
       await shoot(pU, "project-dialog-rules-checked", "alpha's dialog after Check now: the answer in a word", async (pg) => { await launch("alpha")(pg); await pg.ev(`[...document.querySelectorAll('#launch-rules button')].find((x)=>x.textContent==='Check now').click(); 1`); await pg.waitFor(`/Up to date|Updated/.test(document.querySelector('#launch-rules .lr-word').textContent)`, 15000); }, PROJECT_DIALOG);
@@ -945,7 +944,7 @@ async function workTour() {
   const p = await b.page(s.url); await p.waitFor(`${under("Claude is working")}.length===2&&${under("Needs your answer")}.length===1`, 20000); await hideGetStarted(p);
   const body = "#work-scroll";
   const open = (n: string, then = "") => async (q: Page) => { await q.ev(closeAll); await q.ev(`${openWork(n)}; 1`); if (!await q.waitFor(`document.getElementById('work').open&&(document.querySelector('#work-body').childElementCount>0||!document.getElementById('work-err').hidden)`, 15000)) throw new Error(`the Work page of ${n} did not open`); if (then) { await q.ev(then); await still(q); } };
-  await shoot(p, "work-dialog-entry", "a project's dialog with its Work entry", async (q) => { await q.ev(closeAll); await q.ev(`${openProjectPage("garden-planner")}; 1`); });
+  await shoot(p, "work-dialog-entry", "Project settings with its Work entry", async (q) => { await q.ev(closeAll); await q.ev(`${openProjectSettings("garden-planner")}; 1`); });
   await shoot(p, "work-full", "a project's Work page: a session and a task wait for the user on top, then Planned, In progress, Done, Dropped", open("garden-planner"), body);
   await shoot(p, "work-smaller-waits", "a task whose smaller one waits: one card for the whole task, with the smaller one's question", open("balcony"), body);
   await s.api("/api/sessions", { method: "POST", body: J({ path: join(wRoot, "balcony"), label: "How large the boxes are", task: "box-size" }) });

@@ -33,7 +33,7 @@ const t0 = performance.now();
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push({ name, ok, detail }); if (verbose) console.error(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); };
 import { until } from "./wait";
-import { smallMenuOpen, showKeys, cardSays, cardPress, moreStopped, openPageMenu, barSays, openSession as pageSession, pageSays, pressPage, closeSmallMenu, restHead, restSays, restButtons, pressRest, pressRestHave, PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject } from "./ui-panel";
+import { toList, smallMenuOpen, showKeys, cardSays, cardPress, moreStopped, openPageMenu, barSays, openSession as pageSession, pageSays, pressPage, closeSmallMenu, restHead, restSays, restButtons, pressRest, pressRestHave, PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject } from "./ui-panel";
 
 const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uicheck-"))); // real path (Windows: no 8.3 RUNNER~1 form)
 const root = join(tmp, "roots"), proj = join(root, "demo"), cfgDir = join(tmp, "claudecfg"), rec = join(tmp, "rec.txt"), ctl = join(tmp, "ctl.txt"), ctlOn = join(tmp, "ctl.on");
@@ -158,7 +158,7 @@ try {
   const addBrain = await p1.waitFor(`!document.getElementById('launch-brain').hidden && !document.getElementById('launch-git-wrap').hidden`, 3000);
   await p1.click("#launch-addbrain");
   const stamped = await until(() => existsSync(join(proj, "agent", "STATUS.md")), 5000);
-  await p1.click(PROJECT_CANCEL);
+  await p1.click(PROJECT_CANCEL); await p1.ev(`${toList}; 0`);
   check("add brain: offered for a project without one, stamps it", addBrain && stamped && !existsSync(join(proj, ".git")));
 
   // ---- QB-01: a project made outside shows up on a visible page by itself ----
@@ -194,8 +194,8 @@ try {
   const shownCmd = await p1.waitFor(`${startCommand}.textContent.includes(" --model haiku hello --session-id '<new-session-id>'") && !${startButton}.disabled`, 4000);
   await shot(p1, "launch-preview");
   const dlgDbg = JSON.stringify({ refusedInline, shownCmd, cmd: await p1.ev(`${startCommand}.textContent.slice(-60)`), err: await p1.ev(`document.getElementById('launch-err').textContent`) });
-  await p1.click(PROJECT_CANCEL);
-  check("launch dialog: conflicting flag refused inline, exact command line shown", refusedInline && shownCmd, dlgDbg);
+  await p1.click(PROJECT_CANCEL); await p1.ev(`${toList}; 0`);
+  check("Project settings, a session with options: conflicting flag refused inline, exact command line shown", refusedInline && shownCmd, dlgDbg);
   // ---- QB-07: usage strip — limit reached, passed reset (fake capture for the live session) ----
   const nowS = Math.floor(Date.now() / 1000);
   writeFileSync(join(state, "usage", `${sess.id}.json`), JSON.stringify({ session_id: sess.claudeSessionId, model: { display_name: "Fake" }, context_window: { used_percentage: 3 }, cost: { total_cost_usd: 1234.5 },

@@ -2704,8 +2704,8 @@ console.log("stand-in installer: claude placed");`);
   await post(`/api/sessions/${se.id}/kill`);
   let ended: any = null; await until(async () => !(!(ended = (await get("/api/sessions")).sessions.find((x: any) => x.id === se.id && x.state === "ended"))));
   const promise = cs.reduced.find((r: string) => r.includes("conversation id")) ?? "";
-  const listed = /<h3>Resume a past conversation<\/h3>\s*<ul id="launch-convs">/.test(readFileSync(join(APAD_DIR, "web", "index.html"), "utf8")), TO = /the project's dialog lists its past conversations/;
-  check("no --session-id: Check APAD's Resume promise matches the ended session (no id → not resumable, both point to the project dialog's list) (QG-10)", !!ended && ended.canResume === false && TO.test(ended.resumeWhy ?? "") && TO.test(promise) && !/falls back/.test(promise) && listed,
+  const listed = /<h2 id="proj-past-h">Earlier sessions /.test(readFileSync(join(APAD_DIR, "web", "index.html"), "utf8")), TO = /the project's page lists its earlier sessions/;
+  check("no --session-id: Check APAD's Resume promise matches the ended session (no id → not resumable, both point to the list on the project's page) (QG-10)", !!ended && ended.canResume === false && TO.test(ended.resumeWhy ?? "") && TO.test(promise) && !/falls back/.test(promise) && listed,
     JSON.stringify({ ended: ended && [ended.canResume, ended.resumeWhy], promise }));
   // QG-04: the Settings helper never starts without its safeguards
   const noDeny = fake("no-deny", { flags: ALL.filter((x) => x !== "--disallowedTools") });
