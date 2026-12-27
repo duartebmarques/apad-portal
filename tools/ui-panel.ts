@@ -254,6 +254,7 @@ export const IN_REACH = `(()=>{const n=document.getElementById('topnote'),bad=[]
   n.scrollIntoView({block:'start'});return bad.join(' ; ')})()`;
 /** An init script for `page()`: keeps the page's live connection where `connected` finds it. While a notes state is staged (`window.__notes`,
  *  tools/ui-notes-states.ts) the real server's own word about the notes does not reach the page: it comes whenever the server has looked. */
-export const EVENTS_INIT = `(()=>{const W=window.WebSocket;window.WebSocket=class extends W{constructor(...a){super(...a);if(String(a[0]).includes('/ws/events')){window.__events=this;this.addEventListener('message',(e)=>{if(window.__notes&&typeof e.data==='string'&&JSON.parse(e.data).type==='notes')e.stopImmediatePropagation()})}}}})();`;
+/* `window.__info`: what a check stages of APAD's state holds against the server's own word in the same way, until the check deletes it. */
+export const EVENTS_INIT = `(()=>{const W=window.WebSocket;window.WebSocket=class extends W{constructor(...a){super(...a);if(String(a[0]).includes('/ws/events')){window.__events=this;this.addEventListener('message',(e)=>{if(typeof e.data!=='string'||!(window.__notes||window.__info))return;const m=JSON.parse(e.data);if(window.__notes&&m.type==='notes')e.stopImmediatePropagation();if(window.__info&&m.type==='config'){e.stopImmediatePropagation();this.onmessage({data:JSON.stringify({...m,info:{...m.info,...window.__info}})})}})}}}})();`;
 /** What the server tells every page reaches this one: a page is open before that. A check that has the server say something waits for it. */
 export const connected = `(!!window.__events&&window.__events.readyState===1)`;
