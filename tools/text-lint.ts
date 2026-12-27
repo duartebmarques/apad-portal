@@ -2,10 +2,11 @@
 // Scans the portal (web/), helper prompts, README (minus its developer section), the config example, the
 // double-click launcher's messages, and server strings that reach the portal. Exit 1 + one line per hit.
 // D142: the same texts, those of every other server file and the documents name Claude only where it is the fact (nameStep).
+// No text sends the person to a session to describe there what APAD knows (SENDS and its list SENT in tools/text-rules.ts).
 // Allow-list: ALLOW below (file → substrings that are fine there, e.g. commands a helper runs itself).
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { BAD, docNameProblems, flags, flagsLayout, nameProblems, nameStep, readmeForUsers, textProblems, withoutComments } from "./text-rules";
+import { BAD, docNameProblems, flags, flagsLayout, nameProblems, nameStep, readmeForUsers, sendProblems, textProblems, withoutComments, withoutSent } from "./text-rules";
 
 const APAD_DIR = resolve(import.meta.dir, "..");
 // R11: words of the other system in texts that only one system shows
@@ -25,14 +26,24 @@ const ALLOW: Record<string, string[]> = {
     'w.replace(/settings-check-\\d+\\.md/g, "APAD.config.md")'],
   // git commit message / refs log text, not portal text
   "server/playbook.ts": ["Updated by \`apad playbook repoint\`", "\"apad playbook repoint\"", "`apad playbook bump`"],
+  // the words of `./apad notes …`, and the first lines of a notes folder, which its developers read
+  "server/notes.ts": ["by \\`./apad notes sync\\`", "`./apad notes sync` sends and receives", "`./apad notes init`"],
+  "server/artifacts.ts": ["detail: `git fetch: ${", "detail: `git push: ${"], // what the log says beside the plain `why`
+  "server/runtimes.ts": ["apad.cmd\" : \"./apad\"} vendor-runtime", '"taken back by hand"'], // the selftest's own hint; a word in the runtime's record
+  "server/os.ts": ['["icacls.exe"'], // a program's arguments
+  "server/memory-secrets.ts": ["|py|sh|ps1|"], "server/report-schema.ts": ["|html|sh|ps1|"], // endings of file names
+  "server/layout.ts": ["its ./apad commands run", "`git add`"], // comments in files that APAD writes
 };
 // server strings: lines that build portal-facing text (json errors / info / notices / doctor JSON details) and, since
 // QJ-12, the lines the server prints too: they land in its log, which the portal shows (APAD menu → Log)
-export const SERVER_FILES = ["server/main.ts", "server/sessions.ts", "server/config.ts", "server/playbook.ts", "server/doctor.ts", "server/projects.ts", "server/usage.ts", "server/integration.ts", "server/release.ts"];
+// Every file of the server, as a sentence comes to the page from any of them; not those whose words only the command line prints (cli.ts: its windows, below)
+const NOT_READ = new Set(["selftest.ts", "cli.ts", "agents-cli.ts", "config-cli.ts", "notes-cli.ts", "playbook-cli.ts"]);
+const SERVER_ALL = readdirSync(join(APAD_DIR, "server")).filter((n) => n.endsWith(".ts") && n !== "selftest.ts").map((n) => `server/${n}`);
+const SERVER_FILES = SERVER_ALL.filter((f) => !NOT_READ.has(f.slice(7)));
 const isServerUserText = (l: string) => !/^\s*(\/\/|\/\*\*|\*)/.test(l); // every non-comment line, printed ones included (argv arrays never match: their words are separately quoted)
 
 // files whose lines are code/argv rather than prose for the user (their user texts are checked by the selftest)
-const LAYOUT_SKIP = new Set(["server/sessions.ts"]);
+const LAYOUT_SKIP = new Set(["server/sessions.ts", "server/layout.ts", "server/migrate.ts"]); // the two last know the old places by their work
 const files: { f: string; lines: string[] }[] = [];
 const add = (f: string, text: string) => files.push({ f, lines: text.split("\n") });
 for (const n of readdirSync(join(APAD_DIR, "web"))) if (/\.(js|html)$/.test(n)) add(`web/${n}`, readFileSync(join(APAD_DIR, "web", n), "utf8"));
@@ -45,7 +56,8 @@ add("tools/open.sh", readFileSync(join(APAD_DIR, "tools", "open.sh"), "utf8").sp
 // R11: the launcher's messages on both systems (server/cli.ts), the Windows bootstrap and launchers
 add("server/cli.ts", readFileSync(join(APAD_DIR, "server", "cli.ts"), "utf8").split("\n").filter((l) => /box\(|notify\(|notifyAside[()]|why = |\? `APAD stopped|: "APAD stopped/.test(l)).join("\n"));
 add("tools/bootstrap-bun.ps1", readFileSync(join(APAD_DIR, "tools", "bootstrap-bun.ps1"), "utf8").split("\n").filter((l) => /Box /.test(l)).join("\n"));
-for (const f of SERVER_FILES) add(f, readFileSync(join(APAD_DIR, f), "utf8").split("\n").map((l) => (isServerUserText(l) ? l : "")).join("\n"));
+const src = (f: string) => withoutComments(readFileSync(join(APAD_DIR, f), "utf8"));
+for (const f of SERVER_FILES) files.push({ f, lines: src(f) });
 
 // Windows-only texts (the .vbs launchers, the Bun bootstrap, the Windows entry helper) speak Windows
 const winTexts: { f: string; lines: string[] }[] = [];
@@ -62,19 +74,21 @@ const hits: string[] = [...osHits];
 for (const { f, lines } of files) {
   const allow = ALLOW[f] ?? [];
   if (allow.includes("*")) continue;
-  hits.push(...textProblems(f, lines, allow, !LAYOUT_SKIP.has(f)));
+  hits.push(...textProblems(f, withoutSent(f, lines).lines, allow, !LAYOUT_SKIP.has(f)));
 }
 // D142: who the texts name. Every file of the server and the page: a sentence comes to the page from any of them. prompts/ speak to Claude Code itself
-const src = (f: string) => withoutComments(readFileSync(join(APAD_DIR, f), "utf8"));
-const named = [...readdirSync(join(APAD_DIR, "web")).filter((n) => /\.js$/.test(n)).map((n) => `web/${n}`), ...readdirSync(join(APAD_DIR, "server")).filter((n) => /\.ts$/.test(n) && n !== "selftest.ts").map((n) => `server/${n}`), "tools/update.ts"];
+const pages = readdirSync(join(APAD_DIR, "web")).filter((n) => /\.js$/.test(n)).map((n) => `web/${n}`), named = [...pages, ...SERVER_ALL, "tools/update.ts"];
 // this line is written into notes that exist already, and an apostrophe would break the command it stands in
 for (const f of named) hits.push(...nameProblems(f, src(f), false, f === "server/say.ts" ? [/\bin the memory of Claude on one computer\b/g] : []));
 for (const f of ["web/index.html", "tools/open.sh", "tools/bootstrap-bun.ps1"]) hits.push(...nameProblems(f, readFileSync(join(APAD_DIR, f), "utf8").replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, "")).split("\n").map((l) => (/^\s*#/.test(l) ? "" : l))));
+// who sends the person to a session; server/say.ts speaks to the session itself
+export const SENDERS = [...SERVER_ALL.filter((f) => f !== "server/say.ts"), ...pages, "web/index.html"].map((f) => ({ f, lines: src(f) }));
+hits.push(...sendProblems(SENDERS));
 hits.push(...docNameProblems("README.md", readme), ...docNameProblems("SECURITY.md", readFileSync(join(APAD_DIR, "SECURITY.md"), "utf8")),
   ...docNameProblems("CHANGELOG.md", readFileSync(join(APAD_DIR, "CHANGELOG.md"), "utf8")), ...docNameProblems("APAD.config.example.md", readFileSync(join(APAD_DIR, "APAD.config.example.md"), "utf8")));
 if (import.meta.main) {
   for (const h of hits) console.log(h);
-  console.log(hits.length ? `text-lint: FAIL — ${hits.length} problem(s) in user-facing text` : "text-lint: OK — no user-facing shell instructions, no old places of personal files, Claude named only where it is the fact");
+  console.log(hits.length ? `text-lint: FAIL — ${hits.length} problem(s) in user-facing text` : "text-lint: OK — no user-facing shell instructions, no old places of personal files, Claude named only where it is the fact, nobody sent to a session but from the listed places");
   process.exit(hits.length ? 1 : 0);
 }
 /** Would this server source line be flagged (it reaches the portal or the log)? (selftest negative control, QJ-12) */

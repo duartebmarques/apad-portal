@@ -78,3 +78,64 @@ export function docNameProblems(f: string, text: string): string[] {
   if (f !== "CHANGELOG.md") return nameProblems(f, lines, true);
   let next = false; return nameProblems(f, lines.map((l) => { if (/^## /.test(l)) next = /^## APAD next\s*$/.test(l); return next && !l.startsWith("- **Simpler names:**") ? l : ""; }));
 }
+
+// No text may send the person to a session to describe there what APAD knows already: the button "Fix it" stands there, and its session
+// is told the facts (server/fixes.ts). A problem worded without any of these words is not found: that is for the reviewer.
+const SESSION = String.raw`(?:(?:new|open|running|playbook|Claude|Claude Code) )*session\b`;
+const SENDS: RegExp[] = [
+  new RegExp(String.raw`(?<!\b(?:not|never|\w+n['’]t) )\b(?:ask|tell|let|have|get) (?:(?:a|an|the|your|another|any|that|this) (?:${SESSION}|AI\b|assistant\b)|Claude\b(?! (?:Code )?(?:HUD|app)\b)|APAD\b|AI\b)`, "i"),
+  new RegExp(String.raw`\b(?:a|an|the|another|any|your|one) ${SESSION}(?! (?:that|you)\b)[^.;:"\`]{0,60}?\b(?:can|could|will|does (?:it|that|this)|(?:solves|repairs|mends|saves) (?:it|them|that|this|\$\{))`, "i"),
+  /\bopen the playbook and (?:ask|tell|say)\b/i,
+  new RegExp(String.raw`\b(?:open|start|use|begin) (?:a|an|another|one) ${SESSION} (?:and|in|there|here|to|for)\b`, "i"),
+];
+/** Does this text send the person to a session? Tags inside a sentence do not hide it. */
+export const sends = (text: string) => { const t = text.replace(/<\/?[a-z][^<>]*>/gi, ""); return SENDS.some((re) => re.test(t)); };
+/** What takes the place of such a text: a kind of server/fixes.ts, a session or an action that is there already ("playbook", "update"), APAD's own change of one line ("instructions"). */
+type Todo = "git" | "two" | "rules" | "board" | "notes-out" | "notes-folder" | "claude-settings" | "instructions" | "playbook" | "update";
+/** One place: its file and its words as they stand in the source. `todo`: it gets its button; `why`: it stays, for this reason. */
+export type Sent = { file: string; text: string } & ({ todo: Todo } | { why: string });
+/** Every text that sends the person to a session today. An entry covers one place and must match, so the list only gets shorter; at the end no `todo` is left. */
+export const SENT: Sent[] = [
+  { file: "server/gitcheck.ts", text: "ask a session in this project to combine them", todo: "git" },
+  { file: "server/gitcheck.ts", text: "Commit them (or ask a session to)", todo: "git" },
+  { file: "server/backup.ts", text: "A session in this project can bring the two together.", todo: "git" },
+  { file: "server/projectupdate.ts", text: "Ask a session in ${p.name} to look at that", todo: "git" },
+  { file: "server/projectupdate.ts", text: "Ask a session in ${p.name} to run a git status and mend what it reports", todo: "git" },
+  { file: "server/projectupdate.ts", text: "Switch it to a branch first (a session there can do that)", todo: "git" },
+  { file: "server/projectupdate.ts", text: "Settle it first (a session there can do that)", todo: "git" },
+  { file: "server/projectupdate.ts", text: "Open it in a text editor and save it again with the encoding UTF-8, or ask a session in ${p.name} to do that", todo: "rules" },
+  { file: "server/work.ts", text: "ask a session of this project to join them into one", todo: "two" },
+  { file: "server/notes-portal.ts", text: "ask a session in this project to take it off that list", todo: "notes-out" },
+  { file: "server/notes-portal.ts", text: "ask a session in this project to take them off that list", todo: "notes-out" },
+  { file: "server/notes-portal.ts", text: "a session in this project can say what they are", todo: "notes-folder" },
+  { file: "server/notes-portal.ts", text: "a session in this project can change that", todo: "notes-folder" },
+  { file: "server/claude.ts", text: "a session can repair it if you ask", todo: "claude-settings" },
+  { file: "server/main.ts", text: "open a session in the Playbook (APAD menu → Rules)", todo: "update" },
+  { file: "server/playbook.ts", text: "(a playbook session can finish it)", todo: "playbook" },
+  { file: "server/playbook.ts", text: "a playbook session can bring it back", todo: "playbook" },
+  { file: "server/playbook.ts", text: "a playbook session can combine them with you", todo: "playbook" },
+  { file: "server/playbook.ts", text: "a playbook session can combine them with you", todo: "playbook" }, // the same words at a second place
+  { file: "server/suggest.ts", text: "(a playbook session does it)", todo: "playbook" },
+  { file: "web/app.js", text: "a playbook session saves ${r.dirty === 1 ? \"it\" : \"them\"} with you", todo: "playbook" },
+  { file: "web/app.js", text: "Open the playbook and ask the session to save them.", todo: "playbook" },
+  { file: "web/app.js", text: "Open the playbook and ask the session to share them.", todo: "playbook" },
+  { file: "web/app.js", text: "Open the playbook and ask the session to combine them.", todo: "playbook" },
+  { file: "web/app.js", text: "a session can make that change for you", todo: "instructions" },
+  { file: "web/app.js", text: "A session can find out why and put it right with you.", todo: "board" }, // its button stands there, not yet of the shared way
+  { file: "web/app.js", text: "To begin, start a session and say what you would like to have.", why: "no problem: a project without any work yet, and the button that starts the session stands beside it" },
+  { file: "web/app.js", text: "A new session solves it.", why: "the words below the button Fix it itself" },
+  { file: "web/index.html", text: "Open a session in the APAD folder", why: "a button's own words, in a development folder only" },
+];
+/** A file's lines without the listed places, and the entries for it that match nothing. */
+export function withoutSent(f: string, lines: string[], sent: Sent[] = SENT): { lines: string[]; stale: Sent[] } {
+  const out = [...lines], stale: Sent[] = [];
+  for (const e of sent) { if (e.file !== f) continue; const i = out.findIndex((l) => l.includes(e.text)); if (i < 0) stale.push(e); else out[i] = out[i].replace(e.text, () => ""); }
+  return { lines: out, stale };
+}
+/** One line per text that sends the person to a session and is not listed, and per entry of the list that has no place (any more) or needs none. */
+export function sendProblems(files: { f: string; lines: string[] }[], sent: Sent[] = SENT): string[] {
+  const idle = (e: Sent, why: string) => `tools/text-rules.ts: SENT has an entry ${why}: ${e.file}: ${e.text}`;
+  return [...sent.filter((e) => !files.some((x) => x.f === e.file)).map((e) => idle(e, "for a file that is not read")), ...sent.filter((e) => !sends(e.text)).map((e) => idle(e, "that sends nobody to a session")),
+    ...files.flatMap(({ f, lines }) => { const r = withoutSent(f, lines, sent); return [...r.stale.map((e) => idle(e, "that matches nothing, take it off")),
+      ...r.lines.flatMap((l, i) => (sends(l) ? [`${f}:${i + 1}: sends the person to a session: give it the button Fix it (server/fixes.ts): ${lines[i].trim().slice(0, 140)}`] : []))]; })];
+}
