@@ -192,7 +192,7 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
   try { const j = JSON.parse(readFileSync(r.claudeJson, "utf8")); r.onboardingPending = !j.hasCompletedOnboarding; } catch { r.onboardingPending = true; }
   // Claude Code's own settings file and managed settings (never edited by APAD)
   const sdir = cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(HOME(), ".claude");
-  try { JSON.parse(readFileSync(join(sdir, "settings.json"), "utf8")); } catch (e) { if (existsSync(join(sdir, "settings.json"))) r.settingsIssue = "Claude Code's own settings file is not valid JSON, so Claude Code may ignore your settings (including your status line). APAD does not edit it; a Claude session can repair it if you ask."; }
+  try { JSON.parse(readFileSync(join(sdir, "settings.json"), "utf8")); } catch (e) { if (existsSync(join(sdir, "settings.json"))) r.settingsIssue = "Claude Code's own settings file is not valid JSON, so Claude Code may ignore your settings (including your status line). APAD does not edit it; a session can repair it if you ask."; }
   try { const m = JSON.parse(readFileSync(managedSettingsPath(), "utf8")); if (m.statusLine) r.statusLineBlocked = "this computer's managed Claude Code settings set their own status line, so APAD cannot read usage"; } catch {}
   if (cfg.configDir) {
     if (!existsSync(cfg.configDir)) r.configDirIssue = `the folder where Claude keeps its sign-in (${cfg.configDir}) does not exist`;

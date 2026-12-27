@@ -569,8 +569,8 @@
     const cost = su && su.costUsd != null ? `${money(su.costUsd)}${usage.billing === "api" ? " on your API key" : ", not billed"}` : "";
     const phone = matchMedia("(max-width: 720px)").matches, on = document.body.classList.contains("keys-on"), keys = { id: "keys", label: on ? "Hide the keys" : "Show the keys", sub: "Esc, Tab, arrows and more", run: () => setKeysPref(!on) };
     return { label: "This session", of: s.id, items: [
-      ...(phone && s.running ? [{ label: "Attach files", sub: "Pictures or any other, for Claude", run: pickFiles }] : []), ...(phone ? [keys] : []),
-      { label: (su && su.model) || "Model not known yet", sub: su && (su.ctxPct != null || cost) ? [su.ctxPct == null ? "" : `Context ${pct(su.ctxPct).replace("%", " %")} full`, cost].filter(Boolean).join(" · ") : "Context and cost come with Claude's first answer", run: openUsageBox },
+      ...(phone && s.running ? [{ label: "Attach files", sub: "Pictures or any other file, for this session", run: pickFiles }] : []), ...(phone ? [keys] : []),
+      { label: (su && su.model) || "Model not known yet", sub: su && (su.ctxPct != null || cost) ? [su.ctxPct == null ? "" : `Context ${pct(su.ctxPct).replace("%", " %")} full`, cost].filter(Boolean).join(" · ") : "Context and cost come with the first answer", run: openUsageBox },
       ...(gsWaits ? [{ label: "Get started", sub: gsWaits, tone: "warn", run: () => { gsOpen = true; renderGetStarted(); } }] : []),
       ...(o.n ? [{ label: "Others at work", sub: othersWords(o), tone: strangers(o) ? "warn" : "", run: othersNote }] : []),
       ...(g ? [{ label: "Git", sub: gitWords(g), tone: gitOdd(g) ? "warn" : "", run: () => actionTopnote(esc(g.text), gitActions(g)) }] : []),
@@ -648,7 +648,7 @@
   const keepIn = (parts, login) => { const l = parts.filter((p) => p !== "gate"); return !l.length ? `Switch APAD to ${login}` : `Keep ${l.length > 1 || l[0] === "backup" ? "copies" : l[0] === "notes" ? "private notes" : "published pages"} in ${login}`; };
   /** What the yes sends there: a project's copy stays where it is, but notes and pages go whole, the earlier ones too. `was` "" = the first
    *  account is not known (copies in several): those the chosen one has already go on as well, and only what is in another one stands still */
-  const goesTo = (parts, login, was = "") => { const l = HUB.filter((p) => parts.includes(p)).map((p) => ({ backup: `private copies of projects that have none yet${was ? "" : `; new work in projects whose private copy is in ${esc(login)} already`}`, notes: "the private notes of your projects, what Claude remembers about them that is in those notes, and the record of their tasks", pages: "all published pages kept on this computer" }[p])); return l.length ? `With your yes, this goes to ${esc(login)}: ${l.join("; ")}. ${leftIn(was)}` : ""; };
+  const goesTo = (parts, login, was = "") => { const l = HUB.filter((p) => parts.includes(p)).map((p) => ({ backup: `private copies of projects that have none yet${was ? "" : `; new work in projects whose private copy is in ${esc(login)} already`}`, notes: "the private notes of your projects, what sessions remember about them that is in those notes, and the record of their tasks", pages: "all published pages kept on this computer" }[p])); return l.length ? `With your yes, this goes to ${esc(login)}: ${l.join("; ")}. ${leftIn(was)}` : ""; };
   const leftIn = (was) => `What is in ${was ? esc(was) : "another account"} is then no longer updated.`;
   /** The choice as it is now, or null. `only`: the parts a page is about; a sign-in that waits is chosen for all of them */
   function accountChoice(only = HUB) {
@@ -701,7 +701,7 @@
     const act = (body) => async () => { try { const r = await api("/api/backup", { method: "POST", body: JSON.stringify({ path: c.path, ...body }) }); setCopy(c.path, r.copy); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } };
     if (c.url) { const a = document.createElement("a"); a.href = c.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = c.url.replace("https://", ""); el.append(" ", a); }
     if (c.signin) acts.append(" ", signInGitHub());
-    if (c.claude) acts.append(" ", askLine("Ask Claude to take it out", c.claude));
+    if (c.claude) acts.append(" ", askLine("what keeps the private copy back", c.claude));
     if (c.state === "found") acts.append(" ", btn("banner-act quiet", "These are only examples: send anyway", "The history goes to your private repository as it is", act({ do: "send", head: c.head })));
     if (c.state === "off") acts.append(" ", btn("banner-act quiet", c.at ? "Switch on again…" : "Keep a private copy…", "Says first what is made on GitHub; it counts for all your projects", async () => { const p = launchProject; if (await safeLater(["backup"]) && launchProject === p) loadCopy(p); }));
     if (c.state === "stopped") acts.append(" ", btn("banner-act quiet", "Start again", "APAD keeps the private copy current again", act({ do: "start" })));
@@ -710,8 +710,9 @@
     if (copyShow) { copyShow = false; el.scrollIntoView({ block: "center" }); }
   }
   // a button that hands the problem to Claude: a new session in the dialog's project, with these words as its first message
-  const ASKS = "Opens a Claude Code session in this project and asks it";
-  const askLine = (label, say) => { const d = document.createElement("span"), t = document.createElement("small"); d.className = "ask-line"; t.textContent = "Opens a new session."; d.append(btn("banner-act ask", label, ASKS, () => askClaude(say)), " ", t); return d; };
+  const ASKS = "Opens a session in this project for this";
+  const fixes = (b, what) => { b.setAttribute("aria-label", `Fix it: ${what}`); return b; }; // several such buttons can stand on a page: spoken, each names its problem
+  const askLine = (what, say) => { const d = document.createElement("span"), t = document.createElement("small"); d.className = "ask-line"; t.textContent = "Opens a new session."; d.append(fixes(btn("banner-act ask", "Fix it", ASKS, () => askClaude(say)), what), " ", t); return d; };
   const askClaude = (say) => { const p = launchProject; $("launch").close(); return startSession(p, { say }); };
   // D134: the project's guardrails and how its self-test stands: one line in its dialog, and the switch. A self-test that
   // failed is a tag on the project's row too
@@ -721,7 +722,7 @@
     const when = v.at ? clock(v.at, DAY) : "";
     const test = { passes: `passes (${when}).`, fails: `fails (${when}).`, changed: `passed on ${when}, but files changed since.`, never: "never run.", none: "none yet. Until there is one, the main branch takes any code." }[v.test];
     el.append(on ? `Self-test: ${test}${v.branch ? ` The latest work is on the branch ${v.branch}, not on ${v.main} yet.` : ""}${part ? ` ${partly(v.missing || [])}` : ""}` : v.state === "own" ? "Safety checks off: this project has checks of its own." : `Safety checks off: ${v.why || "changes are not checked"}.`); if (v.state === "own") return;
-    const acts = nEl("span", "ln-acts"); el.append(" ", acts); if (on && v.test === "fails") acts.append(askLine("Ask Claude to fix it", "The last run of this project's self-test failed. Its command is in agent/TOOLS.md. Run it with git selftest, find the cause and fix it without making the test weaker. Run it again until it passes, save the work in the project's history, and tell me in plain words what was wrong."));
+    const acts = nEl("span", "ln-acts"); el.append(" ", acts); if (on && v.test === "fails") acts.append(askLine("the self-test that failed", "The last run of this project's self-test failed. Its command is in agent/TOOLS.md. Run it with git selftest, find the cause and fix it without making the test weaker. Run it again until it passes, save the work in the project's history, and tell me in plain words what was wrong."));
     acts.append(acts.children.length ? " " : "", btn("banner-act quiet", on ? "Turn safety checks off" : "Turn on", on ? "Changes in this project are no longer checked for keys and untested code" : GUARDS, async () => {
       const p = launchProject; try { const r = await api("/api/gate", { method: "POST", body: JSON.stringify({ path: v.path, on: !on }) }); if (launchProject === p) renderGate(r.gate); api("/api/projects").then(setProjects).catch(() => {}); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } }));
   }
@@ -732,7 +733,7 @@
     if (!not.length) return `Safety checks are on.${ff}`;
     return `Safety checks are only partly on, because another program put its own check in place of APAD's: ${missing.includes("pre-commit") ? "" : "keys are still refused; "}${not.join(", and ")}.${ff}`;
   }
-  const GUARDS = "Every change that Claude saves in the project's history is checked: no keys or passwords get in, and the main branch takes only code that passed the project's self-test. Unfinished work is saved on another branch";
+  const GUARDS = "Every change that a session saves in the project's history is checked: no keys or passwords get in, and the main branch takes only code that passed the project's self-test. Unfinished work is saved on another branch";
   // D135: the project's mockups in the user's Penpot: how many, the way there, and why one waits
   const loadMockups = (p) => api("/api/penpot?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderMockups(r.mockups); }).catch(() => {});
   function renderMockups(m) {
@@ -741,14 +742,15 @@
     el.append(m.state === "working" ? ". APAD is bringing them up to date." : m.why ? `. ${m.why}` : ".");
   }
   // ---- D138: one yes for all that keeps the user's work safe; its page in the menu changes each part ----
+  const REMEMBERED = " what sessions remember about them,"; // one constant: safeSay cuts out exactly these words
   const SAFE_UI = [ // in the order the page shows them: [part, name, one line of help, what the card says after the name, the same where the title names the part]
     ["backup", "Private copies of projects", "For projects that are only on this computer.", " that are only on this computer, kept current.", "A copy of each project that is only on this computer, kept current."],
-    ["notes", "Private notes", "Claude's working notes of your projects, what Claude remembers about them, and the record of tasks, the same on each computer where you turn this on.", ": Claude's working notes of all your projects, what Claude remembers about them, and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on. Steps recorded before your yes go along too, with their times and your devices' names.", "Claude's working notes of all your projects, what Claude remembers about them, and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on. Steps recorded before your yes go along too, with their times and your devices' names."],
-    ["pages", "Published pages", "A copy of each page Claude publishes in an APAD session.", ": a copy of each page Claude publishes in an APAD session, earlier ones too.", "A copy of each page Claude publishes in an APAD session, earlier ones too."],
+    ["notes", "Private notes", "The working notes of your projects," + REMEMBERED + " and the record of tasks, the same on each computer where you turn this on.", ": the working notes of all your projects," + REMEMBERED + " and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on. Steps recorded before your yes go along too, with their times and your devices' names.", "The working notes of all your projects," + REMEMBERED + " and a record of their tasks (titles, which steps ran, how each ended, and one line on why), the same on each computer where you turn this on. Steps recorded before your yes go along too, with their times and your devices' names."],
+    ["pages", "Published pages", "A copy of each page an APAD session publishes on claude.ai.", ": a copy of each page an APAD session publishes on claude.ai, earlier ones too.", "A copy of each page an APAD session publishes on claude.ai, earlier ones too."],
     ["gate", "Safety checks", "Passwords and keys stay out of your projects' history, and changes are tested before they count as finished, where a project has a test.", ": passwords and keys stay out of your projects' history, and changes are tested before they count as finished, where a project has a test.", ""],
   ];
   /** Claude's memory is not named where the user left it out (D101 m): a yes then leaves it out as well */
-  const safeSay = (t) => (info.notesMemoryOut ? t.replace(" what Claude remembers about them,", "") : t);
+  const safeSay = (t) => (info.notesMemoryOut ? t.replace(REMEMBERED, "") : t);
   const SAFE_TITLE = { backup: "Turn on private copies of projects?", notes: "Turn on private notes?", pages: "Keep copies of published pages?" };
   const safeOn = (p) => { const x = info.safety.parts[p]; return x.on || !!x.wants; };
   /** GitHub does not answer, as far as this page knows */
@@ -918,9 +920,9 @@
   const unsaidTold = new Set(), leftTold = new Set();
   function attach(s) {
     detach();
-    if (s.unsaid && !unsaidTold.has(s.id)) { unsaidTold.add(s.id); actionTopnote("This session started without its first message, because your Claude command is a script and Windows cannot pass it on. Type what you want Claude to do.", []); }
+    if (s.unsaid && !unsaidTold.has(s.id)) { unsaidTold.add(s.id); actionTopnote("This session started without its first message, because your Claude command is a script and Windows cannot pass it on. Type what you want it to do.", []); }
     if (s.running && (s.leftOut || []).length && !leftTold.has(s.id)) { leftTold.add(s.id); const o = s.leftOut.filter((x) => x.startsWith("-"));
-      actionTopnote(`${s.leftOut.length > o.length ? "This session goes on without giving Claude its first message again." : ""}${o.length ? ` APAD left out ${o.map(esc).join(", ")}: the text after it may be a first message, which Claude must not get twice. To keep such an option, start a session with it written as --option=value.` : ""}`.trim(), []); }
+      actionTopnote(`${s.leftOut.length > o.length ? "This session goes on without sending its first message again." : ""}${o.length ? ` APAD left out ${o.map(esc).join(", ")}: the text after it may be a first message, which must not be sent twice. To keep such an option, start a session with it written as --option=value.` : ""}`.trim(), []); }
     closeSelect(); showCode(""); current = s; gsOpen = false; try { renderGetStarted(); } catch {}
     wantOpen = true;
     $("placeholder").hidden = true;
@@ -1121,8 +1123,8 @@
     if (fails && !f.children.length) f.append(nEl("span", "", "If it keeps failing:"), btn("", "Check APAD", "APAD menu → Check APAD: checks Claude Code and its sign-in", () => { $("usage-box").close(); openMenu("health"); }), btn("", "Open Update", "APAD menu → Update: a newer Claude Code may need a newer APAD", () => { $("usage-box").close(); openMenu("update"); }));
     const su = current && usage && usage.sessions[current.id], s = $("usage-session"); s.hidden = !current; if (!current) return;
     const line = (n, v, help) => `<p><b>${n}</b> <span class="ul-n">${v}</span></p><small>${help}</small>`, none = !su || (su.model == null && su.ctxPct == null && su.costUsd == null);
-    htmlSink(s).innerHTML = `<h3>The open session${current.running ? "" : `, ${current.state === "interrupted" ? "interrupted" : "ended"}: its last numbers`}</h3>${none ? "<small>No numbers yet. They come with Claude's first answer.</small>"
-      : line("Model", esc(su.model || "not known"), "Type /model in the session to change it.") + line("Context", su.ctxPct == null ? "not known" : `${pct(su.ctxPct)} used`, "How much of what Claude can keep in mind at once this conversation fills. Claude Code shortens it by itself when it is full.")
+    htmlSink(s).innerHTML = `<h3>The open session${current.running ? "" : `, ${current.state === "interrupted" ? "interrupted" : "ended"}: its last numbers`}</h3>${none ? "<small>No numbers yet. They come with the first answer.</small>"
+      : line("Model", esc(su.model || "not known"), "Type /model in the session to change it.") + line("Context", su.ctxPct == null ? "not known" : `${pct(su.ctxPct)} used`, "How much of the room for one conversation is filled. Claude Code shortens it by itself when it is full.")
         + line("Cost", money(su.costUsd), usage.billing === "api" ? "Real spend: it is billed to your API key." : "What it would cost over Claude's API. Not billed: your plan covers it.")}`;
   }
 
@@ -1206,7 +1208,7 @@
         if (t.kind === "ask" && info.doneSound !== false) doneSound.play(); // a finished turn has its own signal (D111)
         if (!on()) continue;
         try {
-          const n = new (N())(sessionTitle(s), { body: `Claude ${t.kind === "done" && t.text === "finished" ? "has finished and waits for you" : t.kind === "done" ? "was stopped by an error" : t.text}.`, tag: `apad-${s.id}`, icon: "apad.svg" });
+          const n = new (N())(sessionTitle(s), { body: `${t.kind === "done" && t.text === "finished" ? "Finished, and waits for you" : t.kind === "done" ? "Stopped by an error" : `The session ${t.text}`}.`, tag: `apad-${s.id}`, icon: "apad.svg" });
           n.onclick = () => { window.focus(); n.close(); const x = lastSessions.find((y) => y.id === s.id); if (x && !(current && current.id === x.id)) attach(x); };
           st.shown++;
         } catch {}
@@ -1243,9 +1245,9 @@
   /** `there`: on the project's own page nothing leads to it */
   function entryActs(id, there) {
     const s = lastSessions.find((x) => x.id === id); if (!s) return null; const p = s.mode === "task" ? null : projOf(s.path), over = lastSessions.filter((x) => panel.place(x).is === "stopped" && (!there || (x.mode !== "task" && pkey(x.path) === pkey(s.path)))), title = s.title || ""; // `over`: what stands under History where one is, not what an error stopped unseen
-    const ends = s.mode === "task" ? "The task stops where it is." : ["helper", "sync"].includes(s.mode) ? "Claude stops working on it."
-      : s.endRemoves ? `Claude stops working on it. You can continue it later from the project's History${s.label ? ", under Claude's own title, not your name" : ""}.`
-      : `Claude stops working on it. It moves to History, ${s.turn || s.reached ? "where you can continue it" : "with its last screen"}.`; // the server knows which (D141 h)
+    const ends = s.mode === "task" ? "The task stops where it is." : ["helper", "sync"].includes(s.mode) ? "Its work stops."
+      : s.endRemoves ? `Its work stops. You can continue it later from the project's History${s.label ? ", under the conversation's own title, not your name" : ""}.`
+      : `Its work stops. It moves to History, ${s.turn || s.reached ? "where you can continue it" : "with its last screen"}.`; // the server knows which (D141 h)
     return { label: `${s.name}${title && title !== s.name ? `, ${title}` : ""}`, items: [
       ...(!s.running && s.canResume ? [{ label: "Continue", wait: true, run: () => resumeSession(s) }] : []),
       { label: "Rename", form: { key: `name ${id}`, title: "Name of this session", value: title, no: "Cancel", yes: "Save", run: (name) => rename(s, name) } },
@@ -1282,7 +1284,7 @@
     const at = lastSessions.map((s) => ({ s, p: panel.place(s) })), of = (is) => at.filter((x) => x.p.is === is).sort((a, b) => a.p.at - b.p.at)[0], first = of("asks") || of("failed") || of("ready");
     if (first) return { head: first.p.is === "asks" ? `${first.s.name} needs your answer` : first.p.is === "ready" ? `${first.s.name} is ready to go on` : `${first.s.name}: stopped by an error`, say: first.p.says.join("\n"), does: "Open", go: () => attach(first.s) };
     const p = lastProjects.projects.slice().sort((a, b) => (b.last || 0) - (a.last || 0) || a.name.localeCompare(b.name))[0];
-    if (!p) return { head: "Start with your first project", say: "A project is a folder that Claude works in. Make one, and Claude is ready in it.", does: "New project", go: () => newProject(), have: true };
+    if (!p) return { head: "Start with your first project", say: "A project is a folder that APAD works in. Make one, and its first session opens.", does: "New project", go: () => newProject(), have: true };
     const own = lastSessions.filter((s) => s.mode !== "task" && pkey(s.path) === pkey(p.path) && (s.running || s.canResume)).sort((a, b) => Number(b.running) - Number(a.running) || b.startedAt.localeCompare(a.startedAt))[0];
     if (!own) askTalk(p); const talk = own || (lastTalk.id && lastTalk.key.startsWith(`${p.path} `) ? lastTalk : null), was = `Last time you were in ${p.name}`, title = talk && talk.title;
     if (!talk) return { head: "Nothing needs you", say: p.last ? `${was}.` : `No session yet. Start one in ${p.name}, or choose another project.`, does: "New session there", go: () => startSession(p) };
@@ -1466,15 +1468,15 @@
     const mine = b.planned.filter((c) => c.by === "user"), tasks = b.planned.filter((c) => c.by === null), ideas = b.planned.filter((c) => c.by === "claude"), plans = [...mine, ...tasks, ...ideas], open = (l) => l.filter((c) => c.state !== "waiting"); // what waits stands in its strip
     if (w.plans) {
       body.append(workLine(wEl("h3", "work-line", "Planned")));
-      for (const [head, l] of [["You asked for", mine], ["Ready to start", tasks], ["Suggested by Claude", ideas]]) if (l.length) body.append(wEl("section", "work-plans", wEl("h4", "", `${head} (${l.length})`),
+      for (const [head, l] of [["You asked for", mine], ["Ready to start", tasks], ["Suggested", ideas]]) if (l.length) body.append(wEl("section", "work-plans", wEl("h4", "", `${head} (${l.length})`),
         wEl("ul", "", ...l.map((c) => wEl("li", "", ...planRow(c))))));
       if (!plans.length) body.append(wEl("p", "dim", "Nothing is planned any more."));
     } else {
       const act = (text, cls, title, run) => { const x = btn(`work-open${cls}`, "", title, run); x.textContent = text; x.dataset.live = ""; x.dataset.wk = `do ${text}`; return x; }, lost = b.notes.filter((n) => !n.left), left = b.notes.filter((n) => n.left), noteList = (l) => l.map((n) => wEl("li", "", n.title && wEl("b", "", `${n.title}: `), n.text));
       body.append(workLine(wEl("h3", "work-line", ...b.line.split(/(?<=\.) /).flatMap((s, i) => [...(i ? [" "] : []), wEl("span", "", s)])))); // a line breaks between two sentences first
-      if (b.empty) body.append(wEl("div", "work-begin", wEl("p", "", "To begin, start a session and tell Claude what you would like to have."), act("Start a session", " primary", "", () => workStart())));
+      if (b.empty) body.append(wEl("div", "work-begin", wEl("p", "", "To begin, start a session and say what you would like to have."), act("Start a session", " primary", "", () => workStart())));
       if (lost.length) body.append(wEl("div", "art-note work-lost", wEl("b", "", `${plural(lost.length, "thing")} could not be shown`), wEl("ul", "", ...noteList(lost)),
-        wEl("p", "", `${b.planned.length || b.progress.length || b.done.length ? "Everything else is here. " : ""}Claude can find out why and put it right with you.`), act("Ask Claude to look at it", "", ASKS, () => workStart("On APAD's Work page some of this project's work could not be shown. It reads the files in agent/tasks/, the list agent/ideas/BACKLOG.md and the project's git history. Find out what is wrong (a file that is too large, not a text file, or a link to somewhere else), tell me in plain words what you would change, and change it only after I agree."))));
+        wEl("p", "", `${b.planned.length || b.progress.length || b.done.length ? "Everything else is here. " : ""}A session can find out why and put it right with you.`), fixes(act("Fix it", "", ASKS, () => workStart("On APAD's Work page some of this project's work could not be shown. It reads the files in agent/tasks/, the list agent/ideas/BACKLOG.md and the project's git history. Find out what is wrong (a file that is too large, not a text file, or a link to somewhere else), tell me in plain words what you would change, and change it only after I agree.")), "what could not be shown")));
       if (b.waiting.length) body.append(wEl("section", "work-wait", wEl("h4", "", "Waiting for you"), workRows("waiting", b.waiting, 6, () => true, true)));
       const cols = [], counted = /; \d+ planned\.$/.test(b.line); // a number that the first line has said stands in no heading
       if (open(plans).length) { const l = open(plans).slice(0, WORK_PLANS), box = wEl("div", "work-rows", ...l.map((c) => workCard(c, false)));
@@ -1584,7 +1586,7 @@
     const E = v.el, legs = apadOrbit.legs(one); t.title = one.title || t.title; E.title.textContent = t.title; E.more.textContent = one.more ? `What it is for: ${one.more}` : ""; E.more.hidden = !one.more;
     E.none.hidden = legs.length > 0; for (const e of [E.signs, E.map, E.say, E.fold, E.again]) e.hidden = !legs.length;
     const asks = one.state === "waiting", halted = !asks && !!one.now && one.now.state === "stopped" && one.state !== "off", quiet = taskSilent(one).length > 0 || (!asks && !!one.now && !!one.now.quiet && one.state !== "off"), unsure = quiet || (!asks && !!one.now && one.now.state === "unknown" && !one.now.on && one.state !== "off"); // how a step on another device ended no session here can say
-    E.session.textContent = asks ? ANSWER_THERE : quiet ? "Look into the session" : "Open the session"; E.goon.textContent = halted ? "Go on in a session" : quiet ? "Open a session" : "Ask Claude how it ended"; const main = taskSession(one) ? E.session : asks ? E.answer : halted || unsure ? E.goon : null; if (E.act.firstChild !== main) { const at = E.act.contains(document.activeElement); E.act.replaceChildren(...(main ? [main] : [])); if (at) workFocus(main); } E.act.hidden = !main;
+    E.session.textContent = asks ? ANSWER_THERE : quiet ? "Look into the session" : "Open the session"; E.goon.textContent = halted ? "Go on in a session" : quiet ? "Open a session" : "Ask how it ended"; const main = taskSession(one) ? E.session : asks ? E.answer : halted || unsure ? E.goon : null; if (E.act.firstChild !== main) { const at = E.act.contains(document.activeElement); E.act.replaceChildren(...(main ? [main] : [])); if (at) workFocus(main); } E.act.hidden = !main;
     const need = Array.isArray(one.below) ? one.below : [], [said, press] = E.small.children; for (const b of [E.session, E.answer, E.goon]) b.classList.toggle("primary", asks || !need.length); /* what waits for the user is the one green button */ if (!need.length && press === document.activeElement) workFocus(); E.small.hidden = !need.length;
     if (need.length) { // its smaller tasks that wait
       const n = smallOnes(one), to = workNeed({ title: t.title, below: need, belowCount: n }), text = n === 1 ? `1 smaller task waits for you: ${need[0].text}` : `${n} smaller tasks wait for you`; if (said.textContent !== text) said.textContent = text;
@@ -1631,7 +1633,7 @@
     const k = v.pick, steps = apadOrbit.INSIDE[k];
     const list = steps && wEl("ol", "work-inside", ...steps.map(([step, who]) => { if (!who) { const b = btn("work-all", "", "The whole drawing again, for a smaller task", () => openHow(k)); b.textContent = step; b.dataset.wk = "deeper"; return wEl("li", "", b); }
       const r = wEl("small", "work-role", who); r.style.setProperty("--role", apadOrbit.HUE[who] || "inherit"); return wEl("li", "", wEl("span", "", step, r)); })); if (list) list.setAttribute("role", "list"); // without its numbers some screen readers no longer call it one
-    sayBox(v, k && `Inside “${stationName(k)}”`, !k ? [] : [stationDoes(k), list || wEl("div", "dim", k === "idea" ? "Here a task begins: with a wish of yours, or an idea of Claude's." : "Here a task ends, and the next idea can begin.")].filter(Boolean));
+    sayBox(v, k && `Inside “${stationName(k)}”`, !k ? [] : [stationDoes(k), list || wEl("div", "dim", k === "idea" ? "Here a task begins: with a wish of yours, or an idea from a session." : "Here a task ends, and the next idea can begin.")].filter(Boolean));
   }
   /** what a station tells: its head with Close, and below it `say` */
   function sayBox(v, head, say) {
@@ -1730,7 +1732,7 @@
     const done = b.done.filter((c) => task(c) && c.state === "done").map((c) => ({ key: `done ${c.id}`, title: c.title, at: c.byFile ? null : c.at, day: c.day, starts: !!c.conv, leads: c.conv ? "Go on with its session" : "Its page in this project's work", run: () => (c.conv ? goOn(p, c.conv) : page(c)) }));
     return { failed: proj.failed, noted: b.noted, todo: out, done, more: b.notes.length > 0 || b.planned.some((c) => c.by === "claude") || b.done.some((c) => c.state === "off"), unread: b.notes.some((n) => !n.left) };
   }
-  const IN_NEW = "Claude works on this in a new session.";
+  const IN_NEW = "APAD works on this in a new session.";
   $("launch-work").onclick = () => openWork(launchProject);
   const workIn = () => work && (work.plans || work.path.length > 0);
   $("work-back").onclick = workUp;
@@ -1765,7 +1767,7 @@
         // R10-05: the answer comes as an event; a server that never answers is said, not "checking…" forever
         setTimeout(() => { if ($("launch").open && launchProject === p && !gitStates.has(pkey(p.path))) $("launch-gitstate").textContent = "Git: its server has not answered yet; APAD keeps trying in the background."; }, 20000); } }
     $("launch-brain").hidden = !!p.brain; $("launch-addbrain").hidden = false; $("launch-brain-msg").textContent = "";
-    $("launch-brain-text").textContent = "This project is not set up for Claude yet: it has no place where sessions keep its status and lessons.";
+    $("launch-brain-text").textContent = "This project is not set up yet: it has no place where sessions keep its status and lessons.";
     if (!p.brain) brainPreview(p);
     $("launch-git-wrap").hidden = !!p.git; $("launch-git").checked = false;
     launchRulesWord = { path: "", text: "" }; renderLaunchRules(p); // D124
@@ -1965,8 +1967,8 @@
     } else if (info.notesMemory) { // D101 (m), until it is answered: Claude's memory goes with the notes
       const answer = async (a, after) => { try { await api("/api/notes/memory", { method: "POST", body: JSON.stringify({ answer: a }) }); info.notesMemory = false; if (after) actionTopnote(after, []); else setInfo(info); } catch (e) { actionTopnote(`APAD could not save that: ${esc(e.message)}`, []); } };
       const n = memoryCounts(); if (!memoryFiles) loadMemory();
-      topnote(`<span id="memory-line">What Claude remembers about each project now goes with your private notes, so it is known on all your devices: the next session in a project copies it there, and it goes to your private GitHub repository.${n ? ` <b>${n.go ? `${nCount(n.go, "file")} would be copied` : "Nothing would be copied so far"}${n.stay ? `; ${nCount(n.stay, "file")} ${n.stay === 1 ? "stays" : "stay"} on this computer` : ""}.</b>` : ""} APAD holds back what looks like a password or key, but it cannot recognise every one: See them lists the files. Nothing is copied or sent until 15 minutes after this line appeared, unless you press OK or Sync now.</span>`,
-        [{ label: "OK", run: () => answer("ok") }, { label: "See them", quiet: true, run: () => { openMenu("notes"); loadMemory("memory"); } }, { label: "Leave it out", quiet: true, run: () => answer("out", "Claude's memory is left out of your private notes: from now on this computer copies nothing of it, and what is changed, added or deleted in it is not sent. What was recorded in your notes before stays in their history and goes where your notes go, also to another GitHub account if you say yes to it. What your other devices send still arrives in your notes here, where new sessions do not look by themselves. Sessions you start from now on keep Claude's memory on this computer only; one that is open now goes on as it is until it ends, and what it notes is not sent.") }]); memoryShown();
+      topnote(`<span id="memory-line">What sessions remember about each project now goes with your private notes, so it is known on all your devices: the next session in a project copies it there, and it goes to your private GitHub repository.${n ? ` <b>${n.go ? `${nCount(n.go, "file")} would be copied` : "Nothing would be copied so far"}${n.stay ? `; ${nCount(n.stay, "file")} ${n.stay === 1 ? "stays" : "stay"} on this computer` : ""}.</b>` : ""} APAD holds back what looks like a password or key, but it cannot recognise every one: See them lists the files. Nothing is copied or sent until 15 minutes after this line appeared, unless you press OK or Sync now.</span>`,
+        [{ label: "OK", run: () => answer("ok") }, { label: "See them", quiet: true, run: () => { openMenu("notes"); loadMemory("memory"); } }, { label: "Leave it out", quiet: true, run: () => answer("out", "Project memory is left out of your private notes: from now on this computer copies nothing of it, and what is changed, added or deleted in it is not sent. What was recorded in your notes before stays in their history and goes where your notes go, also to another GitHub account if you say yes to it. What your other devices send still arrives in your notes here, where new sessions do not look by themselves. Sessions you start from now on keep what they remember on this computer only; one that is open now goes on as it is until it ends, and what it notes is not sent.") }]); memoryShown();
     } else if (safeAsk().length) { // D138, once: the one yes for all that was never answered
       topnote(...safeQuestion(safeAsk()));
     } else if (info.githubWaits && heldBack()) { // after "Not now": the question went away, what it was about did not
@@ -2042,7 +2044,7 @@
     $("newproj-root-wrap").hidden = (info.newProjectsRoots || []).length < 2;
     integKept = false; $("newproj-name").value = ""; $("newproj-create").disabled = true; newprojWhere();
     $("newproj-error").textContent = info.playbook === false
-      ? "The folder with the rules for Claude is missing. APAD menu → Check APAD shows how to get it back."
+      ? "The folder with APAD's rules is missing. APAD menu → Check APAD shows how to get it back."
       : !(info.newProjectsRoots || []).length ? "There is no folder for new projects in your settings (APAD menu → Settings → Where new projects go)." : "";
     $("newproj").showModal();
     $("newproj-name").focus();
@@ -2097,7 +2099,7 @@
     $("integ-root-wrap").hidden = (info.newProjectsRoots || []).length < 2;
     if (!kept) { $("integ-src-local").checked = true; $("integ-path").value = path || ""; $("integ-link").value = ""; $("integ-dest").textContent = ""; $("integ-untrusted").checked = false; integMode(); integSetUp(null); }
     $("integ-new").hidden = true;
-    if (info.playbook === false) $("integ-error").textContent = "The folder with the rules for Claude is missing. APAD menu → Check APAD shows how to get it back.";
+    if (info.playbook === false) $("integ-error").textContent = "The folder with APAD's rules is missing. APAD menu → Check APAD shows how to get it back.";
     if (!$("integ").open) $("integ").showModal();
     loadInteg();
   }
@@ -2140,7 +2142,7 @@
   function integSetUp(path) {
     const el = $("integ-error"); el.classList.toggle("info", !!path); if (!path) return; // a fact, not a failure
     const p = (lastProjects.projects || []).find((x) => pkey(x.path) === pkey(path)), e = rulesOf(path);
-    el.textContent = `${p ? p.name : "This folder"} has the rules for Claude already. APAD keeps its rules files current by itself; ${e && CAT[rulesCat(e)].need ? "what needs you is in Update rules." : "its Project settings show their state."}`;
+    el.textContent = `${p ? p.name : "This folder"} already has APAD's rules. APAD keeps its rules files current by itself; ${e && CAT[rulesCat(e)].need ? "what needs you is in Update rules." : "its Project settings show their state."}`;
     if (p) el.append(" ", btn("banner-act quiet", e && CAT[rulesCat(e)].need ? "Update rules…" : "Project settings", e && CAT[rulesCat(e)].need ? `Update rules for ${p.name}` : `The settings of ${p.name}`, () => { $("integ").close(); if (e && CAT[rulesCat(e)].need) openRules(p.path); else openLaunch(p); }));
   }
   async function integAct(path, body) {
@@ -2151,11 +2153,11 @@
   function checkSaid(x) {
     const c = x.steps && x.steps.check, m = c && /(\d+)\/(\d+) checks/.exec(c.line || "");
     if (!c) return "";
-    if (c.ok) return "The rules for Claude are set up.";
+    if (c.ok) return "APAD's rules are set up.";
     if (!m) return "APAD could not check how far the set-up is. Press Check again.";
-    if (x.setUp) return "Some of its rules files are not complete. APAD menu → Rules for Claude shows what needs you.";
+    if (x.setUp) return "Some of its rules files are not complete. APAD menu → Rules shows what needs you.";
     const go = !x.helper ? "Start the set-up helper" : x.helper.running ? "Open the helper" : x.helper.canResume ? "Continue the helper" : "New helper session";
-    return `The set-up is not finished (${m[1]} of ${m[2]} checks pass). Press ${go}: a Claude session does the rest, together with you.`;
+    return `The set-up is not finished (${m[1]} of ${m[2]} checks pass). Press ${go}: a session does the rest, together with you.`;
   }
   async function loadInteg() {
     let r; try { r = await api("/api/integrations"); } catch { return; }
@@ -2181,7 +2183,7 @@
 
   // ---- D124 rules files kept current: each project's state (GET /api/project-update, then the `project-update`
   // event), the row's chip and its quiet "Rules updated" line, the project dialog's line, Check now (one project or
-  // all), the one "Update rules for <project>" dialog with its result card and Undo, the page Rules for Claude's lines and
+  // all), the one "Update rules for <project>" dialog with its result card and Undo, the page Rules's lines and
   // its switch. Every failure is one plain sentence and one button; a wait needs nothing from the user; nothing here
   // opens a session. One state per project everywhere (rulesCat); the last update is history, on a line of its own.
   // A control the tour cannot show carries its reason on itself (D99): the coverage tool reads `covExcept("…"` on
@@ -2190,7 +2192,7 @@
   let rulesAuto = true, rulesLoaded = false;
   const rulesBy = new Map(); // pkey(path) → the server's entry
   const rulesOf = (path) => rulesBy.get(pkey(path)) || null;
-  // the one state of a project, from which the chip, the dialog's line, the notices, the page Rules for Claude and Check all now's
+  // the one state of a project, from which the chip, the dialog's line, the notices, the page Rules and Check all now's
   // answer are all made (so they agree, and the page's counts add up)
   function rulesCat(e) {
     if (!e) return null;
@@ -2639,7 +2641,7 @@
     }
   }
 
-  // ---- the page Rules for Claude: the projects under their state (the same states as the rows; the counts add up), each
+  // ---- the page Rules: the projects under their state (the same states as the rows; the counts add up), each
   // with what is asked, what the last update did and its Undo; Check all now; Undo all; the switch ----
   // Undo all is for the updates of the last week; older ones have the Undo in their row
   const undoWeek = () => [...rulesBy.values()].filter((e) => hasUndo(e) && Date.now() - Date.parse(e.last.at) < 7 * RULES_DAY).sort((a, b) => a.name.localeCompare(b.name));
@@ -2778,12 +2780,12 @@
     renderPbPage();
     const stale = (pb.stale || []).length, gl = (pb.global || []).length;
     { const l = [], box = $("pbm-notices"), np = new Set((pb.stale || []).map((x) => x.project)).size, who = [np ? plural(np, "project") : "", gl ? "your own Claude instructions" : ""].filter(Boolean).join(" and ");
-      if (who) l.push(nEl("div", "art-note", nEl("p", "", `${who.replace(/^./, (x) => x.toUpperCase())} ${np === 1 && !gl ? "looks for its" : !np ? "look for the" : "look for their"} rules in an old place. Claude does not find them there.`), nEl("div", "row", covExcept("only when project files point to an old playbook location", btn("banner-act", np ? "Show and correct…" : "Show…", np ? "Shows each file and its new text first; nothing is written until you confirm" : "Shows the line and what it should say", openRepoint)))));
+      if (who) l.push(nEl("div", "art-note", nEl("p", "", `${who.replace(/^./, (x) => x.toUpperCase())} ${np === 1 && !gl ? "looks for its" : !np ? "look for the" : "look for their"} rules in an old place. Sessions do not find them there.`), nEl("div", "row", covExcept("only when project files point to an old playbook location", btn("banner-act", np ? "Show and correct…" : "Show…", np ? "Shows each file and its new text first; nothing is written until you confirm" : "Shows the line and what it should say", openRepoint)))));
       l.push(...calm()); box.replaceChildren(...l); box.hidden = !l.length; }
   }
   let repointAdopt = false;
   // ---- D108: local playbook changes — combine with the newer versions; suggest them when this computer may not push ----
-  // shown where its button is: the page Rules for Claude in the menu (a banner would lie under the menu's backdrop)
+  // shown where its button is: the page Rules in the menu (a banner would lie under the menu's backdrop)
   function pbSay(text, action) {
     const m = $("pbm-msg"); m.replaceChildren(); m.hidden = !text; if (!text) return;
     m.append(document.createTextNode(text));
@@ -2860,7 +2862,7 @@
     const word = { "would-change": "will change", changed: "changed", skipped: "skipped" };
     for (const f of r.files) { const l = li(f.status); l.textContent = `${word[f.status] || f.status}: ${f.project}/${f.file}${f.reason ? " — " + f.reason : ""} · ${f.changes.map((c) => `L${c.line} ${c.from} → ${c.to}`).join("; ")}`; ul.append(l); }
     for (const c of r.commits || []) { const l = li("changed"); l.textContent = `committed: ${c.project} ${c.commit} (only these files)`; ul.append(l); }
-    for (const g of [...r.global.stale, ...(repointAdopt ? r.global.other || [] : [])]) { const l = li("manual"); l.textContent = `your own Claude instructions (APAD never changes them): ${r.global.file}, line ${g.line} should read: ${g.fix.trim()} — a Claude session can make that change for you`; ul.append(l); }
+    for (const g of [...r.global.stale, ...(repointAdopt ? r.global.other || [] : [])]) { const l = li("manual"); l.textContent = `your own Claude instructions (APAD never changes them): ${r.global.file}, line ${g.line} should read: ${g.fix.trim()} — a session can make that change for you`; ul.append(l); }
   }
   $("repoint-go").onclick = async () => {
     $("repoint-go").disabled = true;
@@ -2875,7 +2877,7 @@
     try { fit.fit(); const r = await api(path, { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); attach(r.session); }
     catch (e) { if (e.message !== "unauthorized") alert(e.message); }
   };
-  // D76: the page Rules for Claude says the state in plain words; sessions only on a button press
+  // D76: the page Rules says the state in plain words; sessions only on a button press
   const PB_WORDS = { clean: "Up to date: every lesson is saved and shared.", uncommitted: "Has new lessons that are not saved yet. Open the playbook and ask the session to save them.",
     unpushed: "Has saved lessons that are not shared yet (not on GitHub). Open the playbook and ask the session to share them.", behind: "A newer version exists; APAD brings it in by itself when nothing of yours is in the way.",
     diverged: "Has its own lessons and newer ones exist elsewhere. Open the playbook and ask the session to combine them.",
@@ -2883,11 +2885,11 @@
   // one name per state, the same in the menu's list and on the page; one primary action that matches the text
   const PB_TAG = { "no-git": "read-only", clean: "up to date", uncommitted: "unsaved changes", unpushed: "not shared yet", behind: "newer exists", diverged: "needs combining", missing: "missing" };
   // the menu's line says what matters to everyone (the projects' rules); the playbook's own
-  // upkeep (unsaved, not shared, lessons waiting) is for its maintainers, on the page Rules for Claude under its fold (D124)
+  // upkeep (unsaved, not shared, lessons waiting) is for its maintainers, on the page Rules under its fold (D124)
   function renderPbTag() {
     // counted is only what waits for the person; what goes on by itself, and what they took back, is not
     const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", due = rulesNeed(), need = due.length, all = [...rulesBy.values()], n = (f) => all.filter(f).length, yours = n((e) => rulesCat(e) === "unsaved" || e.cause === "identity"), later = n((e) => rulesCat(e) === "waiting") , undone = n((e) => rulesCat(e) === "undone"), held = yours || later || undone;
-    const rules = !rulesLoaded ? "checking…" : !all.length ? "no project uses them yet" : need ? `${need} need${need === 1 ? "s" : ""} you` : yours ? `${yours} waiting for you` : later ? `${later} to update later` : undone ? `${undone} undone by you` : "up to date", text = st === "missing" || st === "no-git" ? PB_TAG[st] : rules;
+    const rules = !rulesLoaded ? "checking…" : !all.length ? "no project uses them yet" : need ? `${plural(need, "project")} need${need === 1 ? "s" : ""} you` : yours ? `${plural(yours, "project")} wait${yours === 1 ? "s" : ""} for you` : later ? `${plural(later, "project")} to update later` : undone ? `undone by you in ${plural(undone, "project")}` : "up to date in all projects", text = st === "missing" || st === "no-git" ? PB_TAG[st] : rules;
     const old = !need && st !== "missing" && ((pb.stale || []).length || (pb.global || []).length); // an old address in a project's files: its notice stands on top of the page
     $("nav-playbook").textContent = old ? "an old address to repair" : st === "no-git" ? rules : text; $("nav-playbook").className = st === "missing" ? "notes-bad" : rulesLoaded && need || old ? "notes-warn" : ""; // the page changes files: only the playbook's lessons are read-only
   }
@@ -2902,7 +2904,7 @@
     $("pbm-state").className = "m-state " + (st === "clean" && !n ? "h-sum-ok" : st === "missing" ? "h-sum-bad" : "h-sum-warn");
     $("pbm-sync").hidden = !canCollect;
     renderPbTag();
-    $("pbm-hint").textContent = canCollect ? "Both open a Claude Code session you can watch." : "It opens a Claude Code session you can watch.";
+    $("pbm-hint").textContent = canCollect ? "Both open a session you can watch." : "It opens a session you can watch.";
     $("pbm-sync").textContent = n ? `Collect ${n} project${n > 1 ? "s'" : "'s"} new lessons` : "Collect new lessons now";
     $("pbm-bump").hidden = !info.devFolder;
     renderPbRules();
@@ -3021,7 +3023,7 @@
   // has its Save. A switch's kind is what it writes when it is not at its default: "yes", "auto", or "no" (on by default)
   const SETTING_UI = [
     ["root", "Project folders", "APAD lists every folder in these as a project. One per line.", "multi"], ["new_projects_root", "Where new projects go", "Blank: the first project folder.", "multi"],
-    ["done_sound", "Sound when Claude waits", "Also when it has finished. Tap the page once, so that the browser allows sound.", "no"],
+    ["done_sound", "Sound when a session waits for you", "Also when it has finished. Tap the page once, so that the browser allows sound.", "no"],
     ["remote_control", "Remote Control for new sessions", "Use them in the Claude app and at claude.ai/code too, on your other devices.", "no"],
     ["playbook_sync", "Collect new lessons by itself", "What sessions learn goes into the playbook. Off: only when you start it.", "auto"],
     ["port", "Port", "The number in this page's address.", "text", 1], ["bind", "Who can open this page", "The address APAD answers on.", [["", "This computer"], ["127.0.0.1", "This computer (127.0.0.1)"], ["::1", "This computer (::1)"]], 1],
@@ -3054,7 +3056,7 @@
   /** D131: a setting of this browser, not of APAD: its permission is the browser's */
   function tellRow() {
     const BLOCKED = "The browser blocks them. Allow them with the icon beside the address, then switch this on again.";
-    const row = setRow("set-tellme", "Notification when Claude waits", "While you are elsewhere. For this browser only; it asks once.", "yes", tell.on(), async (want) => {
+    const row = setRow("set-tellme", "Notification when a session waits for you", "While you are elsewhere. For this browser only; it asks once.", "yes", tell.on(), async (want) => {
       const is = await tell.set(want); if (want && !is) throw new Error(tell.blocked() ? BLOCKED : "the browser did not allow it."); return "✓ Saved"; });
     if (tell.blocked()) row.querySelector(".set-ok").textContent = BLOCKED; return row;
   }
@@ -3096,9 +3098,9 @@
   // ---- Sign-in & secrets (write-only) ----
   const SECRET_LABEL = { github_token: "GitHub", oauth_token: "Portable sign-in token", api_key: "Claude API key", penpot_token: "Penpot token", access_token: "Password for this page" };
   const SECRET_WHY = { oauth_token: "Signs in to your Claude plan on any computer a copy of this APAD folder runs on. To make one, use Create a portable sign-in token… below.", api_key: "Only if you pay Claude per use instead of a plan (billed for each request).",
-    github_token: "One sign-in for private copies of your projects, private notes, copies of what Claude publishes, and private GitHub projects you add.",
+    github_token: "One sign-in for private copies of your projects, private notes, copies of published pages, and private GitHub projects you add.",
     github_other: "A GitHub token instead, for example where a browser cannot sign in. APAD then uses it for everything. Notes and copies of published pages are kept in your private GitHub repository apad-private-notes, which APAD creates, private, the first time. A fine-grained token needs \"Contents: Read and write\", and \"Administration: Read and write\" to create repositories; a classic token needs \"repo\".",
-    penpot_token: "Every mockup made in your projects then appears in your Penpot by itself, and Claude learns what you change there. The mockups, with their texts and pictures, are sent to design.penpot.app, or to your own Penpot (Settings → More settings). The token opens your whole Penpot account to APAD; a separate account limits that. In Penpot: Your account → Access tokens.", access_token: "Your own password to open APAD in a browser; without it APAD makes one. Restart APAD after a change." };
+    penpot_token: "Every mockup made in your projects then appears in your Penpot by itself, and the next session learns what you change there. The mockups, with their texts and pictures, are sent to design.penpot.app, or to your own Penpot (Settings → More settings). The token opens your whole Penpot account to APAD; a separate account limits that. In Penpot: Your account → Access tokens.", access_token: "Your own password to open APAD in a browser; without it APAD makes one. Restart APAD after a change." };
   const SECRET_NAME = { ...SECRET_LABEL, github_token: "GitHub token" }; // in a sentence
   const SECRET_GONE = { oauth_token: "This APAD then signs in the way this computer does; a copy on another computer has to sign in there.", api_key: "Sessions then use your Claude plan again.",
     github_token: "APAD then uses the plain sign-in to GitHub, if there is one. Without it, private projects cannot be downloaded, private notes do not sync, and copies stay on this computer.",
@@ -3173,13 +3175,13 @@
     }
     if (gen !== artListGen) return;
     const list = r.artifacts, off = r.on === false, pick = off ? null : accountChoice(["pages"]), send = !off && !pick && r.github !== false;
-    $("art-lead").textContent = send ? "When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy in your private GitHub repository (only you and the people you add can open it). Open one to see it here."
-      : "When Claude publishes a page on claude.ai in an APAD session, APAD keeps a copy on this computer. Open one to see it here.";
+    $("art-lead").textContent = send ? "When an APAD session publishes a page on claude.ai, APAD keeps a copy in your private GitHub repository (only you and the people you add can open it). Open one to see it here."
+      : "When an APAD session publishes a page on claude.ai, APAD keeps a copy on this computer. Open one to see it here.";
     $("art-nosend").hidden = send || off || !!pick; $("art-off").hidden = !off || !!info.safe; if (info.safe) $("art-lead").textContent += " APAD runs in safe mode, because your settings have errors: until you put them right, nothing is sent to GitHub.";
     $("art-hold").hidden = !pick; $("art-hold").replaceChildren(...(pick ? [choiceEl(pick, (why) => { yesBad = why; loadArtifacts(); })] : []));
     $("art-unsent").hidden = !send || !list.some((a) => !a.sent);
     ul.replaceChildren();
-    if (!list.length) { const l = li("empty"); l.textContent = "No copies yet. When Claude publishes a page in an APAD session, its copy shows up here."; ul.append(l); return; }
+    if (!list.length) { const l = li("empty"); l.textContent = "No copies yet. When an APAD session publishes a page on claude.ai, its copy shows up here."; ul.append(l); return; }
     for (const a of list) {
       const l = li("art"), b = document.createElement("button"); b.type = "button"; b.className = "art-row";
       const v = a.versions == null ? "versions unknown" : `${a.versions} ${a.versions === 1 ? "version" : "versions"}`;
@@ -3232,7 +3234,7 @@
   // `seen` is a day without a time: read as this place's day, not as midnight in London
   const nDay = (s) => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(s || ""); if (!m) return "unknown"; const d = new Date(+m[1], m[2] - 1, +m[3]), n = new Date();
     return d.toDateString() === n.toDateString() ? "today" : d.toLocaleDateString(undefined, d.getFullYear() === n.getFullYear() ? { month: "short", day: "numeric" } : { dateStyle: "medium" }); };
-  const N_LEAD = "Private notes are each project's working notes, what Claude remembers about it, and the record of its tasks (task titles, which steps ran, how each ended and why): they never go into the project itself, and APAD keeps them the same on your devices through a private GitHub repository.";
+  const N_LEAD = "Private notes are each project's working notes, what sessions remember about it, and the record of its tasks (task titles, which steps ran, how each ended and why): they never go into the project itself, and APAD keeps them the same on your devices through a private GitHub repository.";
   const N_EVERY = [[5, "every 5 minutes"], [15, "every 15 minutes"], [60, "every hour"], [0, "never"]];
 
   // nav: the menu was opened on another page, only its line is needed (while off, the server then looks at nothing)
@@ -3421,7 +3423,7 @@
   }
   // files not sent: one line per reason; up to three names stand open below it, more are folded. A closed row counts them by kind; only what the user can put right stands out
   const nLeftOut = (p) => p.left.reduce((n, g) => n + (g.fix ? g.count : 0), 0);
-  const N_LEFT = { listed: (n) => (n === 1 ? "1 file is left out" : `${n} files are left out`), "memory-out": (n) => `${nCount(n, "file")} of Claude's memory left out`, repository: (n) => `${nCount(n, "folder")} ${nIs(n)} left out`, link: (n) => `${nCount(n, "link")} ${nIs(n)} left out` };
+  const N_LEFT = { listed: (n) => (n === 1 ? "1 file is left out" : `${n} files are left out`), "memory-out": (n) => `${nCount(n, "file")} of project memory left out`, repository: (n) => `${nCount(n, "folder")} ${nIs(n)} left out`, link: (n) => `${nCount(n, "link")} ${nIs(n)} left out` };
   const nLeftLine = (p) => { const n = nLeftOut(p); return [n ? nEl("span", "notes-warn", `${nCount(n, "file")} ${nIs(n)} not sent`) : null, ...p.left.map((g) => (!g.fix && N_LEFT[g.kind] ? N_LEFT[g.kind](g.count) : null))]; };
   const nLeft = (p, groups) => (groups.length ? nEl("div", "notes-left", ...groups.map((g) => { const k = `left:${p.project}:${g.kind}`; if (!g.names.length) return nEl("p", "notes-line", g.text);
     return nFold(k, g.text, g.fix ? "notes-fix" : "", nUi.left.get(k) ?? g.count <= 3, (open) => { nUi.left.set(k, open); }, nEl("p", "", nNames(g.names, g.count))); })) : null);
@@ -3441,7 +3443,7 @@
       if (bad.message === "unauthorized") return nDraw();
       const now = bad.status === 409 && !info.safe && notes.projects.find((x) => x.project === p.project);
       if (now && !now.fix) { nUi.calm = { k: p.project, sent: p.sent }; if (now.group === "in") nSay(nCalm(now)); return nDraw(`row:${p.project}`); }
-      nUi.err = { k, calm: !!now, text: now ? `${nLeftOut(now) ? "The list of files has changed" : "The problem has changed"}. Check it, then press Fix it.` : artWhy(bad) }; nSay(nUi.err.text); nDraw(k); }), "Claude solves it in a new session. It may ask you something, and always asks before deleting the only copy of a file.")]; };
+      nUi.err = { k, calm: !!now, text: now ? `${nLeftOut(now) ? "The list of files has changed" : "The problem has changed"}. Check it, then press Fix it.` : artWhy(bad) }; nSay(nUi.err.text); nDraw(k); }), "A new session solves it. It may ask you something, and always asks before deleting the only copy of a file.")]; };
   /** Fix it found nothing to put right. "Sent" is only said once a sync has sent the project since: until then the mended files are still only here */
   const nCalm = (p) => (p.stuck ? `Fix it cannot solve this. ${notes.trouble ? `${notes.trouble.text} ` : ""}What to do stands at the top of this page.`
     : p.state === "synced" && p.sent !== nUi.calm.sent ? `All files are sent${p.left.length ? ", except what is left out" : ""}.` : "Nothing is left to fix. The next sync sends what has changed.");
@@ -3469,7 +3471,7 @@
     return l;
   }
   function nProjects() {
-    const all = notes.projects; if (!all.length) return nBox("notes-good", nEl("p", "", nEl("b", "", "No project has notes yet.")), nEl("p", "", "There is nothing to do: when a Claude session writes a first private note in a project, it syncs by itself."));
+    const all = notes.projects; if (!all.length) return nBox("notes-good", nEl("p", "", nEl("b", "", "No project has notes yet.")), nEl("p", "", "There is nothing to do: when a session writes a first private note in a project, it syncs by itself."));
     const q = all.length > 8 ? nUi.q.trim().toLowerCase() : "", hit = all.filter((p) => p.name.toLowerCase().includes(q)), of = (l, g) => l.filter((p) => p.group === g), stopped = nHalted();
     const group = (title, list, k) => (list.length ? [k ? nTop(nEl("h4", "notes-g", `${title} (${list.length})`), k) : nEl("h4", "notes-g", `${title} (${list.length})`), nEl("ul", "notes-list", ...list.map(nProject))] : []);
     let find = null;
@@ -3478,10 +3480,10 @@
   }
   /** (m) The switch: Claude's memory goes with the notes, or is left out. The answer comes back with the page's state, which draws it anew */
   function nRemembers() {
-    const on = nUi.remembers ?? notes.memory !== false, row = setRow("notes-remembers", "Claude's memory", notes.memory !== false ? "What Claude remembers about each project goes with its notes, so new sessions on your other devices know it too." : `New sessions keep what Claude remembers on this computer only. ${N_STAYS}`, "yes", on, async (want) => {
+    const on = nUi.remembers ?? notes.memory !== false, row = setRow("notes-remembers", "Project memory", notes.memory !== false ? "What sessions remember about each project goes with its notes, so new sessions on your other devices know it too." : `New sessions keep what they remember on this computer only. ${N_STAYS}`, "yes", on, async (want) => {
       if (nUi.busy) { nDraw(); return ""; }
       nUi.remembers = want;
-      await nPost("memory", { answer: want ? "ok" : "out" }, "remembers", () => { nUi.remembers = null; nSay(want ? "Claude's memory goes with your private notes." : `Claude's memory is left out. ${N_STAYS}`); nDraw("remembers"); }, () => { nUi.remembers = null; nDraw("remembers"); }); return ""; });
+      await nPost("memory", { answer: want ? "ok" : "out" }, "remembers", () => { nUi.remembers = null; nSay(want ? "Project memory goes with your private notes." : `Project memory is left out. ${N_STAYS}`); nDraw("remembers"); }, () => { nUi.remembers = null; nDraw("remembers"); }); return ""; });
     nKey(row.querySelector("input"), "remembers"); if (notes.memory === false && !on) { const w = row.querySelector(".set-ok"); w.textContent = "Off"; w.className = "set-ok off"; }
     return row;
   }
@@ -3491,12 +3493,12 @@
     const n = info.notesMemory && memoryCounts(); if (!n) return [];
     const list = (title, items) => (items.length ? [nEl("p", "", nEl("b", "", title)), nEl("ul", "notes-list", ...items.map(([name, text]) => nEl("li", "", nEl("div", "notes-n", name), nMeta(text))))] : []);
     const comes = (p) => p.go.map((f) => (p.cut && f === "MEMORY.md" ? `${f} (without the lines that look like they hold a password or key)` : f));
-    return [nTop(nEl("h4", "notes-g", "What Claude remembers"), "memory"), nEl("p", "", "APAD holds back what looks like a password or key, but it cannot recognise every one, so look through the names. Your answer is asked for on the start page: OK, or Leave it out."),
+    return [nTop(nEl("h4", "notes-g", "Project memory"), "memory"), nEl("p", "", "APAD holds back what looks like a password or key, but it cannot recognise every one, so look through the names. Your answer is asked for on the start page: OK, or Leave it out."),
       ...(n.go || n.stay ? [] : [nEl("p", "dim", "There is nothing to copy so far.")]), ...list(`Would be copied (${n.go})`, memoryFiles.filter((p) => p.go.length).map((p) => [p.name, nNames(comes(p))])),
       ...list(`Stay on this computer (${n.stay})`, memoryFiles.filter((p) => p.stay.length).map((p) => [p.name, `${nNames(p.stay)}: ${p.doubt ? "Claude Code's folder for this project may also hold what belongs to another one" : p.stay.length === 1 ? "looks like it holds a password or key" : "look like they hold a password or key"}`]))];
   }
   function nMain() {
-    return [nEl("p", "m-lead", "Each project's working notes, what Claude remembers about it, and the record of its tasks (task titles, which steps ran, how each ended and why), the same on all your devices. They never become part of the project itself."), nTrouble(), nHead(), nErr("sync"), ...(nHalted() ? [] : [nEvery(), nErr("every")]), nRemembers(), nErr("remembers"), ...nMemory(), nProjects(),
+    return [nEl("p", "m-lead", "Each project's working notes, what sessions remember about it, and the record of its tasks (task titles, which steps ran, how each ended and why), the same on all your devices. They never become part of the project itself."), nTrouble(), nHead(), nErr("sync"), ...(nHalted() ? [] : [nEvery(), nErr("every")]), nRemembers(), nErr("remembers"), ...nMemory(), nProjects(),
       nDevices(), nEl("div", "notes-end", notes.trouble && ["gone", "public", "taken", "account"].includes(notes.trouble.kind) ? null : nGithub(`${notes.repo ? notes.repo.name : ""} on GitHub`), nErr("off"),
         nRow(nBtn("Turn off private notes", { k: "off", post: true, wait: "Turning off…" }, async () => {
           if (await ask(`Turn off private notes on ${nMe()}?\nThe notes stay here. They are no longer sent or received. Projects you stopped stay stopped. Your other devices and the GitHub repository are not changed.`, "Turn off")) nPost("on", { on: false }, "off", () => { nReset(); nSay("Private notes are off."); nDraw("on"); }); else nDraw("off");
@@ -3790,7 +3792,7 @@
       if (gen !== artGen || !d.open) return;
       $("artview-tab").href = r.path; $("artview-tab").hidden = false;
       $("artview-note").textContent = `${gh ? "Open on GitHub: your private repository, only you and the people you add can open it. " : ""}Open in its own tab: the link works for one hour.`; $("artview-note").hidden = false;
-      if (r.size === 0) { artSay("This copy is empty: what Claude published had no content.", true); return; }
+      if (r.size === 0) { artSay("This copy is empty: the published page had no content.", true); return; }
       // the frame is shown once its page has loaded (until then: Loading…); the page's own content is out of the portal's reach
       f.onload = () => { if (gen !== artGen || !f.getAttribute("src")) return; f.hidden = false; artSay(""); };
       f.src = r.path;
@@ -4376,7 +4378,7 @@
     const [bad] = unsaved(), [lost] = putAway() ? [] : gone, n = $("notice"), OK = [{ label: "OK", quiet: true, run: () => topnote("") }];
     const x = bad ? { says: `${bad.head} ${bad.more}`, does: "Check APAD", tip: "What works and what does not", run: () => { healthAt = 0; openMenu("health"); } }
       : lost ? { says: `${missingText(lost)} ${missingWhere(lost)}`, whole: lost, does: FOLDER_DO, tip: "Choose the folder that holds your projects", run: () => chooseFolder(lost), away: ["Hide this until it changes", () => { try { localStorage.setItem("apad.notice", foldersKey); } catch {} showNotice(); }] }
-      : tellOffered && tell.offer() ? { says: "APAD can tell you when Claude asks you something.", does: "Notify me", tip: "A notification of this browser, while you are elsewhere", away: ["Not now", async () => { await tell.set(false); showNotice(); }],
+      : tellOffered && tell.offer() ? { says: "APAD can tell you when a session asks you something.", does: "Notify me", tip: "A notification of this browser, while you are elsewhere", away: ["Not now", async () => { await tell.set(false); showNotice(); }],
         run: async () => { const yes = await tell.set(true); showNotice(); topnote(yes ? "This browser now shows a notification when a session waits for you while you are elsewhere. Switch it off in APAD menu → Settings." : "The browser did not allow notifications. The side panel and this tab's title still show which session waits for you.", OK); } }
       : null;
     panel.foot(); if (!changed("notice", x && [x.says, x.does])) return; n.hidden = !x; if (!x) { n.replaceChildren(); return; }

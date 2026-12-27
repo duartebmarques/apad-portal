@@ -208,10 +208,10 @@ export const MENU_ENTRIES = "#menu .m-go";
 export const menuEntry = (page: string) => `document.querySelector('${MENU_ENTRIES}[data-page="${page}"]')`;
 export const openMenuPage = (page: string) => click(menuEntry(page));
 
-// ---- the new homes (step 5): the page Rules for Claude, the dialog Usage, New project's other way in ----
+// ---- the new homes (step 5): the page Rules, the dialog Usage, New project's other way in ----
 export const openRulesPage = openMenuPage("playbook");
 export const rulesHeadings = `[...document.querySelectorAll('#pbm-rules .pr-n')].map((h)=>h.textContent)`;
-/** A project on the page Rules for Claude: its row (undefined where only its name stands under a heading), and its words. */
+/** A project on the page Rules: its row (undefined where only its name stands under a heading), and its words. */
 export const ruleOf = (name: string) => `[...document.querySelectorAll('#pbm-rules .pr-p')].find((l)=>l.querySelector('.pr-name').textContent===${J(name)})`;
 export const ruleSays = (name: string) => `(${ruleOf(name)}?.querySelector('.pr-last')?.textContent??'')`;
 export const undoRuleOf = (name: string) => click(`${ruleOf(name)}.querySelector('.pr-undo')`);
@@ -235,7 +235,7 @@ export const pressHaveOne = click(byId("newproj-have"));
 export const pageError = byId("artview-card");
 /** "Add a project you already have": New project's other way in. */
 export const pressAddProject = `(()=>{${pressNewProject};${pressHaveOne};return 1})()`;
-/** Which state's heading a project stands under on the page Rules for Claude: choice, error, off, unsaved, undone, waiting, auto, updating, ok, other ("" = none). */
+/** Which state's heading a project stands under on the page Rules: choice, error, off, unsaved, undone, waiting, auto, updating, ok, other ("" = none). */
 export const ruleState = (name: string) => `((${ruleOf(name)}?.closest('#pbm-rules > li')??[...document.querySelectorAll('#pbm-rules > li')].find((l)=>(l.querySelector('.pr-who')?.textContent??'').replace(/^No update yet: /,'').split(', ').includes(${J(name)})))?.className.match(/pr-(\\w+)/)?.[1]??'')`;
 /** Why it waits or failed, as the page says it. */
 export const ruleWhy = (name: string) => `(${ruleOf(name)}?.querySelector('.pr-why')?.textContent??'')`;

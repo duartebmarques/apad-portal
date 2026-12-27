@@ -40,16 +40,16 @@ window.apadPanel = (app) => {
   }
 
   // ---- a session's place: under which heading, since when, what its second line says ----
-  const HEAD = { asks: "Needs your answer", failed: "Stopped by an error", new: "New result", ready: "Ready to go on", held: "Paused", runs: "Claude is working", idle: "Open sessions" }; // what ended is history: below the projects, closed
+  const HEAD = { asks: "Needs your answer", failed: "Stopped by an error", new: "New result", ready: "Ready to go on", held: "Paused", runs: "APAD is working", idle: "Open sessions" }; // what ended is history: below the projects, closed
   function placeOf(s) {
     const t = s.running ? s.turn : null, said = (t && t.text) || [];
     if (!s.running) { const end = Date.parse(s.endedAt || s.startedAt); return s.failed && (s.seenAt || 0) < end ? { is: "failed", at: end, says: ["Claude Code ended with an error. Open the session to see its last screen."] } : { is: "stopped", at: end }; }
     if (!t) return { is: "idle", at: Date.parse(s.startedAt) };
-    if (t.s === "ask") { const from = t.since || t.at; return { is: "asks", at: from, lasts: true, says: [...(said.length ? said : ["Claude has a question for you. Open the session to read it."]), ...(t.cut ? ["Open the session to read all of it."] : [])] }; }
+    if (t.s === "ask") { const from = t.since || t.at; return { is: "asks", at: from, lasts: true, says: [...(said.length ? said : ["The session has a question for you. Open it to read the question."]), ...(t.cut ? ["Open the session to read all of it."] : [])] }; }
     if (t.s === "work") { return { is: "runs", at: t.from || t.at, lasts: true }; }
-    if (t.what === "error" && t.until && !t.reset) return { is: "held", until: t.until, at: t.at, lasts: true, then: s.rc && s.rc.on ? "Then open it and tell Claude to go on." : "It may then wait for a word from you." }; // with Remote Control Claude Code does not go on by itself; without it that is not known
+    if (t.what === "error" && t.until && !t.reset) return { is: "held", until: t.until, at: t.at, lasts: true, then: s.rc && s.rc.on ? "Then open the session and tell it to go on." : "It may then wait for a word from you." }; // with Remote Control Claude Code does not go on by itself; without it that is not known
     const at = Math.max(t.at, t.reset || 0);
-    if (t.s === "done" && (s.seenAt || 0) < at) return t.what === "error" && t.reset ? { is: "ready", at, says: said.length ? said : ["The limit has reset. Open the session and tell Claude to go on."] } : t.what === "error" ? { is: "failed", at, says: said.length ? said : ["Claude stopped because of an error. The session says which."] } : { is: "new", at, says: said.length ? said : null };
+    if (t.s === "done" && (s.seenAt || 0) < at) return t.what === "error" && t.reset ? { is: "ready", at, says: said.length ? said : ["The limit has reset. Open the session and tell it to go on."] } : t.what === "error" ? { is: "failed", at, says: said.length ? said : ["The work stopped because of an error. The session says which."] } : { is: "new", at, says: said.length ? said : null };
     if (t.s === "done" && t.beside) return { is: "runs", at, lasts: true, says: [t.beside === 1 ? "A background task is still running." : `${t.beside} background tasks are still running.`] }; // read, but not at rest: Claude may go on when they end
     return { is: "idle", at };
   }
@@ -201,7 +201,7 @@ window.apadPanel = (app) => {
     text($("proj-up").querySelector(".nm"), page.past ? p.name : "All projects"); tile($("proj").querySelector(".p-tile"), p.name, p); name($("proj-name"), p.name); text($("proj-where"), twin ? folderOf(p) : ""); hide($("proj-where"), !twin);
     { const e = $("proj-settings").querySelector("small"); text(e, care); hide(e, !care); }
     // where one was last; with a session of it in the list that stands there instead. A new session leads: an old one is read again as a whole, which costs far more
-    const when = (top && top.at) || p.last; text(lead, has ? `Last session${when ? `, ${dayWords(when)}` : ""}` : p.last ? "There is no session to go on with. Start one and tell Claude what you want to do." : "No session yet. Start one and tell Claude what you want to make."); hide(lead, own);
+    const when = (top && top.at) || p.last; text(lead, has ? `Last session${when ? `, ${dayWords(when)}` : ""}` : p.last ? "There is no session to go on with. Start one and say what you want to do." : "No session yet. Start one and say what you want to make."); hide(lead, own);
     name(last, top ? top.title : "\u00a0"); hide(last, !has || (T.failed && !top)); // its place is kept until the name is there
     hide(go, !has); text(go, busy === "go on" ? "Opening…" : "Continue"); go.onclick = () => begin("go on", () => (kept ? app.resume(ended.s.id) : app.goOn(p, top ? top.id : null))); cls(fresh, `p-big${asks ? "" : " go"}`); /* its question comes first */ text(fresh, busy === "new" ? "Opening…" : "New session"); fresh.onclick = () => begin("new", () => app.startIn(p));
     { const e = $("proj-others"), t = app.others(p); text(e.firstChild, t); hide(e, !t); } // who works here without this APAD: said before another session starts; one's own stand above, each a press away

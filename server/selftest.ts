@@ -3569,7 +3569,7 @@ async function gitCheckPhase() {
   check("git check: up to date / behind 2 (with the newest commit, Get newer code offered) / changes here → not offered, fast-forward refused / clean → fast-forwarded / ahead 1 / diverged (D96)",
     s1.state === "up-to-date" && s1.short === "✓ git" && s2.state === "behind" && s2.behind === 2 && s2.latest?.subject === "three: the newest" && s2.canUpdate && /2 newer commits/.test(s2.text)
     && s3.dirty === 1 && !s3.canUpdate && !!refused && /never risks them/.test(refused) && s3.state === "behind" && kept
-    && done === null && s4.state === "up-to-date" && readFileSync(join(a, "f.txt"), "utf8") === "three: the newest\n" && s5.state === "ahead" && s5.ahead === 1 && s6.state === "diverged" && /merge or rebase/.test(s6.text),
+    && done === null && s4.state === "up-to-date" && readFileSync(join(a, "f.txt"), "utf8") === "three: the newest\n" && s5.state === "ahead" && s5.ahead === 1 && s6.state === "diverged" && /need to be combined/.test(s6.text),
     JSON.stringify([s1.state, s1.short, s1.reach, s2.state, s2.behind, s2.canUpdate, s2.text, s3.dirty, refused, done, s4.state, s5.state, s5.ahead, s6.state, s6.text]));
   // R10-03: the server's branch deleted → said, not "up to date"
   const gb = join(d, "gone"); G(d, "clone", "-q", up, gb); G(gb, "config", "core.autocrlf", "false"); G(gb, "checkout", "-q", "-b", "feat"); G(gb, "push", "-q", "-u", "origin", "feat");

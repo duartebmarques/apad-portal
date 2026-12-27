@@ -35,7 +35,7 @@ interface Deps { state: string; url: () => string; token: () => string; secrets:
 class Wait extends Error {}
 /** The token was taken out, the address changed or APAD ends: nothing more is asked. */
 class Stop extends Wait {}
-const AGAIN = "APAD tries again after Claude's next turn.";
+const AGAIN = "APAD tries again after the session's next answer.";
 
 class Api {
   constructor(private base: string, private token: string, private live: () => boolean) {}
@@ -118,7 +118,7 @@ export class Penpot {
     let s = this.load(path); const found = mockups(path), keys = this.d.secrets().filter((x) => x?.length >= 8), all = found.filter((m) => { const t = m.html.toString("utf8"); return redact(t, keys) === t && !holdsKey(t, "mockup.md"); }); if (s.url !== this.d.url()) s = { path, url: this.d.url(), who: "", team: "", project: "", files: {} };
     if (session && start) passOn(this.d.state, session, path, this.d.running);
     const fresh = () => all.filter((m) => s.files[m.rel]?.hash !== m.hash && s.files[m.rel]?.tried !== m.hash), known = Object.values(s.files).some((f) => f.id);
-    const rest = () => { const some = (l: { rel: string }[]) => l.length > 0 && l.slice(0, 3).map((m) => m.rel).join(", ") + (l.length > 3 ? ` and ${l.length - 3} more` : ""), held = some(found.filter((m) => !all.includes(m))), no = some(all.filter((m) => s.files[m.rel]?.tried === m.hash)), t = [held && `Held back, because what looks like a key is in it: ${held}.`, no && `Could not be put there, Claude is told why: ${no}.`].filter(Boolean).join(" "); if (t) this.why.set(k, t); else this.why.delete(k); }; // what waits for a new version
+    const rest = () => { const some = (l: { rel: string }[]) => l.length > 0 && l.slice(0, 3).map((m) => m.rel).join(", ") + (l.length > 3 ? ` and ${l.length - 3} more` : ""), held = some(found.filter((m) => !all.includes(m))), no = some(all.filter((m) => s.files[m.rel]?.tried === m.hash)), t = [held && `Held back, because what looks like a key is in it: ${held}.`, no && `Could not be put there, the session is told why: ${no}.`].filter(Boolean).join(" "); if (t) this.why.set(k, t); else this.why.delete(k); }; // what waits for a new version
     if (!fresh().length && !(start && known)) { rest(); return this.tell(s, session); }
     this.busy = k; this.d.say(path, this.view(path));
     const token = this.d.token(); try {

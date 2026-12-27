@@ -363,7 +363,7 @@ async function contents(argv: string[], cwd: string, ids: string[], each: (id: s
 }
 
 const notPrivate = (repo: string) => `${repo} is not private on GitHub, so APAD sends nothing there. Make it private on GitHub; APAD then goes on by itself.`;
-const THEIRS = "The copy has commits that this folder never had. A Claude session in this project can bring the two together.";
+const THEIRS = "The copy has commits that this folder never had. A session in this project can bring the two together.";
 /** Why GitHub did not take or answer it, in one plain sentence (git's own words go to the log). */
 export function pushWhy(err: string, killed: boolean): { why: string; needs?: boolean; signin?: boolean; offline?: boolean } {
   if (/GH007|private email address/i.test(err)) return { needs: true, why: `GitHub refused it because your commits carry an e-mail address that you keep private there. Allow it on GitHub: Settings → Emails → "Block command line pushes that expose my email".` };

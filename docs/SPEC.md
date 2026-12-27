@@ -167,6 +167,7 @@ Web portal for direct control of Claude Code sessions on a host machine. The dev
 - D139 The Work page and the record of stages. [spec/D139.md](spec/D139.md)
 - D140 The drawer: what the server knows of each project and session. [spec/D140.md](spec/D140.md)
 - D141 The side panel, a project's page, the bar and the page with no session open: what needs the person, first. [spec/D141.md](spec/D141.md)
+- D142 APAD speaks in its own name. [spec/D142.md](spec/D142.md)
 
 ## Process
 - Each milestone: Opus dev agent builds + extends `./apad selftest` → independent black-box QA agent (Sonnet; drives the real portal in a headless browser + raw HTTP/WS, never reads `server/`/`web/` source; its report is a working note in the private notes, `agent/private/review/`) → fixes → SPEC/brain updated → commit + push. Development runs autonomously, with independent QA along the way.

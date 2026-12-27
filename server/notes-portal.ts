@@ -71,15 +71,15 @@ const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown
   ["case", "1 file's name differs from another's only in capital letters, so it is not sent; it stays on this computer.", "# files have names that differ from others only in capital letters, so they are not sent; they stay on this computer."],
   ["big", "1 file is larger than 1 MB, so it is not sent; it stays on this computer.", "# files are larger than 1 MB, so they are not sent; they stay on this computer."],
   ["unreadable", "1 file could not be read, so it is not sent; it stays on this computer. APAD tries again at every sync.", "# files could not be read, so they are not sent; they stay on this computer. APAD tries again at every sync."],
-  ["listed", "1 file is left out because this project's notes are set to: it, or its folder, is on the list in the notes' .gitignore file. What you change or delete there is not sent.@ To sync it again, also to delete it everywhere, ask a Claude session in this project to take it off that list.", "# files are left out because this project's notes are set to: they, or their folders, are on the list in the notes' .gitignore file. What you change or delete there is not sent.@ To sync them again, also to delete them everywhere, ask a Claude session in this project to take them off that list."],
-  ["memory-out", "1 file of Claude's memory is not sent: you chose to leave it out. Nothing is lost: what was added, changed or deleted here stays on this computer, and what is on GitHub already stays there.", "# files of Claude's memory are not sent: you chose to leave it out. Nothing is lost: what was added, changed or deleted here stays on this computer, and what is on GitHub already stays there."],
+  ["listed", "1 file is left out because this project's notes are set to: it, or its folder, is on the list in the notes' .gitignore file. What you change or delete there is not sent.@ To sync it again, also to delete it everywhere, ask a session in this project to take it off that list.", "# files are left out because this project's notes are set to: they, or their folders, are on the list in the notes' .gitignore file. What you change or delete there is not sent.@ To sync them again, also to delete them everywhere, ask a session in this project to take them off that list."],
+  ["memory-out", "1 file of project memory is not sent: you chose to leave it out. Nothing is lost: what was added, changed or deleted here stays on this computer, and what is on GitHub already stays there.", "# files of project memory are not sent: you chose to leave it out. Nothing is lost: what was added, changed or deleted here stays on this computer, and what is on GitHub already stays there."],
   ["repository", "1 folder is a project of its own, so it is not part of these notes and is not sent. It stays on this computer; there is nothing to do.", "# folders are projects of their own, so they are not part of these notes and are not sent. They stay on this computer; there is nothing to do."],
   ["link", "1 link (a pointer to a file or folder somewhere else) is not part of the notes: nothing behind it is read or sent.@ To sync what it leads to, put the real file or folder in its place.", "# links (pointers to files or folders somewhere else) are not part of the notes: nothing behind them is read or sent.@ To sync what they lead to, put the real files or folders in their place."],
 ];
 /** Files of Claude's own memory that were not copied into the notes (server/memory.ts). */
 const memoryGroup = ({ held: names, doubt }: ReturnType<typeof leftBehind>): LeftGroup[] => [...(names.length ? [{ kind: "memory" as const, count: names.length, fix: true, names: names.slice(0, 3),
-  text: `${names.length === 1 ? "1 file of Claude's memory looks like it holds" : `${names.length} files of Claude's memory look like they hold`} a password or key, so ${names.length === 1 ? "that was" : "those were"} not copied into these notes. Nothing is lost: ${names.length === 1 ? "it stays" : "they stay"} in Claude Code's own folder on this computer.` }] : []),
-  ...(doubt ? [{ kind: "memory" as const, count: 1, fix: true, names: [], text: "What Claude remembered about this project before was not copied into these notes: Claude Code's folder for it may also hold what belongs to another project, and APAD could not make sure. Nothing is lost: it stays in that folder on this computer." }] : [])];
+  text: `${names.length === 1 ? "1 file of project memory looks like it holds" : `${names.length} files of project memory look like they hold`} a password or key, so ${names.length === 1 ? "that was" : "those were"} not copied into these notes. Nothing is lost: ${names.length === 1 ? "it stays" : "they stay"} in Claude Code's own folder on this computer.` }] : []),
+  ...(doubt ? [{ kind: "memory" as const, count: 1, fix: true, names: [], text: "What sessions remembered about this project before was not copied into these notes: Claude Code's folder for it may also hold what belongs to another project, and APAD could not make sure. Nothing is lost: it stays in that folder on this computer." }] : [])];
 const KEPT = " Nothing is lost: notes sent from there before stay on GitHub.";
 /** Names in a sentence, quoted: at most three, and how many more. */
 const quoted = (names: string[]) => { const l = names.slice(0, 3).map((n) => `"${n.replace(/\/$/, "")}"`), all = names.length > 3 ? [...l, `${names.length - 3} more`] : l; return all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`; };
@@ -114,9 +114,9 @@ export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "projects"
   if (!f.has && !f.attached && !(f.record && f.address) && !(id && id in m.others)) return null;
   const out = (state: "out" | "cannot", text = "") => ({ state, id, yes: false, text });
   if (f.link) return out("cannot", "only on this computer: its notes folder is not an ordinary folder; with a real folder in its place, its notes sync");
-  if (f.foreign) return out("cannot", "not sent: its notes folder has a history or settings that APAD did not make, so APAD leaves it alone; a Claude session in this project can say what they are");
+  if (f.foreign) return out("cannot", "not sent: its notes folder has a history or settings that APAD did not make, so APAD leaves it alone; a session in this project can say what they are");
   if (f.tracked) return out("cannot", "not sent: these notes are part of the project itself and go where it goes");
-  if (f.taken) return out("cannot", "not sent: these notes would become part of the project itself; a Claude session in this project can change that");
+  if (f.taken) return out("cannot", "not sent: these notes would become part of the project itself; a session in this project can change that");
   if (!f.address) return out("cannot", "only on this computer: the project has no online repository; once it has one, its notes sync");
   if (f.off || s.projects[id]?.answer === "no") return out("out");
   return { state: "synced", id, yes: true, text: "" };
@@ -457,7 +457,7 @@ export class NotesPortal {
       return this.ok();
     }
     if (route === "memory") { // "told": a page shows the line, which is enough; "ok", "out": its two answers
-      if (!["told", "ok", "out"].includes(b.answer)) return no(400, "Say whether Claude's memory goes with your private notes."); if (!this.s.on) return no(409, "Private notes are off.");
+      if (!["told", "ok", "out"].includes(b.answer)) return no(400, "Say whether project memory goes with your private notes."); if (!this.s.on) return no(409, "Private notes are off.");
       if (b.answer === "told" && this.s.memory) return this.ok(); const { memory, memoryFrom } = this.s; // told, there is time for a no, as with the record
       Object.assign(this.s, { memory: b.answer, memoryFrom: b.answer === "told" ? Date.now() + RECORD_WAIT : 0 }); try { this.save(); } catch (e) { Object.assign(this.s, { memory, memoryFrom }); throw e; }
       return this.ok();

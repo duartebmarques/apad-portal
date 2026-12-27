@@ -229,8 +229,8 @@ export class Work {
     for (const s of open) {
       if (s.id !== null && held.has(s.id)) continue; const t = s.turn, c = { ...blank, kind: "session" as const, id: s.id, session: s.id, title: cut(k.hide(s.title)) || "Session", at: t?.at ?? s.startedAt };
       if (t?.s === "ask") waits(b.progress, { ...c, state: "waiting", text: ASKED[t.what ?? "question"] });
-      else if (t?.s === "work") b.progress.push({ ...c, state: "working", text: "Claude is working." });
-      else b.progress.push({ ...c, state: "open", text: s.id === null ? "Open elsewhere on this computer." : !t ? "Open." : t.what === "error" ? "Claude stopped because of an error." : t.s === "done" ? "Claude has finished its answer." : "Idle." });
+      else if (t?.s === "work") b.progress.push({ ...c, state: "working", text: "APAD is working." });
+      else b.progress.push({ ...c, state: "open", text: s.id === null ? "Open elsewhere on this computer." : !t ? "Open." : t.what === "error" ? "The work stopped because of an error." : t.s === "done" ? "The session has finished its answer." : "Idle." });
     }
     for (const it of k.tasks) {
       const { state, group, text, session, ...small } = shownAs(it), strip = k.strip.has(it), turned = session ? it.now.since : null, v = it.where.state === "done" || it.where.state === "off" ? null : current(it.visits), at = v && (v.result === "running" || (v.result === null && v.r.end === null) ? v.at : v.ended);
@@ -240,7 +240,7 @@ export class Work {
     }
     for (const c of k.git.commits) b.done.push({ ...blank, kind: "commit", id: c.id, title: c.title || "A change without a description", state: "done", text: "Added to the project.", at: c.at });
     const sorted = [...k.ideas.filter((i) => i.by === "user"), ...k.ideas.filter((i) => i.by === "claude")];
-    for (const i of sorted.slice(0, IDEAS_MAX)) { const [title, rest] = headOf(cut(i.text)); b.planned.push({ ...blank, kind: "idea", title: sentence(title), more: [sentence(rest), sentence(cut(i.more))].filter(Boolean).join(" — ") || null, state: "planned", text: i.by === "user" ? "Asked for by you." : "Suggested by Claude.", by: i.by, line: i.line, sum: i.sum }); }
+    for (const i of sorted.slice(0, IDEAS_MAX)) { const [title, rest] = headOf(cut(i.text)); b.planned.push({ ...blank, kind: "idea", title: sentence(title), more: [sentence(rest), sentence(cut(i.more))].filter(Boolean).join(" — ") || null, state: "planned", text: i.by === "user" ? "Asked for by you." : "Suggested by a session.", by: i.by, line: i.line, sum: i.sum }); }
     if (sorted.length > IDEAS_MAX) b.notes.push({ title: null, text: `${count(sorted.length - IDEAS_MAX, "more plan is", "more plans are")} not shown.`, left: true });
     const newest = (x: Card, y: Card) => (y.at ?? 0) - (x.at ?? 0); b.done.sort(newest);
     for (const l of [b.waiting, b.progress]) l.sort((x, y) => Number(y.kind === "session") - Number(x.kind === "session") || newest(x, y)); // a session waits or works at this moment
@@ -388,7 +388,7 @@ function standNow(tasks: Item[], open: Open[]): void {
   for (const it of tasks) {
     const { asks: a, where } = it, s = openedFor(open, it.id) ?? null, t = s?.turn, own = where.state === "waiting" || where.state === "running" || where.state === "done" || where.state === "off"; // says more than that its session is at work
     it.now = a ? { state: "waiting", group: "progress", text: a.text, session: a.session, since: a.at } : t?.s === "ask" && where.state !== "waiting" ? { state: "waiting", group: "progress", text: ASKED[t.what ?? "question"], session: s, since: t.at }
-      : s && t?.s === "work" && (!own || where.state === "waiting") ? { state: "working", group: "progress", text: "Claude is at work on this in its session.", session: s, since: s.turn.at } : { ...where, session: s, since: null };
+      : s && t?.s === "work" && (!own || where.state === "waiting") ? { state: "working", group: "progress", text: "APAD is working on this in its session.", session: s, since: s.turn.at } : { ...where, session: s, since: null };
   }
 }
 const NOBODY: Who = { open: [], alive: [], sure: false }, RECORD = "record:", OPEN = "open:", COPIES_MAX = 20, PAGES = 8, HEADS_MAX = 20, SINCE_MAX = 200;
@@ -397,7 +397,7 @@ const NOBODY: Who = { open: [], alive: [], sure: false }, RECORD = "record:", OP
 const nextLook = (began: number, least: number) => { const now = performance.now(); return now + Math.min(Math.max(least, 20 * (now - began)), 300e3); };
 /** A stick's clock ticks every 2 s: a file changed this moment can change again under the same time. One of the future has its time from elsewhere. */
 const settled = (st: Stats) => Math.abs(Date.now() - st.mtimeMs) > 3000;
-const ASKED: Record<TurnWhat, string> = { permission: "Claude needs your permission to go on.", plan: "Claude has a plan for you to approve.", question: "Claude has a question for you.", error: "Claude has a question for you." };
+const ASKED: Record<TurnWhat, string> = { permission: "The session needs your permission to go on.", plan: "The session has a plan for you to approve.", question: "The session has a question for you.", error: "The session has a question for you." };
 const POINTER = "is only a pointer to a file kept somewhere else, so it is not shown.";
 const markOf = (st: Stats) => `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
 
@@ -489,7 +489,7 @@ const there = (dir: string, rel: string) => { try { lstatSync(join(dir, ...rel.s
 /** Another version of a task, as read: its name, its text and what is told of it. */
 interface Second { name: string; t: Task | null; why: string; is: Version }
 const SAYS: Record<Says, string> = { waiting: "waits for you", done: "is done", off: "is off the list", progress: "is in progress", planned: "is not started" };
-const changedOnTwo = (more: string[]) => ["Changed on two devices.", ...more.filter(Boolean), "Both versions are kept: ask Claude in a session of this project to join them into one."].join(" ");
+const changedOnTwo = (more: string[]) => ["Changed on two devices.", ...more.filter(Boolean), "Both versions are kept: ask a session of this project to join them into one."].join(" ");
 /** The task that all its versions make: what any of them asks of the user, the parts of all, the newest line of a log; all else as in the first that could be read. */
 function oneOf(first: Task | null, more: Second[]): Task | null {
   const all = [...(first ? [{ t: first, on: "" }] : []), ...more.flatMap((v) => (v.t ? [{ t: v.t, on: v.is.device }] : []))], t = all[0]?.t; if (all.length < 2) return t ?? null;
@@ -575,5 +575,5 @@ function firstLine(b: Board): { line: string; empty: boolean } {
   if (waits || going) return { line: [waits && `${count(waits, "thing waits", "things wait")} for you.`, going && `${going} in progress.`].filter(Boolean).join(" "), empty: false };
   if (b.planned.length) return { line: `Nothing is in progress; ${b.planned.length} planned.`, empty: false };
   if (b.done.length) return { line: "Nothing is in progress. This was finished lately.", empty: false };
-  return b.notes.length ? { line: "Nothing can be shown here now.", empty: false } : { line: "Nothing here yet: what Claude plans, does and finishes in this project shows here.", empty: true };
+  return b.notes.length ? { line: "Nothing can be shown here now.", empty: false } : { line: "Nothing here yet: what is planned, done and finished in this project shows here.", empty: true };
 }

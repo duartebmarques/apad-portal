@@ -141,7 +141,7 @@ try {
   await p1.click("#repoint-cancel");
   const fixed = readFileSync(join(oldProj, "CLAUDE.md"), "utf8").includes(fakePb);
   const noticeGone = await p1.waitFor(`!/old place/.test(${rulesNotices}.textContent)`, 6000);
-  check("playbook: the page Rules for Claude says its state (plain copy = not a git repo) and that a project looks in an old place → preview (nothing changed yet) → repoint fixes + notice clears", pbShown && preview && untouched && fixed && noticeGone, JSON.stringify({ pbShown, preview, untouched, fixed, noticeGone }));
+  check("playbook: the page Rules says its state (plain copy = not a git repo) and that a project looks in an old place → preview (nothing changed yet) → repoint fixes + notice clears", pbShown && preview && untouched && fixed && noticeGone, JSON.stringify({ pbShown, preview, untouched, fixed, noticeGone }));
   const infoLine = await p1.waitFor(`/1 project uses the rules of another APAD folder/.test(${rulesNotices}.textContent)`, 6000);
   const otherKept = readFileSync(join(otherProj, "CLAUDE.md"), "utf8").includes(pb2);
   await p1.ev(`[...${rulesNotices}.querySelectorAll('button')].find((b)=>/^Switch/.test(b.textContent)).click();1`);
@@ -536,7 +536,7 @@ try {
     await p1.ev(`${pressPage("Git")}; 0`);
     const note = await p1.waitFor(`/1 newer commit/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Get newer code')`, 5000);
     await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='Get newer code').click(); 0`);
-    const asks = await p1.waitFor(`/Claude is working in this folder/.test(document.getElementById('topnote').textContent)`, 8000);
+    const asks = await p1.waitFor(`/APAD is working in this folder/.test(document.getElementById('topnote').textContent)`, 8000);
     await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/anyway/.test(b.textContent)).click(); 0`);
     const chipOk = await p1.waitFor(`${pageSays("Git")}==='Up to date with its server'&&!/server/.test(${barSays})`, 15000); await p1.ev(`${closeSmallMenu}; 1`);
     check("git: the menu of a session in a project behind its server says so; a press tells more, with Get newer code, which asks first while Claude works there, then fast-forwards (D96)",
@@ -923,7 +923,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await p1.ev(`(()=>{window.__told=[];window.__focus=true;document.hasFocus=()=>window.__focus;Object.defineProperty(document,'hidden',{get:()=>false,configurable:true});window.Notification=class{static permission='granted';constructor(t,o){window.__told.push(t+': '+o.body)} close(){}};return 0})()`);
     const picked = await p1.ev(`(()=>{const i=document.getElementById('set-tellme');return !i?'none':i.checked?'yes':'no'})()`);
     await p1.ev(`(()=>{const i=document.getElementById('set-tellme');if(!i)return 0;i.checked=true;i.onchange();return 0})()`);
-    mark({ s: "work" }); const w = await says("Claude is working", "APAD");
+    mark({ s: "work" }); const w = await says("APAD is working", "APAD");
     mark({ s: "ask", what: "permission", tool: "Bash" }); const a = await says("Needs your answer", "(1) APAD"); await shot(p1, "turn-ask");
     await p1.ev(`(()=>{window.__focus=false;return 0})()`);
     mark({ s: "ask", what: "question", text: ["Shall the Zebrafish <b>go</b>?"], choices: [["Zebrafish"]] }); const aq = await says("Needs your answer", "(1) APAD") && await p1.waitFor(`/Shall the Zebrafish <b>go<\\/b>\\?/.test(${row})`, 5000);
@@ -937,13 +937,13 @@ echo HELPER-STANDIN; exec cat > /dev/null
     check("Sessions: what a session asks is in no notification of the browser, which a locked screen shows; in the panel it stands in full, as text (D131)", aq && told.some((x) => /question/.test(x)) && !JSON.stringify(told).includes("Zebrafish") && words === true, JSON.stringify([aq, told, words]));
     check("Sessions: the one that works, asks or has finished stands under that heading; the tab's title counts the sessions that wait; a finished one counts until it was opened (D131)", !!live && w && a && d && seen, JSON.stringify([!!live, w, a, d, seen, await p1.ev(row), await p1.ev("document.title")]));
     await p1.ev(`(()=>{const i=document.getElementById('set-tellme');i.checked=false;i.onchange();window.__focus=false;return 0})()`);
-    mark({ s: "work" }); await says("Claude is working", "APAD"); mark({ s: "ask", what: "plan" }); const q = await says("Needs your answer", "(1) APAD"), after = Number(await p1.ev(`window.__told.length`));
+    mark({ s: "work" }); await says("APAD is working", "APAD"); mark({ s: "ask", what: "plan" }); const q = await says("Needs your answer", "(1) APAD"), after = Number(await p1.ev(`window.__told.length`));
     mark({ s: "idle" }); await p1.waitFor(`document.title === 'APAD'`, 5000);
-    check("Notifications: off until chosen in Settings; then one for a session that finished or waits while the user is elsewhere; none after No (D131)", picked === "no" && told.at(-1)?.endsWith("Claude has finished and waits for you.") === true && q && after === told.length, JSON.stringify([picked, told, q, after]));
+    check("Notifications: off until chosen in Settings; then one for a session that finished or waits while the user is elsewhere; none after No (D131)", picked === "no" && told.at(-1)?.endsWith("Finished, and waits for you.") === true && q && after === told.length, JSON.stringify([picked, told, q, after]));
     await p1.ev(`(()=>{document.getElementById('menu').close();localStorage.removeItem('apad.tellme');window.Notification.permission='default';window.Notification.requestPermission=async()=>{window.Notification.permission='denied'};return 0})()`);
     mark({ s: "idle" }); await says("Open sessions", "APAD"); await p1.ev(`document.querySelectorAll('#topnote button').forEach((b)=>b.click()); 0`); await p1.waitFor(`document.getElementById('topnote').hidden`, 5000);
-    const note = `document.getElementById('topnote')`, press = (t: string) => p1.ev(`[...${note}.querySelectorAll('button')].find((b)=>b.textContent===${JSON.stringify(t)})?.click(); 0`); mark({ s: "work" }); const offer = await p1.waitFor(`${note}.hidden && ${cardSays}==='APAD can tell you when Claude asks you something. | Notify me'`, 5000);
-    await p1.ev(`${cardPress}; 0`); const refused = await p1.waitFor(`/did not allow notifications/.test(${note}.textContent)`, 5000); await press("OK"); const closed = await p1.ev(`${note}.hidden`); mark({ s: "idle" }); await says("Open sessions", "APAD"); mark({ s: "work" }); await says("Claude is working", "APAD"); const gone = await p1.ev(`${note}.hidden&&${cardSays}===''`);
+    const note = `document.getElementById('topnote')`, press = (t: string) => p1.ev(`[...${note}.querySelectorAll('button')].find((b)=>b.textContent===${JSON.stringify(t)})?.click(); 0`); mark({ s: "work" }); const offer = await p1.waitFor(`${note}.hidden && ${cardSays}==='APAD can tell you when a session asks you something. | Notify me'`, 5000);
+    await p1.ev(`${cardPress}; 0`); const refused = await p1.waitFor(`/did not allow notifications/.test(${note}.textContent)`, 5000); await press("OK"); const closed = await p1.ev(`${note}.hidden`); mark({ s: "idle" }); await says("Open sessions", "APAD"); mark({ s: "work" }); await says("APAD is working", "APAD"); const gone = await p1.ev(`${note}.hidden&&${cardSays}===''`);
     check("Notify me: offered once, in the panel where it covers nothing, when a session first tells what it does; a refusal by the browser is said once in a note that closes (D131)", offer && refused && closed === true && gone === true, JSON.stringify([offer, refused, closed, gone]));
     await p1.ev(`document.getElementById('menu').showModal(); 0`);
     await p1.ev(`(()=>{localStorage.removeItem('apad.tellme');delete document.hasFocus;delete document.hidden;return 0})()`);
@@ -1107,7 +1107,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   { // the GitHub token row says what it is used for: private projects and the artifact copies, with the rights they need
     const gt = String(await p1.ev(`document.querySelector('#secrets li[data-key="github_token"]').textContent`)), order = String(await p1.ev(`(()=>{const l=document.querySelector('#secrets li[data-key="github_token"]'),d=l.querySelector('details');return [l.querySelector('button').textContent,d.querySelector('summary').textContent,!!d.querySelector('#secret-github_token')].join()})()`));
     check("Sign-in & secrets: GitHub is one sign-in for everything, first and plain; a token of one's own lies under Other ways, with what it is used for and the rights a fine-grained or classic one needs, no command",
-      order === "Sign in to GitHub…,Other ways,true" && /private GitHub projects/.test(gt) && /copies of what Claude publishes/.test(gt) && /apad-private-notes/.test(gt) && /Contents: Read and write/.test(gt) && /Administration: Read and write/.test(gt) && /"repo"/.test(gt) && !/`|\bgh |\.\/apad|\bgit /.test(gt), gt.slice(0, 400));
+      order === "Sign in to GitHub…,Other ways,true" && /private GitHub projects/.test(gt) && /copies of published pages/.test(gt) && /apad-private-notes/.test(gt) && /Contents: Read and write/.test(gt) && /Administration: Read and write/.test(gt) && /"repo"/.test(gt) && !/`|\bgh |\.\/apad|\bgit /.test(gt), gt.slice(0, 400));
   }
   const UI_TOKEN = ["sk", "ant", "oat01", "UIFAKE", "7777"].join("-"); // assembled at run time: no token-shaped literal in the file
   const secBefore = await p1.ev(`document.querySelector('#secrets li[data-key="oauth_token"] .s-label').textContent`);

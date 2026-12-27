@@ -6,16 +6,17 @@ Each project has a page of its own, and warnings about other sessions come only 
 
 ### Added
 - **Project page:** press a project in the side panel to see its sessions, *To do*, *Done* and *History*.
-- **Start**, on something to do, opens a session where Claude says what it will do and waits for your yes.
+- **Start**, on something to do, opens a session that says what it will do and waits for your yes.
 
 ### Changed
 - **New session** comes first on a project's page: going on with an old session uses more of your limit.
 - **Update page:** each version shows the time it came out, not only the day.
+- **Simpler names:** *Claude is working* is now *APAD is working*, *Rules for Claude* is *Rules*, and *Claude's memory* is *Project memory*. What they do is the same.
 
 ### Fixed
 - **Other sessions:** the note that another session works in your project no longer appears for helpers that one of your own sessions started.
 - **Your open sessions:** a project now lists them calmly, with *Open it*, and no longer as a warning.
-- **Background tasks:** a session whose background tasks still run stays under *Claude is working* and says so.
+- **Background tasks:** a session whose background tasks still run stays under *APAD is working* and says so.
 
 ### After updating
 Nothing to do.
