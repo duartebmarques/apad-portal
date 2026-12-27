@@ -449,7 +449,7 @@ dialog#browse h2 { margin: 0 0 6px; font-size: 15px; color: var(--fg); }
 .where-line { overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 
 #launch-others .warn-line { color: var(--warn); margin: 4px 0; }
-#launch-others .open-line { margin: 4px 0; overflow-wrap: anywhere; }
+#launch-others .open-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; overflow-wrap: anywhere; } #launch-others .open-line button { flex: none; } #launch-others:has(.open-line) { margin-bottom: 16px; }
 
 #integ [hidden], #suggest [hidden] { display: none !important; }
 /* ---- Artifacts: the list in the APAD menu and the rendered view (the page fills the screen under the portal's bar) ---- */

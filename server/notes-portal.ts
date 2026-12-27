@@ -255,7 +255,7 @@ export class NotesPortal {
   /** A session that puts a project's notes right ended its turn (`turn`), or itself: the page says what is left, and the project syncs with the next step, also after
    *  failures. What Claude remembered in a folder that may be another project's too counts as looked through after a turn, as the files were when the session was told of them. */
   solved(path: string, turn = false) {
-    const p = this.homeOf(path); if (!p || !this.available || !this.s.on || this.o.safe) return;
+    const own = this.o.resolve(path), p = own && this.judged(own)?.yes ? own : this.homeOf(path); if (!p || !this.available || !this.s.on || this.o.safe) return; // a listed worktree with notes of its own is mended there, not in its main checkout
     const files = this.unsure.get(p.path); if (turn && files) try { this.unsure.set(p.path, { unsure: {}, kept: files.kept }); settle(p.path, files.unsure, files.kept); } /* a version of `kept` may come with a later turn */ catch (e) { console.error(`apad: private notes: ${(e as Error).message}`); }
     this.quick.soon(p.path, this.now()); void this.look([p]).then(() => this.changed(), (e) => console.error(`apad: private notes: ${(e as Error).message}`));
   }
