@@ -41,7 +41,7 @@ import { lookUp, mainOf, noteHomes } from "./place";
 import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
-import { sayText } from "./say";
+import { NOTES_FIX, SAY_MAX, sayText } from "./say";
 import { startKeeper } from "./runtimes";
 import { awaitStart, endStart, noteStart, startGuard } from "./startwait";
 import { TASKS, taskList } from "./tasks";
@@ -441,7 +441,7 @@ setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg)
 setInterval(() => sessions.pollTurns(), 1000); // D131: working, waiting for an answer, finished
 setInterval(() => { if (eventSockets.size) void work.tick((p) => (projects.resolve(p) ? workWho(p) : null), (path) => broadcast({ type: "work", path }), new Set([...eventSockets].flatMap((w) => w.data.work ?? []))).catch((e) => console.error("apad: work:", (e as Error).message)); }, 1000); // D139 (d)
 // D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on; not while helpers work on (D131 g)
-setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound && !d.goesOn) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); void sessions.readTitles(d.id); const of = sessions.sessions.get(d.id); if (of) looks.soon(of.meta.path); const at = (cfg.projectBackup || cfg.penpotToken) && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) { if (cfg.projectBackup) backupSoon(at.path); penpot.look(at.path, d.id); } } }, 1000); // D123 S8: a turn's end also collects its fault folder
+setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound && !d.goesOn) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); void sessions.readTitles(d.id); const of = sessions.sessions.get(d.id); if (of) { looks.soon(of.meta.path); if (of.meta.workTask === NOTES_FIX && !d.goesOn) notes.solved(of.meta.path, true); } const at = (cfg.projectBackup || cfg.penpotToken) && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) { if (cfg.projectBackup) backupSoon(at.path); penpot.look(at.path, d.id); } } }, 1000); // D123 S8: a turn's end also collects its fault folder
 // Artifact copies: the sessions' PostToolUse hook hands each artifact publish over in <usage dir>/<id>.artifacts/; the
 // copy goes to the private repository (created private on first need with the settings' GitHub token, else the GitHub
 // CLI's); copies recorded earlier and not yet sent go at start.
@@ -542,7 +542,7 @@ setInterval(() => { if (!reporter.outboxEmpty()) void reporter.tick({ outbox: tr
 // and by one slow timer for all sessions as the fallback (nothing to do while no session has a folder)
 const faultSeen = new Set<string>();
 function collectFaults(id: string) { if (collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen)) kickReports(); }
-sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); if (s.meta.exitCode === 0) void account.look(savedGithub(), true); void account.ready(); broadcast({ type: "config", info: configInfo() }); signInCounts(); } notes.sessionEnded(s.id); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
+sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); if (s.meta.exitCode === 0) void account.look(savedGithub(), true); void account.ready(); broadcast({ type: "config", info: configInfo() }); signInCounts(); } notes.sessionEnded(s.id); if (s.meta.workTask === NOTES_FIX) notes.solved(s.meta.path); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
 setInterval(() => { for (const id of sessions.faultDirs) collectFaults(id); }, Number(process.env.APAD_FAULT_POLL_MS) || 10_000).unref?.();
 // S10 (G8): at most 10 portal errors a minute are taken
 const clientFaults: number[] = [];
@@ -1234,9 +1234,10 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!b) return json({ error: "invalid JSON" }, 400);
     if (typeof b.path !== "string" || !b.path) return json({ error: "path (string) is required" }, 400);
     for (const k of ["label", "resumeId", "mode", "say", "task"]) if (b[k] != null && typeof b[k] !== "string") return json({ error: `${k} must be a string` }, 400);
-    const say = sayText(b.say ?? ""); if (say.startsWith("-") || say.length > 4000) return json({ error: "say must be a message of at most 4000 characters" }, 400);
+    const say = sayText(b.say ?? ""); if (say.startsWith("-") || say.length > SAY_MAX) return json({ error: `say must be a message of at most ${SAY_MAX} characters` }, 400);
     if ((b.task ?? "").length > 400) return json({ error: "task must name one task of this project." }, 400);
-    const proj = projects.resolve(b.path);
+    // the notes of a worktree lie in its main checkout, which need not be listed itself: a session that puts them right starts there
+    const proj = projects.resolve(b.path) ?? (b.task === NOTES_FIX ? noteHomes(projects.names()).find((x) => x.path === b.path) : null);
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const path = proj.path;
     const mode = (b.mode ?? "new") as Mode;
@@ -1586,7 +1587,7 @@ async function api(req: Request, url: URL): Promise<Response> {
       const c = url.searchParams.get("auto") === "1" ? await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Date.parse(SERVER_STARTED)) : await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Infinity); // a press always asks afresh; its answer is the kept one from then on
       // D123 h: the newest release's machine lines (fixed and suppressed report signatures) reach the reports, no request of their own
       const fixesReported = c.state !== "error" && reporter.learnRelease(c) && c.state === "available";
-      return json({ checkout: false, ok: c.state !== "error", at: c.at ?? Date.now(), lastAt: c.lastAt, offline: c.text === R.OFFLINE, core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, news: c.md ? (await import("./news")).shownOf(c.md) : null, date: c.published?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "", size: c.size ?? 0, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
+      return json({ checkout: false, ok: c.state !== "error", at: c.at ?? Date.now(), lastAt: c.lastAt, offline: c.text === R.OFFLINE, core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, news: c.md ? (await import("./news")).shownOf(c.md) : null, date: c.published ?? "", size: c.size ?? 0, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
     }
     const r = await runCapture([process.execPath, join(APAD_DIR, "tools", "update.ts"), "--check"], limit(30000));
     const states = [...r.out.matchAll(/^STATE: (\S+)/gm)].map((m) => m[1]);

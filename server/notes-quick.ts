@@ -82,6 +82,8 @@ export class Quick {
   due(path: string, now: number): boolean {
     const s = this.of.get(path); return !!s && !this.rests(path, now) && ((s.again > 0 && now >= s.again) || (s.first > 0 && (now - s.last >= REST || now - s.first >= LATEST)));
   }
+  /** It may be in order again: a sync is due with the next step, whatever failed before. */
+  soon(path: string, now: number) { const s = this.at(path); s.fails = s.until = s.tries = 0; s.again = now; }
   /** A sync of it begins: what is there now goes with it, what comes later is a new change. */
   begun(path: string, mark: string) { const s = this.at(path); if (mark !== s.base) s.tries = 0; s.from ||= s.first; s.base = s.mark = mark; s.first = s.last = s.again = 0; }
   ended(path: string, r: Ended, now: number) {

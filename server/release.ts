@@ -330,6 +330,11 @@ export function movedTo(repo: string, dir = APAD_DIR): string {
   }
   return cur;
 }
+/** When this install's version came out: as GitHub said it at the last check, else when it was made; the day alone where nothing says the time. */
+export function madeAt(dir = APAD_DIR): string {
+  const i = installed(dir), last = readJson(join(dir, "PERSONAL", "update", "release-check.json")), r = last?.commit === i.commit && last?.result?.state === "current" ? last.result.published : "";
+  return [r, i.committed].find((t) => typeof t === "string" && /^\d{4}-\d{2}-\d{2}T/.test(t) && !Number.isNaN(Date.parse(t))) ?? dayOf(i);
+}
 /** The day this install's version was made; "" = not known. */
 export const dayOf = (i: Installed) => (i.committed || i.version || "").match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
 /** Two version numbers: by the numbers (D136). With a date version on one side, or

@@ -843,7 +843,7 @@
     if (r.kind === "signin") return ["Sign in to GitHub once and APAD starts.", [{ label: "Sign in to GitHub…", run: goGitHub }, { label: "Later", quiet: true, run: seen }], "warn", "Almost done"];
     if (r.kind === "account") return choiceNote({ label: "Later", quiet: true, run: seen }) || ["Your yes is kept. APAD could not ask GitHub whose the sign-in is, and tries again by itself.", [ok]];
     if (r.kind === "offline") return ["GitHub cannot be reached right now. APAD keeps trying; you need do nothing.", [ok]];
-    if (r.kind === "working") return ["Thank you. APAD is making the copies now; this page says when it is done.", [ok]];
+    if (r.kind === "working") return ["APAD is making the private copies now.", [ok]];
     if (r.kind === "held") { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(r.held[0].path)), h = r.held.length; return [`${good ? `${esc(good[0].toUpperCase() + good.slice(1))}. ` : ""}${h} ${h === 1 ? "waits" : "wait"} for you: ${esc(r.held.slice(0, 3).map((x) => x.name).join(", "))}${h > 3 ? ` and ${h - 3} more` : ""}.`, [...(p ? [{ label: "Show", run: () => { seen(); openCopy(p); } }] : []), { ...ok, quiet: !!p }]]; }
     const rest3 = SAFE_UI.map(([p]) => p).filter((p) => p !== "notes").every((p) => safeOn(p) && !safeHold(p)) ? " Everything else is on." : good ? ` ${esc(good[0].toUpperCase() + good.slice(1))}.` : "";
     if (r.kind === "notes" && r.cause === "public") return [`${info.safety.parts.notes.on ? "Anyone can read your private notes on GitHub now. APAD has stopped sending them." : "Anyone can read what is in your notes repository on GitHub now. APAD sends nothing there."}${rest3}`, [{ label: "Fix this", run: () => { seen(); openMenu("notes"); } }, { label: "Later", quiet: true, run: seen }], "bad"];
@@ -1134,7 +1134,7 @@
   function setSessions(list) {
     const ends = list.map((s) => `${s.id} ${s.running} ${s.turn && s.turn.s === "done" ? s.turn.at : ""}`).join(); // a session started or ended, or a turn did
     if (endsSeen !== null && endsSeen !== ends) lookAgain(); endsSeen = ends;
-    const had = !!current && lastSessions.some((s) => s.id === current.id); lastSessions = list; if (info.update) renderUpdateNote(); // how many the restart paused
+    const had = !!current && lastSessions.some((s) => s.id === current.id); const fixers = nFixers(); lastSessions = list; if (notes && fixers !== nFixers()) nDraw(); if (info.update) renderUpdateNote(); // how many the restart paused
     // R10: a finished "Update APAD" task → offer the restart right away
     const upd = list.find((s) => s.taskId === "update" && s.state === "ended" && s.exitCode === 0 && (!info.startedAt || s.endedAt > info.startedAt)); // QE-10: not after the restart
     for (const s of list) if (s.mode === "task" && !s.running && !seenEnded.has(s.id)) {
@@ -1406,8 +1406,9 @@
   function workSession(id) { if (workGone()) return; const s = lastSessions.find((x) => x.id === id); if (!s) { askWork(); return; } workLeave(); attach(s); }
   /** a new session in this project; `say`: its first message, `c`: the task it is for. One that was opened for this very task is
    *  shown instead: told by the task's id, two tasks can have the same title */
+  const sessionOf = (path, task) => lastSessions.find((s) => s.running && s.path === path && s.workTask === task);
   function workStart(say, c) {
-    if (workGone()) return; const p = work.p, is = c && lastSessions.find((s) => s.running && s.path === p.path && s.workTask === c.id); workLeave();
+    if (workGone()) return; const p = work.p, is = c && sessionOf(p.path, c.id); workLeave();
     if (is) attach(is); else startSession(p, { ...(say && { say }), ...(c && { task: c.id, label: [...c.title].slice(0, 40).join("").trim() }) });
   }
   // a task waits and no session has it: a new one asks its question. The message names the file and never repeats its text: a
@@ -3166,10 +3167,11 @@
   // back on the control that had it (`data-k`) ----
   let nLast = null; // what the menu's line was told while the page itself is not loaded
   let notes = null, nSeq = 0, nLost = false; // nLost: the page could not be loaded, so nothing of an earlier state is shown
-  // open: the open row · list, devices: the folded parts that are open · left: the open lines of files not sent
+  // open: which project's row is unfolded · list, devices: whether those parts are unfolded · left: lines of files not sent, that the user unfolded or folded (true, false)
+  // calm: { k: the project whose Fix it found nothing left to solve, sent: when it was last sent before that }
   // every, remembers: what was just chosen, until the server answers
-  // err: { k, text } beside the control it came from · busy: the control at work · clash: { id, name, free } the name asked for is that other device's, `free` is one no device has
-  const N_CLOSED = () => ({ open: null, q: "", err: null, clash: null, name: null, rename: null, list: false, devices: false, left: new Set(), every: null, remembers: null });
+  // err: { k, text, calm } beside the control it came from (`calm`: nothing failed, so no red box) · busy: the control at work · clash: { id, name, free } the name asked for is that other device's, `free` is one no device has
+  const N_CLOSED = () => ({ open: null, q: "", err: null, clash: null, name: null, rename: null, list: false, devices: false, left: new Map(), calm: null, every: null, remembers: null });
   const nUi = { ...N_CLOSED(), busy: null };
   const nReset = () => { Object.assign(nUi, N_CLOSED()); $("notes-say").textContent = ""; nDraw(); };
   const nEl = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter((x) => x !== null && x !== undefined && x !== "")); return e; };
@@ -3182,7 +3184,7 @@
     return b; };
   const nRow = (...kids) => nEl("div", "row", ...kids);
   const nBox = (cls, ...kids) => nEl("div", `art-note ${cls}`.trim(), ...kids);
-  const nErr = (k) => (nUi.err && nUi.err.k === k ? nBox("art-bad notes-problem", nEl("p", "", nUi.err.text)) : null);
+  const nErr = (k) => (nUi.err && nUi.err.k === k ? (nUi.err.calm ? nEl("p", "notes-calm", nUi.err.text) : nBox("art-bad notes-problem", nEl("p", "", nUi.err.text))) : null);
   const nSay = (t) => { $("notes-say").textContent = t; };
   const nCount = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
   const nSystem = (s) => ({ linux: "Linux", windows: "Windows", mac: "macOS" }[s] || "another system");
@@ -3245,8 +3247,8 @@
   const N_STOPPED = "stopped for now", nHalted = (n = notes) => !!n.trouble && n.trouble.kind !== "offline"; // a trouble that stops everything
   function nNavWord() {
     const n = notes || nLast, s = $("nav-notes"); if (!n || !n.available || nLost) return; const t = n.on && n.trouble;
-    const inn = (n.projects || []).filter((p) => p.group === "in"), kept = inn.reduce((k, p) => k + nLeftOut(p), 0), wait = inn.filter((p) => p.state === "waiting").length;
-    [s.textContent, s.className] = info.safe && (n.on || n.want) ? ["paused in safe mode", "notes-warn"] : !n.on ? nIdle(n) : !t ? (kept ? [`${nCount(kept, "file")} not sent`, "notes-warn"] : wait ? [`${nCount(wait, "project")} waiting to sync`, ""] : ["on", ""]) : t.kind === "offline" ? ["waiting for GitHub", ""] : t.kind === "account" ? ["on hold", "notes-warn"] : [N_STOPPED, "notes-bad"];
+    const inn = (n.projects || []).filter((p) => p.group === "in"), kept = inn.reduce((k, p) => k + nLeftOut(p), 0), wait = inn.filter((p) => p.state === "waiting").length, stuck = inn.filter((p) => p.stuck).length; // the worst first
+    [s.textContent, s.className] = info.safe && (n.on || n.want) ? ["paused in safe mode", "notes-warn"] : !n.on ? nIdle(n) : !t ? (stuck ? [`${nCount(stuck, "project")} not syncing`, "notes-warn"] : kept ? [`${nCount(kept, "file")} not sent`, "notes-warn"] : wait ? [`${nCount(wait, "project")} waiting to sync`, ""] : ["on", ""]) : t.kind === "offline" ? ["waiting for GitHub", ""] : t.kind === "account" ? ["on hold", "notes-warn"] : [N_STOPPED, "notes-bad"];
   }
   function nNav() { renderSafety(); // its switch says when they are stopped
     const s = $("nav-notes");
@@ -3350,7 +3352,7 @@
   }
   /** what waits to be sent, and since when; "" = nothing does. `some`: the words for so many projects */
   function nWaits(some = (n) => nCount(n, "project")) {
-    const l = notes.projects.filter((p) => p.group === "in" && p.waits).map((p) => p.waits).sort(); return l.length ? `${some(l.length)} ${l.length === 1 ? "has" : "have"} changes waiting to be sent, ${l.length === 1 ? "" : "the oldest "}since ${artWhen(l[0])}.` : "";
+    const l = notes.projects.filter((p) => p.group === "in" && p.waits && !p.stuck).map((p) => p.waits).sort(); return l.length ? `${some(l.length)} ${l.length === 1 ? "has" : "have"} changes waiting to be sent, ${l.length === 1 ? "" : "the oldest "}since ${artWhen(l[0])}.` : "";
   }
   /** the newest sync that worked: a project's own can be newer than the last one of all */
   const nLastSync = () => [notes.last, ...notes.projects.flatMap((p) => (p.group === "in" ? [p.sent, p.received] : []))].filter(Boolean).sort().at(-1);
@@ -3358,12 +3360,12 @@
   /** How the notes stood at the last sync: one line with its time (another device may have sent more since), and a line of its own
    *  for each thing that differs. Those that do not sync open their part of the list. */
   function nStands() {
-    const all = notes.projects, inn = all.filter((p) => p.group === "in"), sends = inn.filter((p) => p.waits).length, waits = inn.filter((p) => p.state === "waiting" && !p.waits).length, same = inn.length - waits - sends, out = all.length - inn.length, fix = inn.reduce((n, p) => n + nLeftOut(p), 0), other = inn.some((p) => p.left.some((g) => !g.fix));
+    const all = notes.projects, inn = all.filter((p) => p.group === "in"), stuck = inn.filter((p) => p.stuck).length, sends = inn.filter((p) => p.waits && !p.stuck).length, waits = inn.filter((p) => p.state === "waiting" && !p.waits && !p.stuck).length, same = inn.length - waits - sends - stuck, out = all.length - inn.length, fix = inn.reduce((n, p) => n + nLeftOut(p), 0), other = inn.some((p) => p.left.some((g) => !g.fix));
     if (!all.length) return []; // the box below says it
     const last = nLastSync(), see = (k, text, is, warn) => { const p = inn.find(is); return p ? nBtn(text, { k, cls: `notes-out${warn ? " notes-warn" : ""}` }, () => { nUi.list = true; nUi.q = ""; nUi.open = p.project; nDraw(`row:${p.project}`); }) : null; }; // opens the first project it is about
     const left = [fix ? see("left", `${nCount(fix, "file")} ${nIs(fix)} not sent`, (p) => nLeftOut(p) > 0, true) : null, other ? see("left-other", `Some ${fix ? "other " : ""}files or folders are left out`, (p) => p.left.some((g) => !g.fix)) : null];
     let named = false; const some = (n) => { const t = named ? `${n}` : nCount(n, "project"); named = true; return t; }; // "project" is said once
-    return [same ? `${some(same)} in sync${last ? `, ${artWhen(last)}` : ""}` : "", nWaits(some), waits ? see("waits", `${some(waits)} ${nIs(waits)} still waiting to sync`, (p) => p.state === "waiting" && !p.waits) : "",
+    return [same ? `${some(same)} in sync${last ? `, ${artWhen(last)}` : ""}` : "", stuck ? see("stuck", `${some(stuck)} ${nIs(stuck)} not syncing for now`, (p) => p.stuck, true) : "", nWaits(some), waits ? see("waits", `${some(waits)} ${nIs(waits)} still waiting to sync`, (p) => p.state === "waiting" && !p.waits && !p.stuck) : "",
       out ? nBtn(`${some(out)} not syncing on this computer`, { k: "out", cls: "notes-out" }, () => { nUi.list = true; nUi.q = ""; nDraw("list-out"); }) : "", ...left].filter(Boolean);
   }
   function nHead() {
@@ -3382,12 +3384,32 @@
     const s = nEveryRow.lastChild, v = String(nUi.every ?? notes.every); if (s.value !== v) s.value = v;
     return nEveryRow;
   }
-  // files not sent: one folded line per reason, the names in it. A closed row counts them by kind; only what the user can put right stands out
+  // files not sent: one line per reason; up to three names stand open below it, more are folded. A closed row counts them by kind; only what the user can put right stands out
   const nLeftOut = (p) => p.left.reduce((n, g) => n + (g.fix ? g.count : 0), 0);
   const N_LEFT = { listed: (n) => (n === 1 ? "1 file is left out" : `${n} files are left out`), "memory-out": (n) => `${nCount(n, "file")} of Claude's memory left out`, repository: (n) => `${nCount(n, "folder")} ${nIs(n)} left out`, link: (n) => `${nCount(n, "link")} ${nIs(n)} left out` };
   const nLeftLine = (p) => { const n = nLeftOut(p); return [n ? nEl("span", "notes-warn", `${nCount(n, "file")} ${nIs(n)} not sent`) : null, ...p.left.map((g) => (!g.fix && N_LEFT[g.kind] ? N_LEFT[g.kind](g.count) : null))]; };
-  const nLeft = (p) => (p.left.length ? nEl("div", "notes-left", ...p.left.map((g) => { const k = `left:${p.project}:${g.kind}`;
-    return nFold(k, g.text, g.fix ? "notes-fix" : "", nUi.left.has(k), (open) => { if (open) nUi.left.add(k); else nUi.left.delete(k); }, nEl("p", "", nNames(g.names, g.count))); })) : null);
+  const nLeft = (p, groups) => (groups.length ? nEl("div", "notes-left", ...groups.map((g) => { const k = `left:${p.project}:${g.kind}`; if (!g.names.length) return nEl("p", "notes-line", g.text);
+    return nFold(k, g.text, g.fix ? "notes-fix" : "", nUi.left.get(k) ?? g.count <= 3, (open) => { nUi.left.set(k, open); }, nEl("p", "", nNames(g.names, g.count))); })) : null);
+  /** Why nothing of a project syncs; git's or the system's own words last */
+  const nStuck = (p) => (p.stuck ? [nEl("p", "", `${p.stuck.why}${p.stuck.message && p.fix && !sessionOf(p.project, p.fix) ? " If it keeps failing, press Fix it." : ""}`), p.stuck.message ? nEl("p", "dim", `Error: ${p.stuck.message.replace(/^(error|fatal): */i, "")}`) : null] : []);
+  /** A button with what it does below it */
+  const nAct = (b, text, cls = "") => nEl("div", `notes-act ${cls}`.trim(), b, nEl("span", "dim", text));
+  const nFixers = () => lastSessions.filter((s) => s.running && s.workTask).map((s) => `${s.path} ${s.workTask}`).sort().join("\n");
+  /** One button for all that keeps this project's notes from being sent: a new session with the server's words, or the one that is at it already */
+  const nFix = (p) => { const k = `fix:${p.project}`, is = p.fix && sessionOf(p.project, p.fix); if (!p.fix) return [nUi.calm && nUi.calm.k === p.project ? nEl("p", "notes-calm", nCalm(p)) : null];
+    if (is) return [nAct(nBtn("Open the session", { k, main: true, label: `Open the session: ${p.name}` }, () => { $("menu").close(); attach(is); }), "A session for this is open already.")];
+    return [nErr(k), nAct(nBtn("Fix it", { k, main: true, post: true, wait: "One moment…", label: `Fix it: ${p.name}` }, async () => {
+      nUi.busy = k; nUi.err = nUi.calm = null; nDraw(); let r = null, bad = null;
+      try { r = await api("/api/notes/fix", { method: "POST", body: JSON.stringify({ project: p.project }) }); } catch (e) { bad = e; }
+      if (bad && bad.status === 409) await loadNotes(); // solved meanwhile, or something else is wrong now: the page shows how it is
+      nUi.busy = null; if (r) { nDraw(k); $("menu").close(); return startSession({ path: p.project }, { say: r.say, task: r.task, label: "Fix private notes" }); }
+      if (bad.message === "unauthorized") return nDraw();
+      const now = bad.status === 409 && !info.safe && notes.projects.find((x) => x.project === p.project);
+      if (now && !now.fix) { nUi.calm = { k: p.project, sent: p.sent }; if (now.group === "in") nSay(nCalm(now)); return nDraw(`row:${p.project}`); }
+      nUi.err = { k, calm: !!now, text: now ? `${nLeftOut(now) ? "The list of files has changed" : "The problem has changed"}. Check it, then press Fix it.` : artWhy(bad) }; nSay(nUi.err.text); nDraw(k); }), "Claude solves it in a new session. It may ask you something, and always asks before deleting the only copy of a file.")]; };
+  /** Fix it found nothing to put right. "Sent" is only said once a sync has sent the project since: until then the mended files are still only here */
+  const nCalm = (p) => (p.stuck ? `Fix it cannot solve this. ${notes.trouble ? `${notes.trouble.text} ` : ""}What to do stands at the top of this page.`
+    : p.state === "synced" && p.sent !== nUi.calm.sent ? `All files are sent${p.left.length ? ", except what is left out" : ""}.` : "Nothing is left to fix. The next sync sends what has changed.");
   /** A folded part that a redraw leaves as the user has it. */
   function nFold(k, title, cls, open, keep, ...kids) {
     const d = nEl("details", cls, nKey(nEl("summary", "", title), k), ...kids); d.open = open; d.ontoggle = () => { if (d.isConnected) keep(d.open); }; d.firstChild.onclick = () => keep(!d.open); return d; // at the press: `toggle` comes later, and a redraw before it would fold it up again
@@ -3401,14 +3423,14 @@
     const meta = nMeta(!p.notes && p.record ? "the record of its tasks" : `${nCount(p.notes, "note")}${out && p.record ? " and the record of its tasks" : ""}`, p.text ? nEl("span", p.state === "waiting" ? "notes-warn" : "", nWhy(p)) : out ? `stopped on ${nMe()}` : when, ...(out ? [] : nLeftLine(p)));
     if (p.state === "cannot") { const n = nEl("div", "notes-n", p.name); l.append(n, meta); return l; } // only a reason: nothing to open
     const chev = nEl("span", "notes-chev"); chev.innerHTML = ic(open ? "down" : "go"); chev.setAttribute("aria-hidden", "true");
-    const b = nBtn("", { k: `row:${k}`, cls: "notes-row" }, () => { nUi.open = open ? null : k; nDraw(`row:${k}`); });
+    const b = nBtn("", { k: `row:${k}`, cls: "notes-row" }, () => { nUi.open = open ? null : k; nUi.calm = null; nDraw(`row:${k}`); });
     b.append(nEl("span", "notes-l", nEl("span", "notes-n", p.name), meta), chev); b.setAttribute("aria-expanded", String(open)); l.append(b);
     if (!open) return l;
     const inRow = p.text ? "" : p.sent ? "sent" : p.received ? "received" : ""; // the time the row says already
     const act = (sync, at, said) => nPost("project", { project: k, sync }, at, () => { nUi.open = null; nSay(said); nDraw(`row:${k}`); });
     l.append(nEl("div", "notes-det", ...(out ? [nErr(`again:${k}`), nRow(nBtn("Sync again", { k: `again:${k}`, post: true, wait: "Starting…", label: `Sync again: ${p.name}` }, () => act(true, `again:${k}`, `${p.name} syncs again.`)))]
-      : [inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`), nLeft(p), nErr(`stop:${k}`),
-        nRow(nBtn("Stop syncing", { k: `stop:${k}`, post: true, wait: "Stopping…", label: `Stop syncing ${p.name}` }, () => act(false, `stop:${k}`, `${p.name} is stopped. Nothing more of it is sent or received.`)), nEl("span", "dim", `Stops sending and receiving this project's notes and the record of its tasks on ${nMe()}. Nothing here is deleted.`))])));
+      : [...nStuck(p), nLeft(p, p.left.filter((g) => g.fix)), ...nFix(p), nEl("div", "notes-when", inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`)), nLeft(p, p.left.filter((g) => !g.fix)), nErr(`stop:${k}`),
+        nAct(nBtn("Stop syncing", { k: `stop:${k}`, post: true, wait: "Stopping…", label: `Stop syncing ${p.name}` }, () => act(false, `stop:${k}`, `${p.name} is stopped. Nothing more of it is sent or received.`)), `Stops sending and receiving this project's notes and the record of its tasks on ${nMe()}. Nothing here is deleted.`, "notes-stop")])));
     return l;
   }
   function nProjects() {
@@ -4092,7 +4114,8 @@
   const newsMk = (tag, ...inside) => { const e = document.createElement(tag); e.append(...inside); return e; };
   const newsLine = (bits) => bits.map(([t, m]) => (m ? newsMk({ b: "b", i: "i", c: "code" }[m], t) : t));
   const newsAs = (cls, e) => { e.className = cls; return e; };
-  const newsDay = (d) => { const [y, m, day] = d.split("-").map(Number); return new Date(y, m - 1, day).toLocaleDateString(undefined, { dateStyle: "medium" }); };
+  /** a version's moment, in this device's time; of an older one only the day may be known */
+  const newsDay = (d) => { if (d.includes("T")) return new Date(d).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); const [y, m, day] = d.split("-").map(Number); return new Date(y, m - 1, day).toLocaleDateString(undefined, { dateStyle: "medium" }); };
   const newsButton = (label, run) => { const b = newsMk("button", label); b.type = "button"; b.onclick = run; return b; };
   function newsBody(blocks) {
     return blocks.map((b) => (b.kind === "h" ? newsMk("h5", ...newsLine(b.lines[0])) : b.kind === "p" ? newsMk("p", ...newsLine(b.lines[0]))
