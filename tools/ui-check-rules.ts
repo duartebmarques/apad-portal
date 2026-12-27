@@ -199,6 +199,21 @@ setInterval(() => {}, 1000);
     await shot(p, "rules-row-failed");
     const failRow = await p.ev(`${ruleButton("eps")}.textContent==='Check now'`);
     check("amber only for \"needs your choice\": a failed update is red, names its cause and offers Check now; an update ready is plain", amberChoice === true && red && failRow === true, J({ amberChoice, red, failRow, row: await p.ev(`${ruleOf("eps")}?.textContent`), eps: await p.ev(headCol("eps")), gamma: await p.ev(headCol("gamma")) }));
+    // the hook's change in plain words: the summary and the line name what is added here, no more (the reasons are the tool's own)
+    const unseen = "the routing hook does not see ", stepOpen = "its step would stay open in the record of stages (bin/record)", untold = "a server a session leaves running is not told to it (bin/strays)";
+    const hookWords: [string, string, string][] = [
+      ["the routing hook is off: sessions here are not sent to the rule file a step needs (bin/route-gate)", "Sessions here are told which rule file to read before a step, the end of each helper a session starts is recorded, a session checks for servers it left running before it finishes.", "three checks are added: which rules to read before a step, when a helper has finished and, before a session finishes, whether it left a server running"],
+      [`${unseen}a helper end or the end of a turn: ${stepOpen}; ${untold}`, "The end of each helper a session starts is recorded, a session checks for servers it left running before it finishes.", "two checks are added: when a helper has finished and, before a session finishes, whether it left a server running"],
+      [`${unseen}the end of a turn: ${untold}`, "A session checks for servers it left running before it finishes.", "a check is added: before a session finishes, whether it left a server running"],
+    ];
+    await p.ev(`(()=>{const f=window.fetch;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).split('?')[0]!=='/api/project-update/plan')return r;const j=await r.clone().json();j.groups={change:[{id:'hook',path:'.claude/settings.local.json',kind:'hook',action:'add',reason:window.__why}],kept:[],choice:[]};return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};return 1})()`);
+    for (const [why, sum, line] of hookWords) {
+      await p.ev(`(()=>{window.__why=${J(why)};${closeAll}${openRuleOf("gamma")};return 1})()`);
+      const said = await p.waitFor(`document.getElementById('rules').open && document.getElementById('rules-body').textContent.includes(${J(sum + " Nothing you wrote is changed.")}) && document.querySelector('#rules .ri-why')?.textContent===${J(line)}`, 15000);
+      await shot(p, `rules-hook-${hookWords.findIndex((w) => w[0] === why)}`);
+      check(`the hook's change names what is added, no more: ${line.split(":")[0]}, "${why.slice(0, 60)}"`, said, J(await p.ev(`document.getElementById('rules-body').textContent.slice(0,500)`)));
+    }
+    await p.ev(`(()=>{${closeAll}return 1})()`);
     // git's name and e-mail from a waiting project: the box is ticked for every repository, and only then
     await fake2(`(w)=>{for(const e of w.projects)if(e.name==='gamma'){e.state='waiting';e.cause='identity';e.sentence='Git has no name and e-mail on this computer yet.'}else if(e.name!=='alpha'){e.state='up-to-date';e.sentence=null;e.cause=null}}`);
     await p.ev(`(()=>{const f=window.fetch;window.fetch=async(u,o)=>String(u)!=='/api/health'?f(u,o):new Response(JSON.stringify({results:[{name:'git id',ok:'warn',detail:'no name and e-mail',fix:'form:git-identity:playbook'}]}),{status:200,headers:{'content-type':'application/json'}});${closeAll}return 1})()`);

@@ -7,6 +7,8 @@
 - [todo] [asked] Small, targeted tasks start in a fresh session: a playbook rule that says so, beside the portal that leads with New session already — a long conversation is read again at every step and costs more.
 - [todo] [idea] Cancel a running download of an update: today a slow connection holds the page until it ends — nobody waits for a download they no longer want. Who asked for it is not recorded.
 - [todo] [idea] On a phone, Back from a session leads to where it was opened from (the project's page or the list), not out of APAD — nobody is thrown out by one press; today a session is the first step of the trail (D141), in 1.5.1 too
+- [todo] [idea] Rules updates in truer words: *Show change* shows the entry itself; "1 file changed", not "replaced"; the path once in the Undo question; a refused Undo not listed as "Undone"; a settings file's indent kept — the user sees what really happened
+- [todo] [idea] Playbook, the text at the end of a turn: plain words first, rule ids last, and "a job you started on purpose and still wait for" among what is left alone — no agent stops its own long job, and a person can read it too
 - [todo] [idea] The list and the start page tell of a task that waits for the user (its line "Needs you:"), not only of a session that asks — what needs an answer is seen without opening the project
 - [todo] [idea] Start names the thing in plain words in its first message, as data and never as an instruction — today it speaks of a line and its SHA-256
 - [todo] [idea] A started wish stands once on the Work page: under In progress, not also under Planned; and Done has one count on both pages — two places agree

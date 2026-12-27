@@ -2356,8 +2356,11 @@
   // the tool's reason in plain words: no command options, tool names or file paths of the playbook
   const REASON_WORDS = [[/a retired stamp line, exactly as a playbook version wrote it \(the block holds what it said\): removed: .*$/, "an old line that is no longer needed is removed (the new lines say the same)"],
     [/an untouched copy an older playbook wrote: the new template replaces it/, "your copy is exactly as APAD wrote it before: the current version replaces it"],
-    [/^the routing hook is off.*$/, "two entries are added, so that sessions are told which rule file to read before a step and the end of each helper they start is recorded"],
+    [/^the routing hook is off.*$/, "three checks are added: which rules to read before a step, when a helper has finished and, before a session finishes, whether it left a server running"],
+    [/^the routing hook does not see a helper end or the end of a turn.*$/, "two checks are added: when a helper has finished and, before a session finishes, whether it left a server running"], [/^a server a session leaves running is not told to it.*$/, ""],
     [/^the routing hook does not see a helper end.*$/, "an entry is added so that the end of each helper a session starts is recorded"],
+    [/^the routing hook does not see the end of a turn.*$/, "a check is added: before a session finishes, whether it left a server running"],
+    [/(?:, so (?:bin\/route-gate|APAD) does not change it)? and the routing hook does not see .*$/, ", so sessions here miss some of APAD's checks until the file is repaired"],
     [/^\S+ does not point to the playbook.*$/, "a line is added that makes sessions load the rules"], [/^the `([^`]+?):?` line is missing from \S+$/, "the “$1” line is added"],
     [/(?:, so bin\/route-gate does not change it)? and the routing hook stays off: fix the file, then run again$/, ", so sessions here are not told which rule file to read before a step"],
     [/so the routing hook is not switched on here/, "so sessions here are not told which rule file to read before a step"], [/the routing hook stays off/, "sessions here are not told which rule file to read before a step"],
@@ -2430,7 +2433,13 @@
     if (repl) parts.push(`${plural(repl, "untouched older file")} ${repl === 1 ? "is" : "are"} replaced by the current version`);
     for (const p of linePaths) { const n = lines.filter((i) => i.path === p).length; parts.push(`${plural(n, "line")} that APAD keeps in ${p} change${n === 1 ? "s" : ""}`); }
     const hook = items.find((i) => i.kind === "hook");
-    if (hook) parts.push(/helper end/.test(hook.reason || "") ? "the end of each helper a session starts is recorded" : "sessions here are told which rule file to read before a step, and the end of each helper they start is recorded");
+    if (hook) { // the tool names only what is missing; with nothing named, all three are added
+      const r = hook.reason || "", some = /does not see/.test(r), does = [];
+      if (!some) does.push("sessions here are told which rule file to read before a step");
+      if (!some || /helper end/.test(r)) does.push("the end of each helper a session starts is recorded");
+      if (!some || /the end of a turn/.test(r)) does.push("a session checks for servers it left running before it finishes");
+      parts.push(...does);
+    }
     if (lines.some((i) => /core rules/.test(i.reason || ""))) parts.push("sessions start loading the rules");
     return parts.length ? parts.join(", ").replace(/^./, (c) => c.toUpperCase()) + ". Nothing you wrote is changed." : "";
   }
@@ -2477,7 +2486,7 @@
         const d = document.createElement("details"); d.className = "ri-show"; const s = document.createElement("summary"); s.textContent = "Show change"; d.append(s);
         for (const i of its) {
           if (i.kind === "file" && i.action === "replace") d.append(para("dim", "Your copy is exactly as APAD wrote it before (nothing of yours is in it); the current version takes its place."));
-          else if (i.kind === "hook") d.append(para("dim", "One entry is added to this project's Claude Code settings; the settings already there stay."));
+          else if (i.kind === "hook") d.append(para("dim", "Only this is added to this project's Claude Code settings; the settings already there stay."));
           if (i.removed || i.yours) d.append(preOf("rx-old", "Removed", i.removed || i.yours));
           if (i.new) d.append(preOf("rx-new", "Added", i.new));
         }

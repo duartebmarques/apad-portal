@@ -248,13 +248,13 @@ export class UsageStore {
   /** The time of a turn end newer than the last one seen (and than this server's start), else null. Reads the few
    *  bytes of the mark on every poll instead of gating on its mtime: on FAT/exFAT (2 s timestamps) two turn ends
    *  within one tick keep the same mtime, and only the hook's own clock time tells them apart. */
-  pollDone(id: string): number | null {
+  pollDone(id: string, take = true): number | null {
     let at: number;
     try { at = Number(readFileSync(this.doneFile(id), "utf8").trim()); } catch { return null; }
     if (!Number.isFinite(at)) return null; // partial file: next poll
     const last = this.doneSeen.get(id) ?? this.started;
     if (at <= last) return null;
-    this.doneSeen.set(id, at);
+    if (take) this.doneSeen.set(id, at); // not taken: the next look finds it again
     return at;
   }
 
