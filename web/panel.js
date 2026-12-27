@@ -49,6 +49,7 @@ window.apadPanel = (app) => {
     if (t.what === "error" && t.until && !t.reset) return { is: "held", until: t.until, at: t.at, lasts: true, then: s.rc && s.rc.on ? "Then open it and tell Claude to go on." : "It may then wait for a word from you." }; // with Remote Control Claude Code does not go on by itself; without it that is not known
     const at = Math.max(t.at, t.reset || 0);
     if (t.s === "done" && (s.seenAt || 0) < at) return t.what === "error" && t.reset ? { is: "ready", at, says: said.length ? said : ["The limit has reset. Open the session and tell Claude to go on."] } : t.what === "error" ? { is: "failed", at, says: said.length ? said : ["Claude stopped because of an error. The session says which."] } : { is: "new", at, says: said.length ? said : null };
+    if (t.s === "done" && t.beside) return { is: "runs", at, lasts: true, says: [t.beside === 1 ? "A background task is still running." : `${t.beside} background tasks are still running.`] }; // read, but not at rest: Claude may go on when they end
     return { is: "idle", at };
   }
   /** for the bar: what the open session asks, or that an error stopped it, seen or not; null = neither */
@@ -74,13 +75,13 @@ window.apadPanel = (app) => {
     // the first line is the project's name; where that does not tell it apart (several of one project, none in the list) its title, and for a
     // session that asks what it asks. A title may end after two lines; what Claude says never does
     const says = at.says || [], asked1 = own && (at.is === "asks" || !title) ? says[0] : "", lead = own ? asked1 || title || s.name : s.name;
-    const rest = [...(!own && !at.says && title ? [{ t: title, cls: " two" }] : []), ...says.slice(asked1 ? 1 : 0).map((t) => ({ t, cls: "" })), ...(at.then ? [{ t: at.then, cls: "" }] : []), ...(own && lead !== s.name ? [{ t: s.name, cls: " of" }] : [])];
+    const named = !at.says || at.is === "runs", rest = [...(!own && named && title ? [{ t: title, cls: " two" }] : []), ...says.slice(asked1 ? 1 : 0).map((t) => ({ t, cls: "" })), ...(at.then ? [{ t: at.then, cls: "" }] : []), ...(own && lead !== s.name ? [{ t: s.name, cls: " of" }] : [])];
     cls(l, `p-now ${at.is}${on ? " on" : ""}${popped && popped.hold === l ? " hold" : ""}`); tile(p.t, s.name, proj);
     cls(p.line, `p-one${own && !asked1 ? " two" : ""}`); cls(p.first, own ? "p-lead" : "p-name"); name(p.first, lead); text(p.when, at.time);
     while (p.tx.children.length - 1 > rest.length) p.tx.lastChild.remove();
     while (p.tx.children.length - 1 < rest.length) p.tx.append(mk("span", "p-say"));
     rest.forEach(({ t, cls: c }, i) => { const e = p.tx.children[i + 1]; cls(e, `p-say${c}`); if (c === " of") name(e, t); else { e._name = undefined; text(e, t); } });
-    attr(p.main, "aria-current", on ? "true" : null); const what = [...(at.says && !(own && title) ? [] : [title]), ...says, at.then].filter(Boolean).join(" "); attr(p.main, "aria-label", `${s.name}${what ? `: ${what}` : ""}${/[.?!…]$/.test(what) ? "" : "."} ${headOf(at)}, ${at.time}`);
+    attr(p.main, "aria-current", on ? "true" : null); const what = [...(!named && !(own && title) ? [] : [title]), ...says, at.then].filter(Boolean).join(" "); attr(p.main, "aria-label", `${s.name}${what ? `: ${what}` : ""}${/[.?!…]$/.test(what) ? "" : "."} ${headOf(at)}, ${at.time}`);
     attr(p.dots, "aria-label", `More for ${s.name}${title ? `, ${title}` : ""}`);
     return l;
   }

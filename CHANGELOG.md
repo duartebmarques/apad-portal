@@ -7,6 +7,7 @@ Warnings about other sessions come only when somebody else really works in your 
 ### Fixed
 - **Other sessions:** the note that another session works in your project no longer appears for helpers that one of your own sessions started.
 - **Your open sessions:** a project now lists them calmly, with *Open it*, and no longer as a warning.
+- **Background tasks:** a session whose background tasks still run stays under *Claude is working* and says so.
 
 ### After updating
 Nothing to do.

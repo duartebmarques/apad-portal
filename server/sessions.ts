@@ -600,7 +600,7 @@ export class Session {
   /** What the page gets of the state (D131); null = not known. */
   private turnInfo() {
     const t = this.running ? this.turn : null; if (!t) return null;
-    return { s: t.s, at: t.at, what: t.what ?? null, since: t.since ?? null, from: t.from ?? null, text: turnText(t, this.limit), choices: t.choices ?? null, cut: !!t.cut,
+    return { s: t.s, at: t.at, what: t.what ?? null, since: t.since ?? null, from: t.from ?? null, text: turnText(t, this.limit), choices: t.choices ?? null, cut: !!t.cut, beside: t.beside ?? 0,
       error: t.error ?? null, until: this.limit?.until ?? null, reset: this.limit?.reset ?? null };
   }
 
