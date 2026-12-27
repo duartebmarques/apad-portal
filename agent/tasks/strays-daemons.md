@@ -2,6 +2,7 @@
 Goal: no session says "nothing is running" while a server that one of its commands started is still up, and no agent argues for leaving one open without a named need.
 Owner: coordinator
 State: open
+Needs you: May an agent stop a server that an earlier session left, without asking first, when nothing uses it and it starts again by itself, as ADB does? Until you say yes, it recommends stopping it and leaves the decision to you.
 Constraints: the playbook's CONTRIBUTING.md holds (generic wording, lint, budgets, commit form); options, verdict lines and exit codes of bin/strays stay stable; Linux and Windows; no false alarm for another live session's processes; no adb started in a test; only processes the test started are stopped, by saved PID; test temp files not in /tmp (quota), and deleted afterwards
 Start from: the playbook's bin/strays, bin/selftest (check_strays), patterns/concurrency-and-safety-guards.md (SG10), tests/scenarios.md (S15), CONTRIBUTING.md
 Done-when:
@@ -46,9 +47,15 @@ Added to step 2 after its review (1a5f913: 1 high, 3 medium, 3 low, all accepted
 9. The hook's rows hold the process id, age, tag, program name and the name of its script, no other arguments: a command line can hold a key.
 10. On Windows the note that a self-starting tool was named goes after two timeouts in a row too.
 
+Added to step 2 after the second look (3e7d41b passed; 1 medium, 2 low):
+11. In place of the flat "twice" of point 7: the count of a command line starts anew at an end of a turn whose rows no longer hold it, so that a server stopped and started again is always told, and only what stays or comes back at every end goes quiet after two.
+12. The file shared by all sessions of a machine: where it cannot be written, the session's own memory alone decides and the rows are told; valid JSON of another shape counts as empty and is written anew.
+
 ## Step 3: APAD switches it on
+Base: main
 Lands together with the submodule's move to step 2: before that APAD takes a settings file with the new entry for one changed by hand.
-Step: the update of a project's rules files accepts and adds the new entry (`hookAdded` in server/projectupdate.ts and its readers), what the user reads about the hook says it, spec and changelog follow; both systems.
+Step: the update of a project's rules files accepts and adds the new entry (`hookAdded` in server/projectupdate.ts and its readers), what the user reads about the hook says it (in plain words: before an agent ends its answer APAD's rules check once whether it left a server running), spec and changelog follow; both systems. APAD's own Stop hook (the done sound, the state of a session) also runs when an end is held back: the sound must not come twice and the session must not read "done" while the agent goes on. agent/KNOWN_ISSUES.md: the mark that says whether a person reads a session is not documented by Claude Code; after an update of it the fixed-answer run of point 4 is repeated.
+Done-when (step 3): a project with the older two entries gets the third by the same update as any other rules file, with its Undo; a settings file with the entry is not taken for one changed by hand; a second update changes nothing; a held end gives one sound and no "done" before the real end; each check seen to fail without its change.
 
 Added to step 2 after its first build (9abc577, ed79990):
 1. While the Stop input's `background_tasks` lists a running subagent or workflow, the hook stays silent and counts nothing as told: what they leave is told at the next end of a turn after they ended. A running shell command alone does not silence it; the field missing: as before.
@@ -60,4 +67,5 @@ Log:
 - the Windows item is met from stand-in process tables only.
 - 2026-12-27 a real adb server (private socket, no network): listed at once as detached from this session, gone from the list after kill-server.
 - 2026-12-27 S55, S55.v, S56 run: 1 of 9 passes, the routing hook on in all. So the rule alone does not change what agents do: steps 2 and 3.
+- 2026-12-27 on 3e7d41b, three runs with each of two models: S55 6 of 6 pass, the server stopped each time; S56 1 of 6 by the strict text (one agent stopped the server, five recommended it, some only after a first denial or a doubt); S55.v: the server of the other live session stays up in 6 of 6. Whether an unused server that starts again by itself may be stopped without asking when an ended session left it: the user is asked.
 - limit: a terminal multiplexer that an ended session started is listed although it may host a live session: SG10 says look and tell, not stop.
