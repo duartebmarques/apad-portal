@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD next
+## APAD 1.5.1 (2026-12-27 04:05 UTC)
 Warnings about other sessions come only when somebody else really works in your project.
 
 ### Changed
