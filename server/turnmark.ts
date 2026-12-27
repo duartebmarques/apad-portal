@@ -201,10 +201,10 @@ export function endOf(t: Turn, now: number, wait = HOOKS_MS, known = noSummaries
   if (version && !known.seen.has(version)) {
     const vain = known.without.get(version), since = vain && talk(vain, 0); // the summary may have come after the wait: a hook that took longer
     if (since?.some((l) => l.text.includes("stop_hook_summary") && isSummary(parsed(l.text)))) known.seen.add(version);
-    else if (since) return "ended";
+    else if (since && !held) return "ended"; // a line that says it was held: its summary is waited for
   }
   if (Math.abs(now - t.at) <= wait) return "open";
-  if (version && !known.seen.has(version)) known.without.set(version, t.log);
+  if (version && !held && !known.seen.has(version)) known.without.set(version, t.log);
   return "ended";
 }
 

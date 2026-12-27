@@ -99,7 +99,9 @@ try {
       appendFileSync(join(base, "a.jsonl"), sum({ version: "9.0.1" })); const slow = [end("b", v("9.0.1"), 1001), end("b", v("9.0.1"), over), end("d", v("9.0.1"), 1001)].join(" "); // it came after all: a hook had taken longer than the wait
       const had = [end("e", v("9.0.3"), 1001, sum({ version: "9.0.3" })), end("f", v("9.0.3"), over), end("g", v("9.0.3"), 1001)].join(" "), none = [end("h", line({ type: "assistant", version: 7 }), over), end("i", line({ type: "assistant", version: 7 }), 1001)].join(" ");
       check("where a version of Claude Code writes no summary only the first end waits, those after it count at once; not for another version, not once a summary of that version was seen, also one that came late, and not where the version is not known",
-        got === "open ended ended open" && slow === "open ended open" && had === "ended ended open" && none === "ended open", JSON.stringify([got, slow, had, none])); }
+        got === "open ended ended open" && slow === "open ended open" && had === "ended ended open" && none === "ended open", JSON.stringify([got, slow, had, none]));
+      const seen = [end("j", v("9.0.4"), over), end("k", v("9.0.4"), 1001, HOLD + line({ type: "note", version: "9.0.4" })), end("l", v("9.0.5"), over, HOLD + line({ type: "note", version: "9.0.5" })), end("m", v("9.0.5"), 1001)].join(" ");
+      check("a line that says an end was held is waited on also for a version that writes no summary, and such an end says nothing about the version", seen === "ended open ended open", seen); }
     { // the server's side of it, with a session of its own making and the marks the hooks write
       const st = join(base, "mgr"), cf = join(base, "mgr.md"), dir = join(base, "mgr-project"); for (const d of [st, dir]) mkdirSync(d); writeFileSync(cf, `## Projects\n- root: ${base}\n`);
       const us = new UsageStore(st, () => "subscription"), m = new SessionManager(loadConfig(cf), st, us, join(base, "mgr-work")), t0 = Date.now(), tick = async () => { const n = Date.now(); await until(() => Date.now() > n); };
