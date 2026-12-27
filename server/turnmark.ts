@@ -23,6 +23,7 @@ export interface Turn {
   error?: TurnError;
   /** the limit of the plan that Claude Code's own words name: "session", "weekly" or a model; "none" = they say that it is not one */ plan?: string;
   /** the turn itself is over; only teammates are listed as running, and whether an idle one is listed so is not known */ over?: true;
+  /** a finished turn: how many programs (a command in the background, a watch) Claude left running beside it; most wake it when they end */ beside?: number;
   /** the session ended: no hook that comes late writes any more */ closed?: true;
 }
 const STATES = ["work", "ask", "done", "idle"], WHATS = ["permission", "question", "plan", "error"];
@@ -77,8 +78,11 @@ function lastQuestion(message: unknown): Asked {
   const m = words(message), p = m.slice(m.length - 20_000 < 0 ? 0 : m.length - 20_000).split(/\n[ \t\r]*\n/).pop()!.trim();
   return /[?？؟][\s*_`"'”’»)\]]{0,20}$/.test(p.slice(-40)) ? { text: [cut(p, QUESTION_MAX)], ...(p.length > QUESTION_MAX ? { cut: true } : {}) } : {};
 }
-/** Helpers that work on after the turn's end wake Claude when they are done; a program that runs beside it (a test server) does not count. */
+/** Helpers that work on after the turn's end wake Claude when they are done: the session goes on working. Of a program beside it nobody can tell whether
+ *  Claude waits for it (a long check) or it only runs (a test server): the turn is over, and the page says that something still runs. */
 const running = (tasks: unknown, ...types: string[]) => Array.isArray(tasks) && tasks.some((t) => t?.status === "running" && types.includes(t.type));
+/** All that still runs, of whatever kind: Claude Code gives the list to tell a session that is done from one that waits for work in the background. */
+const programs = (tasks: unknown) => (Array.isArray(tasks) ? tasks.filter((t) => t?.status === "running").length : 0);
 
 /** Which limit an error's message tells of. Documented (code.claude.com/docs/en/errors): "You've hit your session limit · resets 3:45pm", the same
  *  with weekly, Opus, Sonnet; "Server is temporarily limiting requests (not your usage limit)". Only that one word is kept, never the message. */
@@ -146,7 +150,7 @@ export function nextTurn(cur: Turn | null, event: string, input: Record<string, 
     case "Stop": {
       const wakes = running(input.background_tasks, "subagent", "workflow"), over = wakes ? {} : { over: true as const };
       if (wakes || running(input.background_tasks, "teammate")) return asks && cur!.agent ? (wakes === !cur!.over ? null : { ...cur!, over: undefined, ...over }) /* one of them still asks */ : { s: "work", at: now, from, ...over };
-      return { s: "done", at: now, from, ...lastQuestion(input.last_assistant_message) };
+      const beside = programs(input.background_tasks); return { s: "done", at: now, from, ...lastQuestion(input.last_assistant_message), ...(beside ? { beside } : {}) };
     }
     case "StopFailure": return { s: "done", at: now, what: "error", from, error: TURN_ERRORS.find((e) => e === input.error) ?? "unknown", ...planOf(input.last_assistant_message) };
     case "Interrupt": return { s: "idle", at: now };
@@ -164,7 +168,7 @@ export function readTurn(file: string): Turn | null {
     if (!STATES.includes(j?.s) || !Number.isFinite(j.at)) return null;
     const text = texts(j.text, QUESTIONS_MAX), rows = Array.isArray(j.choices) && j.choices.length <= QUESTIONS_MAX ? j.choices.map((c: unknown) => texts(c, CHOICES_MAX)) : [undefined], t: Turn = { s: j.s, at: j.at, tool: str(j.tool), agent: str(j.agent) };
     if (WHATS.includes(j.what)) t.what = j.what; if (time(j.since) !== undefined) t.since = j.since; if (time(j.from) !== undefined) t.from = j.from; if (TURN_ERRORS.includes(j.error)) t.error = j.error; if (typeof j.plan === "string" && /^[a-z]{1,20}$/.test(j.plan)) t.plan = j.plan;
-    if (text?.length) { t.text = text; if (rows.every(Boolean)) t.choices = rows; if (j.cut === true) t.cut = true; } if (j.over === true) t.over = true; if (j.closed === true) t.closed = true;
+    if (text?.length) { t.text = text; if (rows.every(Boolean)) t.choices = rows; if (j.cut === true) t.cut = true; } if (j.over === true) t.over = true; if (Number.isInteger(j.beside) && j.beside > 0) t.beside = j.beside; if (j.closed === true) t.closed = true;
     return t;
   } catch { return null; }
 }

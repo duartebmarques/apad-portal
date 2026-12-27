@@ -246,7 +246,7 @@ if (reportFixes.length) { // D123 h: each fixed report says where its fix came o
   summary.reportsMarked = m.failed.length === 0;
 }
 if (!pre && notesFrom.startsWith(CHANGELOG)) { // D136: published, so its section has a number now; for the next commit
-  const f = join(APAD_DIR, CHANGELOG); writeFileSync(f, numberSection(readFileSync(f, "utf8"), version, committed.slice(0, 10)));
+  const f = join(APAD_DIR, CHANGELOG); writeFileSync(f, numberSection(readFileSync(f, "utf8"), version, `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`)); // when it came out
   console.error(`release: ${CHANGELOG} now names its newest section ${version}: commit that line`);
 }
 console.log(JSON.stringify(summary));

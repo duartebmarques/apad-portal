@@ -560,14 +560,16 @@ try {
     await p1.ev(`document.querySelector('#topnote button.quiet, #topnote button:last-child')?.click(); 0`);
     // the project's dialog says it before a third session starts
     await p1.ev(`${openProjectSettings("demo")}; 0`);
-    const dlg = await p1.waitFor(`${projectDialogOpen} && !document.getElementById('launch-others').hidden && document.querySelectorAll('#launch-others .warn-line').length===3 && !!document.querySelector('#launch-others button')`, 8000);
+    const dlg = await p1.waitFor(`${projectDialogOpen} && !document.getElementById('launch-others').hidden && document.querySelectorAll('#launch-others .warn-line').length===1 && /did not start/.test(document.querySelector('#launch-others .warn-line').textContent) && document.querySelectorAll('#launch-others .open-line button').length===2`, 8000), calm = await p1.ev(`(()=>{const l=[...document.querySelectorAll('#launch-others .open-line')];return l.some((e)=>/^Open now: second one, started just now/.test(e.textContent))&&!l.some((e)=>e.querySelector('svg')||/warn/i.test(e.className)||getComputedStyle(e).color===getComputedStyle(document.querySelector('#launch-others .warn-line')).color)})()`);
     await shot(p1, "launch-parallel");
     await p1.ev(`${closeProject}; 0`);
-    check("parallel: a second session of this APAD in the project is in the menu of the bar alone; with a Claude Code session on this computer that APAD did not start → the menu says 2, a press tells of both (Open it for the first); the project's dialog lists both sessions of this APAD and the other one before another starts (D97)",
-      parHere && parBoth && note && dlg, JSON.stringify({ parHere, parBoth, note, dlg, t: await p1.ev(barSays) }));
+    check("parallel: a second session of this APAD in the project is in the menu of the bar alone; with a Claude Code session on this computer that APAD did not start → the menu says 2, a press tells of both (Open it for the first); the project's dialog names both sessions of this APAD as open, calmly and each with Open it, and warns of the other one alone (D97)",
+      parHere && parBoth && note && dlg && calm, JSON.stringify({ parHere, parBoth, note, dlg, calm, t: await p1.ev(barSays) }));
     rmSync(join(cfgDir, "sessions", `${process.pid}.json`), { force: true });
     await fetch(`${srv.base}/api/sessions/${second.id}`, { method: "DELETE", headers: { authorization: `Bearer ${srv.token}` } });
     const gone = await p1.waitFor(`${pageSays("Others at work")}===''`, 12000);
+    await p1.ev(`${openProjectSettings("demo")}; 0`); const own = await p1.waitFor(`${projectDialogOpen} && document.querySelectorAll('#launch-others .open-line').length===1 && !document.querySelector('#launch-others .warn-line')`, 8000); await shot(p1, "launch-own-session"); await p1.ev(`${closeProject}; 0`);
+    check("parallel: with only one's own session open the project's dialog warns of nothing (D97)", own);
     check("parallel: when the others end, the menu no longer names any (D97)", gone);
   }
 

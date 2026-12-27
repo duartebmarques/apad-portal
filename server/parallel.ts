@@ -19,6 +19,15 @@ export function repoKey(path: string): string {
   return "dir:" + dirKey(path);
 }
 
+/** A Claude Code that a program runs (`claude -p`, the Agent SDK), such as a review a session starts: nobody sits at it. Its `kind` is "interactive"
+ *  all the same; only how it was started (`sdk-cli`, `sdk-ts`, …, in the session's file, not in the command's list) tells. */
+const isHelper = (x: any) => typeof x?.entrypoint === "string" && x.entrypoint.startsWith("sdk");
+/** The same of a session in the command's list, asked of its file; the file of an earlier program with that number says nothing. */
+function helperByFile(loginDir: string, f: Foreign): boolean {
+  const r = readSmallFile(join(loginDir, "sessions", `${f.pid}.json`), 64 * 1024); let j: any = null; try { if ("text" in r) j = JSON.parse(r.text); } catch {}
+  return isHelper(j) && (!f.sessionId || typeof j.sessionId !== "string" || j.sessionId === f.sessionId);
+}
+
 /** Parse `claude agents --json` (or the session list files): live interactive sessions only, unknown fields ignored. */
 export function parseAgents(text: string): Foreign[] | null {
   let j: unknown; try { j = JSON.parse(text); } catch { return null; }
@@ -26,7 +35,7 @@ export function parseAgents(text: string): Foreign[] | null {
   const out: Foreign[] = [];
   for (const x of j as any[]) {
     if (!x || typeof x !== "object" || typeof x.cwd !== "string" || typeof x.pid !== "number") continue;
-    if (x.kind && x.kind !== "interactive") continue; // background agents have their own folders and lists
+    if ((x.kind && x.kind !== "interactive") || isHelper(x)) continue; // background agents have their own folders and lists
     out.push({ pid: x.pid, cwd: x.cwd, sessionId: typeof x.sessionId === "string" ? x.sessionId : null, startedAt: typeof x.startedAt === "number" ? x.startedAt : null,
       status: typeof x.status === "string" ? x.status.slice(0, 20) : null, name: typeof x.name === "string" ? x.name.slice(0, 80) : null, kind: x.kind ?? null });
   }
@@ -42,7 +51,7 @@ export async function machineSessions(argv: string[] | null, env: Record<string,
       const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, limit(8000));
       const [out] = await Promise.all([new Response(p.stdout as any).text(), p.exited]); clearTimeout(t);
       const r = p.exitCode === 0 ? parseAgents(out) : null;
-      if (r) return r;
+      if (r) return r.filter((f) => !helperByFile(loginDir, f));
     } catch {}
   }
   let names: string[] = []; try { names = readdirSync(join(loginDir, "sessions")).filter((n) => /^\d+\.json$/.test(n)); } catch { return null; }
