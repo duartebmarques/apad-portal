@@ -3659,12 +3659,13 @@ async function parallelPhase() {
   check("parallel: this computer's sessions from `claude agents --json`; if it fails, from Claude Code's session list (running ones only); nothing to read → unknown (D97)",
     viaCmd?.length === 1 && viaCmd[0].pid === 77 && viaFiles?.length === 1 && viaFiles[0].sessionId === "live" && none === null, JSON.stringify([viaCmd, viaFiles, none]));
   // a helper a session starts (`claude -p`: a review, say) is listed as "interactive"; how it was started stands in its file alone
+  // numbers no system gives: a small one lives on some computers, and would be a running session
   const helpers = join(d, "helpers.ts"), file = (pid: number, x: object) => writeFileSync(join(login, "sessions", `${pid}.json`), JSON.stringify({ pid, cwd: proj, kind: "interactive", ...x }));
-  writeFileSync(helpers, `console.log(JSON.stringify([[81, "cli"], [82, "review"], [83, "sdk"], [84, "later"]].map(([pid, sessionId]) => ({ pid, cwd: ${JSON.stringify(proj)}, kind: "interactive", sessionId }))))`);
-  file(81, { sessionId: "cli", entrypoint: "cli" }); file(82, { sessionId: "review", entrypoint: "sdk-cli" }); file(83, { sessionId: "sdk", entrypoint: "sdk-ts" }); file(84, { sessionId: "earlier", entrypoint: "sdk-cli" });
+  writeFileSync(helpers, `console.log(JSON.stringify([[99999981, "cli"], [99999982, "review"], [99999983, "sdk"], [99999984, "later"]].map(([pid, sessionId]) => ({ pid, cwd: ${JSON.stringify(proj)}, kind: "interactive", sessionId }))))`);
+  file(99999981, { sessionId: "cli", entrypoint: "cli" }); file(99999982, { sessionId: "review", entrypoint: "sdk-cli" }); file(99999983, { sessionId: "sdk", entrypoint: "sdk-ts" }); file(99999984, { sessionId: "earlier", entrypoint: "sdk-cli" });
   const seen = await machineSessions([process.execPath, helpers], process.env as any, login); writeFileSync(join(login, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, cwd: other, kind: "interactive", sessionId: "live", entrypoint: "sdk-cli" })); const seenFiles = await machineSessions(null, process.env as any, login);
   check("parallel: a Claude Code that a program runs, such as a review a session starts, is no other session, in the command's list and in the files; one at a terminal is, also under a number a helper had before (D97)",
-    JSON.stringify(seen?.map((f) => f.pid)) === "[81,84]" && seenFiles?.length === 0, JSON.stringify([seen, seenFiles]));
+    JSON.stringify(seen?.map((f) => f.pid)) === "[99999981,99999984]" && seenFiles?.length === 0, JSON.stringify([seen, seenFiles]));
   // another device: the server's branch moved while a session was open, not by a push from here
   const up = join(d, "up.git"), a = join(d, "a"), b = join(d, "b");
   G(d, "init", "-q", "--bare", up); G(d, "clone", "-q", up, a); writeFileSync(join(a, "f"), "1"); G(a, "add", "-A"); G(a, "commit", "-qm", "1"); G(a, "push", "-q", "-u", "origin", "HEAD:main"); G(a, "branch", "-q", "--set-upstream-to=origin/main");
