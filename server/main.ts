@@ -42,6 +42,7 @@ import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
 import { NOTES_FIX, SAY_MAX, sayText } from "./say";
+import { Fixes, kinds } from "./fixes";
 import { startKeeper } from "./runtimes";
 import { awaitStart, endStart, noteStart, startGuard } from "./startwait";
 import { TASKS, taskList } from "./tasks";
@@ -441,7 +442,7 @@ setInterval(() => { if (sessions.pollUsage() | +usage.pollMachine(claudeDir(cfg)
 setInterval(() => sessions.pollTurns(), 1000); // D131: working, waiting for an answer, finished
 setInterval(() => { if (eventSockets.size) void work.tick((p) => (projects.resolve(p) ? workWho(p) : null), (path) => broadcast({ type: "work", path }), new Set([...eventSockets].flatMap((w) => w.data.work ?? []))).catch((e) => console.error("apad: work:", (e as Error).message)); }, 1000); // D139 (d)
 // D111: a session's Claude Code finished its turn (its Stop hook) → every open page plays the done sound, when on; not while helpers work on (D131 g)
-setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound && !d.goesOn) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); void sessions.readTitles(d.id); const of = sessions.sessions.get(d.id); if (of) { looks.soon(of.meta.path); if (of.meta.workTask === NOTES_FIX && !d.goesOn) notes.solved(of.meta.path, true); } const at = (cfg.projectBackup || cfg.penpotToken) && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) { if (cfg.projectBackup) backupSoon(at.path); penpot.look(at.path, d.id); } } }, 1000); // D123 S8: a turn's end also collects its fault folder
+setInterval(() => { for (const d of sessions.pollDone()) { if (cfg.doneSound && !d.goesOn) broadcast({ type: "done", id: d.id, at: d.at }); collectFaults(d.id); void sessions.readTitles(d.id); const of = sessions.sessions.get(d.id); if (of) { looks.soon(of.meta.path); if (!d.goesOn) fixes.ended(of, true); } const at = (cfg.projectBackup || cfg.penpotToken) && projects.resolve(sessions.sessions.get(d.id)?.meta.path); if (at) { if (cfg.projectBackup) backupSoon(at.path); penpot.look(at.path, d.id); } } }, 1000); // D123 S8: a turn's end also collects its fault folder
 // Artifact copies: the sessions' PostToolUse hook hands each artifact publish over in <usage dir>/<id>.artifacts/; the
 // copy goes to the private repository (created private on first need with the settings' GitHub token, else the GitHub
 // CLI's); copies recorded earlier and not yet sent go at start.
@@ -455,6 +456,11 @@ const notes = new NotesPortal({ may: () => safety.may("notes"), yes: (login) => 
   projects: () => noteHomes(projects.names()).filter((p) => DEV || !samePath(p.path, APAD_DIR)), resolve: (p) => { const r = projects.resolve(p) ?? noteHomes(projects.names()).find((x) => x.path === p); return r && (DEV || !samePath(r.path, APAD_DIR)) ? r : null; }, push: (s) => { if (s.signin === "settings" && s.trouble?.kind === "signin") void account.look(savedGithub()); broadcast({ type: "notes", notes: s }); safetySoon(); }, told: () => safetySoon(),
   ...(testSwitch("APAD_TEST_GH") ? { gh: testSwitch("APAD_TEST_GH") === "none" ? null : [testSwitch("APAD_TEST_GH")!] } : {}) });
 notes.start();
+/** D124: opening a project brings its rules files up to date first (a lookup when nothing changed; an update that takes longer than 15 s goes on
+ *  while the session starts). */
+const freshRules = async (p: { path: string; name: string }) => { if (!holdsOwnPointers(p.path)) await Promise.race([pu.refresh({ name: p.name, path: p.path }, { auto: cfg.updateRules }).catch(() => null), Bun.sleep(15_000)]); };
+// Fix it: a press starts a session that knows the problem
+const fixes = new Fixes({ kinds: kinds({ notes }), sessions, safe: SAFE, hide: (t) => redact(t, logSecrets()), ready: freshRules });
 // D138: one yes for the four parts; each answer stands where its part keeps it
 const COPIES_OFFLINE = /could not be reached|did not answer in time/, copiesOffline = () => backups.all().some((v) => v.state === "waits" && COPIES_OFFLINE.test(v.why ?? ""));
 const safety: Safety = new Safety({ state: STATE, safe: SAFE, unused: () => (account.waits() ? unusedSignIn() : account.unsaid),
@@ -542,7 +548,7 @@ setInterval(() => { if (!reporter.outboxEmpty()) void reporter.tick({ outbox: tr
 // and by one slow timer for all sessions as the fallback (nothing to do while no session has a folder)
 const faultSeen = new Set<string>();
 function collectFaults(id: string) { if (collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen)) kickReports(); }
-sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); if (s.meta.exitCode === 0) void account.look(savedGithub(), true); void account.ready(); broadcast({ type: "config", info: configInfo() }); signInCounts(); } notes.sessionEnded(s.id); if (s.meta.workTask === NOTES_FIX) notes.solved(s.meta.path); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
+sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); if (s.meta.exitCode === 0) void account.look(savedGithub(), true); void account.ready(); broadcast({ type: "config", info: configInfo() }); signInCounts(); } notes.sessionEnded(s.id); fixes.ended(s, false); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
 setInterval(() => { for (const id of sessions.faultDirs) collectFaults(id); }, Number(process.env.APAD_FAULT_POLL_MS) || 10_000).unref?.();
 // S10 (G8): at most 10 portal errors a minute are taken
 const clientFaults: number[] = [];
@@ -1260,9 +1266,7 @@ async function api(req: Request, url: URL): Promise<Response> {
         }
         return json({ argv, line: argv.map((x, i) => (argv[i - 1] === "--settings" ? "'<APAD status-line settings>'" : shellQuote(x))).join(" "), short: short.join(" ") });
       }
-      // D124: opening a project brings its rules files up to date first (a lookup when nothing changed; an update that
-      // takes longer than 15 s goes on while the session starts)
-      if (!holdsOwnPointers(path)) await Promise.race([pu.refresh({ name: proj.name, path }, { auto: cfg.updateRules }).catch(() => null), Bun.sleep(15_000)]);
+      await freshRules({ name: proj.name, path });
       // D139 (e): two pages that answer the same task at once get one session (nothing is awaited between this look and the start)
       const there = mode === "new" && opts.workTask ? [...sessions.sessions.values()].find((x) => x.running && x.meta.workTask === opts.workTask && samePath(x.meta.path, path)) : null; if (there) return json({ session: there.info(), created: false });
       const s = sessions.create(opts);
@@ -1273,6 +1277,7 @@ async function api(req: Request, url: URL): Promise<Response> {
       return startError(e);
     }
   }
+  if (p === "/api/fix" && req.method === "POST") { try { const r = await fixes.press(await body(req)); return json(r.body, r.status); } catch (e) { return startError(e); } }
   const rr = p.match(/^\/api\/sessions\/([0-9a-f-]{36})\/retry-reduced$/);
   if (rr && req.method === "POST") {
     const b = (await body(req)) ?? {};

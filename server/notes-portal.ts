@@ -247,10 +247,19 @@ export class NotesPortal {
     const files = f.left.filter((l) => FIXED.has(l.kind)).map((l) => ({ kind: l.kind as FixKind, path: hide(l.path), ...(l.line ? { line: l.line } : {}), ...(l.lines ? { lines: l.lines } : {}) })), held = (r?.held ?? []).map(hide), failed = r?.why && !held.length && !this.trouble && !this.quick.unheard ? hide(messageOf(r.why)) : "", memory = m && (m.held.length || m.doubt) ? { folder: m.from, files: m.held.map(hide), doubt: m.doubt } : undefined;
     return files.length || held.length || failed || memory ? { files, held, failed, ...(memory && { memory }) } : null;
   }
-  /** The first message of that session, of the folder as it is now. */
+  /** The project whose notes are at `path`, as listed; a main checkout counts through its worktree. */
+  home(path: string): Listed | null { return this.o.resolve(path); }
+  /** All of that in a project's folder as it is now, with what stayed in Claude's own memory; null = nothing to put right. */
+  async problems(p: Listed): Promise<{ wrong: NotesWrong; memory: ReturnType<typeof leftBehind> } | null> {
+    if (!this.available || !this.s.on) throw Object.assign(new Error("Private notes are off."), { status: 409 }); if (!this.lookedAt) await this.look();
+    await this.look([p]); const memory = this.remembers ? leftBehind(p.path) : null, wrong = this.wrong(p, memory); if (wrong?.memory && memory) wrong.memory.lines = linesHeld(memory.from, memory.held, this.judges(p, memory.from).secret); this.changed(); return wrong && { wrong, memory };
+  }
+  /** A session is told of these: what stayed in Claude's memory counts as looked through once its turn has ended (`solved`). */
+  mending(path: string, { memory: m }: { memory: ReturnType<typeof leftBehind> }) { if (m && (m.doubt || m.held.length)) this.unsure.set(path, m); }
+  /** The first message of that session. */
   private async fixing(b: any): Promise<Reply> {
-    const p = this.o.resolve(b.project); if (!p) return no(403, "This folder is not one of the projects in your projects folders (APAD menu → Settings).");
-    await this.look([p]); const m = this.remembers ? leftBehind(p.path) : null, w = this.wrong(p, m); if (w && m && (m.doubt || m.held.length)) this.unsure.set(p.path, m); if (w?.memory && m) w.memory.lines = linesHeld(m.from, m.held, this.judges(p, m.from).secret); this.changed(); return w ? { status: 200, body: { say: fixNotes(w), task: NOTES_FIX } } : no(409, "There is nothing left to put right in this project.");
+    const p = this.home(b.project); if (!p) return no(403, "This folder is not one of the projects in your projects folders (APAD menu → Settings).");
+    const f = await this.problems(p); if (!f) return no(409, "There is nothing left to put right in this project."); this.mending(p.path, f); return { status: 200, body: { say: fixNotes(f.wrong), task: NOTES_FIX } };
   }
   /** A session that puts a project's notes right ended its turn (`turn`), or itself: the page says what is left, and the project syncs with the next step, also after
    *  failures. What Claude remembered in a folder that may be another project's too counts as looked through after a turn, as the files were when the session was told of them. */

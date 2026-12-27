@@ -12,3 +12,5 @@ Done-when:
 ## Log
 - 2026-12-27: decided and written.
 - 2026-12-27: designed in 12 steps, after the texts of apad-words.md; the instructions file decided (Constraints).
+- step 1 built: the lint fails for a text that sends the person to a session, but for the 29 places on the list `SENT` in `tools/text-rules.ts` (26 get a button, 3 stay with their reason); it reads every file of the server now, not nine.
+- step 2 built: `server/fixes.ts`, `POST /api/fix`, the shared rules `fixRules`, private notes on it, `tools/fix-test.ts` (phase `fix`). On the way: the first message could pass 4,000 characters although it would fit; mended (`fixNotes`). Seen to fail with each of 13 planted faults. No library or outside API used. Not run: Windows, the browser checks, the whole selftest.

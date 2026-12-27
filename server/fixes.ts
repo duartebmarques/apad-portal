@@ -1,0 +1,70 @@
+// "Fix it": the one way in which a press solves a problem that APAD names. A table holds the kinds; a press looks at the facts anew,
+// words them for a session and starts it, or shows the one that is at it already. The page sends only the kind and the folder, never the
+// words. A state that names a problem carries `fix`: the id of its kind, which is also what its session is told by (`workTask`). The
+// problem is gone when the module that found it finds nothing more, never because a session says so.
+import { fixNotes, NOTES_FIX } from "./say";
+import type { NotesPortal } from "./notes-portal";
+import type { Session, SessionManager } from "./sessions";
+import { samePath } from "./paths";
+
+export interface Place { path: string; name: string }
+export interface Kind<F = any> {
+  /** `apad:…`: no file can have it as its name on every system, so no task of a project is called so */
+  id: string;
+  /** the session's name */
+  label: string;
+  /** where the session works; null = no such folder in the user's list */
+  place(at: string | null): Place | null;
+  /** the facts of this moment; null = nothing to solve. Refuses with an error that has a `status` */
+  look(p: Place): Promise<F | null>;
+  /** the first message (server/say.ts, at most SAY_MAX); `busy`: APAD knows of a session that works in this folder right now */
+  say(f: F, busy: boolean): string;
+  /** a session was started with these facts */
+  told?(p: Place, f: F): void;
+  /** its session ended a turn (`turn`) or itself: look anew and give the page the state */
+  after?(p: Place, turn: boolean): void;
+}
+export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved"> }
+type NotesFacts = NonNullable<Awaited<ReturnType<NotesPortal["problems"]>>>;
+export const kinds = (d: Parts): Kind[] => [
+  { id: NOTES_FIX, label: "Fix private notes", place: (at) => (at === null ? null : d.notes.home(at)), look: (p) => d.notes.problems(p), say: (f) => fixNotes(f.wrong), told: (p, f) => d.notes.mending(p.path, f), after: (p, turn) => d.notes.solved(p.path, turn) } satisfies Kind<NotesFacts>,
+];
+
+interface Deps {
+  kinds: Kind[]; sessions: Pick<SessionManager, "create" | "turnBusy"> & { sessions: ReadonlyMap<string, Session> }; safe: boolean;
+  /** what looks like a key, or is a saved one, taken out of a message */ hide: (t: string) => string;
+  /** what goes before a session starts in a project (its rules files, D124) */ ready: (p: Place) => Promise<unknown>;
+}
+interface Reply { status: number; body: any }
+const no = (status: number, error: string, more: object = {}): Reply => ({ status, body: { error, ...more } });
+
+export class Fixes {
+  private byId: Map<string, Kind>;
+  constructor(private d: Deps) { this.byId = new Map(d.kinds.map((k) => [k.id, k])); }
+  /** What the session is told of these facts. */
+  message(k: Kind, f: unknown, busy = false): string { return this.d.hide(k.say(f, busy)); }
+  /** The newest session that solves this there. */
+  private at(id: string, path: string): Session | undefined {
+    return [...this.d.sessions.sessions.values()].filter((s) => s.running && s.meta.workTask === id && samePath(s.meta.path, path)).reduce<Session | undefined>((a, s) => (a && a.meta.startedAt > s.meta.startedAt ? a : s), undefined);
+  }
+  /** The session a press shows; `again` = the one the page saw: with its turn over it is done with, and a new one is told of what is left. */
+  private shown(id: string, path: string, again?: string): Session | undefined {
+    const s = this.at(id, path); return s && s.id === again && s.turn?.s !== "work" && s.turn?.s !== "ask" ? undefined : s;
+  }
+  /** POST /api/fix {kind, project?, again?, cols?, rows?} */
+  async press(b: any): Promise<Reply> {
+    if (!b || typeof b !== "object") return no(400, "APAD could not read this request.");
+    const k = typeof b.kind === "string" ? this.byId.get(b.kind) : undefined; if (!k) return no(400, "kind must name a problem that APAD can solve.");
+    for (const x of ["project", "again"]) if (b[x] != null && typeof b[x] !== "string") return no(400, `${x} must be a string`);
+    if (this.d.safe) return no(409, "APAD runs in safe mode. Put your settings right first (APAD menu → Settings).");
+    const p = k.place(b.project ?? null); if (!p) return no(403, "This folder is not one of the projects in your projects folders (APAD menu → Settings).");
+    const seen = this.shown(k.id, p.path, b.again); if (seen) return { status: 200, body: { session: seen.info(), created: false } };
+    await this.d.ready(p); const f = await k.look(p); if (!f) return no(409, "This is solved already.", { solved: true });
+    // nothing is awaited from here to the start: two pages that press at once get one session
+    const there = this.shown(k.id, p.path, b.again); if (there) return { status: 200, body: { session: there.info(), created: false } };
+    const s = this.d.sessions.create({ path: p.path, name: p.name, cols: b.cols, rows: b.rows, mode: "new", label: k.label, say: this.message(k, f, !!this.d.sessions.turnBusy(p.path)), workTask: k.id });
+    k.told?.(p, f); return { status: 201, body: { session: s.info(), created: true } };
+  }
+  /** A session ended a turn (`turn`), or itself. */
+  ended(s: Session, turn: boolean) { this.byId.get(s.meta.workTask ?? "")?.after?.({ path: s.meta.path, name: s.meta.name ?? "" }, turn); }
+}
