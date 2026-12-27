@@ -1289,8 +1289,8 @@
     if (!p) return { head: "Start with your first project", say: "A project is a folder that APAD works in. Make one, and its first session opens.", does: "New project", go: () => newProject(), have: true };
     const own = lastSessions.filter((s) => s.mode !== "task" && pkey(s.path) === pkey(p.path) && (s.running || s.canResume)).sort((a, b) => Number(b.running) - Number(a.running) || b.startedAt.localeCompare(a.startedAt))[0];
     if (!own) askTalk(p); const talk = own || (lastTalk.id && lastTalk.key.startsWith(`${p.path} `) ? lastTalk : null), was = `Last time you were in ${p.name}`, title = talk && talk.title;
-    if (!talk) return { head: "Nothing needs you", say: p.last ? `${was}.` : `No session yet. Start one in ${p.name}, or choose another project.`, does: "New session there", go: () => startSession(p) };
-    return { head: "Nothing needs you", say: title ? `${was}: ${title}${/[.?!…]$/.test(title) ? "" : "."}` : `${was}.`, does: own && own.running ? "Open" : "Open project", go: () => (own && own.running ? attach(own) : panel.project(p.path)) }; // never resumed by itself: a new session costs less than an old conversation read again
+    if (!talk) return { head: "No session waits for you", say: p.last ? `${was}.` : `No session yet. Start one in ${p.name}, or choose another project.`, does: "New session there", go: () => startSession(p) };
+    return { head: "No session waits for you", say: title ? `${was}: ${title}${/[.?!…]$/.test(title) ? "" : "."}` : `${was}.`, does: own && own.running ? "Open" : "Open project", go: () => (own && own.running ? attach(own) : panel.project(p.path)) }; // never resumed by itself: a new session costs less than an old conversation read again
   }
   /** the last conversation of the project one was in last, asked for once for each time it changed */
   async function askTalk(p) {
