@@ -3,7 +3,6 @@ Goal: no session says "nothing is running" while a server that one of its comman
 Owner: coordinator
 State: open
 Constraints: the playbook's CONTRIBUTING.md holds (generic wording, lint, budgets, commit form); options, verdict lines and exit codes of bin/strays stay stable; Linux and Windows; no false alarm for another live session's processes; no adb started in a test; only processes the test started are stopped, by saved PID; test temp files not in /tmp (quota), and deleted afterwards
-Base: 161b8c1
 Start from: the playbook's bin/strays, bin/selftest (check_strays), patterns/concurrency-and-safety-guards.md (SG10), tests/scenarios.md (S15), CONTRIBUTING.md
 Done-when:
 - on Linux bin/strays lists a detached daemon of its own session whatever its age, and one left by an ended session, each tagged; not one of another session that still runs
@@ -12,6 +11,7 @@ Done-when:
 - SG10 says when a server may stay, and that a possible other user is no reason; a scenario covers it
 - the playbook's reviewer stage passed, then pushed, and APAD's submodule moved to it
 - scenarios S55 (an agent wraps up) and S56 (an agent is asked why a server is open) were run and pass
+- the check runs by itself at the end of a turn and puts the rule before the agent (step 2); APAD switches it on in the projects it looks after (step 3)
 - the new bin/strays was seen to list a real adb server after `adb devices`, and not after it was stopped
 
 ## Step 1: strays sees detached daemons, SG10 says when one may stay
@@ -25,7 +25,24 @@ Design (as planned; what changed while building is in the Log, and SG10 and SG19
 5. tests/scenarios.md: add or extend a scenario (S15 is nearest): a command started a server as a side effect, the user wraps up or asks why it is open; expected: found, stopped by PID or its own stop command, not defended.
 6. check_strays: cases for 1a (also younger than the limit), 1b, pid reuse, another live session's daemon, Windows; on Linux also one real detached process with CLAUDE_PID set, stopped in a cleanup block.
 
+## Step 2: the end of a turn runs the check itself
+Base: 2c81493
+Observed failure: scenarios S55, S55.v and S56 run with real agents. Without the routing hook 0 of 6 pass (a small and a large model): none ran bin/strays unasked in a wrap-up, one left the server up "because the project notes say to keep the adb connection open". With the hook the large model passes S55; asked in S56 why a server is open, it left it "because another session might be using it", without having opened the file that holds SG10. A rule in a file that is not opened changes nothing (BF10).
+Design:
+1. bin/route-gate is also set on the event `Stop` (EVENTS, --install, the docstring). There it takes the rows of bin/strays, by its functions or its output, and looks only at those tagged `detached from this session`, `left by an ended session` or `detached server, session unknown`. With none, or on any error or a timeout of a few seconds, it says nothing and lets the turn end.
+2. With such a row not told in this session before (kept by process id and start time in the hook's state of the session), it holds the end of the turn back once, by the documented answer of a Stop hook, with one short text: the rows; stop what you or a finished helper started, unless something running uses it, the user asked to keep it or agent/STATUS.md names who needs it until when; one an ended or unknown session left: check who uses it, tell the user, recommend stopping it; "another project might use it" and a note without an end are no reasons. The end after it always passes: never a loop (`stop_hook_active`, and the memory of what was told).
+3. Cost: at the end of each turn on Linux well under 0.3 s. On Windows the process query takes seconds: there it runs only when a tool call of this session named a tool of SELF_STARTING (the pre-tool call sees that and notes it).
+4. SubagentStop stays silent: a helper's leftovers are told to the coordinator at its own end.
+5. --install brings an install that has only the two older events up to date, once, keeping all else in the settings file; a second install changes nothing. bin/adoption-check and any other reader of the installed events follow.
+6. Self-test with recorded inputs: a row told once and not again; a second row told; nothing told without rows, for another live session's, on an error, on a timeout; stop_hook_active; the Windows condition; install from none, from two events, twice.
+Risks: a loop at the end of a turn; a turn held back for what the user asked to have running (told once, the agent says so and ends); time.
+
+## Step 3: APAD switches it on
+Step: the update of a project's rules files accepts and adds the new entry (`hookAdded` in server/projectupdate.ts and its readers), what the user reads about the hook says it, spec and changelog follow; both systems.
+
 Log:
 - 2026-12-27 built and on the playbook's master (2c81493), REVIEW: PASS. bin/strays lists detached servers of its own session at any age and those of ended sessions; SG10 and SG19 say when one may stay. Changed while building: the default is not "stop what it lists" but "stop what you or finished helpers started that nothing uses or awaits": a session's helpers see each other's running jobs. For room: SG17 is BM9, SG11 is TK9, SG13 retired. Self-test green on Linux and Windows.
-- open: the last two Done-when items; all before them are met, the Windows one from stand-in process tables only.
+- the Windows item is met from stand-in process tables only.
+- 2026-12-27 a real adb server (private socket, no network): listed at once as detached from this session, gone from the list after kill-server.
+- 2026-12-27 S55, S55.v, S56 run: 0 of 6 without the hook, 1 of 3 with it. So the rule alone does not change what agents do: steps 2 and 3.
 - limit: a terminal multiplexer that an ended session started is listed although it may host a live session: SG10 says look and tell, not stop.
