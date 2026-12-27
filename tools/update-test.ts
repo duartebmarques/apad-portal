@@ -218,7 +218,7 @@ async function swapCases() {
     const said: unknown[] = [];
     const a1 = await api("/api/update?auto=1"); said.push(a1.j);
     check("github: the page opening is offered the newer release (D118), not only Check for updates", a1.status === 200 && a1.j.release?.state === "available" && a1.j.release.version === num, JSON.stringify(a1.j));
-    { const kept = await api("/api/update?auto=1"), told = [a1, kept].map((x) => [x.j.release?.date, x.j.release?.size, x.j.at]); check("github: the page is told the day of the newer release, the size of its package and when GitHub was asked, also from the answer that is kept", told.every((x) => x[0] === "2099-01-02" && x[1] === pkg.length && Math.abs(Date.now() - x[2]) < 3600e3) && Math.abs(told[0][2] - told[1][2]) < 60e3, JSON.stringify(told)); }
+    { const kept = await api("/api/update?auto=1"), told = [a1, kept].map((x) => [x.j.release?.date, x.j.release?.size, x.j.at]); check("github: the page is told the day and time of the newer release, the size of its package and when GitHub was asked, also from the answer that is kept", told.every((x) => x[0] === "2099-01-02T03:04:05Z" && x[1] === pkg.length && Math.abs(Date.now() - x[2]) < 3600e3) && Math.abs(told[0][2] - told[1][2]) < 60e3, JSON.stringify(told)); }
     const c1 = await api("/api/update"); said.push(c1.j);
     check("github: Check for updates finds the newer release — its version and notes (plain text)", c1.status === 200 && c1.j.checkout === false && c1.j.release?.state === "available" && c1.j.text === `Version ${num} is available.` && c1.j.release.notes === "Shown as plain text: <b>not bold</b>.", JSON.stringify(c1.j));
     const d1 = await api("/api/update/release", "POST"); said.push(d1.j);

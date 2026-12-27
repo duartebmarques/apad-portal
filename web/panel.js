@@ -225,7 +225,7 @@ window.apadPanel = (app) => {
   }
   for (const k of ["todo", "done"]) $(`proj-tab-${k}`).onclick = () => { page.tab = k; draw(); };
   $("proj-tabs").addEventListener("keydown", (e) => { const to = { ArrowRight: 1, ArrowLeft: 1, Home: 0, End: 2 }[e.key]; if (to === undefined || lostSince) return; e.preventDefault(); page.tab = to === 0 ? "todo" : to === 2 ? "done" : page.tab === "todo" ? "done" : "todo"; draw(); $(`proj-tab-${page.tab}`).focus(); });
-  $("proj-settings").onclick = () => app.settings(page.path);
+  $("proj-settings").onclick = $("proj-others").onclick = () => app.settings(page.path);
   /** who asks elsewhere, above the page: one session is a press away, several are in the list */
   function asksElsewhere(ses) {
     const l = page && !lostSince ? ses.filter((x) => x.at.is === "asks" && !(app.project(x.s) && app.key(x.s.path) === app.key(page.path))) : [], n = [...new Set(l.map((x) => x.s.name))], b = $("proj-asks"); hide(b, !l.length); if (!l.length) return;
