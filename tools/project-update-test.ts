@@ -108,9 +108,9 @@ try {
     const keptSame = plan.groups.kept.every((i) => after.get(i.path) === before.get(i.path));
     const commitFiles = g(d, "show", "--name-only", "--format=", "HEAD").out.split("\n").filter(Boolean).sort();
     const tracked = [...changed].filter((f) => g(d, "check-ignore", "-q", "--", f).code !== 0).sort();
-    check(`${a}: before the update the state says what not updating costs (${e0.state})`, ["can-update", "needs-you"].includes(e0.state) && e0.counts.change > 0 && plain(e0), e0);
+    check(`${a}: before the update the state says what not updating costs`, ["can-update", "needs-you"].includes(e0.state) && e0.counts.change > 0 && plain(e0), e0);
     const onlyChoices = e.state === "needs-you" && plan.groups.choice.length > 0 && plan.groups.choice.every((i) => i.action === "choice");
-    check(`${a}: updated by itself (${e.state}${onlyChoices ? ": only its edited lines wait for a choice" : ""}); every other file and every own line of CLAUDE.md unchanged; the files kept as written are byte for byte the same`,
+    check(`${a}: updated by itself (at most its edited lines wait for a choice); every other file and every own line of CLAUDE.md unchanged; the files kept as written are byte for byte the same`,
       (e.state === "up-to-date" || onlyChoices) && untouched && inOrder && keptSame && plain(e), { e, untouched, inOrder, keptSame, userLines });
     check(`${a}: one commit on the same branch with exactly the files it changed (ignored ones left out), the tree clean, a backup ref of the commit before`,
       branch(d) === br0 && g(d, "rev-parse", "HEAD~1").out === h0 && JSON.stringify(commitFiles) === JSON.stringify(tracked) && g(d, "status", "--porcelain").out === ""

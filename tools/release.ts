@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { APAD_DIR, covered, kind, MANIFEST_NAME, programFiles, programList } from "../server/layout";
-import { isGreen } from "../server/devrecord";
+import { firstFailure, isGreen } from "../server/devrecord";
 import { parseRepoLink } from "../server/integrate";
 import { allReleaseTags, auth, latestTag, movedTo, pack, PAGE_ONLY, PKG_EXT, SUMS, unpack, type PkgFile } from "../server/release";
 import { CHANGELOG, compose, newestSection, nextVersion, notesOfFile, notesProblems, numberSection, repeated, sectionProblems } from "./release-notes";
@@ -52,7 +52,9 @@ if (notesFile && !existsSync(resolve(notesFile))) die(`the notes file ${notesFil
 if (git("status", "--porcelain", "--untracked-files=normal").out.trim()) die("the tree is not clean: commit or remove the changes first");
 const commit = git("rev-parse", "HEAD").out.trim();
 if (!git("branch", "-r", "--contains", "HEAD").out.split("\n").some((l) => l.trim().startsWith("origin/"))) die("HEAD is not on origin yet: push it first");
-if (!isGreen(resolve(APAD_DIR, git("rev-parse", "--git-common-dir").out.trim()), git("rev-parse", "HEAD^{tree}").out.trim())) die("HEAD has not passed the selftest (no green record for its tree): run ./apad selftest first");
+const greens = resolve(APAD_DIR, git("rev-parse", "--git-common-dir").out.trim()), headTree = git("rev-parse", "HEAD^{tree}").out.trim();
+if (!isGreen(greens, headTree)) die("HEAD has not passed the selftest (no green record for its tree): run ./apad selftest first");
+{ const f = firstFailure(greens, headTree); if (f) console.error(`release: passed on a rerun: ${f.failed.join("; ")}${f.log ? ` (output of the first failure: ${f.log})` : ""}`); } // D126: said, never a stop
 const link = parseRepoLink(git("remote", "get-url", "origin").out.trim());
 if (!("owner" in link)) die("origin is not a GitHub repository");
 const repo = `${(link as any).owner}/${(link as any).repo}`;
