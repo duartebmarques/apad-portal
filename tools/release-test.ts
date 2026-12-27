@@ -305,6 +305,8 @@ try {
     const wt = join(base, "green-wt"); g(T, "worktree", "add", "-q", "--detach", wt); writeFileSync(join(wt, "README.md"), "other\n"); g(wt, "commit", "-qam", "other"); recordGreen(wt, treeAt(wt));
     const other = rel("--dry-run", "--out", join(base, "n2b")); recordGreen(wt, treeAt(T)); const same = rel("--dry-run", "--out", join(base, "n2c"));
     check("release tool: a selftest passed in another worktree counts for exactly the tree it ran on", treeAt(wt) !== treeAt(T) && other.code === 1 && /green record/.test(other.j.error) && same.code === 0, JSON.stringify([other.j, same.j, same.err]));
+    recordGreen(wt, treeAt(T), { failed: ["a check that slipped"], log: "/kept/first.log" }); const again = rel("--dry-run", "--out", join(base, "n2d")); recordGreen(wt, treeAt(T));
+    check("release tool: a run that a rerun of its failed phases completed is taken, and what failed first is printed; after a whole pass nothing is", again.code === 0 && /^release: passed on a rerun: a check that slipped \(output of the first failure: \/kept\/first\.log\)$/m.test(again.err) && !/passed on a rerun/.test(same.err), JSON.stringify([again.j, again.err, same.err]));
     g(T, "worktree", "remove", "--force", wt); }
   writeFileSync(join(T, "README.md"), read(join(T, "README.md")) + "not committed\n");
   const n3 = rel("--dry-run", "--out", join(base, "n3")); g(T, "checkout", "--", "README.md");

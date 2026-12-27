@@ -1,6 +1,15 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD next
+A private note that cannot be sent no longer leaves you stuck.
+
+### Added
+- **Fix it:** when a private note cannot be sent, for example because it is too large, press *Fix it* under *Private notes*. A new session in that project solves it and asks you before anything could be lost.
+
+### After updating
+Nothing to do.
+
 ## APAD 1.4.2 (2026-12-26)
 New colours: dark blue in place of dark green and brown.
 

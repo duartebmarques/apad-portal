@@ -613,7 +613,10 @@ dialog#rules { width: min(680px, calc(100vw - 24px)); max-height: 90vh; overflow
 #menu .notes-row { display: flex; gap: 10px; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; text-align: left; padding: 8px 4px; }
 #menu .notes-row:hover { background: var(--hover); } #menu .notes-row:focus-visible { outline-offset: -2px; }
 .notes-l { min-width: 0; flex: 1; } .notes-l .notes-n, .notes-l .notes-meta { display: block; } .notes-chev { color: var(--dim); flex: none; }
-.notes-det { padding: 0 4px 10px; } .notes-det p.dim { margin: 0; }
+.notes-det { padding: 0 4px 10px; } .notes-det p.dim { margin: 0; } .notes-det > p { margin: 0 0 6px; } .notes-when { margin: 12px 0; } .notes-when:first-child { margin-top: 0; }
+.notes-act { margin: 10px 0 0; } .notes-act > span { display: block; margin-top: 6px; font-size: 13px; line-height: 18px; } .notes-act.notes-stop { margin-top: 28px; }
+/* a folded line's further lines, and what it holds, begin where its first word does */
+#menu #notes-sec details > summary { padding-left: 16px; text-indent: -16px; } .notes-left :is(details > p, .notes-line) { padding-left: 16px; }
 .notes-left { margin: 6px 0; } .notes-left details { padding: 0 10px; margin: 6px 0; }
 #menu .notes-left summary { color: var(--fg); padding: 4px 0; } .notes-left p { margin: 0; padding: 0 0 4px; color: var(--fg2); font-size: 12.5px; }
 .notes-name { margin: 12px 0; max-width: 24em; } #menu .notes-name label { color: var(--fg); font-size: 13px; margin-bottom: 4px; } #menu .notes-name input { font-size: 13.5px; padding: 7px 9px; }

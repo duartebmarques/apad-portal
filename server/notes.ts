@@ -34,7 +34,7 @@ import { MARKER, NOTES_REPO, findOrCreate, noAnswer, signIn, stillPrivate, whoam
 import type { Auth } from "./release";
 export { LOCAL_MAX_MS, MAX_NOTE, NET_MAX_MS, NET_STALL_S } from "./notegit";
 import { localValues, Scanner } from "../tools/leak-check";
-import { memoryHolds } from "./memory-secrets";
+import { memoryLines, wholeKeys } from "./memory-secrets";
 
 export const ATTRIBUTES = "* -text\nlog.md merge=union\n*.log.md merge=union\n";
 // the default ignore file (a folder of large or generated files is added to it by hand before the first sync; nested
@@ -67,7 +67,7 @@ export interface Ctx {
 }
 export type LeftKind = "secret" | "link" | "repository" | "big" | "name" | "case" | "unreadable" | "listed" | /** Claude's memory, which the user chose to leave out */ "memory-out";
 /** A file that is not sent, and why; `line` = where a secret seems to be (never its value). */
-export interface Left { path: string; why: string; kind: LeftKind; line?: number; /** (listed, link) another device changed it, or something under it, since this one leaves it out: that is on GitHub and not taken over here */ elsewhere?: true }
+export interface Left { path: string; why: string; kind: LeftKind; line?: number; /** (secret) all such lines, where there are several */ lines?: number[]; /** (listed, link) another device changed it, or something under it, since this one leaves it out: that is on GitHub and not taken over here */ elsewhere?: true }
 /** account: signed in to GitHub as another account (`text` = its name) than the one private notes were turned on for. */
 export type Trouble = { kind: "account" | "offline" | "public" | "right" | "signin" | "gone" | "taken" | "git"; text: string; /** of `offline`: GitHub gave no answer at all, as without a network */ none?: true; /** of `account`, in the page's words: the one signed in now */ account?: string };
 /** What a call did, for a caller that shows it in its own words (the lines are the developer command's).
@@ -539,9 +539,9 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
   if (typeof off === "string") out.bad = off; else { for (const f of known) if (off.get(f)?.kind === "listed") out.listed.add(f); for (const f of past) if (off.has(f)) out.past.add(f); }
   const sc = new Scanner(c.apad, localValues(c.apad), []); // the guard's secret rules R1-R9 and this folder's secrets by value (not its home path: notes may name it)
   const noMemory = memoryOut(c), asSent = (rel: string) => { const e = index.get(rel), p = join(M, ...rel.split("/")); try { return !!e && lstatSync(p).isFile() && objectId("blob", readFileSync(p), e.id.length === 64 ? "sha256" : "sha1") === e.id; } catch { return false; } };
-  let saved: string[] | null = null; const seenCase = new Map<string, string>(), above = linkAbove(M), named = new Set<string>(), gone: Buffer[] = [];
+  let saved: string[] | null = null; const mine = () => saved ??= [...sc.values, ...knownSecrets(where(c.apad).state, where(c.apad).config), c.token ?? ""].filter((v) => v.length >= 8), seenCase = new Map<string, string>(), above = linkAbove(M), named = new Set<string>(), gone: Buffer[] = [];
   for (const { rel, o } of [...[...new Set(all)].map((rel) => ({ rel, o: undefined })), ...[...odd.values()].map((o) => ({ rel: o.rel, o }))].sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))) {
-    const left = (kind: LeftKind, why: string, line?: number, path = rel) => { named.add(path); out.left.push({ path, why, kind, ...(line ? { line } : {}) }); };
+    const left = (kind: LeftKind, why: string, line?: number, path = rel, lines: number[] = []) => { named.add(path); out.left.push({ path, why, kind, ...(line ? { line } : {}), ...(lines.length > 1 ? { lines } : {}) }); };
     const link = above(rel); if (link) { if (!named.has(link)) left("link", "a link", undefined, link); continue; } // the link is named, once
     if (out.listed.has(rel)) {
       left("listed", LISTED_WHY); continue;
@@ -562,9 +562,9 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
     if (!st.isFile()) { left("unreadable", "not a regular file"); continue; }
     if (st.size > MAX_NOTE) { left("big", `over 1 MB (${(st.size / 1048576).toFixed(1)} MB)`); continue; }
     const before = sc.findings.length;
-    let bytes: Buffer; try { bytes = readFileSync(p); bytes.toString("utf8").split(/\r?\n/).forEach((l, i) => sc.line(l, i + 1, rel)); } catch { left("unreadable", "could not be read"); continue; }
-    if (sc.findings.length > before) { const f = sc.findings[before]; left("secret", `looks like a secret (line ${f.line}, rule ${f.rule}); read it and remove the secret`, f.line); continue; }
-    if (UNDER_MEMORY.test(rel)) { saved ??= [...sc.values, ...knownSecrets(where(c.apad).state, where(c.apad).config), c.token ?? ""].filter((v) => v.length >= 8); const l = memoryHolds(bytes, saved); if (l) { left("secret", `looks like a password or key (line ${l}); read it and take it out`, l); continue; } } // Claude's own notes: nobody chose their words
+    let bytes: Buffer, text: string[]; try { bytes = readFileSync(p); text = bytes.toString("utf8").split(/\r?\n/); text.forEach((l, i) => sc.line(l, i + 1, rel)); } catch { left("unreadable", "could not be read"); continue; }
+    if (sc.findings.length > before) { const f = sc.findings[before]; left("secret", `looks like a secret (line ${f.line}, rule ${f.rule}); read it and remove the secret`, f.line, rel, wholeKeys(text, [...sc.findings.slice(before).map((x) => x.line), ...(UNDER_MEMORY.test(rel) ? memoryLines(bytes, mine()) : [])])); continue; }
+    if (UNDER_MEMORY.test(rel)) { const l = memoryLines(bytes, mine()); if (l.length) { left("secret", `looks like a password or key (line ${l[0]}); read it and take it out`, l[0], rel, l); continue; } } // Claude's own notes: nobody chose their words
     out.send.push(rel); if (hash) out.ids.set(rel, objectId("blob", bytes, hash)); if (isNote(rel) && !COPY.test(rel)) { out.notes++; out.bytes += st.size; }
   }
   if (typeof off !== "string") for (const f of out.past) { // named once, by the link or as the file in the listed folder

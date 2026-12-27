@@ -7,6 +7,15 @@ import { dirname, join } from "node:path";
  *  whichever checkout of the repository ran it, every checkout may commit and release that tree, and no other. */
 export const greenFile = (commonGitDir: string, tree: string) => join(commonGitDir, "apad-selftest", "green", tree);
 export const isGreen = (commonGitDir: string, tree: string) => /^[0-9a-f]{40,64}$/.test(tree) && existsSync(greenFile(commonGitDir, tree));
+/** What failed before a rerun of only the failed phases completed the run (D126): the checks, and the first run's output. */
+export interface FirstFailure { failed: string[]; log: string | null }
+/** The same, from the green record of a tree; null = a whole run passed on it at once, or it has no record. */
+export function firstFailure(commonGitDir: string, tree: string): FirstFailure | null {
+  if (!isGreen(commonGitDir, tree)) return null;
+  const text = readFileSync(greenFile(commonGitDir, tree), "utf8").trim(); if (!text) return null;
+  try { const j = JSON.parse(text); if (Array.isArray(j?.failed)) return { failed: j.failed.map(String), log: typeof j.log === "string" ? j.log : null }; } catch {}
+  return { failed: ["(the record of what failed first cannot be read)"], log: null };
+}
 
 /** The copy of the playbook's own files that stands in for it where the submodule is not checked out (hosted runs). */
 export const FIXTURE = "server/fixtures/playbook";
