@@ -4,10 +4,10 @@
 import "./help";
 import { checker } from "./suite";
 import { until } from "./wait";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, resolve, join } from "node:path";
-import { beginRerun, codeKey, completeRerun, keepOutput, record, resultFor, storeOf, treeOf } from "./commit-gate";
+import { beginRerun, codeKey, completeRerun, keepOutput, record, recordGreen, resultFor, storeOf, treeOf } from "./commit-gate";
 import { isDoc } from "./doc-limits";
 import { FIXTURE, firstFailure, isGreen } from "../server/devrecord";
 import { quietNetSelf } from "../server/os";
@@ -39,7 +39,7 @@ try {
     const f = join(src, "server", "selftest.ts"), t = readFileSync(f, "utf8"), was = "try { await run(); }";
     if (t.split(was).length !== 2) throw new Error("server/selftest.ts no longer holds its one run() call");
     writeFileSync(f, t.replace(was, `try { if (process.env.PLANT_KILL) { log("about to stop"); process.kill(process.pid, "SIGKILL"); } if (process.env.PLANT_EDIT) { mkdirSync(join(APAD_DIR, ".claude", "agents"), { recursive: true }); writeFileSync(join(APAD_DIR, ".claude", "agents", "x.md"), "x"); } const inp = (process.env.PLANT_IN ?? "").split(","), mute = (process.env.PLANT_MUTE ?? "").split(",");
-  for (const p of ["leak", "rules", "qc", "qd"]) if ((!ONLY || ONLY.has(p)) && !mute.includes(p)) await inPhase.run(p, async () => process.env.PLANT_BROKE === p ? check(p + ": the phase ran to the end", false) : check(((process.env.PLANT_OTHER ?? "").split(",").includes(p) ? "another in " : "planted in ") + p, !inp.includes(p)));
+  for (const p of ["leak", "rules", "qc", "qd"]) if ((!ONLY || ONLY.has(p)) && !mute.includes(p)) await inPhase.run(p, async () => process.env.PLANT_BROKE === p ? check(p + ": the phase ran to the end", false) : check(((process.env.PLANT_OTHER ?? "").split(",").includes(p) ? "another in " : "planted in ") + p + (process.env.PLANT_TIMED ? " in " + process.pid + ".5 ms" : ""), !inp.includes(p)));
   if (inp.includes("outside")) check("planted outside", false);
   if (process.env.PLANT_HOLD) { writeFileSync(process.env.PLANT_HOLD + ".here", ""); while (!existsSync(process.env.PLANT_HOLD)) await Bun.sleep(20); }
   if (process.env.PLANT_THROW) throw new Error("planted crash");
@@ -258,6 +258,7 @@ try {
       const named = (last(f.out).match(/`(?:\.\/apad|apad\.cmd) selftest ([^`]+)`/) ?? [])[1] ?? "", a = await cli(...named.split(" ")), c = await commit("feat: a slip", [], ag);
       check("one failed check in one phase, nothing changed: the last line of the failed run names `selftest --failed`, that command completes the run straight away, and the commit passes", f.code === 1 && named === "--failed" && a.code === 0 && /PASS — [^\n]*only the phases that failed before: qc\)[^\n]*completes the whole run/.test(a.out) && rec()?.result === "pass" && c.done && isGreen(gitDir, (await A("rev-parse", "HEAD^{tree}")).out.trim()), f.out + a.out + c.out);
     }
+    code(); await selftest(ag, { PLANT_IN: "leak", PLANT_TIMED: "1" }); { const k = await again({ PLANT_TIMED: "1" }); check("a check whose name holds a time or a count is known again in the rerun", k.code === 0 && greenNow(), k.out); }
     code(); await selftest(ag, { PLANT_IN: "leak" }); { const k = await again({ PLANT_OTHER: "leak" }), bad = k.code !== 1 || !/what failed first did not run again: planted in leak\. Run the whole selftest/.test(k.out) || greenNow() || rec()?.result !== "fail" ? k.out : "";
       code(); await selftest(ag, { PLANT_BROKE: "leak" }); const b = await again(); check("a rerun in which the check that failed did not run again completes nothing; a phase that broke off has no such check, and running to its end completes it", !bad && b.code === 0 && greenNow(), bad + b.out); }
 
@@ -280,6 +281,11 @@ try {
     { // an error at the end, and another checkout's failure at every moment of the completion
       const file = join(gitDir, "apad-green"), phases = { failed: ["gate"], passed: ["leak"], outside: [] }; code(); await selftest(ag, { PLANT: "1" }); const was = JSON.stringify(rec()); rmSync(file, { force: true }); mkdirSync(file); const k = await again(); rmSync(file, { recursive: true });
       check("an error while the completed run is recorded leaves the failure as it was and no green record", k.code === 1 && /is not completed/.test(k.out) && JSON.stringify(rec()) === was && !greenNow(), k.out + JSON.stringify(rec()));
+      { // a full disk takes no new file: the failure comes back as the very file it was
+        code(); const tree = treeOf(ag, true); record(ag, tree, "fail", ["planted check"], null, phases); const b = beginRerun(ag, tree), f = join(gitDir, "apad-selftest", `${codeKey(ag, tree)}.json`), id = statSync(f, { bigint: true }).ino, green = join(gitDir, "apad-selftest", "green"); let why = "";
+        renameSync(green, `${green}-kept`); writeFileSync(green, ""); try { if (!("why" in b)) completeRerun(ag, tree, b); } catch (e) { why = (e as Error).message; } finally { rmSync(green); renameSync(`${green}-kept`, green); }
+        check("an error after the failure was moved away puts back the same file, not a new one, which a full disk would not take", why !== "" && existsSync(f) && statSync(f, { bigint: true }).ino === id && rec()?.result === "fail" && !greenNow(), `${why} ${existsSync(f)}`);
+      }
       const bad: string[] = [], spawnSync = Bun.spawnSync; let landed = 0;
       for (let at = 1, more = true; more && at < 40; at++) {
         code(); twin(); const tree = treeOf(ag, true); if (treeOf(ag2, true) !== tree) { bad.push("not one tree"); break; }
@@ -291,6 +297,11 @@ try {
         if (more ? !why || now?.failed.join() !== "planted elsewhere" || green : why !== null || now?.result !== "pass" || !green) bad.push(`at ${at}: ${why} ${now?.result} ${now?.failed} green ${green}`);
       }
       check("a whole run in another worktree that fails at any moment of the completion decides: its failure stands, and the tree has no green record", !bad.length && landed > 2, `${landed} ` + bad.join(" || "));
+      { // the other checkout's whole run has just left its result, and writes its green record right before the completion compares the failure it moved away with the one it began from
+        code(); twin(); const tree = treeOf(ag, true); record(ag, tree, "fail", ["planted check"], null, phases); const b = beginRerun(ag, tree); let looked = 0, why: string | null = "why" in b ? b.why : "";
+        record(ag2, tree, "pass"); if (!("why" in b)) why = completeRerun(ag, tree, { first: b.first, get raw() { looked++; recordGreen(ag2, tree); return b.raw; } });
+        check("a whole run in another worktree that passed just before the completion keeps its result and the green record it still writes", looked === 1 && !!why && resultFor(ag2, tree)?.result === "pass" && isGreen(gitDir, tree), `${looked} ${why} ${resultFor(ag2, tree)?.result} green ${isGreen(gitDir, tree)}`);
+      }
       await A("worktree", "remove", "--force", ag2);
     }
     if (process.platform === "win32") { // another program holds the result; the first pause of the write is the event that makes it let go

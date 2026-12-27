@@ -3406,7 +3406,8 @@ let completes = "", exit = 0; // a `--failed` that completes nothing is no succe
 if (AGAIN) {
   const silent = [...ONLY!].filter((p) => !results.some((r) => r.phase === p));
   // what failed must have run again and passed; a check that only stands for a phase or suite that broke off has no passing form
-  const unseen = AGAIN.first.failed.filter((n) => !/\bran to (the|its) end$/.test(n) && !results.some((r) => r.name === n && r.ok)); let why = tree ? "" : "see the line above";
+  const plain = (n: string) => n.replace(/\d+(?:[.,]\d+)*/g, "#"); // a name may hold a time or a count
+  const unseen = AGAIN.first.failed.filter((n) => !/\bran to (the|its) end$/.test(n) && !results.some((r) => plain(r.name) === plain(n) && r.ok)); let why = tree ? "" : "see the line above";
   if (tree) try { why = silent.length ? `no check ran in ${silent.join(",")}` : unseen.length ? `what failed first did not run again: ${unseen.join("; ")}` : GATE!.completeRerun(APAD_DIR, tree, AGAIN) ?? ""; } catch (e) { why = (e as Error).message; }
   exit = why ? 1 : 0; completes = why ? `; the run that failed is not completed: ${why}. Run the whole selftest` : `; completes the whole run of ${AGAIN.first.at}, the record is green. Failed first: ${AGAIN.first.failed.join("; ")}${AGAIN.first.log ? ` (output: ${AGAIN.first.log})` : ""}`;
 } else if (MARK && !tree) rmSync(MARK, { force: true }); // it passed, on files that changed meanwhile: nothing against the code

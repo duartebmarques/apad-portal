@@ -14,7 +14,7 @@
 // HEAD's; what the selftest asks of documents (docProblems) is asked of the commit's own.
 // `--pushed-wip A..B` (run by the pre-push hook for main): exit 1 when the range holds a `wip:` commit.
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, resolve, join } from "node:path";
 import { renameOver, writeAtomic } from "../server/atomic";
@@ -162,17 +162,18 @@ export function completeRerun(dir: string, tree: string, r: Rerun): string | nul
   if (begunOn(dir, key).length) return "a newer whole run of this code has begun, and its result counts";
   const greens = [greenFile(gitPath(dir, "--git-common-dir"), tree), join(gitPath(dir, "--absolute-git-dir"), "apad-green")].map((p) => ({ p, was: read(p) }));
   try { renameOver(f, away); } catch (e) { return `the result it completes could not be taken (${(e as Error).message})`; }
-  let done = false;
+  let done = false, wrote = false;
   try {
     if (read(away) !== r.raw) return other;
     const { at, failed, log, phases } = r.first;
-    recordGreen(dir, tree, r.first);
+    wrote = true; recordGreen(dir, tree, r.first);
     done = put(JSON.stringify({ result: "pass", tree, at: new Date().toISOString(), failed: [], log: null, rerun: { at, phases: phases!.failed, failed, log } } satisfies Result) + "\n");
     return done ? null : other;
   } finally {
     if (!done) {
-      for (const { p, was } of greens) try { if (was === null) rmSync(p, { force: true }); else writeAtomic(p, was); } catch {} // one that cannot be written was not changed either
-      const old = read(away); if (old !== null) put(old); // not where another run's result stands by now
+      if (wrote) for (const { p, was } of greens) try { if (was === null) rmSync(p, { force: true }); else writeAtomic(p, was); } catch {} // one that cannot be written was not changed either. Not begun: what stands there is another run's
+      // back in its place, never over another run's result; the same file, as a full disk takes no new one (a disk without links does not have it twice)
+      try { linkSync(away, f); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST" && !existsSync(f)) { const old = read(away); if (old !== null) put(old); } }
     }
     try { rmSync(away, { force: true }); } catch {} // held for a moment (Windows): nothing reads it
   }
