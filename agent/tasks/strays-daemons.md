@@ -37,7 +37,17 @@ Design:
 6. Self-test with recorded inputs: a row told once and not again; a second row told; nothing told without rows, for another live session's, on an error, on a timeout; stop_hook_active; the Windows condition; install from none, from two events, twice.
 Risks: a loop at the end of a turn; a turn held back for what the user asked to have running (told once, the agent says so and ends); time.
 
+Added to step 2 after its review (1a5f913: 1 high, 3 medium, 3 low, all accepted):
+4. The end of a turn is held back only where a person reads the session. A run without one (a script, a scheduled job: the harness's own mark of how it was started, to be proven by a real run of both kinds) ends in silence, since the held turn's reply takes the place of its answer. An environment variable for tests alone lets the scenario harness, which runs without a person, switch it on.
+5. A program that hosts a live session (a harness among its descendants) is never told, own or not; bin/strays says so in its row.
+6. The text for own rows says "probably yours: first see what it is", and leaves alone a window, browser or terminal the user works in.
+7. One command line is told at most twice in a session, so that what another hook starts anew each turn does not hold back every turn, while a server started again after it was stopped is still told.
+8. A row an ended session left is told once a day on a machine, in whichever session ends a turn first, not in each session and project; its text has the same exceptions as own rows (something running uses it, the user asked to keep it, agent/STATUS.md names who needs it until when).
+9. The hook's rows hold the process id, age, tag, program name and the name of its script, no other arguments: a command line can hold a key.
+10. On Windows the note that a self-starting tool was named goes after two timeouts in a row too.
+
 ## Step 3: APAD switches it on
+Lands together with the submodule's move to step 2: before that APAD takes a settings file with the new entry for one changed by hand.
 Step: the update of a project's rules files accepts and adds the new entry (`hookAdded` in server/projectupdate.ts and its readers), what the user reads about the hook says it, spec and changelog follow; both systems.
 
 Added to step 2 after its first build (9abc577, ed79990):
