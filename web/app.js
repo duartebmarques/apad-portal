@@ -1275,7 +1275,7 @@
   }
 
   // the page with no session open: one sentence, one button. What asks comes first, what an error stopped next; else where one was last
-  let lastTalk = { key: "", title: "" }, restGoes = () => {};
+  let lastTalk = { key: "", title: "", id: "" }, restGoes = () => {};
   function restNow() {
     if (lastProjects === NOT_ASKED) return null;
     if (panel.isLost() && matchMedia("(max-width: 720px)").matches) return { head: lostWords[0], say: lostWords.slice(1).join(" ") };
@@ -1290,8 +1290,8 @@
   }
   /** the last conversation of the project one was in last, asked for once for each time it changed */
   async function askTalk(p) {
-    const key = `${p.path} ${p.last || 0}`; if (lastTalk.key === key || current) return; const old = lastTalk; lastTalk = { key, title: old.key.startsWith(`${p.path} `) ? old.title : "" };
-    try { const c = (await api(`/api/conversations?path=${encodeURIComponent(p.path)}&from=0`)).conversations[0]; if (lastTalk.key === key) { lastTalk = { key, title: (c && c.title) || "" }; renderHome(); } } catch {}
+    const key = `${p.path} ${p.last || 0}`; if (lastTalk.key === key || current) return; const old = lastTalk; lastTalk = { key, title: "", id: "", ...(old.key.startsWith(`${p.path} `) ? { title: old.title, id: old.id } : {}) };
+    try { const c = (await api(`/api/conversations?path=${encodeURIComponent(p.path)}&from=0`)).conversations[0]; if (lastTalk.key === key) { lastTalk = { key, title: (c && c.title) || "", id: (c && c.id) || "" }; renderHome(); } } catch {}
   }
   function renderHome() {
     if (current) return; const x = restNow(), text = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; }, go = $("rest-go"); $("rest").hidden = !x; if (!x) return;
