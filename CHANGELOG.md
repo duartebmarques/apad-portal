@@ -2,10 +2,11 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-Helpers that Claude starts are no longer taken for other sessions.
+Warnings about other sessions come only when somebody else really works in your project.
 
 ### Fixed
 - **Other sessions:** the note that another session works in your project no longer appears for helpers that one of your own sessions started.
+- **Your open sessions:** a project now lists them calmly, with *Open it*, and no longer as a warning.
 
 ### After updating
 Nothing to do.

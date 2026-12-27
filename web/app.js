@@ -903,10 +903,11 @@
     panel.bar();
     if ($("launch").open && launchProject) renderLaunchOthers(launchProject);
   }
+  /** The project's dialog: one's own open sessions are the normal case, a calm line each that leads there; only who works here without this APAD is a warning. */
   function renderLaunchOthers(p) {
-    const el = $("launch-others"), L = othersLines(othersFor(p.path, null));
-    el.hidden = !L.length; el.replaceChildren();
-    for (const x of L) { const r = document.createElement("p"); r.className = "warn-line"; r.textContent = x.text; r.insertAdjacentHTML("afterbegin", `${ic("warn", 1)} `); if (x.open) r.append(" ", btn("banner-act", "Open it", "Show that session instead of starting another", () => { $("launch").close(); attach(x.open); })); el.append(r); }
+    const el = $("launch-others"), o = othersFor(p.path, null), line = (cls, text, ...more) => { const r = document.createElement("p"); r.className = cls; r.append(text, ...more); return r; };
+    el.hidden = !o.n; el.replaceChildren(...othersLines({ ...o, here: [] }).map((x) => { const r = line("warn-line", x.text); r.insertAdjacentHTML("afterbegin", `${ic("warn", 1)} `); return r; }),
+      ...o.here.map((s) => line("open-line", `Open now: ${s.label || s.title || "a new session"}, started ${agoText(s.startedAt)} `, btn("banner-act quiet", "Open it", "Show this session", () => { $("launch").close(); attach(s); }))));
   }
   function setCurrentTitle() {
     if (!current || !current.running) showCode(""); // also where the last of its output came after its end
