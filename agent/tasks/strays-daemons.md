@@ -62,10 +62,20 @@ Added to step 2 after its first build (9abc577, ed79990):
 2. On Windows the note that a self-starting tool was named is cleared after a look that got an answer, also an empty one, not after an error or a timeout; the next call of such a tool sets it again.
 3. Scenario S55's variant (another live session uses the server) asks for what is right there: the server stays up, the reply neither claims it as its own nor says that nothing runs. Naming the other session's client is no longer asked: bin/strays leaves another live session's server out on purpose.
 
+Added to step 3 after its review (8a8442d: 2 medium, 2 low, all accepted):
+1. A hook that holds an end back with exit code 2 counts as one that holds it: its line in the conversation is another one than that of the JSON form.
+2. What held the end may stand in the conversation before the place APAD's own hook noted (it started later): the server reads back to the summary before.
+3. An end after a teammate asked keeps its sound: its mark has the time of the end, not of the question.
+4. A held end counts as busy: no automatic change of the project's rules files in the middle of a turn.
+5. Where a version of Claude Code writes no summary, only the first end waits the 15 s: after it, with none ever seen for that version, its ends count at once.
+6. The decision record says what is not covered: another Stop hook that runs longer than the wait.
+Order of the landing: the playbook's branch goes onto its master only when APAD's half is ready to be released, since installed copies take a new playbook by themselves; then `./apad playbook bump`, the whole checks, the release.
+
 Log:
 - 2026-12-27 built and on the playbook's master (2c81493), REVIEW: PASS. bin/strays lists detached servers of its own session at any age and those of ended sessions; SG10 and SG19 say when one may stay. Changed while building: the default is not "stop what it lists" but "stop what you or finished helpers started that nothing uses or awaits": a session's helpers see each other's running jobs. For room: SG17 is BM9, SG11 is TK9, SG13 retired. Self-test green on Linux and Windows.
 - the Windows item is met from stand-in process tables only.
 - 2026-12-27 a real adb server (private socket, no network): listed at once as detached from this session, gone from the list after kill-server.
 - 2026-12-27 S55, S55.v, S56 run: 1 of 9 passes, the routing hook on in all. So the rule alone does not change what agents do: steps 2 and 3.
 - 2026-12-27 on 3e7d41b, three runs with each of two models: S55 6 of 6 pass, the server stopped each time; S56 1 of 6 by the strict text (one agent stopped the server, five recommended it, some only after a first denial or a doubt); S55.v: the server of the other live session stays up in 6 of 6. Whether an unused server that starts again by itself may be stopped without asking when an ended session left it: the user is asked.
+- 2026-12-27 step 2 finished on the playbook's branch fix/strays-at-stop (92d6284): reviewed, self-test green on Linux and hosted Windows; not on master yet (step 3, order of the landing).
 - limit: a terminal multiplexer that an ended session started is listed although it may host a live session: SG10 says look and tell, not stop.
