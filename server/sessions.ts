@@ -11,7 +11,7 @@ import { constants as osConstants, homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { workDir, killTreeAsync, writeAtomic, ResizeSpare, startable, WIN } from "./os";
 import { fromError, logFault, noteFault, plainFault } from "./faults";
-import { testSwitch } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 import { apadPython } from "./python";
 import type { Config } from "./config";
 import { APAD_DIR, splitCommand } from "./config";
@@ -91,7 +91,7 @@ import { shownTitle } from "./hide";
 import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, limitReset, notesStartCommand, type UsageStore } from "./usage";
 import { HOOK_S, START_EVENTS } from "./notes-start";
 import type { NotesAt } from "./notes-portal";
-import { cut, limitOf, mayBeLimit, TURN_EVENTS, turnText, type Limit, type Turn } from "./turnmark";
+import { cut, endOf, HOOKS_MS, limitOf, mayBeLimit, TURN_EVENTS, turnText, type Limit, type Turn } from "./turnmark";
 
 export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean; /** events: the project whose work the page shows */ work?: string }
 type Viewer = ServerWebSocket<ViewerData>;
@@ -1154,11 +1154,24 @@ export class SessionManager {
   }
 
   /** D111: the running sessions whose Claude Code finished a turn since the last call, with when. `goesOn`: it is
-   *  not finished, helpers work on or one of them asks, teammates left out (D131 g; the hook writes the turn's mark before this one). */
+   *  not finished, helpers work on or one of them asks, teammates left out (D131 g; the hook writes the turn's mark before this one), or a hook held
+   *  that end back (j). An end of which that is not known yet comes with a later call. */
   pollDone(): { id: string; at: number; goesOn: boolean }[] {
     const out: { id: string; at: number; goesOn: boolean }[] = [];
-    for (const s of this.sessions.values()) { if (!s.running) continue; const at = this.usage.pollDone(s.id); if (at !== null) out.push({ id: s.id, at, goesOn: goesOn(this.usage.turn(s.id)) }); }
+    for (const s of this.sessions.values()) {
+      const at = s.running ? this.usage.pollDone(s.id, false) : null; if (at === null) continue;
+      const t = this.usage.turn(s.id), end = t ? this.endOf(s.id, t) : "ended";
+      if (end === "open" || (t?.s === "done" && t.what !== "error" && t.at > at)) continue; // the second: the mark is of a later end, whose own time is about to be written
+      this.usage.pollDone(s.id); out.push({ id: s.id, at, goesOn: end === "held" || goesOn(t) });
+    }
     return out;
+  }
+  private ends = new Map<string, { at: number; end: "ended" | "held" }>();
+  /** D131 (j): did that end of a turn hold? What is known once is not read again. */
+  private endOf(id: string, t: Turn): "ended" | "held" | "open" {
+    const known = this.ends.get(id); if (known?.at === t.at) return known.end;
+    const end = endOf(t, Date.now(), limit(HOOKS_MS)); if (end !== "open") this.ends.set(id, { at: t.at, end });
+    return end;
   }
 
   /** D131: one text of a session for a page: one line, what looks like a key hidden (set by the server, which knows the saved secrets). */
@@ -1168,8 +1181,9 @@ export class SessionManager {
     let any = false; const now = Date.now(), all = (x?: string[]) => x?.map((v) => this.hide(v));
     for (const s of this.sessions.values()) {
       if (!s.running || !s.turns) continue;
-      const t = this.usage.turn(s.id), old = s.turn;
-      if (t && t.at > (old?.at ?? 0)) {
+      const told = this.usage.turn(s.id), old = s.turn, fresh = !!told && told.at > (old?.at ?? 0), end = fresh && told.s === "done" ? this.endOf(s.id, told) : "ended";
+      const t: Turn | null = end === "held" ? { s: "work", at: told!.at, from: told!.from } : told; // the agent goes on
+      if (t && fresh && end !== "open") {
         s.turn = { ...t, text: all(t.text), choices: t.choices?.map((c) => all(c)!) }; s.limit = null;
         const said = ({ at, tool, agent, ...x }: Turn) => JSON.stringify(x); any ||= !old || t.s === "done" || said(s.turn) !== said(old);
       }
@@ -1237,7 +1251,7 @@ export class SessionManager {
     rmSync(join(this.screens, `${id}.bin`), { force: true });
     rmSync(this.promptFile(id), { force: true }); rmSync(join(this.state, "prompts", `${id}.settings.json`), { force: true });
     this.faultDirs.delete(id);
-    this.usage.forget(id);
+    this.usage.forget(id); this.ends.delete(id);
     this.changed();
     return true;
   }

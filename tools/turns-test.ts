@@ -1,5 +1,5 @@
 // bun tools/turns-test.ts [-v] — D131 what a session is doing (server/turnmark.ts, turnhook.ts), both systems, headless,
-// ~5 s: the rule after each hook event, the Claude Code versions that get the hooks, the hook programs themselves, and a
+// ~45 s: the rule after each hook event, an end of a turn that another hook holds back, the Claude Code versions that get the hooks, the hook programs themselves, and a
 // server that shows what a session's own hooks said. One line per check; selftest phase `turns` reads them.
 import "./help";
 import { checker } from "./suite";
@@ -7,13 +7,16 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { quietNetSelf, WIN } from "../server/os";
-import { limitOf, markTurn, nextTurn, readTurn, TURN_ERRORS, turnFile, turnsKnown, turnText, type Turn } from "../server/turnmark";
+import { endOf, HOOKS_MS, limitOf, markTurn, nextTurn, readTurn, TURN_ERRORS, turnFile, turnsKnown, turnText, type Turn } from "../server/turnmark";
 import { limitReset } from "../server/usage";
 import { sayText, takeOut } from "../server/say";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
 await quietNetSelf(); // D109
 
+/** What Claude Code 2.1.358 writes into a conversation's file once all Stop hooks have answered, as seen in a run with a hook that held the end back. */
+const line = (o: object) => `${JSON.stringify(o)}\n`, sum = (more = {}) => line({ type: "system", subtype: "stop_hook_summary", hookCount: 2, hookErrors: [], hookAdditionalContext: [], preventedContinuation: false, stopReason: "", ...more });
+const why = (hookEvent = "Stop") => line({ type: "attachment", attachment: { type: "hook_blocking_error", hookName: hookEvent, hookEvent, blockingError: { blockingError: "Still running: adb", command: "x" } } }), HELD = line({ type: "user", isMeta: true, message: { content: "Stop hook feedback:\nStill running: adb" } }) + why() + sum({ hookErrors: ["Still running: adb"] });
 const results: boolean[] = [];
 const check = checker("turns", results);
 /** Its sessions end first: a server ended hard on Windows leaves their programs running in the folder that is deleted next. */
@@ -74,6 +77,20 @@ try {
     check("a turn that ends while programs run beside it says how many, those that ended and helpers left out; the mark keeps it", left === "0 1 2 0 1" && kept === 1 && bad === undefined && nextTurn(end("Done.", [task("shell")]), "UserPromptSubmit", {}, 10)?.beside === undefined, JSON.stringify([left, kept, bad]));
     const over = [[task("teammate")], [task("teammate"), task("shell")], [task("teammate"), task("subagent")], [task("workflow")]].map((b) => (end("x", b).over ? 1 : 0)).join(""), asking = nextTurn({ s: "work", at: 1, from: 1 }, "PermissionRequest", { tool_name: "Bash", agent_id: "a1" }, 5)!, stops = (c: Turn, t: string) => nextTurn(c, "Stop", { background_tasks: [task(t)] }, 9), mate = stops(asking, "teammate")!, both = stops(mate, "subagent")!;
     check("where only teammates are listed as running the mark says that the turn itself is over, also while one of them asks; not where a helper works", over === "1100" && mate.s === "ask" && mate.at === 5 && mate.over === true && stops(asking, "subagent") === null && both.s === "ask" && !both.over, JSON.stringify([over, mate, both])); }
+  { // an end another hook holds back: the conversation's file says it, from where it ended when the hook ran
+    const f = join(base, "talk.jsonl"), old = HELD + line({ type: "assistant", message: { content: "Done." } }), t: Turn = { s: "done", at: 1000, log: { file: f, from: Buffer.byteLength(old) } };
+    const say = (more: string, now = 1001, turn = t) => { writeFileSync(f, old + more); return endOf(turn, now); };
+    const got = [say(""), say(sum()), say(HELD), say(HELD.slice(0, -1)), say(HELD.slice(0, -40)), say(sum({ hookAdditionalContext: ["go on"] })), say(sum({ hookErrors: ["a hook that failed"] })), say(why("SubagentStop") + sum()), say(why() + sum({ preventedContinuation: true })), say(line({ type: "user", message: { content: HELD } })), say(sum() + HELD), say("", 1000 + HOOKS_MS + 1), say(HELD, 1001, { s: "done", at: 1000 }), endOf({ ...t, log: { file: join(base, "none.jsonl"), from: 0 } }, 1001)].join(" ");
+    check("an end of a turn: held back or not, as Claude Code writes it into the conversation once every hook has answered; not known before; a hook that only failed holds nothing; without a word it counts as an end after a while, and at once where there is no such file",
+      got === "open ended held open open held ended ended ended open ended ended ended ended", got);
+    // the mark, through the same calls the hook programs make
+    const at = (id: string) => turnFile(base, id), stop = (id: string, active: unknown, more = {}) => markTurn(base, id, "Stop", JSON.stringify({ transcript_path: f, stop_hook_active: active, last_assistant_message: "All done.", ...more })), tool = (id: string) => markTurn(base, id, "PostToolUse", JSON.stringify({ tool_name: "Bash" }));
+    writeFileSync(f, old); markTurn(base, "h1", "UserPromptSubmit", "{}"); const from = readTurn(at("h1"))!.from!, wrote = stop("h1", false), first = readTurn(at("h1"))!; appendFileSync(f, HELD);
+    await until(() => Date.now() > first.at); tool("h1"); const on = readTurn(at("h1"))!; stop("h1", true); const last = readTurn(at("h1"))!;
+    writeFileSync(f, old); stop("h2", false); appendFileSync(f, sum()); const end2 = readTurn(at("h2"))!; await until(() => Date.now() > end2.at); tool("h2"); const woken = readTurn(at("h2"))!;
+    stop("h3", false, { background_tasks: [{ type: "teammate", status: "running" }] }); const mates = readTurn(at("h3"))!; stop("h4", false, { transcript_path: join(base, "none.jsonl") }); const none = readTurn(at("h4"))!;
+    check("the mark of such an end names the conversation's file and its length then; a tool after one held back belongs to the same turn, one after a real end begins anew; the end after a held one counts at once",
+      first.s === "done" && wrote === first.at && first.log?.file === f && first.log.from === Buffer.byteLength(old) && on.s === "work" && on.from === from && !on.log && last.s === "done" && last.from === from && !last.log && woken.s === "work" && woken.from === woken.at && woken.at > end2.at && mates.s === "work" && !!mates.log && none.s === "done" && !none.log, JSON.stringify([from, wrote, first, on, last, end2, woken, mates, none])); }
   { // times: event → since/from after it; what is asked stays with them
     const bash = { tool_name: "Bash", tool_input: { command: "x", description: "one" } }, run = (...ev: [string, Record<string, unknown>?][]) => { let c: Turn | null = null, n = 0; return ev.map(([e, i]) => { c = nextTurn(c, e, i ?? {}, ++n) ?? c; return `${c!.s}@${c!.at} ${c!.since ?? "-"}/${c!.from ?? "-"}${c!.text ? ` ${c!.text[0].slice(-4)}` : ""}`; }).join(", "); };
     const perm = { notification_type: "permission_prompt" }, form = { notification_type: "elicitation_dialog", message: "Your form" };
@@ -208,6 +225,24 @@ try {
         await end("subagent"); const over = doneAt(); await hook("cutoffhook.ts", ["UserPromptSubmit"], {}); const f = readTurn(mark)!.from; await until(async () => (await now()).turn.from === f); await end("shell"); const last = doneAt(), came = await until(() => heard.includes(last), 10_000);
         await end("teammate"); const mates = doneAt(), heardToo = await until(() => heard.includes(mates), 10_000), still = (await now()).turn.s;
         check("the done sound comes when the turn is over, not when it only hands over to helpers and the session goes on working; teammates that are listed as running do not hold it back", came && over > 0 && !heard.includes(over) && heard.length === was + 2 && heardToo && still === "work", JSON.stringify([heard.slice(was), over, last, mates, still])); }
+      { // an end held back: no sound and no "finished" before the real end, then one of each. Another session's end shows that the server has looked meanwhile
+        const talk = join(base, "talk2.jsonl"), other = (await launch()).id, heard: Record<string, number[]> = { [id]: [], [other]: [] }, shows: string[] = [], doneAt = (x: string) => Number(readFileSync(join(usageAt, `${x}.done`), "utf8")), sock = new WebSocket(`${srv!.base.replace("http", "ws")}/ws/events?token=${srv!.token}`);
+        const by = async (x: string, prog: string, args: string[], input: object) => { const p = Bun.spawn([process.execPath, join(ROOT, "server", prog), x, ...args], { stdin: new Blob([JSON.stringify(input)]), stdout: "ignore", stderr: "ignore", env: { ...process.env, APAD_USAGE_DIR: usageAt } }); await p.exited; };
+        /** The server has looked at this session's marks: each of its two looks goes through the sessions in the order they began, and has come to the other one. */
+        const looked = async () => { await by(other, "donehook.ts", [], {}); const at = doneAt(other); await until(async () => heard[other].includes(at) && (await api("/api/sessions")).sessions.find((s: any) => s.id === other)?.turn?.at === at, 20_000); };
+        const round = async (words: string, more = {}) => {
+          writeFileSync(talk, line({ type: "assistant" })); await hook("cutoffhook.ts", ["UserPromptSubmit"], {}); const from = readTurn(mark)!.from; await until(async () => (await now()).turn.from === from); const h = heard[id].length, s = shows.length, end = (active: boolean) => hook("donehook.ts", [], { transcript_path: talk, stop_hook_active: active, last_assistant_message: "All done.", ...more });
+          await end(false); await looked(); const open = [heard[id].length - h, (await now()).turn.s]; appendFileSync(talk, words); await looked(); const then = [heard[id].length - h, (await now()).turn.s];
+          return { h, s, from, end, open, then }; };
+        try {
+          await new Promise((ok) => { sock.onopen = ok; }); sock.onmessage = (m) => { const j = JSON.parse(String(m.data)), x = j.sessions?.find?.((y: any) => y.id === id)?.turn; if (j.type === "done") heard[j.id]?.push(j.at); if (x) shows.push(x.s); };
+          const a = await round(HELD); await a.end(true); const real = doneAt(id); await until(async () => heard[id].includes(real) && (await now()).turn.s === "done"); await looked(); const t = (await now()).turn, shown = shows.slice(a.s), firstDone = shown.indexOf("done");
+          check("an end of a turn that another hook holds back: no sound and the session goes on working; the real end after it gives one sound and \"finished\"",
+            a.open.join() === "0,work" && a.then.join() === "0,work" && heard[id].length === a.h + 1 && t.s === "done" && t.at === real && t.from === a.from && firstDone >= 0 && !shown.slice(0, firstDone).includes("done") && shown.slice(firstDone).every((x) => x === "done"), JSON.stringify([a, heard[id].slice(a.h), real, t, shown]));
+          const b = await round(sum()); check("an end that no hook holds back gives its sound and \"finished\" as soon as Claude Code has written so", b.open.join() === "0,work" && b.then.join() === "1,done", JSON.stringify(b));
+          const c = await round(HELD, { background_tasks: [{ type: "teammate", status: "running" }] }); await c.end(true); const both = doneAt(id); await until(() => heard[id].includes(both)); await looked();
+          check("... the same with teammates listed as running: one sound, at the real end", c.open.join() === "0,work" && c.then.join() === "0,work" && heard[id].length === c.h + 1, JSON.stringify([c, heard[id].slice(c.h)]));
+        } finally { sock.close(); await api(`/api/sessions/${other}/kill`, "POST"); } }
       // the plan's limit: the hook says only rate_limit, the account's numbers the rest
       await hook("turnhook.ts", ["StopFailure"], { error: "rate_limit", error_details: "429 Too Many Requests", last_assistant_message: "API Error: Rate limit reached" }); await until(async () => (await now()).turn?.error === "rate_limit"); const short = (await now()).turn, reset = Math.round(Date.now() / 1000) + 7200;
       const numbers = (pct: number) => writeFileSync(join(usageAt, `${id}.json`), JSON.stringify({ session_id: id, model: { display_name: "Opus" }, rate_limits: { five_hour: { used_percentage: pct, resets_at: reset }, seven_day: { used_percentage: 40, resets_at: reset + 9e5 } } }));

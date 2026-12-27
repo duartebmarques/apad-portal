@@ -345,16 +345,18 @@ export function keepOwnLines(before: Buffer, after: Buffer, items: Item[], take:
   return Buffer.from(out.map(([c, e], i) => c + (i < out.length - 1 || ends ? (e.endsWith("\n") ? e : e === "\r" ? "\r\n" : def) : out[i] === B[B.length - 1] ? e : "")).join(""), "latin1");
 }
 /** A hook settings file that differs from its copy only by the routing hook as the tool adds it: the last entry of
- *  `PreToolUse` and of `SubagentStop` (the end of a helper), each only where the copy has none; an older playbook adds the
- *  first alone. The tool knows these bytes only after writing them, so a run stopped right then left no hash of them. */
+ *  `PreToolUse`, of `SubagentStop` (the end of a helper) and of `Stop` (the end of a turn), each only where the copy has
+ *  none; an older playbook adds the first alone, or the first two. The tool knows these bytes only after writing them, so a run stopped right then left no hash of them. */
+const HOOK_EVENTS = ["PreToolUse", "SubagentStop", "Stop"];
 export function hookAdded(now: Buffer | null, was: Buffer | null): boolean {
   try {
-    const read = (x: Buffer) => JSON.parse(x.toString("utf8").replace(/^\ufeff/, "")), c = read(now!), b = was ? read(was) : {}, commands = new Set<string>(); let added = 0;
+    const read = (x: Buffer) => JSON.parse(x.toString("utf8").replace(/^\ufeff/, "")), c = read(now!), b = was ? read(was) : {}, commands = new Set<string>(); let added = 0, skipped = false;
     const gate = (h: any) => String(h?.command ?? "").includes("route-gate"), gateIn = (list: any) => (list ?? []).flatMap((e: any) => e?.hooks ?? []).find(gate);
     b.hooks ??= {};
-    for (const event of ["PreToolUse", "SubagentStop"]) {
+    for (const [i, event] of HOOK_EVENTS.entries()) {
       const had = gateIn(b.hooks[event]); if (had) { commands.add(had.command); continue; }
-      if (event === "SubagentStop" && !gateIn(c.hooks[event])) continue;
+      if (i && !gateIn(c.hooks[event])) { skipped = true; continue; }
+      if (skipped) return false; // the tool never leaves one out before one it adds
       const e = c.hooks[event].pop(); if (e?.matcher !== "*" || e.hooks.length !== 1 || !gate(e.hooks[0])) return false;
       if (/[;&|<>`]|\$\(/.test(e.hooks[0].command)) return false; commands.add(e.hooks[0].command); b.hooks[event] ??= []; added++;
     }
@@ -390,7 +392,7 @@ function plainReason(i: Item): string {
     : "You changed this line; APAD has a newer text for it";
   if (i.kind === "retired-line" || i.action === "remove") return i.reason;
   return i.reason.replace(/ \(uncommitted changes in this file: commit them, then run again\)/, " (it has a change that is not saved to the project's history yet)").replace(/: --take .*?(?=;|$)/g, "")
-    .replace(/,? then run again/g, ", then press Check now").replace(/\(run again\)/g, "").replace(/ and adoption-check A4 fails,/, ",").replace(/so bin\/route-gate does not change it/, "so APAD does not change it").replace(/ \(bin\/(?:route-gate|record)\)/, "");
+    .replace(/,? then run again/g, ", then press Check now").replace(/\(run again\)/g, "").replace(/ and adoption-check A4 fails,/, ",").replace(/so bin\/route-gate does not change it/, "so APAD does not change it").replace(/ \(bin\/(?:route-gate|record|strays)\)/g, "");
 }
 
 // ---------------- the change key (D107's idea): a check runs again only when what it reads changed ----------------

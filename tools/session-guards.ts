@@ -3,7 +3,8 @@
 // Claude Code runs it, for every tool. A checkout without one, or whose own entry does not work (the folder was renamed, or
 // came from the other system), gets one in its git-ignored .claude/settings.local.json; the rest of that file stays, and so
 // does an entry in a form this program does not write. The same command also stands on SubagentStop, where it records the end
-// of a helper: added beside a working one, and replaced with a stale one (there a script that is gone records nothing).
+// of a helper, and on Stop, where it tells a session once what it left running: added beside a working one, and replaced
+// with a stale one (there a script that is gone does nothing).
 // Else "guards: OFF", the cause and what to do. An installed APAD's settings are never changed.
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -65,7 +66,8 @@ const GATE = /[\\/]route-gate$/; // a path to it: a command that only names it, 
 const isGate = (h: any): h is Hook => isObject(h) && wordsOf(h).some((w) => GATE.test(w));
 /** Is it held for every tool, and waited for? */
 const forAll = (e: any, h: Hook) => ["", "*", ".*"].includes(e.matcher ?? "") && !h.if && !h.async && !h.asyncRewake;
-const ENDS = "SubagentStop"; // may have another shape: then it is left alone, and the guards count without it
+/** The end of a helper and of a turn; each may have another shape: then it is left alone, and the guards count without it. */
+const ENDS = [["SubagentStop", "the end of each helper is recorded"], ["Stop", "the end of a turn is checked for servers left running"]] as const;
 const listOf = (cfg: any, event: string): any[] => Array.isArray(cfg.hooks?.[event]) ? cfg.hooks[event] : [];
 const gatesOf = (cfg: any, event = "PreToolUse") => listOf(cfg, event).flatMap((e: any) => hooksIn(e).filter(isGate).map((h) => ({ h, all: forAll(e, h) }))) as { h: Hook; all: boolean }[];
 /** The form this program and `route-gate --install` write: a Python, its options, the script. Only that is ever replaced. */
@@ -102,18 +104,21 @@ export async function sessionLine(dir: string, sid: string): Promise<string> {
 
   const file = join(dir, ...LOCAL.split("/")), own = settings(file), stored = own && typeof own === "object" ? gatesOf(own.cfg) : [];
   const elsewhere = [[".claude/settings.json", join(dir, ".claude", "settings.json")], ["~/.claude/settings.json", join(homedir(), ".claude", "settings.json")]]
-    .flatMap(([name, f]) => { const s = settings(f); return s && typeof s === "object" ? [{ name, gates: gatesOf(s.cfg), ends: gatesOf(s.cfg, ENDS) }] : []; });
+    .flatMap(([name, f]) => { const s = settings(f); return s && typeof s === "object" ? [{ name, gates: gatesOf(s.cfg), ends: (event: string) => gatesOf(s.cfg, event) }] : []; });
   const [mine, others] = await Promise.all([Promise.all(stored.map(async (x) => ({ name: LOCAL, ...x, ...(foreign(x.h) ? { state: "fails" as State, why: "it runs another folder's" } : await tryIt(x.h)) }))), Promise.all(elsewhere.flatMap(({ name, gates }) => gates.map(async (x) => ({ name, ...x, ...(await tryIt(x.h)) }))))]);
   if ([...mine, ...others].some((x) => x.state === "late")) return offLine("the routing hook in the settings did not answer in time"); // not known to be wrong: left as it is
   const old = mine.filter((x) => x.state === "fails" && x.all && plain(x.h)), stale = new Set(old.map((x) => JSON.stringify(x.h))), works = [...mine, ...others].find((x) => x.state === "works" && x.all);
-  // the end of a helper: a stale entry goes, a missing one is added; nothing here says that the guards are off
-  const dev = gated(dir) && where(dir).dev, open = dev && typeof own !== "string" && Array.isArray(own?.cfg.hooks?.[ENDS] ?? []), endsHere = open ? gatesOf(own?.cfg ?? {}, ENDS) : [];
-  const staleEnds = new Set((await Promise.all(endsHere.filter((x) => x.all && plain(x.h)).map(async ({ h }) => {
-    const id = JSON.stringify(h), state = mine.find((x) => JSON.stringify(x.h) === id)?.state ?? (foreign(h) ? "fails" : (await tryIt(h)).state); return state === "fails" ? [id] : [];
-  }))).flat());
-  const noEnds = open && ![...endsHere.filter((x) => !staleEnds.has(JSON.stringify(x.h))), ...elsewhere.flatMap((x) => x.ends)].some((x) => x.all);
+  // the end of a helper and of a turn: a stale entry goes, a missing one is added; nothing here says that the guards are off
+  const dev = gated(dir) && where(dir).dev, tried = new Map<string, Promise<State>>();
+  const stateOf = (h: Hook) => { const id = JSON.stringify(h), known = mine.find((x) => JSON.stringify(x.h) === id)?.state; if (!tried.has(id)) tried.set(id, known || foreign(h) ? Promise.resolve(known ?? "fails") : tryIt(h).then((t) => t.state)); return tried.get(id)!; };
+  const ends = await Promise.all(ENDS.map(async ([event, what]) => {
+    const open = dev && typeof own !== "string" && Array.isArray(own?.cfg.hooks?.[event] ?? []), here = open ? gatesOf(own?.cfg ?? {}, event) : [];
+    const stale = new Set((await Promise.all(here.filter((x) => x.all && plain(x.h)).map(async ({ h }) => ((await stateOf(h)) === "fails" ? [JSON.stringify(h)] : [])))).flat());
+    return { event, what, open, stale, none: open && ![...here.filter((x) => !stale.has(JSON.stringify(x.h))), ...elsewhere.flatMap((x) => x.ends(event))].some((x) => x.all) };
+  }));
+  const staleEnds = ends.some((x) => x.stale.size), noEnds = ends.filter((x) => x.none).map((x) => x.what).join(", ");
   let note = "";
-  if (!works || stale.size || staleEnds.size || noEnds) {
+  if (!works || stale.size || staleEnds || noEnds) {
     if (!dev) return offLine("the settings hold no routing hook that works here for every tool");
     if (typeof own === "string") return offLine(`${LOCAL} ${own}`);
     const fresh = { type: "command", command: [resolve(py[0]), ...py.slice(1), gate].map((s) => WIN ? s.replace(/\\/g, "/") : s).map((s) => /^-\w+$/.test(s) ? s : quoted(s)).join(" ") };
@@ -131,18 +136,18 @@ export async function sessionLine(dir: string, sid: string): Promise<string> {
         if (add || at >= 0) { cfg.hooks[event] = kept; changed = true; }
       };
       mend("PreToolUse", stale, fresh, (kept) => !works && !kept.some((e) => hooksIn(e).some((h) => h?.command === fresh.command && !args(h) && forAll(e, h))));
-      // as `route-gate --install` does: both events run the same command
+      // as `route-gate --install` does: all events run the same command
       const same = works && plain(works.h) /* a line with work of the user's own beside the gate is not run a second time */ ? Object.fromEntries(["type", "command", "args", "shell", "timeout"].filter((k) => k in works.h).map((k) => [k, (works.h as any)[k]])) : fresh;
-      if (open && Array.isArray(cfg.hooks[ENDS] ?? [])) mend(ENDS, staleEnds, same, (kept) => noEnds && !kept.some((e) => hooksIn(e).some((h) => isGate(h) && forAll(e, h))));
+      for (const x of ends) if (x.open && Array.isArray(cfg.hooks[x.event] ?? [])) mend(x.event, x.stale, same, (kept) => x.none && !kept.some((e) => hooksIn(e).some((h) => isGate(h) && forAll(e, h))));
       mkdirSync(dirname(file), { recursive: true });
       if (changed) writeAtomic(real(file), (now?.bom ?? "") + JSON.stringify(cfg, null, 2) + "\n", now ? statSync(file).mode & 0o777 : 0o600);
-      note = works && !stale.size && !staleEnds.size ? `, the end of each helper is recorded from this session on (${LOCAL})` : "";
+      note = works && !stale.size && !staleEnds ? `, ${noEnds} from this session on (${LOCAL})` : "";
     } catch (e) {
       const why = `could not be written to ${LOCAL} (${(e as any)?.code ?? (e as Error).message})`;
       if (!works || stale.size) return offLine(`the routing hook ${why}`);
-      note = `, but the end of a helper is not recorded: its hook ${why}`;
+      note = `, but the end of a helper or of a turn is not seen: its hook ${why}`;
     }
-    note ||= stale.size || staleEnds.size ? `, repaired just now in ${LOCAL} (its command did not run this checkout's route-gate), in force from this session on` : `, switched on just now in ${LOCAL}, in force from this session on`;
+    note ||= stale.size || staleEnds ? `, repaired just now in ${LOCAL} (its command did not run this checkout's route-gate), in force from this session on` : `, switched on just now in ${LOCAL}, in force from this session on`;
   }
   const broken = [...mine, ...others].find((x) => x.state === "fails" && !old.includes(x as any));
   if (broken) return offLine(`correct or remove the route-gate command in ${broken.name}, and if it blocks every tool, ask the user to do it; it does not work here (${broken.why.replace(PYTHON_SAYS, "")})`);

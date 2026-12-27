@@ -1,6 +1,19 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD next
+A session no longer ends its work with a forgotten server still running.
+
+### Changed
+- **Forgotten servers:** before a session ends its answer, APAD's rules check once whether it left a server running. If so, the session stops it or tells you why it stays.
+- **Your projects:** they get this with the next update of their rules files. *Undo* takes it back.
+
+### Fixed
+- **Sound and *finished*:** they come only when the session has really ended, not when a check sends it back to work.
+
+### After updating
+Nothing to do.
+
 ## APAD 1.6.0 (2026-12-27 05:52 UTC)
 Each project has a page of its own, and APAD's names for things are simpler.
 

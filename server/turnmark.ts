@@ -3,7 +3,7 @@
 // Written by cutoffhook.ts (a prompt sent, a tool done), donehook.ts (the turn ended) and turnhook.ts (the rest).
 // The mark also holds the words of what is asked. They are private: this file (only the owner may read it) and the signed-in
 // pages of this APAD, nowhere else; no message of a hook or the server may carry them, and an ended session's mark has none.
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { writeAtomic } from "./atomic";
 
@@ -25,6 +25,7 @@ export interface Turn {
   /** the turn itself is over; only teammates are listed as running, and whether an idle one is listed so is not known */ over?: true;
   /** a finished turn: how many programs (a command in the background, a watch) Claude left running beside it; most wake it when they end */ beside?: number;
   /** the session ended: no hook that comes late writes any more */ closed?: true;
+  /** an end that another hook may still hold back (endOf): the conversation's file, and its length when this was written */ log?: { file: string; from: number };
 }
 const STATES = ["work", "ask", "done", "idle"], WHATS = ["permission", "question", "plan", "error"];
 
@@ -158,6 +159,28 @@ export function nextTurn(cur: Turn | null, event: string, input: Record<string, 
   return null;
 }
 
+/** The hooks of one end run side by side, so the one that writes this mark cannot know whether another one (the playbook's look for servers left running)
+ *  holds the end back and Claude goes on. Claude Code writes it into the conversation's file once all of them have answered: what held it, then a summary.
+ *  open = not written yet. No page of Claude Code's documents these lines, so an end without them counts as one after `wait`: longer than the playbook's hook takes. */
+export const HOOKS_MS = 15_000;
+const LOG_MAX = 4 << 20;
+export function endOf(t: Turn, now: number, wait = HOOKS_MS): "ended" | "held" | "open" {
+  if (!t.log) return "ended";
+  let text = "", fd: number | null = null;
+  try {
+    fd = openSync(t.log.file, "r"); const b = Buffer.alloc(Math.min(LOG_MAX, Math.max(0, fstatSync(fd).size - t.log.from)));
+    text = b.toString("utf8", 0, readSync(fd, b, 0, b.length, t.log.from));
+  } catch { return "ended"; } finally { if (fd !== null) closeSync(fd); }
+  let held = false;
+  for (const line of text.split("\n").slice(0, -1)) { // the last one may be half written
+    if (!/hook_blocking_error|stop_hook_summary/.test(line)) continue;
+    let j: any; try { j = JSON.parse(line); } catch { continue; }
+    if (j?.type === "attachment" && j.attachment?.type === "hook_blocking_error" && j.attachment.hookEvent === "Stop") held = true;
+    else if (j?.type === "system" && j.subtype === "stop_hook_summary") return j.preventedContinuation !== true && (held || j.hookAdditionalContext?.length > 0) ? "held" : "ended";
+  }
+  return Math.abs(now - t.at) > wait ? "ended" : "open";
+}
+
 export const turnFile = (dir: string, id: string) => join(dir, `${id}.turn`);
 const time = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : undefined);
 const texts = (x: unknown, max: number): string[] | undefined => (Array.isArray(x) && x.length <= max && x.every((v) => typeof v === "string") ? x.map((v) => cut(v, QUESTION_MAX)) : undefined);
@@ -169,14 +192,23 @@ export function readTurn(file: string): Turn | null {
     const text = texts(j.text, QUESTIONS_MAX), rows = Array.isArray(j.choices) && j.choices.length <= QUESTIONS_MAX ? j.choices.map((c: unknown) => texts(c, CHOICES_MAX)) : [undefined], t: Turn = { s: j.s, at: j.at, tool: str(j.tool), agent: str(j.agent) };
     if (WHATS.includes(j.what)) t.what = j.what; if (time(j.since) !== undefined) t.since = j.since; if (time(j.from) !== undefined) t.from = j.from; if (TURN_ERRORS.includes(j.error)) t.error = j.error; if (typeof j.plan === "string" && /^[a-z]{1,20}$/.test(j.plan)) t.plan = j.plan;
     if (text?.length) { t.text = text; if (rows.every(Boolean)) t.choices = rows; if (j.cut === true) t.cut = true; } if (j.over === true) t.over = true; if (Number.isInteger(j.beside) && j.beside > 0) t.beside = j.beside; if (j.closed === true) t.closed = true;
+    if (typeof j.log?.file === "string" && Number.isInteger(j.log.from) && j.log.from >= 0) t.log = { file: j.log.file, from: j.log.from };
     return t;
   } catch { return null; }
 }
-/** A hook's whole part in it; a disk that is full or cannot be written is this computer's matter, never Claude Code's. */
-export function markTurn(dir: string, id: string, event: string, stdin: string): void {
+/** A hook's whole part in it; a disk that is full or cannot be written is this computer's matter, never Claude Code's. Gives the time it wrote. */
+export function markTurn(dir: string, id: string, event: string, stdin: string): number {
   let input: Record<string, unknown> = {}; try { const j = JSON.parse(stdin); if (j && typeof j === "object") input = j; } catch {}
-  const f = turnFile(dir, id), next = nextTurn(readTurn(f), event, input, Date.now()); if (!next) return;
+  const f = turnFile(dir, id), now = Date.now(), seen = readTurn(f), held = seen?.s === "done" && !seen.closed && endOf(seen, now) === "held";
+  const cur: Turn | null = held ? { s: "work", at: seen.at, from: seen.from } : seen; // that end was none: the same turn goes on
+  const next = nextTurn(cur, event, input, now) ?? (held ? { ...cur!, at: now } : null); if (!next) return now;
+  if (event === "Stop") {
+    delete next.log;
+    // an end that follows one held back counts at once: the playbook's hook lets it pass, and a hook that holds back every end must not hide the last
+    if ((next.s === "done" || next.over) && input.stop_hook_active !== true && typeof input.transcript_path === "string") try { next.log = { file: input.transcript_path, from: statSync(input.transcript_path).size }; } catch {}
+  }
   try { writeAtomic(f, JSON.stringify(next)); } catch {}
+  return next.at;
 }
 /** The session ended, or did before this start: its mark stays (it says that a message reached Claude), the words in it go, also those of a hook
  *  that was stopped while it wrote. */
