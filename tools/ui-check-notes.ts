@@ -86,6 +86,11 @@ export async function notesPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     await open(STATES.unavailable); await pg.ev(`window.__events.dispatchEvent(new MessageEvent('message',{data:${J(J({ type: "notes", notes: STATES.on }))}})); 1`); await pg.waitFor(`document.getElementById('nav-notes-go').hidden`);
     const hid = await js(`[document.getElementById('nav-notes-go').getClientRects().length, document.getElementById('notes-sec').getClientRects().length]`);
     check("private notes page: no entry in the APAD menu while the server says it is not available", J(hid) === "[0,0]", J(hid));
+    // the menu opened twice: the first answer, held on its way, comes after the newer one and is not taken for how it is
+    await pg.ev(`(()=>{const f=window.fetch;let n=0;window.fetch=(u,x)=>String(u).includes('/api/notes?nav=1')&&!n++?new Promise((go)=>{window.__late=()=>{window.fetch=f;go(new Response(${J(J(STATES.off))},{headers:{'content-type':'application/json'}}))}}):f(u,x);for(const d of document.querySelectorAll('dialog[open]'))d.close();window.__was=window.__notes.calls.length;${openMenu};return 1})()`);
+    const lateIs = await pg.waitFor(`!!window.__late`); await pg.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${openMenu};return 1})()`); const newerIn = await pg.waitFor(`window.__notes.calls.length>window.__was`);
+    const lateHid = await pg.ev(`new Promise((go)=>{window.__late();setTimeout(()=>requestAnimationFrame(()=>go(document.getElementById('nav-notes-go').hidden)),0)})`);
+    check("private notes page: an older answer that comes after a newer one does not bring the menu's entry back", lateIs && newerIn && lateHid === true && STATES.off.available === true, J({ lateIs, newerIn, lateHid }));
 
     // ---- every state, both sizes, measured ----
     const CLASH = { status: 409, body: { error: "Pocket is already the name of another of your devices (Linux, last seen Dec 19).", sameAs: "bbbbbbbbbbbb" } }, DESK2 = (st: NotesState) => ({ ...CLASH, body: { ...CLASH.body, error: CLASH.body.error.replace("Pocket", "Desk") }, state: { ...st, suggest: "Desk 2" } });

@@ -3023,7 +3023,7 @@
   // has its Save. A switch's kind is what it writes when it is not at its default: "yes", "auto", or "no" (on by default)
   const SETTING_UI = [
     ["root", "Project folders", "APAD lists every folder in these as a project. One per line.", "multi"], ["new_projects_root", "Where new projects go", "Blank: the first project folder.", "multi"],
-    ["done_sound", "Sound when a session waits for you", "Also when it has finished. Tap the page once, so that the browser allows sound.", "no"],
+    ["done_sound", "Sound when a session waits", "Also when it has finished. Tap the page once, so that the browser allows sound.", "no"],
     ["remote_control", "Remote Control for new sessions", "Use them in the Claude app and at claude.ai/code too, on your other devices.", "no"],
     ["playbook_sync", "Collect new lessons by itself", "What sessions learn goes into the playbook. Off: only when you start it.", "auto"],
     ["port", "Port", "The number in this page's address.", "text", 1], ["bind", "Who can open this page", "The address APAD answers on.", [["", "This computer"], ["127.0.0.1", "This computer (127.0.0.1)"], ["::1", "This computer (::1)"]], 1],
@@ -3056,7 +3056,7 @@
   /** D131: a setting of this browser, not of APAD: its permission is the browser's */
   function tellRow() {
     const BLOCKED = "The browser blocks them. Allow them with the icon beside the address, then switch this on again.";
-    const row = setRow("set-tellme", "Notification when a session waits for you", "While you are elsewhere. For this browser only; it asks once.", "yes", tell.on(), async (want) => {
+    const row = setRow("set-tellme", "Notification when a session waits", "While you are elsewhere. For this browser only; it asks once.", "yes", tell.on(), async (want) => {
       const is = await tell.set(want); if (want && !is) throw new Error(tell.blocked() ? BLOCKED : "the browser did not allow it."); return "✓ Saved"; });
     if (tell.blocked()) row.querySelector(".set-ok").textContent = BLOCKED; return row;
   }
@@ -3238,14 +3238,15 @@
   const N_EVERY = [[5, "every 5 minutes"], [15, "every 15 minutes"], [60, "every hour"], [0, "never"]];
 
   // nav: the menu was opened on another page, only its line is needed (while off, the server then looks at nothing)
+  let nNavAsked = 0; // the menu opened twice: only the answer to the newest question says how it is
   async function loadNotes(nav) {
-    const seq = nSeq;
+    const seq = nSeq, asked = nav ? ++nNavAsked : 0, late = () => nav && asked !== nNavAsked;
     try {
       const r = await api(nav ? "/api/notes?nav=1" : "/api/notes"); if (nav && menuPage === "notes") return;
-      if (seq !== nSeq) return;
+      if (seq !== nSeq || late()) return;
       if (nav && !r.on) { nFound(); notes = null; nLast = r; $("nav-notes-go").hidden = !r.available; renderSafety(); nNavWord(); } else nSet(r);
     } catch (e) {
-      if (e.message === "unauthorized" || (nav && menuPage === "notes") || seq !== nSeq) return;
+      if (e.message === "unauthorized" || (nav && menuPage === "notes") || seq !== nSeq || late()) return;
       if (e.status === 404) { nFound(); notes = { available: false, projects: [], devices: [] }; return nDraw(); } // an APAD without this page
       $("notes-err-text").textContent = notLoaded("The page", e); $("notes-err").hidden = false; nLost = true; nDraw();
     }
