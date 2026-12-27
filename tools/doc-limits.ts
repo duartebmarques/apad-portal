@@ -6,14 +6,14 @@
 // program's code reads a document of this checkout that is not listed.
 import { changelogProblems, missingHeadings } from "./release-notes";
 import { pictureTextProblems } from "./pictures";
-import { readmeForUsers, textProblems } from "./text-rules";
+import { docNameProblems, readmeForUsers, textProblems } from "./text-rules";
 
 /** A document: text people and agents read, which no program of APAD runs. CHANGELOG.md is also shown by the program, as
  *  data (server/news.ts): its form is judged below, and no test may depend on its wording. prompts/ and the config example
  *  are Markdown the program uses, so they are code; so is agent/guards.json, which the command check reads. */
 export const isDoc = (path: string) => (/^(docs|agent)\//.test(path) && path !== "agent/guards.json") || /^(README|CHANGELOG|CONTRIBUTING|SECURITY|CLAUDE)\.md$/.test(path);
 /** The documents docProblems judges. */
-export const JUDGED = [/^README\.md$/, /^CHANGELOG\.md$/, /^CLAUDE\.md$/, /^agent\/(private\/)?RULES\.md$/, /^agent\/TOOLS\.md$/, /^agent\/tools\/[\w-]+\.md$/, /^docs\/SPEC\.md$/, /^docs\/spec\/D\d+\.md$/];
+export const JUDGED = [/^README\.md$/, /^CHANGELOG\.md$/, /^SECURITY\.md$/, /^CLAUDE\.md$/, /^agent\/(private\/)?RULES\.md$/, /^agent\/TOOLS\.md$/, /^agent\/tools\/[\w-]+\.md$/, /^docs\/SPEC\.md$/, /^docs\/spec\/D\d+\.md$/];
 
 export const RULES_CAP = 2000, PRIVATE_RULES_CAP = 1000, TOOL_LINE_CAP = 400, SPEC_LINE_CAP = 1500;
 export const RULES = "agent/RULES.md", PRIVATE_RULES = "agent/private/RULES.md", TOOLS = "agent/TOOLS.md", SPEC = "docs/SPEC.md", SPEC_DIR = "docs/spec";
@@ -54,5 +54,7 @@ export function docProblems(read: (rel: string) => string | null): string[] {
     else if (file.split("\n")[0] !== `# ${d[1]} ${own[1]}`) out.push(`${SPEC_DIR}/${own[2]}.md:1 is not \`# ${d[1]} ${own[1]}\`, the title its line in ${SPEC} gives`);
   });
   const log = text("CHANGELOG.md"); out.push(...(log === null ? ["CHANGELOG.md is missing"] : changelogProblems(log)));
+  // D142: Claude is named only where it is the fact
+  for (const rel of ["README.md", "SECURITY.md", "CHANGELOG.md"]) out.push(...docNameProblems(rel, text(rel) ?? ""));
   return out;
 }

@@ -1,10 +1,11 @@
 // tools/text-lint.ts — R10 guard: user-facing text must never tell the user to run a command in a terminal.
 // Scans the portal (web/), helper prompts, README (minus its developer section), the config example, the
 // double-click launcher's messages, and server strings that reach the portal. Exit 1 + one line per hit.
+// D142: the same texts, those of every other server file and the documents name Claude only where it is the fact (nameStep).
 // Allow-list: ALLOW below (file → substrings that are fine there, e.g. commands a helper runs itself).
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { BAD, flags, flagsLayout, readmeForUsers, textProblems } from "./text-rules";
+import { BAD, docNameProblems, flags, flagsLayout, nameProblems, nameStep, readmeForUsers, textProblems, withoutComments } from "./text-rules";
 
 const APAD_DIR = resolve(import.meta.dir, "..");
 // R11: words of the other system in texts that only one system shows
@@ -63,11 +64,19 @@ for (const { f, lines } of files) {
   if (allow.includes("*")) continue;
   hits.push(...textProblems(f, lines, allow, !LAYOUT_SKIP.has(f)));
 }
+// D142: who the texts name. Every file of the server and the page: a sentence comes to the page from any of them. prompts/ speak to Claude Code itself
+const src = (f: string) => withoutComments(readFileSync(join(APAD_DIR, f), "utf8"));
+const named = [...readdirSync(join(APAD_DIR, "web")).filter((n) => /\.js$/.test(n)).map((n) => `web/${n}`), ...readdirSync(join(APAD_DIR, "server")).filter((n) => /\.ts$/.test(n) && n !== "selftest.ts").map((n) => `server/${n}`), "tools/update.ts"];
+// this line is written into notes that exist already, and an apostrophe would break the command it stands in
+for (const f of named) hits.push(...nameProblems(f, src(f), false, f === "server/say.ts" ? [/\bin the memory of Claude on one computer\b/g] : []));
+for (const f of ["web/index.html", "tools/open.sh", "tools/bootstrap-bun.ps1"]) hits.push(...nameProblems(f, readFileSync(join(APAD_DIR, f), "utf8").replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, "")).split("\n").map((l) => (/^\s*#/.test(l) ? "" : l))));
+hits.push(...docNameProblems("README.md", readme), ...docNameProblems("SECURITY.md", readFileSync(join(APAD_DIR, "SECURITY.md"), "utf8")),
+  ...docNameProblems("CHANGELOG.md", readFileSync(join(APAD_DIR, "CHANGELOG.md"), "utf8")), ...docNameProblems("APAD.config.example.md", readFileSync(join(APAD_DIR, "APAD.config.example.md"), "utf8")));
 if (import.meta.main) {
   for (const h of hits) console.log(h);
-  console.log(hits.length ? `text-lint: FAIL — ${hits.length} problem(s) in user-facing text` : "text-lint: OK — no user-facing shell instructions, no old places of personal files");
+  console.log(hits.length ? `text-lint: FAIL — ${hits.length} problem(s) in user-facing text` : "text-lint: OK — no user-facing shell instructions, no old places of personal files, Claude named only where it is the fact");
   process.exit(hits.length ? 1 : 0);
 }
 /** Would this server source line be flagged (it reaches the portal or the log)? (selftest negative control, QJ-12) */
 export const flagsServerLine = (line: string, f = "server/main.ts") => { if (!isServerUserText(line)) return false; let t = line; for (const a of ALLOW[f] ?? []) t = t.split(a).join(""); return BAD.some((re) => re.test(t)); };
-export { flags, flagsLayout, hits };
+export { docNameProblems, flags, flagsLayout, hits, nameStep, withoutComments };

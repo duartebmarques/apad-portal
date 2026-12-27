@@ -30,3 +30,51 @@ export function textProblems(f: string, lines: string[], allow: string[] = [], l
   });
   return hits;
 }
+
+// D142: APAD's own things carry no AI's name; Claude is named only where it is the fact (docs/spec/D142.md). Three steps, in this order:
+/** 1. Wrong everywhere: the old names, and texts in which Claude stands for a session. */
+const NAME_WRONG = /\b(?:rules for Claude|Claude is working|Claude is at work|(?:ask|tell|may) Claude|Claude sessions?|Claude['’]s (?:own )?memory|by Claude)\b(?! Code| HUD)/i;
+/** 2. A session is "a session"; the three places where the program is the fact. Documents that first say what a session is are left out of this step. */
+const CC_SESSION = /\bClaude Code sessions?\b/;
+const CC_SESSION_OK = [/\bClaude Code session that this APAD did not start\b/g, /\bClaude Code sessions? on this computer\b/g, /\? "a Claude Code session" : "an APAD session"/g];
+/** 3. What Claude may be called by; the name left over after these is a mistake. */
+const NAME_OK = [/\bClaude Code\b/g, /\bClaude HUD\b/g, /\bClaude app\b/g, /\bClaude Docs?\b/g, /\bClaude(?:['’]s)? API\b/g,
+  /\bClaude(?:['’]s)? (?:portable )?(?:sign-in|login|account|plan|command|settings|instructions|messages)\b/g, /\bin to Claude\b/g, /\bClaude keeps its sign-in\b/g, /\bClaude is not signed in\b/g,
+  /\bClaude could not be reached\b/g, /\buse Claude as you\b/g, /\bpay Claude per use\b/g, /\bClaude['’]s first questions\b/g, /\bClaude['’]s (?:own )?safety check\b/g,
+  /\bClaude can work again\b/g, /\bClaude can go on with another model\b/g, /\bClaude pauses\b/g, /"Claude"/g, /^## Claude\b/g, /\bGitHub, Claude, password\b/g, /\bClaude or GitHub sign-in\b/g];
+/** Which of the three steps a text fails; 0 = none. `docs`: a document that says what a session is; `ok`: more names that are fine there. */
+export function nameStep(text: string, docs = false, ok: RegExp[] = []): 0 | 1 | 2 | 3 {
+  let t = text; for (const re of ok) t = t.replace(re, "");
+  if (NAME_WRONG.test(t)) return 1;
+  for (const re of CC_SESSION_OK) t = t.replace(re, "");
+  if (!docs && CC_SESSION.test(t)) return 2;
+  for (const re of NAME_OK) t = t.replace(re, "");
+  return /\bClaude\b/.test(t) ? 3 : 0;
+}
+const NAME_SAYS = ["", "an old name, or Claude where the session or APAD is meant", "\"a session\", not \"a Claude Code session\"", "names Claude where it is not the fact (D142)"];
+/** One line per text that names Claude where it should not. */
+export const nameProblems = (f: string, lines: string[], docs = false, ok: RegExp[] = []): string[] =>
+  lines.flatMap((l, i) => { const n = nameStep(l, docs, ok); return n ? [`${f}:${i + 1}: ${NAME_SAYS[n]}: ${l.slice(Math.max(0, l.search(/\bClaude\b/) - 50)).trim().slice(0, 140)}`] : []; });
+/** A source line without its comments: a sign inside quotes begins none. */
+export function withoutComments(source: string): string[] {
+  let block = false;
+  return source.split("\n").map((l) => {
+    if (!block && /^\s*(\/\/|\*)/.test(l)) return "";
+    let out = "", quote = "";
+    for (let i = 0; i < l.length; i++) {
+      if (block) { if (l.startsWith("*/", i)) { block = false; i++; } continue; }
+      if (quote) { out += l[i]; if (l[i] === "\\") out += l[++i] ?? ""; else if (l[i] === quote) quote = ""; continue; }
+      if (l.startsWith("/*", i) && (i === 0 || /[\s,;(){}[\]|]/.test(l[i - 1]))) { block = true; i++; continue; }
+      if (l.startsWith("// ", i) && (i === 0 || /\s/.test(l[i - 1]))) break;
+      if (l[i] === '"' || l[i] === "`") quote = l[i];
+      out += l[i];
+    }
+    return out;
+  });
+}
+/** The documents a user reads: of the changelog only what is not released yet (what is released stays as it was), where the line that tells the new names holds the old ones. */
+export function docNameProblems(f: string, text: string): string[] {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  if (f !== "CHANGELOG.md") return nameProblems(f, lines, true);
+  let next = false; return nameProblems(f, lines.map((l) => { if (/^## /.test(l)) next = /^## APAD next\s*$/.test(l); return next && !l.startsWith("- **Simpler names:**") ? l : ""; }));
+}
