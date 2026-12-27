@@ -2,7 +2,7 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-Each project has a page of its own, and warnings about other sessions come only when somebody else really works in your project.
+Each project has a page of its own, and APAD's own names no longer say Claude.
 
 ### Added
 - **Project page:** press a project in the side panel to see its sessions, *To do*, *Done* and *History*.
@@ -10,13 +10,24 @@ Each project has a page of its own, and warnings about other sessions come only 
 
 ### Changed
 - **New session** comes first on a project's page: going on with an old session uses more of your limit.
-- **Update page:** each version shows the time it came out, not only the day.
 - **Simpler names:** *Claude is working* is now *APAD is working*, *Rules for Claude* is *Rules*, and *Claude's memory* is *Project memory*. What they do is the same.
+
+### Fixed
+- **APAD menu:** *Private notes* no longer shows up or goes away wrongly when you open the menu twice in a row.
+
+### After updating
+Nothing to do.
+
+## APAD 1.5.1 (2026-12-27 04:05 UTC)
+Warnings about other sessions come only when somebody else really works in your project.
+
+### Changed
+- **Update page:** each version shows the time it came out, not only the day.
 
 ### Fixed
 - **Other sessions:** the note that another session works in your project no longer appears for helpers that one of your own sessions started.
 - **Your open sessions:** a project now lists them calmly, with *Open it*, and no longer as a warning.
-- **Background tasks:** a session whose background tasks still run stays under *APAD is working* and says so.
+- **Background tasks:** a session whose background tasks still run stays under *Claude is working* and says so.
 
 ### After updating
 Nothing to do.
