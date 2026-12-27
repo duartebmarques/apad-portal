@@ -3,7 +3,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { APAD_DIR } from "./layout";
-import { dayOf, installed } from "./release";
+import { installed, madeAt } from "./release";
 import { repoOf } from "./copy";
 
 /** The most APAD reads and shows: a larger file is treated as none, a longer list or section is cut. */
@@ -13,7 +13,7 @@ export const GLANCE = { most: 6, shown: 5 };
 /** A piece of a line: its text, and how it stands out: b(old), i(talic), c(ode). */
 export type Bit = [text: string, mark?: "b" | "i" | "c"];
 export interface Block { kind: "h" | "p" | "ul" | "ol"; /** the lines: one for h and p, each entry of a list */ lines: Bit[][] }
-export interface News { /** null: the installed version, which has no number (a development copy) */ version: string | null; /** YYYY-MM-DD, "" = not known */ date: string; blocks: Block[]; /** the same in three: what is shown at a glance (whole sentences, never a part of an entry), what follows on a press, and what is to do after updating, always shown */ brief: Block[]; rest: Block[]; after: Block[]; /** how many entries there are, when `rest` holds some; else 0 */ all: number }
+export interface News { /** null: the installed version, which has no number (a development copy) */ version: string | null; /** when it came out: a moment with its time (ISO, UTC), a day alone (YYYY-MM-DD) where the time is not known; "" = neither */ date: string; blocks: Block[]; /** the same in three: what is shown at a glance (whole sentences, never a part of an entry), what follows on a press, and what is to do after updating, always shown */ brief: Block[]; rest: Block[]; after: Block[]; /** how many entries there are, when `rest` holds some; else 0 */ all: number }
 
 // a closing mark never follows a space: "*.md and *.ts" keeps its stars; each opening one looks no further than the next (a hostile file)
 const SLANT = /(?<![\w*])\*(?=[^*\s])([^*]*[^*\s])\*(?![\w*])/g;
@@ -61,16 +61,16 @@ function blocks(body: string): Block[] {
 export function sections(changelog: string, running: string | null, made = ""): News[] {
   const text = changelog.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
   return text.split(/^## /m, NEWS_LIMITS.sections + 1).slice(1).map((s, i) => {
-    const end = s.indexOf("\n"), head = (end < 0 ? s : s.slice(0, end)).trim().replace(/^APAD\s+/, ""), m = head.match(/^(.*\S)\s+\((\d{4}-\d{2}-\d{2})\)$/);
+    const end = s.indexOf("\n"), head = (end < 0 ? s : s.slice(0, end)).trim().replace(/^APAD\s+/, ""), m = head.match(/^(.*\S)\s+\((\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}) UTC)?\)$/);
     const next = !i && head === "next";
-    return { version: next ? running : (m?.[1] ?? head).slice(0, 80), date: next ? made : m?.[2] ?? "", ...shownOf(end < 0 ? "" : s.slice(end + 1)) };
+    return { version: next ? running : (m?.[1] ?? head).slice(0, 80), date: next ? made : m ? `${m[2]}${m[3] ? `T${m[3]}Z` : ""}` : "", ...shownOf(end < 0 ? "" : s.slice(end + 1)) };
   });
 }
 /** What the Update page shows; no file, or one that holds no news (an odd one): no sections, only the Releases page ("" = not known). */
 export function news(dir = APAD_DIR): { sections: News[]; releases: string } {
   const i = installed(dir); let text = "";
   try { const f = join(dir, "CHANGELOG.md"), s = statSync(f); if (s.isFile() && s.size <= NEWS_LIMITS.file) text = readFileSync(f, "utf8"); } catch {}
-  return { sections: sections(text, i.version, dayOf(i)), releases: releasesPage(dir) };
+  return { sections: sections(text, i.version, madeAt(dir)), releases: releasesPage(dir) };
 }
 /** The repository's Releases page; "" = not known. */
 export function releasesPage(dir = APAD_DIR): string { const repo = installed(dir).repo || repoOf(dir); return repo ? `https://github.com/${repo}/releases` : ""; }

@@ -40,7 +40,7 @@ window.apadPanel = (app) => {
   }
 
   // ---- a session's place: under which heading, since when, what its second line says ----
-  const HEAD = { asks: "Needs your answer", failed: "Stopped by an error", new: "New result", ready: "Ready to go on", held: "Paused", runs: "Claude is working", idle: "Also open", stopped: "Stopped" };
+  const HEAD = { asks: "Needs your answer", failed: "Stopped by an error", new: "New result", ready: "Ready to go on", held: "Paused", runs: "Claude is working", idle: "Open sessions" }; // what ended is history: below the projects, closed
   function placeOf(s) {
     const t = s.running ? s.turn : null, said = (t && t.text) || [];
     if (!s.running) { const end = Date.parse(s.endedAt || s.startedAt); return s.failed && (s.seenAt || 0) < end ? { is: "failed", at: end, says: ["Claude Code ended with an error. Open the session to see its last screen."] } : { is: "stopped", at: end }; }
@@ -50,6 +50,7 @@ window.apadPanel = (app) => {
     if (t.what === "error" && t.until && !t.reset) return { is: "held", until: t.until, at: t.at, lasts: true, then: s.rc && s.rc.on ? "Then open it and tell Claude to go on." : "It may then wait for a word from you." }; // with Remote Control Claude Code does not go on by itself; without it that is not known
     const at = Math.max(t.at, t.reset || 0);
     if (t.s === "done" && (s.seenAt || 0) < at) return t.what === "error" && t.reset ? { is: "ready", at, says: said.length ? said : ["The limit has reset. Open the session and tell Claude to go on."] } : t.what === "error" ? { is: "failed", at, says: said.length ? said : ["Claude stopped because of an error. The session says which."] } : { is: "new", at, says: said.length ? said : null };
+    if (t.s === "done" && t.beside) return { is: "runs", at, lasts: true, says: [t.beside === 1 ? "A background task is still running." : `${t.beside} background tasks are still running.`] }; // read, but not at rest: Claude may go on when they end
     return { is: "idle", at };
   }
   /** for the bar: what the open session asks, or that an error stopped it, seen or not; null = neither */
@@ -57,7 +58,7 @@ window.apadPanel = (app) => {
   const SORT = { asks: (a, b) => a.at - b.at }; // who has waited longest stands first; elsewhere the newest
 
   const letters = (n) => { const w = String(n).split(/[-_.\s]+/).filter(Boolean); return (w.length > 1 ? [...w[0]][0] + [...w[1]][0] : [...(w[0] || n)].slice(0, 2).join("")).toUpperCase(); };
-  const HUE = (c) => Math.round(110 + (c * 275) / 9) % 360; // the server's HUES (projectlook.ts)
+  const HUE = (c) => Math.round(160 + (c * 195) / 9); // the server's HUES (projectlook.ts)
   function tile(e, n, p) { cls(e, `p-tile${p ? "" : " grey"}`); text(e, letters(n)); const h = p ? String(HUE(p.colour || 0)) : ""; if (e.style.getPropertyValue("--h") !== h) e.style.setProperty("--h", h); }
 
   // ---- one entry: a bold first line that tells it apart, then what it asks or does ----
@@ -76,17 +77,17 @@ window.apadPanel = (app) => {
     // the first line is the project's name; where that does not tell it apart (several of one project, none in the list) its title, and for a
     // session that asks what it asks. A title may end after two lines; what Claude says never does
     const says = at.says || [], asked1 = own && (at.is === "asks" || !title) ? says[0] : "", lead = own ? asked1 || title || s.name : s.name;
-    const rest = [...(!own && !at.says && title ? [{ t: title, cls: " two" }] : []), ...says.slice(asked1 ? 1 : 0).map((t) => ({ t, cls: "" })), ...(at.then ? [{ t: at.then, cls: "" }] : []), ...(own && !bare && lead !== s.name ? [{ t: s.name, cls: " of" }] : [])];
+    const named = !at.says || at.is === "runs", rest = [...(!own && named && title ? [{ t: title, cls: " two" }] : []), ...says.slice(asked1 ? 1 : 0).map((t) => ({ t, cls: "" })), ...(at.then ? [{ t: at.then, cls: "" }] : []), ...(own && !bare && lead !== s.name ? [{ t: s.name, cls: " of" }] : [])];
     cls(l, `p-now ${at.is}${bare ? " bare" : ""}${on ? " on" : ""}${popped && popped.hold === l ? " hold" : ""}`); tile(p.t, s.name, proj); hide(p.t, !!bare);
     cls(p.line, `p-one${own && !asked1 ? " two" : ""}`); cls(p.first, own ? "p-lead" : "p-name"); name(p.first, lead); text(p.when, at.time);
     while (p.tx.children.length - 1 > rest.length) p.tx.lastChild.remove();
     while (p.tx.children.length - 1 < rest.length) p.tx.append(mk("span", "p-say"));
     rest.forEach(({ t, cls: c }, i) => { const e = p.tx.children[i + 1]; cls(e, `p-say${c}`); if (c === " of") name(e, t); else { e._name = undefined; text(e, t); } });
-    attr(p.main, "aria-current", on ? "true" : null); const what = [...(at.says && !(own && title) ? [] : [title]), ...says, at.then].filter(Boolean).join(" "); attr(p.main, "aria-label", `${s.name}${what ? `: ${what}` : ""}${/[.?!…]$/.test(what) ? "" : "."} ${headOf(at)}, ${at.time}`);
+    attr(p.main, "aria-current", on ? "true" : null); const what = [...(!named && !(own && title) ? [] : [title]), ...says, at.then].filter(Boolean).join(" "); attr(p.main, "aria-label", `${s.name}${what ? `: ${what}` : ""}${/[.?!…]$/.test(what) ? "" : "."} ${headOf(at)}, ${at.time}`);
     attr(p.dots, "aria-label", `More for ${s.name}${title ? `, ${title}` : ""}`);
     return l;
   }
-  const headOf = (at) => (at.is === "held" ? `Paused until ${until(at.until)}` : HEAD[at.is]);
+  const headOf = (at) => (at.is === "held" ? `Paused until ${until(at.until)}` : HEAD[at.is] || "Ended");
   const until = (t) => app.clock(t, dayOf(t) > dayOf(now()) ? { weekday: "short" } : undefined);
   function group(key, head, kind, els, more) {
     let g = groups.get(key);
@@ -113,7 +114,7 @@ window.apadPanel = (app) => {
   const latest = (a, b) => (b.last || 0) - (a.last || 0) || a.name.localeCompare(b.name);
 
   // ---- the whole ----
-  let finding = null, asked = null; const whole = new Set(), FOLDS = { stopped: 4, idle: 6 }; // from how many on only three stand there; `whole`: the headings that show all
+  let finding = null, asked = null; const whole = new Set(), FOLDS = { idle: 6 }; // from how many on only three stand there; `whole`: the headings that show all
   const scroll = $("panel-scroll"), list = $("panel-list"), calm = $("panel-calm"), note = $("panel-lost");
   /** the entry in use has left: the one that took its place, else the one before; with its heading gone, the next list */
   function beside({ g, i, after, before }) {
@@ -153,16 +154,20 @@ window.apadPanel = (app) => {
     return out;
   }
   function drawHome(all, loaded, ses, twin) {
-    const out = [], rowOf = (p) => row(p, twin(p)), here = new Set(ses.map((x) => app.key(x.s.path)));
+    const out = [], rowOf = (p) => row(p, twin(p));
     if (finding !== null) {
       const q = finding.toLowerCase().trim(), hits = all.filter((p) => p.name.toLowerCase().includes(q) || (!!q && !!p.git && (p.git.branch || "").toLowerCase().includes(q))).sort(latest);
       if (hits.length) out.push(group("find", q ? `${hits.length} ${hits.length === 1 ? "project" : "projects"} found` : "All projects", "", hits.map(rowOf)));
-      text(calm, hits.length ? "" : `No project has “${finding.trim()}” in its name.`); cls(calm, "p-calm"); return out;
+      text(calm, hits.length ? "" : `No project has “${finding.trim()}” in its name.`); cls(calm, "p-calm");
+    } else {
+      out.push(...headings(ses, false));
+      if (all.length) out.push(group("projects", "Projects", "", [...all].sort(latest).map(rowOf))); // every one, also those with sessions above: who looks for a project looks here
+      // sessions that ended: a project goes on best in a new session, these are for the rare time one is needed again
+      const past = ses.filter((x) => x.at.is === "stopped").sort((a, b) => b.at.at - a.at.at || a.s.id.localeCompare(b.s.id)), on = whole.has("past");
+      if (past.length) out.push(group("past", "History", "", on ? past.map((x) => drawEntry(x.s, x.at, past.filter((y) => app.key(y.s.path) === app.key(x.s.path)).length > 1)) : [], [on ? "Hide past sessions" : past.length === 1 ? "Show 1 past session" : `Show ${past.length} past sessions`, on, () => { if (!whole.delete("past")) whole.add("past"); draw(); }]));
+      text(calm, loaded && !all.length ? "No projects yet." : ""); cls(calm, "p-calm phone");
     }
-    out.push(...headings(ses, false));
-    const rest = all.filter((p) => !here.has(app.key(p.path)) || app.care(p)).sort(latest); // what needs care has its row also beside its sessions: it is solved from there
-    if (rest.length) out.push(group("projects", ses.length ? "Other projects" : "Projects", "", rest.map(rowOf)));
-    text(calm, loaded && !all.length ? "No projects yet." : ""); cls(calm, "p-calm phone"); return out;
+    return out;
   }
 
   // ---- a project's page: its sessions, or where one was last; what is to do and done; its earlier sessions, the first of them here and

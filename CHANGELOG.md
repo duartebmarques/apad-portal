@@ -2,20 +2,57 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-Each project has a page of its own, and APAD leads you to a fresh session first.
+Each project has a page of its own, and warnings about other sessions come only when somebody else really works in your project.
 
 ### Added
-- **Project page:** press a project in the side panel to see its sessions, *To do* and *Done*.
+- **Project page:** press a project in the side panel to see its sessions, *To do*, *Done* and *History*.
 - **Start**, on something to do, opens a session where Claude says what it will do and waits for your yes.
 
 ### Changed
-- **New session** now comes first on a project's page, because going on with an old session uses more of your limit.
-- **Start page** now opens the project you were in last. Before, it went on with the last session.
+- **New session** comes first on a project's page: going on with an old session uses more of your limit.
+- **Update page:** each version shows the time it came out, not only the day.
+
+### Fixed
+- **Other sessions:** the note that another session works in your project no longer appears for helpers that one of your own sessions started.
+- **Your open sessions:** a project now lists them calmly, with *Open it*, and no longer as a warning.
+- **Background tasks:** a session whose background tasks still run stays under *Claude is working* and says so.
 
 ### After updating
 Nothing to do.
 
-## APAD 1.4.0 (2026-12-26)
+## APAD 1.5.0 (2026-12-27 02:26 UTC)
+A private note that cannot be sent no longer leaves you stuck.
+
+### Added
+- **Fix it:** when a private note cannot be sent, for example because it is too large, press *Fix it* under *Private notes*. A new session in that project solves it and asks you before anything could be lost.
+
+### After updating
+Nothing to do.
+
+## APAD 1.4.2 (2026-12-26 22:49 UTC)
+New colours: dark blue in place of dark green and brown.
+
+### Changed
+- **New colours:** the page is dark blue, and what waits for you or failed has a clear amber or red edge.
+
+### After updating
+Nothing to do.
+
+## APAD 1.4.1 (2026-12-26 20:35 UTC)
+The side panel shows what is open first, then all your projects, then past sessions.
+
+### Changed
+- **Past sessions moved:** sessions that ended are now under *History*, below your projects. Press it when you need one again.
+- **Simpler start page:** its button opens the project you used last, instead of continuing the old conversation. A new session uses less of your plan.
+- **New names:** *Also open* is now *Open sessions*, *Stopped* is *History*.
+
+### Fixed
+- **Fixed project list:** a project with sessions was missing from it. Every project is now under *Projects*, the last used first.
+
+### After updating
+Nothing to do.
+
+## APAD 1.4.0 (2026-12-26 18:21 UTC)
 A new look: the side panel shows what needs you first, the menu moved, and three pages have new names.
 
 ### Added
@@ -43,7 +80,7 @@ A new look: the side panel shows what needs you first, the menu moved, and three
 ### After updating
 Reload other open APAD pages once. If you use *Private notes*, update APAD on each device.
 
-## APAD 1.3.0 (2026-12-26)
+## APAD 1.3.0 (2026-12-26 03:36 UTC)
 A session now says "finished" only when Claude really is, and with private notes on, the Work page shows your tasks from all your devices.
 
 ### Added
@@ -69,7 +106,7 @@ There is nothing to set up.
 - **If you use private notes on several devices,** update APAD on each of them.
 - **On Windows, if the page still says "Updating APAD…" after a few minutes** (this can happen one last time, because your old version runs the update), close it and open APAD again.
 
-## APAD 1.2.0 (2026-12-25)
+## APAD 1.2.0 (2026-12-25 08:55 UTC)
 See at a glance what Claude is doing in each project and what waits for you, and keep your work safe with a single yes.
 
 ### Added
@@ -98,7 +135,7 @@ There is nothing to set up. APAD may ask you up to two things on the start page:
 - **"Keep my work safe?"**, if you have not answered every part yet. *Yes, keep it safe* switches on the parts it lists; *No thanks* leaves them off, and you can switch them on later in the APAD menu.
 - **Which GitHub account your copies belong to**, if APAD cannot tell or another account is signed in now. Until you answer, the copies concerned wait.
 
-## APAD 1.1.1 (2026-12-25)
+## APAD 1.1.1 (2026-12-25 04:20 UTC)
 If you use one GitHub account with APAD, there is nothing to do; if you saved the token of a second one, private copies may have gone there without your yes, and now APAD asks first.
 
 ### Fixed
@@ -109,7 +146,7 @@ If you use one GitHub account with APAD, there is nothing to do; if you saved th
 
 **Everybody else:** nothing to do. APAD may ask once which account your project copies belong to. It does so when it cannot tell: no copy was made yet, copies are in more than one account, or another account is signed in now.
 
-## APAD 1.1.0 (2026-12-24)
+## APAD 1.1.0 (2026-12-24 15:12 UTC)
 APAD is easier to read and quicker to act on: the start page shows which sessions wait for you, a problem comes with one button that solves it, and a phone has room for the session again.
 
 ### Added
@@ -142,7 +179,7 @@ APAD is easier to read and quicker to act on: the start page shows which session
 ### After updating
 Nothing to do. If you had *Stop Android's questions* on, Android's questions come back the next time you close and open its Terminal.
 
-## APAD 1.0.0 (2026-12-24)
+## APAD 1.0.0 (2026-12-24 03:19 UTC)
 Your projects can now guard themselves against keys and broken code, mockups that Claude makes can appear in your Penpot by themselves, and an open APAD page costs your computer much less while nothing happens.
 
 ### Added

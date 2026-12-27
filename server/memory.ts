@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Config } from "./config";
-import { memoryHolds, secretLines } from "./memory-secrets";
+import { memoryHolds, memoryLines, secretLines } from "./memory-secrets";
 import { endAfter, joinText, secondName, withSecond } from "./notes-both";
 import { deviceId } from "./notes-devices";
 import { takeLock } from "./notegit";
@@ -68,12 +68,16 @@ const markOf = (main: string) => { const at = placeOf(main); return at && join(a
 const idOf = (b: Uint8Array) => createHash("sha1").update(`blob ${b.length}\0`).update(b).digest("hex"); // as git names it
 /** What was noted of this device's copy, in the project's git folder: `from` = the folder it was taken from; each by a file's name there: `seen` = the version that was
  *  brought last (its id), `as` = the second version it became, `held` = the version that was not brought, or not whole; `index` = the lines of the index that were;
- *  `doubt` = what is new there was not taken, as the folder may be another project's too. */
-interface Noted { from: string; seen: Record<string, string>; as: Record<string, string>; held: Record<string, string>; index: string; doubt?: true }
+ *  `doubt` = what is new there was not taken, as the folder may be another project's too; `settled` = the versions of it that a session has looked through since
+ *  (the page says no more of them; once the folder is surely this project's alone they come like the others). */
+interface Noted { from: string; seen: Record<string, string>; as: Record<string, string>; held: Record<string, string>; index: string; doubt?: true; settled?: Record<string, string> }
 const table = (x: any): Record<string, string> => Object.fromEntries(Object.entries(x && typeof x === "object" ? x : {}).filter((e): e is [string, string] => typeof e[1] === "string"));
 function noted(main: string): Noted | null {
-  const f = markOf(main), d = f && json(f)?.devices?.[deviceId()]; return d && typeof d.from === "string" ? { from: d.from, seen: table(d.seen), as: table(d.as), held: table(d.held), index: typeof d.index === "string" ? d.index : "", ...(d.doubt === true && { doubt: true as const }) } : null;
+  const f = markOf(main), d = f && json(f)?.devices?.[deviceId()]; return d && typeof d.from === "string" ? { from: d.from, seen: table(d.seen), as: table(d.as), held: table(d.held), index: typeof d.index === "string" ? d.index : "", ...(d.doubt === true && { doubt: true as const }), ...(d.settled && { settled: table(d.settled) }) } : null;
 }
+/** Written whole, or not at all. */
+const put = (mark: string, f: string, b: string | Uint8Array) => { const tmp = join(dirname(mark), "apad-memory.tmp"); writeFileSync(tmp, b); replaceFile(tmp, f); };
+const note = (mark: string, x: Noted) => { const j = json(mark); put(mark, mark, `${JSON.stringify({ v: 1, devices: { ...(j?.v === 1 ? j.devices : {}), [deviceId()]: { at: new Date().toISOString(), ...x } } })}\n`); };
 const bytesOf = (f: string) => { try { return lstatSync(f).isFile() ? readFileSync(f) : null; } catch { return null; } };
 /** The files of Claude Code's own folder for it, by name; a link is not followed. None = Claude has remembered nothing there yet. */
 function filesIn(from: string): Map<string, Buffer> {
@@ -81,12 +85,23 @@ function filesIn(from: string): Map<string, Buffer> {
   try { walk(""); } catch (e) { if ((e as any).code !== "ENOENT") throw e; } return new Map([...out].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 /** What the notes page says of the old folder: the files that were not brought along, or not whole, as long as they are there as they were; and whether anything there
- *  was not taken because the folder may be another project's too. */
-export function leftBehind(main: string): { held: string[]; doubt: boolean } {
-  const n = noted(main); if (!n) return { held: [], doubt: false };
-  let doubt = false; if (n.doubt) try { doubt = [...filesIn(n.from)].some(([f, b]) => n.seen[f] !== idOf(b)); } catch {}
-  return { held: Object.keys(n.held).filter((f) => { const b = bytesOf(join(n.from, f)); return !!b && idOf(b) === n.held[f]; }), doubt };
+ *  was not taken because the folder may be another project's too (`unsure`: those files, by name, with their version's id). `from`: that folder. */
+export function leftBehind(main: string): { from: string; held: string[]; /** those files with their version's id */ kept: Record<string, string>; doubt: boolean; unsure: Record<string, string> } {
+  const n = noted(main); if (!n) return { from: "", held: [], kept: {}, doubt: false, unsure: {} };
+  let unsure: Record<string, string> = {}; if (n.doubt) try { unsure = Object.fromEntries([...filesIn(n.from)].map(([f, b]) => [f, idOf(b)]).filter(([f, id]) => n.seen[f] !== id && n.settled?.[f] !== id)); } catch {}
+  const kept = Object.fromEntries(Object.entries(n.held).filter(([f, id]) => { const b = n.settled?.[f] === id ? null : bytesOf(join(n.from, f)); return !!b && idOf(b) === id; }));
+  return { from: n.from, held: Object.keys(kept), kept, doubt: Object.keys(unsure).length > 0, unsure };
 }
+/** A session has looked through these files (`unsure` as it was told of them): nothing more is said of them until one changes. Of `kept`, files with a password, which stay
+ *  as they are there, only once the notes hold a version of that name. */
+export function settle(main: string, files: Record<string, string>, kept: Record<string, string> = {}) {
+  const mark = markOf(main), n = noted(main); if (!mark || !n) return; const done = Object.fromEntries(Object.entries(kept).filter(([f]) => bytesOf(join(main, "agent", "private", "memory", f))));
+  if (n.doubt || Object.keys(done).length) note(mark, { ...n, settled: { ...n.settled, ...(n.doubt ? files : {}), ...done } });
+}
+/** For each of these files of the old folder the lines that hold a password or key (from 1). */
+export const linesHeld = (from: string, files: string[], secret: Secret): number[][] => files.map((f) => {
+  const b = bytesOf(join(from, f)); if (!b) return []; const at = new Set(memoryLines(b)); b.toString("utf8").split(/\r?\n/).forEach((l, i) => { if (!at.has(i + 1) && secret(l)) at.add(i + 1); }); return [...at].sort((x, y) => x - y);
+});
 
 type Secret = (text: string) => boolean;
 const looksBad = (secret: Secret) => (b: Buffer) => memoryHolds(b) > 0 || secret(b.toString("utf8"));
@@ -116,19 +131,18 @@ export function wouldBring(o: { main: string; from: string; secret: Secret; ours
 export function bringMemory(o: { main: string; from: string; name: string; secret: Secret; ours: () => boolean }): string | null {
   const mark = markOf(o.main), mount = join(o.main, "agent", "private"), to = join(mount, "memory"); if (!mark) return null;
   const lays = (d: string) => { try { mkdirSync(d); } catch {} return itself(d); }; if (![dirname(mount), mount].every(lays)) return null;
-  const was = noted(o.main), n: Noted = was?.from === o.from ? was : { from: o.from, seen: {}, as: {}, held: {}, index: "" }, tmp = join(dirname(mark), "apad-memory.tmp"), put = (f: string, b: string | Uint8Array) => { writeFileSync(tmp, b); replaceFile(tmp, f); };
-  const note = (x: Noted) => { const j = json(mark); put(mark, `${JSON.stringify({ v: 1, devices: { ...(j?.v === 1 ? j.devices : {}), [deviceId()]: { at: new Date().toISOString(), ...x } } })}\n`); };
+  const was = noted(o.main), n: Noted = was?.from === o.from ? was : { from: o.from, seen: {}, as: {}, held: {}, index: "" };
   let lock: ReturnType<typeof takeLock> | null = null;
   try {
     const old = filesIn(o.from), fresh = [...old].filter(([f, b]) => { const id = idOf(b); return n.seen[f] !== id && n.held[f] !== id; }); if (!fresh.length) return lays(to) ? to : null;
-    if (!o.ours()) { if (!n.doubt) note({ ...n, doubt: true }); return lays(to) ? to : null; }
+    if (!o.ours()) { if (!n.doubt) note(mark, { ...n, doubt: true }); return lays(to) ? to : null; }
     const git = join(mount, ".git"); lock = itself(git) ? takeLock(git) : null; if (lock === "busy" || (lock && "error" in lock)) return null; if (!lays(to)) return null;
     const bad = looksBad(o.secret), at = (f: string) => join(to, ...f.split("/")), is = (f: string) => { const b = bytesOf(at(f)); return b && idOf(b); }, isThere = (f: string) => { try { lstatSync(at(f)); return true; } catch { return false; } }, seconds: [string, string][] = [];
     for (const [f, b] of fresh) {
       if (f === INDEX) continue; const id = idOf(b), last = n.seen[f]; if (bad(b)) { n.held[f] = id; continue; } delete n.held[f];
       if (is(f) !== id) {
         let as = f; if (isThere(f) && !(last && is(f) === last)) { const second = n.as[f]; if (second && last && is(second) === last) as = second; else { as = secondName(mount, new Map(), `memory/${f}`, o.name, id).slice(7); seconds.push([f, as]); } n.as[f] = as; }
-        mkdirSync(dirname(at(as)), { recursive: true }); put(at(as), b); endAfter("memory");
+        mkdirSync(dirname(at(as)), { recursive: true }); put(mark, at(as), b); endAfter("memory");
       }
       n.seen[f] = id;
     }
@@ -138,9 +152,9 @@ export function bringMemory(o: { main: string; from: string; name: string; secre
       const here = bytesOf(at(INDEX))?.toString("utf8") ?? "", had = new Set(n.index.split(/\r?\n/).map((l) => l.trim())), added = more.split(/\r?\n/).filter((l) => l.trim() && (!had.has(l.trim()) || HEAD.test(l)));
       let now = here; if (!n.index) now = more.trim() ? joinIndex(here, more) : here; else if (added.some((l) => !HEAD.test(l)) || more !== n.index) now = (!cut && here && joinText("lines", Buffer.from(n.index), Buffer.from(here), Buffer.from(more))?.toString("utf8")) || (added.some((l) => !HEAD.test(l)) ? joinIndex(here, added.join("\n")) : here);
       for (const [first, second] of seconds) if (!first.includes("/") && now) now = withSecond(Buffer.from(now), first, second)?.toString("utf8") ?? now;
-      if (now !== here) put(at(INDEX), now); n.index = more; n.seen[INDEX] = idOf(b);
+      if (now !== here) put(mark, at(INDEX), now); n.index = more; n.seen[INDEX] = idOf(b);
     }
-    endAfter("memory-index"); delete n.doubt; note(n);
+    endAfter("memory-index"); delete n.doubt; n.settled = Object.fromEntries(Object.entries(n.settled ?? {}).filter(([f, id]) => n.held[f] === id)); /* a file with a password that did not change stays dealt with */ note(mark, n);
     return to;
   } catch (e) { console.error(`apad: Claude's memory of ${basename(o.main)} was not brought into its notes: ${(e as Error).message}`); return null; }
   finally { if (lock && typeof lock === "object" && "release" in lock) lock.release(); }

@@ -10,17 +10,18 @@ import { safetyAnswered } from "./safety-answered";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { CONTRAST } from "./contrast";
+import { CONTRAST, GROUNDS } from "./contrast";
 import { launchBrowser, type Page } from "./ui-shot";
 import { shownOf } from "../server/news";
 import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type CovEntry } from "./ui-coverage";
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
-import { HOMES, SCREEN, STAGE_INIT, staged } from "./ui-panel-states";
+import { HOMES, SCREEN, session, STAGE_INIT, staged, works } from "./ui-panel-states";
+import { NOTES_FIX } from "../server/say";
 import { LONG, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
-import { panelLost, barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, MORE_STOPPED, pressNewProject, usageFoot, usageNear, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows, toList } from "./ui-panel";
+import { panelLost, barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, pressNewProject, usageFoot, usageNear, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows, toList, EVENTS_INIT, showPast, hidePast } from "./ui-panel";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off";
@@ -117,7 +118,7 @@ const notes: string[] = [], overflow: string[] = [], faint = new Map<string, str
 let cov: { missing: CovEntry[]; text: string } | null = null;
 const b0 = await launchBrowser(join(tmp, "browser"), { pictures: true });
 const COUNT_INIT = `window.__open = 0; { const f = window.fetch; window.fetch = (...a) => { window.__open++; return f(...a).finally(() => { window.__open--; }); }; }`; // `still` waits for the page's own requests
-const b = { page: (url: string, init = "") => b0.page(url, `${COUNT_INIT};${COVERAGE_INIT};${init}`), close: () => b0.close() }; // every page traces where its controls come from (D99)
+const b = { page: (url: string, init = "") => b0.page(url, `${COUNT_INIT};${COVERAGE_INIT};${EVENTS_INIT};${init}`), close: () => b0.close() }; // every page traces where its controls come from (D99)
 // D99: every control the page can show, and the shots each one was seen in (visible and enabled)
 let covEntries: CovEntry[] = []; const covSeen = new Map<string, string[]>();
 async function covNote(p: Page, shot: string) {
@@ -152,7 +153,7 @@ async function shoot(p: Page, name: string, what: string, prep?: (p: Page, size:
     let f = "";
     for (let i = 0; i < parts; i++) {
       if (parts > 1) { await p.ev(`(()=>{const e=${find};e.scrollTop=${i * step};return 1})()`); await still(p); }
-      f = `${name}${parts > 1 ? `-part${i + 1}of${parts}` : ""}-${size}.png`; await p.shot(join(out, f)); await covNote(p, f); const dim = await p.ev(CONTRAST); if (!Array.isArray(dim)) faint.set(`not measured: ${dim}`, f); else for (const x of dim) if (!faint.has(x)) faint.set(x, f); notes.push(`${f}: ${what}${parts > 1 ? ` (scrolled, part ${i + 1} of ${parts})` : ""}`);
+      f = `${name}${parts > 1 ? `-part${i + 1}of${parts}` : ""}-${size}.png`; await p.shot(join(out, f)); await covNote(p, f); for (const m of [CONTRAST, GROUNDS]) { const dim = await p.ev(m); if (!Array.isArray(dim)) faint.set(`not measured: ${dim}`, f); else for (const x of dim) if (!faint.has(x)) faint.set(x, f); } notes.push(`${f}: ${what}${parts > 1 ? ` (scrolled, part ${i + 1} of ${parts})` : ""}`);
     }
     if (geo) await p.ev(`(()=>{const e=${find};if(e)e.scrollTop=0;return 1})()`);
     await p.ev(`window.__vr = (e) => { let r = e.getBoundingClientRect().right; for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) { if (getComputedStyle(a).overflowX !== "visible") r = Math.min(r, a.getBoundingClientRect().right); } return r; }; 1`); // the visible right edge (a clipping parent hides the rest)
@@ -331,10 +332,14 @@ async function notesTour(p: Page) {
     ["taken", "the repository of that name holds something else", at(STATES.taken)],
     ["git", "a program that private notes need is too old", at(STATES.git)],
     ["left", "two files are not sent and folders are left out: the line says so, the list is folded", at(STATES.left)],
-    ["left-open", "the project opened: one folded line per reason (2 files a user can put right, 544 folders that are no notes); a project that cannot sync with its reason", at(STATES.left, ["list", `row:${W}`])],
+    ["left-open", "the project opened: one folded line per reason (2 files that can be put right, with the button that opens a session for them, 544 folders that are no notes); a project that cannot sync with its reason", at(STATES.left, ["list", `row:${W}`])],
     ["left-names", "both reasons opened: at most three names and how many more", at(STATES.left, ["list", `row:${W}`, `left:${W}:secret`, `left:${W}:repository`])],
     ["leftout-open", "nothing to put right, but a folder the notes leave out and a link: the line on top says that files are left out, the closed row names both kinds, the opened one says what happened, that nothing is lost and what to do", at(STATES.leftout, ["list", `row:${W}`])],
-    ["held", "two projects that wait as a whole: another device's version of a file that is left out here, and a sync that failed; each says that nothing is lost and what to do", at(STATES.held, ["list"])],
+    ["held", "two projects that wait as a whole: another device's version of a file that is left out here, and a sync that failed; each says that nothing is lost", at(STATES.held, ["list"])],
+    ["held-open", "the project that waits as a whole, opened: one button solves it in a new session of that project", at(STATES.held, ["list", `row:${W}`])],
+    ["failed-open", "the project whose last sync failed, opened: the same button", at(STATES.held, ["list", "row:/sample/apad"])],
+    ["held-working", "the same project while the session that solves it runs: the button opens that one", async (pg) => { await at(STATES.held, ["list", `row:${W}`])(pg); // the page is told of such a session, as the server does
+      await pg.ev(`window.__events.onmessage({data:${J(J({ type: "sessions", sessions: [session("website", null, works(1), { path: W, workTask: NOTES_FIX })] }))}}); 1`); await pg.waitFor(`/^Open the session/.test((${byKey(`fix:${W}`)}||{}).textContent||'')`); }],
     ["cannot", "projects that cannot sync (a notes folder that is no ordinary folder; notes that would become part of the project), each with its reason and nothing to press", at(STATES.cannot, ["list"])],
     ["many", "14 projects: how many are in sync, no project's name", at(STATES.many)],
     ["many-list", "the list of 14 projects opened, two with a very long name, with a search field", at(STATES.many, ["list"])],
@@ -344,7 +349,7 @@ async function notesTour(p: Page) {
     ["error", "APAD does not answer while the page loads: the error and Try again only", async (pg) => { await at(STATES.on)(pg); await pg.ev(`(()=>{window.__notes.fail=true;document.getElementById('nav-notes-go').click();return 1})()`); await pg.waitFor(`!document.getElementById('notes-err').hidden`); }],
   ];
   try {
-    for (const [name, what, prep] of shots) await shoot(p, `menu-notes-${name}`, `${menu}: ${what}`, prep, PAGES);
+    for (const [name, what, prep] of shots) { await shoot(p, `menu-notes-${name}`, `${menu}: ${what}`, prep, PAGES); if (name === "held-working") await p.ev(`window.apad.refresh().then(() => 1)`); } // the real sessions again
     const card = (st: NotesState, o: Parameters<typeof safetyFor>[1] = {}) => async (pg: Page) => { await at(st, ["on"], { safety: safetyFor("ann", o) })(pg); await pg.waitFor(`document.getElementById('safe').open`); };
     await shoot(p, "notes-card", `${menu} → Turn on private notes…: the card of "Keep my work safe", for the notes alone (D138)`, card(STATES.off));
     await shoot(p, "notes-card-again", `${menu}, turned off after use → Turn on private notes…: the card also says that what was made meanwhile is included and which project stays stopped`, card(STATES.offagain, { earlier: true, stopped: [{ name: "notes-app", path: "/sample/notes-app" }] }));
@@ -597,7 +602,7 @@ async function fullTour() {
     const moved = { ask: ["backup", "pages", "notes"], login: "bea", parts: { gate: part(true), backup: part(true, { again: "ann" }), pages: part(true, { again: "ann" }), notes: part(true, { again: "ann" }) } };
     await shoot(p, "home-safety-card-moved", "all was on, and APAD is signed in to GitHub as another account now: both are named, with a way back; nothing is sent until the answer (D138)", async (q) => { await q.ev(withSafety(moved)); await q.waitFor(note("/changed from ann to bea/"), 5000); });
     await shoot(p, "home-safety-card-unknown", "all was on, and for which account is not known (D138)", async (q) => { await q.ev(withSafety({ ...moved, parts: { ...moved.parts, ...Object.fromEntries(["backup", "pages", "notes"].map((x) => [x, part(true, { again: "" })])) } })); await q.waitFor(note("/does not know which GitHub account/"), 5000); });
-    for (const [name, what, result, re, more] of [["signin", "the yes is kept, the sign-in to GitHub is missing", { kind: "signin" }, "/Sign in to GitHub once/", { sign: "none", login: "" }], ["choose", "the sign-in is another account's: what happened, what would go there, and the two ways", { kind: "account" }, "/You are signed in to GitHub as bea, but APAD worked with ann/", { sign: "waits", login: "", now: "bea" }], ["working", "APAD makes the copies", { kind: "working" }, "/making the copies now/", {}], ["offline", "GitHub cannot be reached", { kind: "offline" }, "/cannot be reached/", {}],
+    for (const [name, what, result, re, more] of [["signin", "the yes is kept, the sign-in to GitHub is missing", { kind: "signin" }, "/Sign in to GitHub once/", { sign: "none", login: "" }], ["choose", "the sign-in is another account's: what happened, what would go there, and the two ways", { kind: "account" }, "/You are signed in to GitHub as bea, but APAD worked with ann/", { sign: "waits", login: "", now: "bea" }], ["working", "APAD makes the copies", { kind: "working" }, "/making the private copies now/", {}], ["offline", "GitHub cannot be reached", { kind: "offline" }, "/cannot be reached/", {}],
       ["notes", "strangers can read the private notes, the rest is on", { kind: "notes", cause: "public", why: "Syncing is stopped for now: your notes repository ann/apad-private-notes is public now.", copied: 3, on: ["gate", "backup", "pages", "notes"] }, "/Anyone can read your private notes/", {}], ["notes-other", "private notes need the user for another reason", { kind: "notes", cause: "right", why: "This GitHub sign-in is not allowed to save to ann/apad-private-notes.", copied: 3, on: ["gate", "backup", "pages", "notes"] }, "/Private notes need you/", {}],
       ["failed", "the copies of published pages did not go: the reason, and Try again", { kind: "pages", why: "No copy was sent to GitHub: the copies here could not be combined with those on GitHub. They are kept on this computer.", copied: 3, on: ["gate", "backup", "pages", "notes"] }, "/could not be combined/", {}], ["done", "all well", { kind: "done", copied: 3, on: ["gate", "backup", "pages", "notes"] }, "/^Done: 3 projects/", {}]] as const)
       await shoot(p, `home-safety-${name}`, `after the yes: ${what} (D138)`, async (q) => { await q.ev(`window.apad.withInfo({githubWaits:${name === "choose" ? '{was:"ann",now:"bea"}' : "null"}}); 0`); await q.ev(withSafety({ ask: [], parts: all, ...more, result })); await q.waitFor(note(re), 5000); });
@@ -922,8 +927,8 @@ async function fullTour() {
   { const sF = await startServer(join(tmp, "stateF"));
     for (let i = 0; i < 10; i++) { const x = (await sF.api("/api/sessions", { method: "POST", body: J({ path: P(["apad", "data-tools", "notes-app", "website"][i % 4]), label: `sample session ${i + 1}` }) })).session; await Bun.sleep(150); await sF.api(`/api/sessions/${x.id}/kill`, { method: "POST" }); }
     const pF = await b.page(sF.url); await pF.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000); await hideGetStarted(pF);
-    await shoot(pF, "home-full", "ten sessions closed by the user: three stand in the panel");
-    await shoot(pF, "home-full-expanded", "the same after \"Show all 10\" was pressed (a phone: in the opened panel)", async (q) => { await q.ev(`(()=>{if(innerWidth<=720)${showPanel};const b=document.querySelector('${MORE_STOPPED}');if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`); await still(q); });
+    await shoot(pF, "home-full", "ten sessions closed by the user: History, closed, with their number");
+    await shoot(pF, "home-full-expanded", "the same with History opened (a phone: in the opened panel)", async (q) => { await q.ev(`(()=>{if(innerWidth<=720)${showPanel};${showPast};return 1})()`); await still(q); });
     await pF.close(); await stop(sF); }
   await workTour(); await panelTour();
 }
@@ -931,7 +936,7 @@ async function fullTour() {
 async function panelTour() {
   if (match && !Object.keys(HOMES).some((n) => match.test(`home-${n}`))) return;
   const s = await startServer(join(tmp, "stateP")), p = await b.page(s.url, STAGE_INIT); await p.waitFor(`window.apad&&window.apad.refresh&&!document.body.classList.contains('locked')`, 15000); await p.send("Emulation.setLocaleOverride", { locale: "en-GB" }); await p.reload(`window.apad&&!document.body.classList.contains('locked')`); await p.ev(SCREEN);
-  for (const [n, make] of Object.entries(HOMES)) await shoot(p, `home-${n}`, `the side panel: ${make().what}`, async (q) => { const r = await q.ev(staged(n)); if (r !== 1) throw new Error(`the panel's state ${n} could not be shown: ${r}`); await q.ev(`document.querySelector('#getstarted button[title^="Hide"]')?.click(); 1`); if (make().focus) { await q.ev(`document.getElementById('new-project').focus(); 1`); await q.key("Tab", { vk: 9 }); } });
+  for (const [n, make] of Object.entries(HOMES)) await shoot(p, `home-${n}`, `the side panel: ${make().what}`, async (q) => { await q.ev(hidePast); const r = await q.ev(staged(n)); if (r !== 1) throw new Error(`the panel's state ${n} could not be shown: ${r}`); await q.ev(`document.querySelector('#getstarted button[title^="Hide"]')?.click(); 1`); if (make().focus) { await q.ev(`document.getElementById('new-project').focus(); 1`); await q.key("Tab", { vk: 9 }); } });
   await p.close(); await stop(s);
 }
 /** D139 (e): the Work page, against projects of its own whose sessions ask, work and rest. */
@@ -974,7 +979,7 @@ async function workTour() {
 try {
   if (part) await workTour(); else { await healthyTour(); if (!pictures) await fullTour(); }
   if (overflow.length) failed = `page wider than the screen: ${overflow.join(", ")}`;
-  if (faint.size) { failed = [failed, `too little contrast (text 4.5:1, the edge of a field 3:1), ${faint.size}: ${[...faint].slice(0, 40).map(([x, f]) => `${x} in ${f}`).join("; ")}`].filter(Boolean).join("; "); }
+  if (faint.size) { failed = [failed, `too little contrast (text 4.5:1, the edge of a field 3:1) or a brown ground, ${faint.size}: ${[...faint].slice(0, 40).map(([x, f]) => `${x} in ${f}`).join("; ")}`].filter(Boolean).join("; "); }
   cov = coverageReport(covEntries, covSeen);
   if (!covEntries.length) failed = "coverage: no controls found in the served page";
   else if (failed) {} else if (cov.missing.length && !only && !match && !pictures && !part) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;

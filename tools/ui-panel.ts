@@ -85,12 +85,15 @@ export function pressAct(label: string) { return click(`${all("#p-menu [role=men
 /** A button of the step: Save, Cancel, End it, Keep it. */
 export const pressStep = (label: string) => click(`${all("#p-menu .p-btn")}.find((b)=>b.textContent===${J(label)})`);
 export const nameField = byId("p-name");
-/** "Show all N" under Stopped (from four on) and Also open (from six on). */
-export const MORE_STOPPED = "#panel-list .p-more";
-export const moreStopped = `document.querySelector('${MORE_STOPPED}')`;
+/** "Show all N" under Open sessions (from six on). */
+export const moreOpen = `document.querySelector('#panel-list .p-more')`;
+/** Closes it again. */
+export const hidePast = `(()=>{const b=${all("#panel-list .p-g")}.find((e)=>e.querySelector('h2').textContent==='History')?.querySelector('.p-more');if(b&&b.getAttribute('aria-expanded')==='true')b.click();return 1})()`;
+/** Opens History, the sessions that ended, where it is closed; it stays open on that page. */
+export const showPast = `(()=>{const b=${all("#panel-list .p-g")}.find((e)=>e.querySelector('h2').textContent==='History')?.querySelector('.p-more');if(b&&b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`;
 export const moreUnder = (heading: string) => `${all("#panel-list .p-g")}.find((e)=>e.querySelector('h2').textContent===${J(heading)})?.querySelector('.p-more')`;
 
-// ---- projects: those without a session stand under Projects / Other projects ----
+// ---- projects: every one stands under Projects, also one with sessions above ----
 export const inProjects = (what: string) => `#panel-list ${what}`;
 export const projectRows = all("#panel-list li[data-project]");
 export const projectButtons = all("#panel-list .p-row");
@@ -240,7 +243,8 @@ export const IN_REACH = `(()=>{const n=document.getElementById('topnote'),bad=[]
   for(const e of parts){for(const end of ['start','end']){e.scrollIntoView({block:end==='start'?'start':'end'});const l=[...e.getClientRects()].filter((r)=>r.width&&r.height),r=end==='start'?l[0]:l[l.length-1],x=r.left+Math.min(r.width/2,20),y=end==='start'?r.top+Math.min(8,r.height/2):r.bottom-Math.min(8,r.height/2),at=document.elementFromPoint(x,y);
     if(r.left<0||r.right>innerWidth+1||!at||!(e.contains(at)||at.contains(e)&&n.contains(at)))bad.push(end+' of '+e.textContent.trim().slice(0,40)+' under '+(at?at.id||at.className||at.tagName:'nothing')+' ('+[x,y,r.left,r.right,r.top,r.bottom].map(Math.round)+' of '+[innerWidth,innerHeight,visualViewport.width,visualViewport.height,visualViewport.offsetTop,visualViewport.pageTop,scrollY,document.documentElement.scrollHeight].map(Math.round)+')')}}
   n.scrollIntoView({block:'start'});return bad.join(' ; ')})()`;
-/** An init script for `page()`: keeps the page's live connection where `connected` finds it. */
-export const EVENTS_INIT = `(()=>{const W=window.WebSocket;window.WebSocket=class extends W{constructor(...a){super(...a);if(String(a[0]).includes('/ws/events'))window.__events=this}}})();`;
+/** An init script for `page()`: keeps the page's live connection where `connected` finds it. While a notes state is staged (`window.__notes`,
+ *  tools/ui-notes-states.ts) the real server's own word about the notes does not reach the page: it comes whenever the server has looked. */
+export const EVENTS_INIT = `(()=>{const W=window.WebSocket;window.WebSocket=class extends W{constructor(...a){super(...a);if(String(a[0]).includes('/ws/events')){window.__events=this;this.addEventListener('message',(e)=>{if(window.__notes&&typeof e.data==='string'&&JSON.parse(e.data).type==='notes')e.stopImmediatePropagation()})}}}})();`;
 /** What the server tells every page reaches this one: a page is open before that. A check that has the server say something waits for it. */
 export const connected = `(!!window.__events&&window.__events.readyState===1)`;

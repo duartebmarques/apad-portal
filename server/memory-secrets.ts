@@ -103,7 +103,8 @@ export function secretLines(text: string): Set<number> {
       const cs = cells(l); if (head?.some((k) => cs[k] && isValue(cs[k]))) out.add(i);
       if (!RULE.test(ls[i + 1] ?? "") && cs.some((c, k) => isName(c) && cs[k + 1] && isValue(cs[k + 1]))) out.add(i);
     } else head = null;
-    // a name alone, and its value on the next lines
+    // a name alone, and its value on the next lines; the last line of a key names it too, but what follows is no part of it
+    if (/-----END /.test(l)) continue;
     const t = seen(l).replace(/^[\s>#*+-]+|[*_`"']+|\s+$/g, ""), named = HAS.test(t) && !l.includes("|") && (/[:=]$/.test(t) || (t.split(/\s+/).length <= 5 && (HARDS.test(t) || /^\s*#/.test(l)))) && isName(t.replace(/[:=]$/, "")); if (!named) continue;
     for (let j = i + 1, n = 0; j < ls.length && n < 12; j++) {
       const v = ls[j].replace(/^[\s>*+-]+|^\s*\d+[.)]\s+/, "").trim(); if (!v || /^(```|~~~)/.test(v)) continue;
@@ -114,10 +115,27 @@ export function secretLines(text: string): Set<number> {
   }
   return out;
 }
+/** An ordinary sentence: three words in a row; and a run of letters as only a key's own lines have. */
+const SENTENCE = /(?:^|\s)\p{L}+\s+\p{L}+\s+\p{L}+(?=[\s.,;:!?)]|$)/u, KEY_RUN = /[A-Za-z0-9+\/=]{32}/, KEY_LINE = /^\W*[A-Za-z0-9+\/=]{32,}\W*$/, KEY_BEGIN = /-----BEGIN [^-]*PRIVATE KEY/;
+/** Lines (from 1) where a secret was found, in order, a private key with all of its lines: only its first one is known by its form. Where nothing up to the end
+ *  is a key's run, a sentence shows that the text only names that form: it is kept from there on. In doubt a line is the key's. */
+export function wholeKeys(lines: string[], found: Iterable<number>): number[] {
+  const out = new Set(found); for (const n of [...out]) {
+    if (!KEY_BEGIN.test(lines[n - 1] ?? "") || /-----END /.test(lines[n - 1])) continue;
+    const end = lines.findIndex((l, i) => i >= n && /-----END /.test(l)), next = lines.findIndex((l, i) => i >= n && KEY_BEGIN.test(l)); let last = end + 1; if (end < 0) for (last = n; lines[last]?.trim() || KEY_LINE.test(lines.slice(last).find((l) => l.trim()) ?? ""); ) last++; // an empty line stands before the letters of some kinds
+    if (next >= 0) last = Math.min(last, next); // the next key is found by its own first line
+    const body = lines.slice(n, last), told = body.some((l) => KEY_RUN.test(l)) ? -1 : body.findIndex((l) => SENTENCE.test(l)); if (told >= 0) last = n + told;
+    for (let i = n + 1; i <= last; i++) out.add(i);
+  }
+  return [...out].sort((a, b) => a - b);
+}
 /** The line (from 1) where a file of Claude's memory looks as if it held a password or key; 0 = nowhere. `values`: the secrets this APAD knows. A file that is no
  *  UTF-8 text cannot be judged: line 1. */
-export function memoryHolds(b: Uint8Array, values: string[] = []): number {
-  let t: string; try { t = new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { return 1; } if (t.includes("\0")) return 1;
-  const l = [...secretLines(t)].sort((x, y) => x - y)[0]; if (l !== undefined) return l + 1;
-  const lines = t.split(/\r\n|\n|\r/), at = lines.findIndex((x) => redact(x, values) !== x || holdsKey(x, "memory.yml") || SECRET_SHAPES.some((s) => x.search(s.re) >= 0)); return at >= 0 ? at + 1 : redact(t, values) !== t || holdsKey(t, "memory.yml") ? 1 : 0;
+export const memoryHolds = (b: Uint8Array, values: string[] = []): number => memoryLines(b, values)[0] ?? 0;
+/** All those lines. */
+export function memoryLines(b: Uint8Array, values: string[] = []): number[] {
+  let t: string; try { t = new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { return [1]; } if (t.includes("\0")) return [1];
+  const lines = t.split(/\r\n|\n|\r/), at = new Set([...secretLines(t)].map((i) => i + 1));
+  lines.forEach((x, i) => { if (!at.has(i + 1) && (redact(x, values) !== x || holdsKey(x, "memory.yml") || SECRET_SHAPES.some((s) => x.search(s.re) >= 0))) at.add(i + 1); });
+  return at.size ? wholeKeys(lines, at) : redact(t, values) !== t || holdsKey(t, "memory.yml") ? [1] : [];
 }

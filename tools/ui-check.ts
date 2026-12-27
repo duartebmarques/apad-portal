@@ -33,7 +33,7 @@ const t0 = performance.now();
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push({ name, ok, detail }); if (verbose) console.error(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); };
 import { until } from "./wait";
-import { toList, smallMenuOpen, showKeys, cardSays, cardPress, moreStopped, openPageMenu, barSays, openSession as pageSession, pageSays, pressPage, closeSmallMenu, restHead, restSays, restButtons, pressRest, pressRestHave, PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, projectPage, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject } from "./ui-panel";
+import { toList, smallMenuOpen, showKeys, cardSays, cardPress, openPageMenu, barSays, openSession as pageSession, pageSays, pressPage, closeSmallMenu, restHead, restSays, restButtons, pressRest, pressRestHave, PANEL_ID, thePanel, panelScroll, PANEL_BUTTON, openPanel, closePanel, hidePanel, panelLost, sessionRows, under, firstSession, openFirstSession, openSessionRow, sessionById, projectRows, firstProjectRow, projectKnown, NEW_PROJECT, usageFoot, usageNear, openProjectSettings, projectDialogOpen, projectPage, closeProject, PROJECT_CANCEL, startButton, startOptions, startCommand, MENU_BUTTON, menuButton, openMenu, MENU_ENTRIES, openMenuPage, openRulesPage, rulesNotices, openUsage, usageDialog, usageWords, pressAddProject, moreOpen, showPast } from "./ui-panel";
 
 const tmp = require("node:fs").realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uicheck-"))); // real path (Windows: no 8.3 RUNNER~1 form)
 const root = join(tmp, "roots"), proj = join(root, "demo"), cfgDir = join(tmp, "claudecfg"), rec = join(tmp, "rec.txt"), ctl = join(tmp, "ctl.txt"), ctlOn = join(tmp, "ctl.on");
@@ -560,14 +560,16 @@ try {
     await p1.ev(`document.querySelector('#topnote button.quiet, #topnote button:last-child')?.click(); 0`);
     // the project's dialog says it before a third session starts
     await p1.ev(`${openProjectSettings("demo")}; 0`);
-    const dlg = await p1.waitFor(`${projectDialogOpen} && !document.getElementById('launch-others').hidden && document.querySelectorAll('#launch-others .warn-line').length===3 && !!document.querySelector('#launch-others button')`, 8000);
+    const dlg = await p1.waitFor(`${projectDialogOpen} && !document.getElementById('launch-others').hidden && document.querySelectorAll('#launch-others .warn-line').length===1 && /did not start/.test(document.querySelector('#launch-others .warn-line').textContent) && document.querySelectorAll('#launch-others .open-line button').length===2`, 8000), calm = await p1.ev(`(()=>{const l=[...document.querySelectorAll('#launch-others .open-line')];return l.some((e)=>/^Open now: second one, started just now/.test(e.textContent))&&!l.some((e)=>e.querySelector('svg')||/warn/i.test(e.className)||getComputedStyle(e).color===getComputedStyle(document.querySelector('#launch-others .warn-line')).color)})()`);
     await shot(p1, "launch-parallel");
     await p1.ev(`${closeProject}; 0`);
-    check("parallel: a second session of this APAD in the project is in the menu of the bar alone; with a Claude Code session on this computer that APAD did not start → the menu says 2, a press tells of both (Open it for the first); the project's dialog lists both sessions of this APAD and the other one before another starts (D97)",
-      parHere && parBoth && note && dlg, JSON.stringify({ parHere, parBoth, note, dlg, t: await p1.ev(barSays) }));
+    check("parallel: a second session of this APAD in the project is in the menu of the bar alone; with a Claude Code session on this computer that APAD did not start → the menu says 2, a press tells of both (Open it for the first); the project's dialog names both sessions of this APAD as open, calmly and each with Open it, and warns of the other one alone (D97)",
+      parHere && parBoth && note && dlg && calm, JSON.stringify({ parHere, parBoth, note, dlg, calm, t: await p1.ev(barSays) }));
     rmSync(join(cfgDir, "sessions", `${process.pid}.json`), { force: true });
     await fetch(`${srv.base}/api/sessions/${second.id}`, { method: "DELETE", headers: { authorization: `Bearer ${srv.token}` } });
     const gone = await p1.waitFor(`${pageSays("Others at work")}===''`, 12000);
+    await p1.ev(`${openProjectSettings("demo")}; 0`); const own = await p1.waitFor(`${projectDialogOpen} && document.querySelectorAll('#launch-others .open-line').length===1 && !document.querySelector('#launch-others .warn-line')`, 8000); await shot(p1, "launch-own-session"); await p1.ev(`${closeProject}; 0`);
+    check("parallel: with only one's own session open the project's dialog warns of nothing (D97)", own);
     check("parallel: when the others end, the menu no longer names any (D97)", gone);
   }
 
@@ -592,7 +594,7 @@ try {
   // ---- QA-06: ~20 sessions never push the projects out of reach; accessible names ----
   const H = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" };
   await Promise.all(Array.from({ length: 20 }, (_, i) => fetch(`${srv.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj, label: `s${i}` }) })));
-  await p1.waitFor(`/^Show all (19|2\\d)$/.test(${moreStopped}?.textContent)`, 8000); await p1.ev(`${moreStopped}.click(); 1`); await p1.waitFor(`${sessionRows}.length >= 21`, 8000);
+  await p1.waitFor(`/^Show all (19|2\\d)$/.test(${moreOpen}?.textContent)`, 8000); await p1.ev(`${moreOpen}.click(); 1`); await p1.ev(showPast); await p1.waitFor(`${sessionRows}.length >= 21`, 8000);
   const reach = await p1.ev(`(()=>{const r=${firstProjectRow};r.scrollIntoView({block:'nearest'});const q=r.getBoundingClientRect(),m=${menuButton}.getBoundingClientRect();return q.bottom<=m.top&&document.elementFromPoint(q.left+80,q.top+q.height/2)?.closest('li')===r&&document.elementFromPoint(m.left+10,m.top+m.height/2)?.closest('button')===${menuButton}})()`);
   check("panel: with 21 sessions the projects are one scroll away, and Menu stays in view", reach === true, String(reach));
   check("panel: a project's row is spoken by its name", String(await p1.ev(`${firstProjectRow}.querySelector('button').getAttribute('aria-label').startsWith(${firstProjectRow}.dataset.project)`)) === "true");
@@ -682,7 +684,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
       await call(`/api/sessions/${id}/kill`, { method: "POST" }); await until(async () => (await now())?.state === "ended"); writeFileSync(join(dir, `${(await now()).claudeSessionId}.jsonl`), "{}\n"); await until(async () => (await now())?.canResume);
       const p = await b.page(three.url); await p.viewport(360, 780, 2, true); const there = await p.waitFor(`${restHead}==='Nothing needs you'&&${restSays}===${JSON.stringify(`Last time you were in demo: ${label}.`)}`, 10000), fits = await p.ev(`document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('#rest *')].every((e)=>e.getBoundingClientRect().right<=innerWidth)`); await shot(p, "home-names-phone");
       await p.ev(`${pressRest}; 1`); const on = await p.waitFor(`${projectPage}==='demo'&&${pageSession}===''`, 10000);
-      check("the page without a session says where one was last, with the session's whole name at 360 px, and its button leads to that project's page, where nothing goes on by itself", there && fits === true && on, JSON.stringify({ there, fits, on, says: await p.ev(restSays) }));
+      check("the page without a session says where one was last, with the session's whole name at 360 px, and the button opens its project's page, it resumes nothing", there && fits === true && on, JSON.stringify({ there, fits, on, says: await p.ev(restSays) }));
       await p.close();
     } finally { three.proc.kill("SIGTERM"); await three.proc.exited; }
   }
@@ -929,8 +931,8 @@ echo HELPER-STANDIN; exec cat > /dev/null
     mark({ s: "done", text: ["Shall the Zebrafish go on?"] }); const d = await says("New result", "(1) APAD"); await shot(p1, "turn-done"); const d5 = await other(`document.title === '(1) APAD'`);
     const words = await p1.ev(`!document.querySelector('#panel-list b') && /Shall the Zebrafish go on\\?/.test(${row})`), told = JSON.parse(String(await p1.ev(`JSON.stringify(window.__told)`))) as string[];
     await p1.ev(`(()=>{window.__focus=true;${sessionById(live.id)}.querySelector('.p-main').click();return 0})()`);
-    const seen = await p1.waitFor(`${heading}==='Also open' && document.title === 'APAD'`, 5000);
-    const seen5 = await other(`document.title === 'APAD' && ${heading}==='Also open'`); await p5.close();
+    const seen = await p1.waitFor(`${heading}==='Open sessions' && document.title === 'APAD'`, 5000);
+    const seen5 = await other(`document.title === 'APAD' && ${heading}==='Open sessions'`); await p5.close();
     check("Sessions: a finished turn opened on one page is seen on every page of this APAD (D131)", d5 && seen5, JSON.stringify([d5, seen5]));
     check("Sessions: what a session asks is in no notification of the browser, which a locked screen shows; in the panel it stands in full, as text (D131)", aq && told.some((x) => /question/.test(x)) && !JSON.stringify(told).includes("Zebrafish") && words === true, JSON.stringify([aq, told, words]));
     check("Sessions: the one that works, asks or has finished stands under that heading; the tab's title counts the sessions that wait; a finished one counts until it was opened (D131)", !!live && w && a && d && seen, JSON.stringify([!!live, w, a, d, seen, await p1.ev(row), await p1.ev("document.title")]));
@@ -939,9 +941,9 @@ echo HELPER-STANDIN; exec cat > /dev/null
     mark({ s: "idle" }); await p1.waitFor(`document.title === 'APAD'`, 5000);
     check("Notifications: off until chosen in Settings; then one for a session that finished or waits while the user is elsewhere; none after No (D131)", picked === "no" && told.at(-1)?.endsWith("Claude has finished and waits for you.") === true && q && after === told.length, JSON.stringify([picked, told, q, after]));
     await p1.ev(`(()=>{document.getElementById('menu').close();localStorage.removeItem('apad.tellme');window.Notification.permission='default';window.Notification.requestPermission=async()=>{window.Notification.permission='denied'};return 0})()`);
-    mark({ s: "idle" }); await says("Also open", "APAD"); await p1.ev(`document.querySelectorAll('#topnote button').forEach((b)=>b.click()); 0`); await p1.waitFor(`document.getElementById('topnote').hidden`, 5000);
+    mark({ s: "idle" }); await says("Open sessions", "APAD"); await p1.ev(`document.querySelectorAll('#topnote button').forEach((b)=>b.click()); 0`); await p1.waitFor(`document.getElementById('topnote').hidden`, 5000);
     const note = `document.getElementById('topnote')`, press = (t: string) => p1.ev(`[...${note}.querySelectorAll('button')].find((b)=>b.textContent===${JSON.stringify(t)})?.click(); 0`); mark({ s: "work" }); const offer = await p1.waitFor(`${note}.hidden && ${cardSays}==='APAD can tell you when Claude asks you something. | Notify me'`, 5000);
-    await p1.ev(`${cardPress}; 0`); const refused = await p1.waitFor(`/did not allow notifications/.test(${note}.textContent)`, 5000); await press("OK"); const closed = await p1.ev(`${note}.hidden`); mark({ s: "idle" }); await says("Also open", "APAD"); mark({ s: "work" }); await says("Claude is working", "APAD"); const gone = await p1.ev(`${note}.hidden&&${cardSays}===''`);
+    await p1.ev(`${cardPress}; 0`); const refused = await p1.waitFor(`/did not allow notifications/.test(${note}.textContent)`, 5000); await press("OK"); const closed = await p1.ev(`${note}.hidden`); mark({ s: "idle" }); await says("Open sessions", "APAD"); mark({ s: "work" }); await says("Claude is working", "APAD"); const gone = await p1.ev(`${note}.hidden&&${cardSays}===''`);
     check("Notify me: offered once, in the panel where it covers nothing, when a session first tells what it does; a refusal by the browser is said once in a note that closes (D131)", offer && refused && closed === true && gone === true, JSON.stringify([offer, refused, closed, gone]));
     await p1.ev(`document.getElementById('menu').showModal(); 0`);
     await p1.ev(`(()=>{localStorage.removeItem('apad.tellme');delete document.hasFocus;delete document.hidden;return 0})()`);
