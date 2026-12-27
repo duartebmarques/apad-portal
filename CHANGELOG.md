@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD next
+## APAD 1.6.0 (2026-12-27 05:52 UTC)
 Each project has a page of its own, and APAD's names for things are simpler.
 
 ### Added
