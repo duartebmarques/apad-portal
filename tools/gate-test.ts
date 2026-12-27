@@ -1,4 +1,4 @@
-// bun tools/gate-test.ts [-v] — SPEC D126, both systems, headless, no network, ~10 s: the commit gate with real git, the
+// bun tools/gate-test.ts [-v] — SPEC D126, both systems, headless, no network, ~1 min: the commit gate with real git, the
 // real hooks and the real selftest's own first and last part (its checks replaced by planted ones), in a small
 // copy of this checkout. One line per check; selftest phase `gate` reads them.
 import "./help";
