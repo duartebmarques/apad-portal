@@ -13,3 +13,4 @@ Done-when:
 
 ## Log
 - 2026-12-27: built, each with a check. Seen with a real `claude -p`: listed as "interactive", its session file says `sdk-cli`. Pictures seen: background tasks good; the dialog's buttons crowded *New session* on a phone, moved to the line's end, to be looked at again.
+- 2026-12-27: green on Linux: turns-test, ui-check-plain, ui-check-panel, uicheck's own part 103/103, the phases parallel and qc, notes-portal-test part itself 38/38. The dialog on a phone looked at: good. Left: the Update page's pictures, the review, the whole checks.
