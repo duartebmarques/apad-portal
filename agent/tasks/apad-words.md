@@ -26,3 +26,6 @@ Compare with: usage-near-limit, find-in-use
 - 2026-12-27 product: Disagree with another wording for "Ask ... to fix it". Answer: changed, it is "Fix it".
 - 2026-12-27: built (texts, D142, the check). Hosted: two labels over five words, mended; the menu's answer about private notes that came late replaced a newer one, an older fault, mended with a check that forces the order.
 - 2026-12-27: an answer asked for before the server told of something newer brought the older sessions or usage back (seen once as a started session that vanished); mended at every place that asks for them, with a check that forces the order.
+- 2026-12-27 review of f81e220: FINDINGS 2 (high 0). Both mended with a check seen to fail before: Start named agent/ also where the plan lies in the private notes (the server now says where, the older Answer and Go on follow); Show older pressed during a refresh was lost.
+- 2026-12-27 ux: one finding blocked, the chosen one of To do and Done; they are tabs with a line under the chosen one now, no filled ground, as that is the open session's (D3a). Also "Starts a new session for this.", the settings helper's sentence, the gap under the amber row. Later: its U3 to U7.
+- 2026-12-27 ux: Disagree with amber for "Another session works here". Answer: kept, because amber is decided for sessions APAD does not know (D97).

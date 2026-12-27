@@ -1189,8 +1189,9 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/work" && req.method === "GET") { // D139: what waits, is in progress, planned and done in a project
     const proj = projects.resolve(url.searchParams.get("path")); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const who = workWho(proj.path), id = url.searchParams.get("task"); if (id !== null && (!id || id.length > 400)) return json({ error: "task must name one task of this project." }, 400);
-    await work.asked(proj.path, who); if (id === null) return json({ work: await work.board(proj.path, who), from: notes.from(proj.path) }); // `from`: how old what other devices sent is (D101 j)
-    const task = await work.path(proj.path, id, who); return task ? json({ task, from: notes.from(proj.path) }) : json({ error: lookUp(proj.path)?.kind === "absent" ? NOT_HERE : "This task is not in the project any more." }, 404);
+    const state = lookUp(proj.path)?.kind === "private" ? { state: "agent/private/work" } : {}; // where its plan and tasks lie, when not in its own agent/: a session's first message names the file
+    await work.asked(proj.path, who); if (id === null) return json({ work: await work.board(proj.path, who), from: notes.from(proj.path), ...state }); // `from`: how old what other devices sent is (D101 j)
+    const task = await work.path(proj.path, id, who); return task ? json({ task, from: notes.from(proj.path), ...state }) : json({ error: lookUp(proj.path)?.kind === "absent" ? NOT_HERE : "This task is not in the project any more." }, 404);
   }
   if (p === "/api/session-text" && req.method === "GET") { // D94: the true text behind the select view's copy
     const s = sessions.sessions.get(url.searchParams.get("id") ?? "");

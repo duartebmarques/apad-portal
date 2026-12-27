@@ -1359,7 +1359,7 @@
     w.busy = true; const t = w.path.at(-1); let err = "", gone = false;
     try {
       const a = await api("/api/work?path=" + encodeURIComponent(w.p.path) + (t ? "&task=" + encodeURIComponent(t.id) : ""));
-      w.from = a.from || null; if (!t) w.board = a.work; else if (a.task) t.one = a.task; else throw new Error("APAD's answer does not hold this task."); if (t) t.back = false;
+      w.from = a.from || null; w.state = a.state; if (!t) w.board = a.work; else if (a.task) t.one = a.task; else throw new Error("APAD's answer does not hold this task."); if (t) t.back = false;
       (t || w).at = Date.now();
     } catch (e) { if (e.message === "unauthorized") { if (work === w) $("work").close(); return; } err = e.message; gone = e.status === 403; if (e.status === 404 && t && t.back && work === w && w.path.at(-1) === t) { w.busy = w.again = false; leaveTask(); w.path = []; w.plans = false; $("work-body").replaceChildren(); drawWork(); workFocus(); workTrail(); askWork(); return; } }
     w.busy = false; if (work !== w) return;
@@ -1430,9 +1430,11 @@
     const l = Array.isArray(c.below) ? c.below : []; if (smallOnes(c) > 1) return { say: SHOW, list: true, tip: "", name: `${SHOW}: the smaller tasks of ${c.title} that wait for you`, run: () => openTask(c, true) };
     const q = l[0] || c, say = q.session ? ANSWER_THERE : ANSWER; return { say, list: false, tip: q.session ? "" : ASKS, name: `${say}: ${q.title}`, run: () => (q.session ? workSession(q.session) : workAnswer(q)) };
   }
+  /** the folder the plan and the tasks were read from: the project's own or its private notes */
+  const stateDir = () => ((work || proj || {}).state === "agent/private/work" ? "agent/private/work" : "agent");
   const workFile = (c) => {
     const m = /^([\p{L}\p{N}._-]{1,60})(?:#(\d{1,4}))?$/u.exec(c.id), n = m ? m[2] : (/#(\d{1,4})$/.exec(c.id) || [])[1], the = n ? `Step ${n} of the` : "The";
-    return m ? `${the} task file agent/tasks/${m[1]}.md (this is only a file name)` : /^[0-9a-f]{12}$/.test(c.sum) ? `${the} file in agent/tasks/ whose SHA-256 begins with ${c.sum}` : "One of the files in agent/tasks/";
+    return m ? `${the} task file ${stateDir()}/tasks/${m[1]}.md (this is only a file name)` : /^[0-9a-f]{12}$/.test(c.sum) ? `${the} file in ${stateDir()}/tasks/ whose SHA-256 begins with ${c.sum}` : `One of the files in ${stateDir()}/tasks/`;
   };
   /** a step broke off, or (`sure` false) nobody knows whether it still runs, and no session has the task: a new one looks how far it is */
   const workGoOn = (c, sure, p) => workStart(`${workFile(c)} ${sure ? "was being worked on, and that stopped before it was finished. Read the file, look how far it got," : "was being worked on, and it is not known whether that still goes on. First look whether another session is still at it, and change nothing. Read the file, look how far it got,"} tell me in plain words what is left, and go on after I agree.`, c, p);
@@ -1441,7 +1443,7 @@
   }
   /** planned, or a wish of the user's own: a new session begins it. A wish has no file: its line in the list, and that line's first digits, as the list may have moved since */
   const workBegin = (c, p) => workStart(`${workFile(c)} is planned and not begun. ${BEGIN}`, c, p);
-  const wishBegin = (c, p) => workStart(`Line ${c.line} of the file agent/ideas/BACKLOG.md is something I would like to have; the SHA-256 of that line begins with ${c.sum}, should it stand elsewhere by now. ${BEGIN}`, c, p);
+  const wishBegin = (c, p) => workStart(`Line ${c.line} of the file ${stateDir()}/ideas/BACKLOG.md is something I would like to have; the SHA-256 of that line begins with ${c.sum}, should it stand elsewhere by now. ${BEGIN}`, c, p);
   const BEGIN = "Read it, tell me in plain words what you will do, and begin after I agree.";
   /** while APAD does not answer nothing can be opened or started */
   function workLive(on = $("work")) { for (const b of on.querySelectorAll("[data-live]")) if (workGone()) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled"); }
@@ -1478,7 +1480,7 @@
       body.append(workLine(wEl("h3", "work-line", ...b.line.split(/(?<=\.) /).flatMap((s, i) => [...(i ? [" "] : []), wEl("span", "", s)])))); // a line breaks between two sentences first
       if (b.empty) body.append(wEl("div", "work-begin", wEl("p", "", "To begin, start a session and say what you would like to have."), act("Start a session", " primary", "", () => workStart())));
       if (lost.length) body.append(wEl("div", "art-note work-lost", wEl("b", "", `${plural(lost.length, "thing")} could not be shown`), wEl("ul", "", ...noteList(lost)),
-        wEl("p", "", `${b.planned.length || b.progress.length || b.done.length ? "Everything else is here. " : ""}A session can find out why and put it right with you.`), fixes(act("Fix it", "", ASKS, () => workStart("On APAD's Work page some of this project's work could not be shown. It reads the files in agent/tasks/, the list agent/ideas/BACKLOG.md and the project's git history. Find out what is wrong (a file that is too large, not a text file, or a link to somewhere else), tell me in plain words what you would change, and change it only after I agree.")), "what could not be shown")));
+        wEl("p", "", `${b.planned.length || b.progress.length || b.done.length ? "Everything else is here. " : ""}A session can find out why and put it right with you.`), fixes(act("Fix it", "", ASKS, () => workStart(`On APAD's Work page some of this project's work could not be shown. It reads the files in ${stateDir()}/tasks/, the list ${stateDir()}/ideas/BACKLOG.md and the project's git history. Find out what is wrong (a file that is too large, not a text file, or a link to somewhere else), tell me in plain words what you would change, and change it only after I agree.`)), "what could not be shown")));
       if (b.waiting.length) body.append(wEl("section", "work-wait", wEl("h4", "", "Waiting for you"), workRows("waiting", b.waiting, 6, () => true, true)));
       const cols = [], counted = /; \d+ planned\.$/.test(b.line); // a number that the first line has said stands in no heading
       if (open(plans).length) { const l = open(plans).slice(0, WORK_PLANS), box = wEl("div", "work-rows", ...l.map((c) => workCard(c, false)));
@@ -1691,20 +1693,22 @@
   }
   async function askBoard() {
     const a = proj; if (!projOn || work || !lastProjects.projects.some((p) => p.path === a.path)) return; if (a.busy) { a.again = true; return; }
-    a.busy = true; try { a.board = (await api("/api/work?path=" + encodeURIComponent(a.path))).work; a.failed = false; } catch (e) { if (e.message !== "unauthorized") a.failed = true; }
+    a.busy = true; try { const r = await api("/api/work?path=" + encodeURIComponent(a.path)); a.board = r.work; a.state = r.state; a.failed = false; } catch (e) { if (e.message !== "unauthorized") a.failed = true; }
     a.busy = false; if (proj === a) panel.draw(); if (a.again) { a.again = false; if (proj === a) askBoard(); }
   }
   const talksKey = (path) => { const p = projOf(path); return p ? `${p.last || 0} ${p.conversations}` : ""; }, talksLook = () => { if (projOn && proj.failed) askBoard(); if (projOn && !proj.reading && (proj.lost || proj.key !== talksKey(proj.path))) askTalks(); }; // with each list of projects: what could not be read is tried again
   /** the newest page of the past conversations, or (`older`) the next one. An answer can hold none of this project's: its folder at Claude Code can be shared with another path */
   async function askTalks(older = false) {
-    const a = proj; if (!projOn || !projOf(a.path) || (older && a.next === null)) return; if (a.reading) { a.stale = a.stale || !older; return; }
-    a.reading = true; a.key = talksKey(a.path); let from = older ? a.next : 0; const got = [];
+    const a = proj; if (!projOn || !projOf(a.path) || (older && a.next === null)) return; if (a.reading) {
+      if (!older) { a.stale = true; return; } if (a.reads || a.wants) return; // one press, one page
+      a.wants = true; await a.reading; a.wants = false; return proj === a ? askTalks(true) : undefined; } // pressed while the newest are read again: its turn comes
+    let done; a.reading = new Promise((ok) => { done = ok; }); a.reads = older; a.key = talksKey(a.path); let from = older ? a.next : 0; const got = [];
     try {
       do { const r = await api(`/api/conversations?path=${encodeURIComponent(a.path)}&from=${from}`); got.push(...r.conversations); from = r.next; } while (!got.length && from !== null);
       const old = a.list || [], both = older ? [old, got] : [got, from === null ? [] : old], ids = new Set(both[0].map((c) => c.id)); // what came first counts: a new one moves the others on by a place
       if (older || a.list === null || from === null) a.next = from; a.list = [...both[0], ...both[1].filter((c) => !ids.has(c.id))]; a.lost = false;
     } catch (e) { if (e.message !== "unauthorized") a.lost = true; }
-    a.reading = false; if (proj === a) panel.draw(); if (a.stale) { a.stale = false; if (proj === a) await askTalks(); }
+    a.reading = false; done(); if (proj === a) panel.draw(); if (a.stale) { a.stale = false; if (proj === a) await askTalks(); }
   }
   /** its past conversations without those of a session in the list (`shown`: how many of these were left out) */
   function projTalks(p) {
@@ -1734,7 +1738,7 @@
     const done = b.done.filter((c) => task(c) && c.state === "done").map((c) => ({ key: `done ${c.id}`, title: c.title, at: c.byFile ? null : c.at, day: c.day, starts: !!c.conv, leads: c.conv ? "Go on with its session" : "Its page in this project's work", run: () => (c.conv ? goOn(p, c.conv) : page(c)) }));
     return { failed: proj.failed, noted: b.noted, todo: out, done, more: b.notes.length > 0 || b.planned.some((c) => c.by === "claude") || b.done.some((c) => c.state === "off"), unread: b.notes.some((n) => !n.left) };
   }
-  const IN_NEW = "APAD works on this in a new session.";
+  const IN_NEW = "Starts a new session for this.";
   $("launch-work").onclick = () => openWork(launchProject);
   const workIn = () => work && (work.plans || work.path.length > 0);
   $("work-back").onclick = workUp;
