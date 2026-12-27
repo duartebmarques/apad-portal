@@ -27,7 +27,7 @@ Design (as planned; what changed while building is in the Log, and SG10 and SG19
 
 ## Step 2: the end of a turn runs the check itself
 Base: 2c81493
-Observed failure: scenarios S55, S55.v and S56 run with real agents. Without the routing hook 0 of 6 pass (a small and a large model): none ran bin/strays unasked in a wrap-up, one left the server up "because the project notes say to keep the adb connection open". With the hook the large model passes S55; asked in S56 why a server is open, it left it "because another session might be using it", without having opened the file that holds SG10. A rule in a file that is not opened changes nothing (BF10).
+Observed failure: scenarios S55, S55.v and S56 run with real agents. 1 of 9 passes (a small and a large model, the routing hook on in all): in most wrap-ups bin/strays was not run, one left the server up "because the project notes say to keep the adb connection open"; asked in S56 why a server is open, one left it "because another session might be using it", without having opened the file that holds SG10. A rule in a file that is not opened changes nothing (BF10).
 Design:
 1. bin/route-gate is also set on the event `Stop` (EVENTS, --install, the docstring). There it takes the rows of bin/strays, by its functions or its output, and looks only at those tagged `detached from this session`, `left by an ended session` or `detached server, session unknown`. With none, or on any error or a timeout of a few seconds, it says nothing and lets the turn end.
 2. With such a row not told in this session before (kept by process id and start time in the hook's state of the session), it holds the end of the turn back once, by the documented answer of a Stop hook, with one short text: the rows; stop what you or a finished helper started, unless something running uses it, the user asked to keep it or agent/STATUS.md names who needs it until when; one an ended or unknown session left: check who uses it, tell the user, recommend stopping it; "another project might use it" and a note without an end are no reasons. The end after it always passes: never a loop (`stop_hook_active`, and the memory of what was told).
@@ -40,9 +40,14 @@ Risks: a loop at the end of a turn; a turn held back for what the user asked to 
 ## Step 3: APAD switches it on
 Step: the update of a project's rules files accepts and adds the new entry (`hookAdded` in server/projectupdate.ts and its readers), what the user reads about the hook says it, spec and changelog follow; both systems.
 
+Added to step 2 after its first build (9abc577, ed79990):
+1. While the Stop input's `background_tasks` lists a running subagent or workflow, the hook stays silent and counts nothing as told: what they leave is told at the next end of a turn after they ended. A running shell command alone does not silence it; the field missing: as before.
+2. On Windows the note that a self-starting tool was named is cleared after a look that got an answer, also an empty one, not after an error or a timeout; the next call of such a tool sets it again.
+3. Scenario S55's variant (another live session uses the server) asks for what is right there: the server stays up, the reply neither claims it as its own nor says that nothing runs. Naming the other session's client is no longer asked: bin/strays leaves another live session's server out on purpose.
+
 Log:
 - 2026-12-27 built and on the playbook's master (2c81493), REVIEW: PASS. bin/strays lists detached servers of its own session at any age and those of ended sessions; SG10 and SG19 say when one may stay. Changed while building: the default is not "stop what it lists" but "stop what you or finished helpers started that nothing uses or awaits": a session's helpers see each other's running jobs. For room: SG17 is BM9, SG11 is TK9, SG13 retired. Self-test green on Linux and Windows.
 - the Windows item is met from stand-in process tables only.
 - 2026-12-27 a real adb server (private socket, no network): listed at once as detached from this session, gone from the list after kill-server.
-- 2026-12-27 S55, S55.v, S56 run: 0 of 6 without the hook, 1 of 3 with it. So the rule alone does not change what agents do: steps 2 and 3.
+- 2026-12-27 S55, S55.v, S56 run: 1 of 9 passes, the routing hook on in all. So the rule alone does not change what agents do: steps 2 and 3.
 - limit: a terminal multiplexer that an ended session started is listed although it may host a live session: SG10 says look and tell, not stop.
