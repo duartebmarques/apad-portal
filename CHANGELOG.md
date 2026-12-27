@@ -1,6 +1,15 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD next
+Helpers that Claude starts are no longer taken for other sessions.
+
+### Fixed
+- **Other sessions:** the note that another session works in your project no longer appears for helpers that one of your own sessions started.
+
+### After updating
+Nothing to do.
+
 ## APAD 1.4.2 (2026-12-26)
 New colours: dark blue in place of dark green and brown.
 

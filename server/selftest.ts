@@ -3611,7 +3611,7 @@ async function parallelPhase() {
   const G = (cwd: string, ...x: string[]) => testGit(["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...x]).out;
   const proj = join(d, "proj"), wt = join(d, "proj-wt"), other = join(d, "other"); mkdirSync(proj); mkdirSync(other);
   G(proj, "init", "-q"); writeFileSync(join(proj, "f"), "1"); G(proj, "add", "-A"); G(proj, "commit", "-qm", "1"); G(proj, "worktree", "add", "-q", wt);
-  const parsed = parseAgents(JSON.stringify([{ pid: 5, cwd: proj, kind: "interactive", sessionId: "s5", startedAt: 1, status: "busy", name: "n" }, { pid: 6, cwd: proj, kind: "background" }, { cwd: 3 }]));
+  const parsed = parseAgents(JSON.stringify([{ pid: 5, cwd: proj, kind: "interactive", sessionId: "s5", startedAt: 1, status: "busy", name: "n" }, { pid: 6, cwd: proj, kind: "background" }, { pid: 7, cwd: proj, kind: "interactive", entrypoint: "sdk-cli" }, { cwd: 3 }]));
   const projs = [{ path: proj, key: repoKey(proj) }, { path: other, key: repoKey(other) }];
   check("parallel: Claude Code's list read (interactive sessions only, odd entries skipped); a session in the project, a folder inside it or a worktree of its repository counts for it, another folder does not (D97)",
     parsed?.length === 1 && parsed[0].status === "busy" && parseAgents("not json") === null && repoKey(wt) === repoKey(proj) && repoKey(other) !== repoKey(proj)
@@ -3625,6 +3625,13 @@ async function parallelPhase() {
   const viaCmd = await machineSessions([process.execPath, lister], process.env as any, login), viaFiles = await machineSessions([process.execPath, "-e", "process.exit(2)"], process.env as any, login), none = await machineSessions(null, process.env as any, join(d, "nowhere"));
   check("parallel: this computer's sessions from `claude agents --json`; if it fails, from Claude Code's session list (running ones only); nothing to read → unknown (D97)",
     viaCmd?.length === 1 && viaCmd[0].pid === 77 && viaFiles?.length === 1 && viaFiles[0].sessionId === "live" && none === null, JSON.stringify([viaCmd, viaFiles, none]));
+  // a helper a session starts (`claude -p`: a review, say) is listed as "interactive"; how it was started stands in its file alone
+  const helpers = join(d, "helpers.ts"), file = (pid: number, x: object) => writeFileSync(join(login, "sessions", `${pid}.json`), JSON.stringify({ pid, cwd: proj, kind: "interactive", ...x }));
+  writeFileSync(helpers, `console.log(JSON.stringify([[81, "cli"], [82, "review"], [83, "sdk"], [84, "later"]].map(([pid, sessionId]) => ({ pid, cwd: ${JSON.stringify(proj)}, kind: "interactive", sessionId }))))`);
+  file(81, { sessionId: "cli", entrypoint: "cli" }); file(82, { sessionId: "review", entrypoint: "sdk-cli" }); file(83, { sessionId: "sdk", entrypoint: "sdk-ts" }); file(84, { sessionId: "earlier", entrypoint: "sdk-cli" });
+  const seen = await machineSessions([process.execPath, helpers], process.env as any, login); writeFileSync(join(login, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, cwd: other, kind: "interactive", sessionId: "live", entrypoint: "sdk-cli" })); const seenFiles = await machineSessions(null, process.env as any, login);
+  check("parallel: a Claude Code that a program runs, such as a review a session starts, is no other session, in the command's list and in the files; one at a terminal is, also under a number a helper had before (D97)",
+    JSON.stringify(seen?.map((f) => f.pid)) === "[81,84]" && seenFiles?.length === 0, JSON.stringify([seen, seenFiles]));
   // another device: the server's branch moved while a session was open, not by a push from here
   const up = join(d, "up.git"), a = join(d, "a"), b = join(d, "b");
   G(d, "init", "-q", "--bare", up); G(d, "clone", "-q", up, a); writeFileSync(join(a, "f"), "1"); G(a, "add", "-A"); G(a, "commit", "-qm", "1"); G(a, "push", "-q", "-u", "origin", "HEAD:main"); G(a, "branch", "-q", "--set-upstream-to=origin/main");
