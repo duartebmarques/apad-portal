@@ -4,7 +4,9 @@
 // `<code key>.json` = the newest result for that code, `green/<tree>` = that exact tree passed (what a release asks), `failed/<time>-<tree>.log` = the output of the last failed
 // runs and of the last failed results.
 // `rerun/<code key>` = the one rerun of only the failed phases (`apad selftest --failed`) this code gets has begun: made
-// before it starts and gone only once that rerun, or a whole run, passed, so a stopped or failed rerun is never repeated.
+// before it starts and gone only once a whole run passed, so no code gets a second one.
+// `begun/<code key>-<time>-<pid>` = a whole run on this code has begun and left no result (yet): one newer than the
+// newest result says that this result is not the last word on the code.
 // A run that did not test the playbook version its tree names leaves no result at all (playbookProblem).
 // The code key is a hash over the tree's entries without those the selftest does not judge as code: documents (isDoc),
 // the playbook's pointer (its submodule is `ignore = all`) and the role files generated from it. So a commit passes
@@ -12,10 +14,11 @@
 // HEAD's; what the selftest asks of documents (docProblems) is asked of the commit's own.
 // `--pushed-wip A..B` (run by the pre-push hook for main): exit 1 when the range holds a `wip:` commit.
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, resolve, join } from "node:path";
-import { FIXTURE, type FirstFailure, greenFile, inFixture } from "../server/devrecord";
+import { renameOver, writeAtomic } from "../server/atomic";
+import { FIXTURE, type FirstFailure, firstFailure, greenFile, inFixture } from "../server/devrecord";
 import { redact } from "../server/redact";
 import { pinHint, pinnedHere } from "../server/runtimes";
 import { docProblems, isDoc, PRIVATE_RULES } from "./doc-limits";
@@ -23,8 +26,9 @@ import { docProblems, isDoc, PRIVATE_RULES } from "./doc-limits";
 /** Which phases of a whole run failed and passed, and its failures that belong to no phase (left files, a crash). */
 export interface Phases { failed: string[]; passed: string[]; outside: string[] }
 /** `phases`, `system`, `pinned` (it ran on the pinned Bun): of a failed whole run, for its rerun. `rerun`: a pass that a
- *  rerun completed: what failed first, and that run's output. */
-export interface Result { result: "pass" | "fail"; tree: string; at: string; failed: string[]; log: string | null; phases?: Phases; system?: string; pinned?: boolean; rerun?: FirstFailure & { at: string; phases: string[] } }
+ *  rerun completed: what failed first, and that run's output. `before`: the phases that failed in the whole run before
+ *  this failed one, on the same code. */
+export interface Result { result: "pass" | "fail"; tree: string; at: string; failed: string[]; log: string | null; phases?: Phases; system?: string; pinned?: boolean; before?: string[]; rerun?: FirstFailure & { at: string; phases: string[] } }
 const RERUN_PHASES = 3, SYSTEM = `${process.platform}-${process.arch}`;
 const KEEP_LOGS = 10, KEEP_RESULTS = 100, LOG_CAP = 2 * 1024 * 1024;
 const PLAYBOOK = "agentic-pipeline-playbook";
@@ -71,7 +75,7 @@ const readResult = (file: string): Result | null => { try { return parseResult(r
 /** The output of the failure a result speaks of; of a completed run, its first failure's. */
 const logOf = (r: Result | null) => r?.log ?? r?.rerun?.log ?? null;
 /** A failed run's output, secrets hidden, the middle left out past the size cap. The newest KEEP_LOGS stay, and those
- *  the newest KEEP_LOGS failed or completed results name: partial runs never push out the output a refusal points at. */
+ *  the newest KEEP_LOGS failed or completed results name, and those a green record names (a release prints them): partial runs never push out the output a refusal points at. */
 export function keepOutput(dir: string, text: string, tree = "unknown"): string {
   const d = join(storeOf(dir), "failed"); mkdirSync(d, { recursive: true });
   const file = join(d, `${new Date().toISOString().replace(/[:.]/g, "-")}-${tree.slice(0, 8)}-${process.pid}.log`);
@@ -79,20 +83,30 @@ export function keepOutput(dir: string, text: string, tree = "unknown"): string 
   if (b.length > LOG_CAP) b = Buffer.concat([b.subarray(0, LOG_CAP / 2), Buffer.from(`\n… ${b.length - LOG_CAP} bytes left out …\n`), b.subarray(b.length - LOG_CAP / 2)]);
   writeFileSync(file, b, { mode: 0o600 });
   const store = storeOf(dir), named = new Set(newestFirst(store, RESULT_FILE).map((n) => logOf(readResult(join(store, n)))).filter((l) => !!l).slice(0, KEEP_LOGS).map((l) => basename(l!)));
+  for (const n of newestFirst(join(store, "green"), /^[0-9a-f]+$/)) { const l = firstFailure(dirname(store), n)?.log; if (l) named.add(basename(l)); }
   for (const n of newestFirst(d, /\.log$/).slice(KEEP_LOGS)) if (!named.has(n)) rmSync(join(d, n), { force: true });
   return file;
 }
 
 const inTree = (dir: string, tree: string) => (rel: string) => { const x = git(dir, ["cat-file", "blob", `${tree}:${rel}`]); return x.ok ? x.out : null; };
+/** A whole run on this tree begins: its mark, for `record`. A run that is killed or hangs leaves it. */
+export function beginRun(dir: string, tree: string): string {
+  const d = join(storeOf(dir), "begun"), f = join(d, `${codeKey(dir, tree)}-${Date.now()}-${process.pid}`); mkdirSync(d, { recursive: true });
+  writeFileSync(f, ""); for (const n of newestFirst(d, BEGUN).slice(KEEP_RESULTS)) rmSync(join(d, n), { force: true });
+  return f;
+}
+const BEGUN = /^[0-9a-f]{40}-\d+-\d+$/, begunAt = (mark: string) => Number(basename(mark).split("-")[1]);
+const begunOn = (dir: string, key: string) => { const d = join(storeOf(dir), "begun"); return newestFirst(d, BEGUN).filter((n) => n.startsWith(key)).map((n) => join(d, n)); };
 /** The result of a whole run on the working files of `dir`. A failed run whose documents have problems of their own
  *  says nothing sure about the code, so it is not kept as the code's result: without a pass the code is refused anyway. */
-export function record(dir: string, tree: string, result: Result["result"], failed: string[] = [], log: string | null = null, phases?: Phases): void {
+export function record(dir: string, tree: string, result: Result["result"], failed: string[] = [], log: string | null = null, phases?: Phases, mark = ""): void {
   // the private rules file is in no tree, yet the run judged it (tools/rules-test.ts): read where the run read it
   const judged = (rel: string) => { if (rel !== PRIVATE_RULES) return inTree(dir, tree)(rel); try { return readFileSync(join(dir, rel), "utf8"); } catch { return null; } };
   if (result === "fail" && docProblems(judged).length) return;
-  const d = storeOf(dir), f = join(d, `${codeKey(dir, tree)}.json`); mkdirSync(d, { recursive: true });
-  writeFileSync(`${f}.${process.pid}.tmp`, JSON.stringify({ result, tree, at: new Date().toISOString(), failed, log, ...(phases ? { phases, system: SYSTEM, pinned: !pinHint(dir) } : {}) } satisfies Result) + "\n");
-  renameSync(`${f}.${process.pid}.tmp`, f);
+  const d = storeOf(dir), key = codeKey(dir, tree), f = join(d, `${key}.json`), was = readResult(f); mkdirSync(d, { recursive: true });
+  const before = result === "fail" && was?.result === "fail" ? was.phases?.failed : undefined;
+  writeAtomic(f, JSON.stringify({ result, tree, at: new Date().toISOString(), failed, log, ...(phases ? { phases, system: SYSTEM, pinned: !pinHint(dir) } : {}), ...(before ? { before } : {}) } satisfies Result) + "\n");
+  for (const m of begunOn(dir, key)) if (m === mark || !mark || begunAt(m) < begunAt(mark)) rmSync(m, { force: true }); // a run that began later stays in the way of a rerun
   if (result === "pass") rmSync(claimOf(dir, tree), { force: true }); // a whole run that failed again leaves it: the code had its rerun
   for (const n of newestFirst(join(d, "rerun"), /^[0-9a-f]{40}$/).slice(KEEP_RESULTS)) if (!existsSync(join(d, `${n}.json`))) rmSync(join(d, "rerun", n), { force: true });
   for (const n of newestFirst(d, RESULT_FILE).slice(KEEP_RESULTS)) rmSync(join(d, n), { force: true });
@@ -117,6 +131,9 @@ export function rerunOf(dir: string, tree: string): Rerun | { why: string } {
   if (first.pinned !== true) return { why: "the run that failed was not on the pinned Bun" };
   if (first.system !== SYSTEM) return { why: `the run that failed was on another system (${first.system})` };
   if (existsSync(claimOf(dir, tree))) return { why: "this code already had its one rerun, which is still running, was stopped or failed" };
+  if (begunOn(dir, codeKey(dir, tree)).length) return { why: "a newer whole run of this code was stopped before it left a result, or is still running" };
+  const twice = p.failed.filter((x) => Array.isArray(first.before) && first.before.includes(x));
+  if (twice.length) return { why: `${twice.join(", ")} also failed in the whole run before, so this is no slip` };
   return { first, raw };
 }
 /** Takes the one rerun this code gets, before anything runs: of two at once one gets it, and a stopped one has used it. */
@@ -131,19 +148,34 @@ export function beginRerun(dir: string, tree: string): Rerun | { why: string } {
 }
 const readRaw = (dir: string, tree: string) => { try { return readFileSync(join(storeOf(dir), `${codeKey(dir, tree)}.json`), "utf8"); } catch { return ""; } };
 /** A rerun passed: the run it belongs to is complete, for its code and its tree. Only in the place of the very result it
- *  began from: that one is moved away first, and the new one never replaces a result that came meanwhile. Returns why
- *  nothing was recorded, or null. */
+ *  began from: that one is moved away first, and the new one never replaces a result that came meanwhile. The green
+ *  record is written before the result, the last step that can fail: whatever goes wrong, both are as they were. The
+ *  code keeps its mark in `rerun/`. Returns why nothing was recorded, or null. */
 export function completeRerun(dir: string, tree: string, r: Rerun): string | null {
-  const f = join(storeOf(dir), `${codeKey(dir, tree)}.json`), away = `${f}.${process.pid}.away`, other = "another run of this code ended meanwhile, and its result counts";
-  const put = (text: string) => { try { writeFileSync(f, text, { flag: "wx" }); return true; } catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST") return false; throw e; } };
-  try { renameSync(f, away); } catch (e) { return `the result it completes could not be taken (${(e as Error).message})`; }
+  const key = codeKey(dir, tree), f = join(storeOf(dir), `${key}.json`), away = `${f}.${process.pid}.away`, other = "another run of this code ended meanwhile, and its result counts";
+  const read = (p: string) => { try { return readFileSync(p, "utf8"); } catch { return null; } };
+  const put = (text: string) => {
+    let fd: number; try { fd = openSync(f, "wx", 0o600); } catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST") return false; throw e; }
+    try { writeFileSync(fd, text); } catch (e) { closeSync(fd); rmSync(f, { force: true }); throw e; } // a full disk: no half result
+    closeSync(fd); return read(f) === text;
+  };
+  if (begunOn(dir, key).length) return "a newer whole run of this code has begun, and its result counts";
+  const greens = [greenFile(gitPath(dir, "--git-common-dir"), tree), join(gitPath(dir, "--absolute-git-dir"), "apad-green")].map((p) => ({ p, was: read(p) }));
+  try { renameOver(f, away); } catch (e) { return `the result it completes could not be taken (${(e as Error).message})`; }
+  let done = false;
   try {
-    const raw = readFileSync(away, "utf8"); if (raw !== r.raw) { put(raw); return other; }
+    if (read(away) !== r.raw) return other;
     const { at, failed, log, phases } = r.first;
-    if (!put(JSON.stringify({ result: "pass", tree, at: new Date().toISOString(), failed: [], log: null, rerun: { at, phases: phases!.failed, failed, log } } satisfies Result) + "\n")) return other;
-  } finally { rmSync(away, { force: true }); }
-  recordGreen(dir, tree, r.first); rmSync(claimOf(dir, tree), { force: true });
-  return null;
+    recordGreen(dir, tree, r.first);
+    done = put(JSON.stringify({ result: "pass", tree, at: new Date().toISOString(), failed: [], log: null, rerun: { at, phases: phases!.failed, failed, log } } satisfies Result) + "\n");
+    return done ? null : other;
+  } finally {
+    if (!done) {
+      for (const { p, was } of greens) try { if (was === null) rmSync(p, { force: true }); else writeAtomic(p, was); } catch {} // one that cannot be written was not changed either
+      const old = read(away); if (old !== null) put(old); // not where another run's result stands by now
+    }
+    try { rmSync(away, { force: true }); } catch {} // held for a moment (Windows): nothing reads it
+  }
 }
 
 /** An APAD development checkout: the gate's own repository, never the playbook's or another one sharing the hooks. */

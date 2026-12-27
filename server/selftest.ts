@@ -112,6 +112,8 @@ const AGAIN = !FAILED ? null : (() => {
   if ("why" in r) { console.log(`apad selftest: --failed ran nothing: ${r.why}. Run the whole selftest`); process.exit(2); }
   return r;
 })();
+/** A whole run's mark that it has begun (D126): gone with its result, so one that is stopped leaves it. */
+const MARK = (() => { if (ONLY || FAILED || !GATE || !/^[0-9a-f]{40,64}$/.test(TREE0) || PLAYBOOK0) return ""; try { return GATE.beginRun(APAD_DIR, TREE0); } catch (e) { log(`this run could not be marked as begun: ${(e as Error).message}`); return ""; } })();
 if (AGAIN) { ONLY = new Set(AGAIN.first.phases!.failed); log(`only the phases that failed in the run of ${AGAIN.first.at}: ${[...ONLY].join(",")}`); }
 
 /** The stand-ins print `ARGV:<json>` and write the same JSON to a file named on an `ARGVFILE:` line: Windows' console
@@ -3390,7 +3392,7 @@ if (fatal || failed.length) {
     const kept = GATE.keepOutput(APAD_DIR, readFileSync(OUTPUT, "utf8"), /^[0-9a-f]+$/.test(TREE0) ? TREE0 : undefined);
     if (tree && !AGAIN) {
       const outside = [...failed.filter((f) => !f.phase).map((f) => f.name), ...(fatal ? ["fatal: " + fatal] : [])], bad = [...new Set(failed.flatMap((f) => f.phase ? [f.phase] : []))];
-      GATE.record(APAD_DIR, tree, "fail", [...failed.map((f) => f.name), ...(fatal ? ["fatal: " + fatal] : [])], kept, { failed: bad, passed: [...new Set([...begun, ...results.flatMap((r) => r.phase ? [r.phase] : [])])].filter((p) => !bad.includes(p)), outside });
+      GATE.record(APAD_DIR, tree, "fail", [...failed.map((f) => f.name), ...(fatal ? ["fatal: " + fatal] : [])], kept, { failed: bad, passed: [...new Set([...begun, ...results.flatMap((r) => r.phase ? [r.phase] : [])])].filter((p) => !bad.includes(p)), outside }, MARK);
       const r = GATE.rerunOf(APAD_DIR, tree);
       if ("why" in r) next = `only a whole run clears this code: ${r.why}`;
       else if (r.first.log === kept) next = `if the code is right and only the test slipped: \`${GATE.RUN} --failed\`, on these files as they are, runs just ${bad.join(",")} again, once, and completes this run`;
@@ -3402,10 +3404,13 @@ if (fatal || failed.length) {
 }
 let completes = "", exit = 0; // a `--failed` that completes nothing is no success, whatever its phases said
 if (AGAIN) {
-  const silent = [...ONLY!].filter((p) => !results.some((r) => r.phase === p)); let why = tree ? "" : "see the line above";
-  if (tree) try { why = silent.length ? `no check ran in ${silent.join(",")}` : GATE!.completeRerun(APAD_DIR, tree, AGAIN) ?? ""; } catch (e) { why = (e as Error).message; }
+  const silent = [...ONLY!].filter((p) => !results.some((r) => r.phase === p));
+  // what failed must have run again and passed; a check that only stands for a phase or suite that broke off has no passing form
+  const unseen = AGAIN.first.failed.filter((n) => !/\bran to (the|its) end$/.test(n) && !results.some((r) => r.name === n && r.ok)); let why = tree ? "" : "see the line above";
+  if (tree) try { why = silent.length ? `no check ran in ${silent.join(",")}` : unseen.length ? `what failed first did not run again: ${unseen.join("; ")}` : GATE!.completeRerun(APAD_DIR, tree, AGAIN) ?? ""; } catch (e) { why = (e as Error).message; }
   exit = why ? 1 : 0; completes = why ? `; the run that failed is not completed: ${why}. Run the whole selftest` : `; completes the whole run of ${AGAIN.first.at}, the record is green. Failed first: ${AGAIN.first.failed.join("; ")}${AGAIN.first.log ? ` (output: ${AGAIN.first.log})` : ""}`;
-} else if (GATE && tree) try { GATE.record(APAD_DIR, tree, "pass"); GATE.recordGreen(APAD_DIR, tree); } catch (e) { says(`apad selftest: no record of this run: ${(e as Error).message}`); }
+} else if (MARK && !tree) rmSync(MARK, { force: true }); // it passed, on files that changed meanwhile: nothing against the code
+else if (GATE && tree) try { GATE.record(APAD_DIR, tree, "pass", [], null, undefined, MARK); GATE.recordGreen(APAD_DIR, tree); } catch (e) { says(`apad selftest: no record of this run: ${(e as Error).message}`); }
 console.log(`apad selftest: PASS — ${results.length}/${results.length} checks in ${secs}s${onlyNote}${completes}`);
 process.exit(exit);
 

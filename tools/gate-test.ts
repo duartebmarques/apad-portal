@@ -7,7 +7,7 @@ import { until } from "./wait";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, resolve, join } from "node:path";
-import { keepOutput, resultFor, storeOf, treeOf } from "./commit-gate";
+import { beginRerun, codeKey, completeRerun, keepOutput, record, resultFor, storeOf, treeOf } from "./commit-gate";
 import { isDoc } from "./doc-limits";
 import { FIXTURE, firstFailure, isGreen } from "../server/devrecord";
 import { quietNetSelf } from "../server/os";
@@ -35,11 +35,11 @@ try {
   for (const d of ["server", "tools"]) cpSync(join(APAD_DIR, d), join(src, d), { recursive: true, filter: (f) => !/[\\/](fixtures|report-vocab\.txt)$/.test(f) });
   for (const f of ["PROGRAM.files", ".gitignore", ".gitattributes", "README.md", "CHANGELOG.md"]) cpSync(join(APAD_DIR, f), join(src, f));
   mkdirSync(join(src, "agent")); writeFileSync(join(src, "agent", "STATUS.md"), "# STATUS\n"); cpSync(join(APAD_DIR, "agent", "RULES.md"), join(src, "agent", "RULES.md")); cpSync(join(APAD_DIR, "CLAUDE.md"), join(src, "CLAUDE.md")); mkdirSync(join(src, ".claude")); writeFileSync(join(src, ".claude", "settings.json"), "{}\n"); mkdirSync(join(src, "prompts")); writeFileSync(join(src, "prompts", "x.md"), "a prompt\n");
-  { // the real selftest without its checks: planted ones, failing on request (PLANT: the phase `gate`; PLANT_IN: these phases, `outside` = no phase; PLANT_MUTE: phases without a check), and a secret in its output
+  { // the real selftest without its checks: planted ones, failing on request (PLANT: the phase `gate`; PLANT_IN: these phases, `outside` = no phase; PLANT_MUTE: phases without a check; PLANT_OTHER: phases that make another check than the planted one; PLANT_BROKE: this phase breaks off), and a secret in its output
     const f = join(src, "server", "selftest.ts"), t = readFileSync(f, "utf8"), was = "try { await run(); }";
     if (t.split(was).length !== 2) throw new Error("server/selftest.ts no longer holds its one run() call");
     writeFileSync(f, t.replace(was, `try { if (process.env.PLANT_KILL) { log("about to stop"); process.kill(process.pid, "SIGKILL"); } if (process.env.PLANT_EDIT) { mkdirSync(join(APAD_DIR, ".claude", "agents"), { recursive: true }); writeFileSync(join(APAD_DIR, ".claude", "agents", "x.md"), "x"); } const inp = (process.env.PLANT_IN ?? "").split(","), mute = (process.env.PLANT_MUTE ?? "").split(",");
-  for (const p of ["leak", "rules", "qc", "qd"]) if ((!ONLY || ONLY.has(p)) && !mute.includes(p)) await inPhase.run(p, async () => check("planted in " + p, !inp.includes(p)));
+  for (const p of ["leak", "rules", "qc", "qd"]) if ((!ONLY || ONLY.has(p)) && !mute.includes(p)) await inPhase.run(p, async () => process.env.PLANT_BROKE === p ? check(p + ": the phase ran to the end", false) : check(((process.env.PLANT_OTHER ?? "").split(",").includes(p) ? "another in " : "planted in ") + p, !inp.includes(p)));
   if (inp.includes("outside")) check("planted outside", false);
   if (process.env.PLANT_HOLD) { writeFileSync(process.env.PLANT_HOLD + ".here", ""); while (!existsSync(process.env.PLANT_HOLD)) await Bun.sleep(20); }
   if (process.env.PLANT_THROW) throw new Error("planted crash");
@@ -196,7 +196,7 @@ try {
 
   { // ---- `--failed`: a rerun of only the failed phases completes a run, once (a repository of its own: its store is its own) ----
     const ag = join(base, "again"), A = (...a: string[]) => run(["git", ...a], ag); await run(["git", "clone", "-q", src, ag], base); await A("config", "core.hooksPath", "tools/githooks"); await A("switch", "-q", "-c", "feat/again");
-    const gitDir = join(ag, ".git"), rec = () => resultFor(ag, treeOf(ag, true)), greenNow = () => isGreen(gitDir, treeOf(ag, true)), claims = () => { try { return readdirSync(join(gitDir, "apad-selftest", "rerun")).length; } catch { return 0; } };
+    const gitDir = join(ag, ".git"), rec = () => resultFor(ag, treeOf(ag, true)), greenNow = () => isGreen(gitDir, treeOf(ag, true)), claimed = () => existsSync(join(gitDir, "apad-selftest", "rerun", codeKey(ag, treeOf(ag, true))));
     let n = 100; const code = () => edit("server/new.ts", `export const a = ${++n};\n`, ag), again = (extra: Record<string, string> = {}, ...a: string[]) => selftest(ag, extra, "--failed", ...a), last = (o: string) => o.trim().split("\n").pop()!;
     // refused: nothing ran, and neither the record nor the green record changed
     const refused = async (re: RegExp, extra: Record<string, string> = {}) => { const was = JSON.stringify(rec()), r = await again(extra); return r.code === 2 && /--failed ran nothing: /.test(r.out) && re.test(r.out) && !/PASS|FAIL/.test(r.out) && JSON.stringify(rec()) === was && !greenNow() ? "" : `${re}: ${r.code} ${r.out} ${was} -> ${JSON.stringify(rec())}`; };
@@ -204,7 +204,7 @@ try {
     code(); const f1 = await selftest(ag, { PLANT: "1", PLANT_IN: "leak" }), rec1 = rec(), no1 = await commit("feat: x", [], ag), a1 = await again(), rec2 = rec(), ok1 = greenNow(), out1 = rec1?.log ?? "", note = firstFailure(gitDir, treeOf(ag, true));
     check("a whole run that failed in two phases keeps which failed and which passed; its last line, and the commit's refusal, name `selftest --failed`", f1.code === 1 && rec1?.phases?.failed.sort().join() === "gate,leak" && ["qc", "qd", "rules"].every((p) => rec1!.phases!.passed.includes(p)) && !rec1.phases.outside.length && /selftest --failed`/.test(last(f1.out)) && !no1.done && /selftest --failed`/.test(no1.out), JSON.stringify(rec1) + f1.out + no1.out);
     check("`--failed` runs exactly those phases; they pass → the record is green for the code and the tree, says a rerun completed it, keeps the first failure's checks and output, and the verdict line says so",
-      a1.code === 0 && /PASS — [^\n]*only the phases that failed before: (leak,gate|gate,leak)\)[^\n]*completes the whole run of [^\n]*Failed first: planted in leak; planted check/.test(a1.out) && rec2?.result === "pass" && rec2.rerun?.failed.join() === rec1!.failed.join() && rec2.rerun.log === out1 && existsSync(out1) && ok1 && note?.log === out1 && note.failed.join() === "planted in leak,planted check" && claims() === 0, a1.out + JSON.stringify([rec2, note, ok1, claims()]));
+      a1.code === 0 && /PASS — [^\n]*only the phases that failed before: (leak,gate|gate,leak)\)[^\n]*completes the whole run of [^\n]*Failed first: planted in leak; planted check/.test(a1.out) && rec2?.result === "pass" && rec2.rerun?.failed.join() === rec1!.failed.join() && rec2.rerun.log === out1 && existsSync(out1) && ok1 && note?.log === out1 && note.failed.join() === "planted in leak,planted check" && claimed(), a1.out + JSON.stringify([rec2, note, ok1, claimed()]));
     const byCount = Number((a1.out.match(/PASS — (\d+)\//) ?? [])[1]), whole = Number((f1.out.match(/\/(\d+) checks/) ?? [])[1]); check("the phases that had passed did not run again", whole - byCount === 3, `${whole} ${byCount}`);
     const c = await commit("feat: completed", [], ag); edit("agent/STATUS.md", "# STATUS\nafter\n", ag); const cd = await commit("docs: after", [], ag);
     check("the commit gate takes a completed record, for a later change of documents too; that other tree has no green record of its own", c.done && cd.done && !greenNow() && isGreen(gitDir, (await A("rev-parse", "HEAD~1^{tree}")).out.trim()), c.out + cd.out);
@@ -234,7 +234,7 @@ try {
     const twice: string[] = []; code(); await selftest(ag, { PLANT: "1" }); const s1 = await again({ PLANT: "1" }), refuse2 = await commit("feat: red", [], ag);
     if (s1.code !== 1 || !/only a whole run that passes clears this code/.test(last(s1.out)) || rec()?.result !== "fail" || refuse2.done || /--failed/.test(refuse2.out)) twice.push(s1.out + refuse2.out);
     twice.push(await refused(/already had its one rerun/)); await selftest(ag, { PLANT: "1" }); twice.push(await refused(/already had its one rerun/));
-    const w = await selftest(ag); if (w.code !== 0 || !greenNow() || claims() !== 0 || firstFailure(gitDir, treeOf(ag, true))) twice.push("a whole pass: " + w.out);
+    const w = await selftest(ag); if (w.code !== 0 || !greenNow() || claimed() || firstFailure(gitDir, treeOf(ag, true))) twice.push("a whole pass: " + w.out);
     check("a rerun that fails too leaves a plain failure: no second rerun, also not after another whole run that failed; a whole run that passes clears it", twice.every((x) => !x), twice.filter(Boolean).join(" || "));
 
     const odd: string[] = []; code(); await selftest(ag, { PLANT: "1" });
@@ -242,16 +242,68 @@ try {
     code(); await selftest(ag, { PLANT_IN: "leak" }); { const k = await again({ PLANT_MUTE: "leak" }); if (k.code !== 1 || !/no check ran in leak/.test(k.out) || greenNow()) odd.push("a phase without a check: " + k.out); }
     code(); await selftest(ag, { PLANT_IN: "leak" }); { const k = await again({ PLANT_IN: "outside" }); if (k.code !== 1 || greenNow() || rec()?.result !== "fail") odd.push("a failure outside the phases: " + k.out); }
     check("a rerun whose files changed, in which a failed phase made no check, or with a failure outside its phases, completes nothing", odd.every((x) => !x), odd.filter(Boolean).join(" || "));
-    if (process.platform !== "win32") {
-      code(); await selftest(ag, { PLANT: "1" }); const k = await again({ PLANT_KILL: "1" }); rmSync((k.out.match(/may still use it: (.+)/) ?? [, join(base, "none")])[1]!.trim(), { recursive: true, force: true }); const no = await refused(/already had its one rerun, which is still running, was stopped or failed/);
-      check("a rerun stopped from outside has used the one rerun: the code stays failed", k.code !== 0 && /the one rerun this code gets is used/.test(k.out) && !no && rec()?.result === "fail", k.out + no);
-    }
+    // stopped from outside: its temp folder stays (Windows ends a program with exit code 1, so there the run around it tells no stop and removes the folder)
+    const stop = async (cwd: string, ...a: string[]) => { const k = await selftest(cwd, { PLANT_KILL: "1" }, ...a); rmSync((k.out.match(/may still use it: (.+)/) ?? [, join(base, "none")])[1]!.trim(), { recursive: true, force: true }); return k; };
+    { code(); await selftest(ag, { PLANT: "1" }); const k = await stop(ag, "--failed"), no = await refused(/already had its one rerun, which is still running, was stopped or failed/);
+      check("a rerun stopped from outside has used the one rerun: the code stays failed", k.code !== 0 && (process.platform === "win32" || /the one rerun this code gets is used/.test(k.out)) && !no && rec()?.result === "fail", k.out + no); }
     // two at once: the first is held in its middle by a file, until the second has ended
     const held = async (name: string, second: () => Promise<{ code: number | null; out: string }>) => { code(); await selftest(ag, { PLANT: "1" }); const go = join(base, name), one = again({ PLANT_HOLD: go }); await until(() => existsSync(`${go}.here`)); const two = await second(); writeFileSync(go, ""); return { one: await one, two }; };
     const t1 = await held("go1", () => again()), g1 = greenNow() && rec()?.rerun?.failed.join() === "planted check";
     check("two reruns of one code at once: one runs and completes it, the other runs nothing", t1.two.code === 2 && /ran nothing/.test(t1.two.out) && t1.one.code === 0 && g1, t1.one.out + t1.two.out);
     const t2 = await held("go2", () => selftest(ag, { PLANT: "1", PLANT_IN: "qc" })), r2f = rec(), g2 = greenNow(), t3 = await held("go3", () => selftest(ag)), r3 = rec();
     check("a whole run that ends while a rerun of the same code goes on decides: its failure stays a failure, its pass a plain pass", t2.one.code === 1 && /another run of this code ended meanwhile/.test(t2.one.out) && r2f?.result === "fail" && r2f.failed.length === 2 && !g2 && t3.one.code === 1 && r3?.result === "pass" && !r3.rerun && greenNow(), t2.one.out + JSON.stringify(r2f) + t3.one.out + JSON.stringify(r3));
+
+    { // the ordinary case, as a person meets it: one check slipped, nothing was touched, the command is the one the last line names
+      code(); const cli = (...a: string[]) => run([process.execPath, join(ag, "server", "cli.ts"), "selftest", ...a], ag, { APAD_NO_FETCH: "1" }), f = await run([process.execPath, join(ag, "server", "cli.ts"), "selftest"], ag, { APAD_NO_FETCH: "1", PLANT_IN: "qc" });
+      const named = (last(f.out).match(/`(?:\.\/apad|apad\.cmd) selftest ([^`]+)`/) ?? [])[1] ?? "", a = await cli(...named.split(" ")), c = await commit("feat: a slip", [], ag);
+      check("one failed check in one phase, nothing changed: the last line of the failed run names `selftest --failed`, that command completes the run straight away, and the commit passes", f.code === 1 && named === "--failed" && a.code === 0 && /PASS — [^\n]*only the phases that failed before: qc\)[^\n]*completes the whole run/.test(a.out) && rec()?.result === "pass" && c.done && isGreen(gitDir, (await A("rev-parse", "HEAD^{tree}")).out.trim()), f.out + a.out + c.out);
+    }
+    code(); await selftest(ag, { PLANT_IN: "leak" }); { const k = await again({ PLANT_OTHER: "leak" }), bad = k.code !== 1 || !/what failed first did not run again: planted in leak\. Run the whole selftest/.test(k.out) || greenNow() || rec()?.result !== "fail" ? k.out : "";
+      code(); await selftest(ag, { PLANT_BROKE: "leak" }); const b = await again(); check("a rerun in which the check that failed did not run again completes nothing; a phase that broke off has no such check, and running to its end completes it", !bad && b.code === 0 && greenNow(), bad + b.out); }
+
+    const stopped: string[] = []; code(); await selftest(ag, { PLANT: "1" }); const st = await stop(ag); if (st.code === 0) stopped.push(st.out); stopped.push(await refused(/a newer whole run of this code was stopped before it left a result/)); if (claimed()) stopped.push("the refusal used up the rerun");
+    const sf = await selftest(ag, { PLANT_IN: "leak" }), sa = await again(); if (!/selftest --failed`/.test(last(sf.out)) || sa.code !== 0 || !greenNow()) stopped.push("a run that ended after it: " + sf.out + sa.out);
+    check("a whole run stopped before it left a result makes the failure before it one that no rerun completes; the next whole run that ends counts again", stopped.every((x) => !x), stopped.filter(Boolean).join(" || "));
+    const ag2 = join(base, "again-2"), twin = () => cpSync(join(ag, "server", "new.ts"), join(ag2, "server", "new.ts")); await A("worktree", "add", "-q", "--detach", ag2); // the same files in another checkout
+    const t4 = await held("go4", () => { twin(); return stop(ag2); }); check("nor is a run completed when a whole run began in another worktree and was stopped while its rerun went on", t4.one.code === 1 && /a newer whole run of this code has begun/.test(t4.one.out) && rec()?.result === "fail" && !greenNow(), t4.one.out);
+
+    const same: string[] = []; code(); await selftest(ag, { PLANT_IN: "leak" }); const s2 = await selftest(ag, { PLANT_IN: "leak,qc" }), sr = await again(); same.push(await refused(/^apad selftest: --failed ran nothing: leak also failed in the whole run before, so this is no slip\. Run the whole selftest\n$/)); if (/--failed`/.test(s2.out) || claimed()) same.push(s2.out + sr.out);
+    code(); await selftest(ag, { PLANT_IN: "leak" }); edit("agent/STATUS.md", "# STATUS\ntwice\n", ag); await selftest(ag, { PLANT_IN: "leak" }); same.push(await refused(/leak also failed in the whole run before/)); await A("checkout", "-q", "--", "agent/STATUS.md");
+    check("`--failed` refuses, in one plain line, when a phase also failed in the whole run before it on this code, with other documents too", same.every((x) => !x), same.filter(Boolean).join(" || "));
+
+    { // one rerun a code, and the first failure stays, also when the completed code fails later
+      code(); const f = await selftest(ag, { PLANT_IN: "leak" }), first = rec()?.log ?? "", a = await again(), mid = claimed(); await selftest(ag, { PLANT: "1" }); const b = await again(); for (let i = 0; i < 12; i++) keepOutput(ag, `run ${i}`);
+      check("a code whose run a rerun completed gets no second rerun when it fails later", a.code === 0 && mid && b.code === 2 && /already had its one rerun/.test(b.out) && rec()?.result === "fail", f.out + a.out + b.out);
+      check("the output a green record names outlives later outputs, also when no result names it any more", first !== "" && existsSync(first) && firstFailure(gitDir, treeOf(ag, true))?.log === first && rec()?.log !== first, first);
+      await selftest(ag); check("a whole run that passes gives the code its rerun back", !claimed() && rec()?.result === "pass");
+    }
+    { // an error at the end, and another checkout's failure at every moment of the completion
+      const file = join(gitDir, "apad-green"), phases = { failed: ["gate"], passed: ["leak"], outside: [] }; code(); await selftest(ag, { PLANT: "1" }); const was = JSON.stringify(rec()); rmSync(file, { force: true }); mkdirSync(file); const k = await again(); rmSync(file, { recursive: true });
+      check("an error while the completed run is recorded leaves the failure as it was and no green record", k.code === 1 && /is not completed/.test(k.out) && JSON.stringify(rec()) === was && !greenNow(), k.out + JSON.stringify(rec()));
+      const bad: string[] = [], spawnSync = Bun.spawnSync; let landed = 0;
+      for (let at = 1, more = true; more && at < 40; at++) {
+        code(); twin(); const tree = treeOf(ag, true); if (treeOf(ag2, true) !== tree) { bad.push("not one tree"); break; }
+        record(ag, tree, "fail", ["planted check"], null, phases); const b = beginRerun(ag, tree); if ("why" in b) { bad.push(b.why); break; }
+        let calls = 0; more = false; // the other checkout's whole run fails right before the at-th git command of the completion
+        (Bun as any).spawnSync = (...a: any[]) => { if (++calls === at) { more = true; landed++; (Bun as any).spawnSync = spawnSync; record(ag2, tree, "fail", ["planted elsewhere"], null, phases); } return (spawnSync as any)(...a); };
+        let why: string | null = ""; try { why = completeRerun(ag, tree, b); } catch (e) { why = (e as Error).message; } finally { (Bun as any).spawnSync = spawnSync; }
+        const now = resultFor(ag2, tree), green = isGreen(gitDir, tree);
+        if (more ? !why || now?.failed.join() !== "planted elsewhere" || green : why !== null || now?.result !== "pass" || !green) bad.push(`at ${at}: ${why} ${now?.result} ${now?.failed} green ${green}`);
+      }
+      check("a whole run in another worktree that fails at any moment of the completion decides: its failure stands, and the tree has no green record", !bad.length && landed > 2, `${landed} ` + bad.join(" || "));
+      await A("worktree", "remove", "--force", ag2);
+    }
+    if (process.platform === "win32") { // another program holds the result; the first pause of the write is the event that makes it let go
+      code(); const tree = treeOf(ag, true); record(ag, tree, "fail", ["one"]); const f = join(gitDir, "apad-selftest", `${codeKey(ag, tree)}.json`), go = join(base, "let-go");
+      const h = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$f = [System.IO.File]::Open($env:F, 'Open', 'ReadWrite', 'None'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); while (-not [System.IO.File]::Exists($env:GO)) { [System.Threading.Thread]::Sleep(20) }; $f.Close()"], { stdout: "pipe", stderr: "ignore", env: { ...env, F: f, GO: go }, windowsHide: true } as any);
+      const wait = Atomics.wait; let pauses = 0, why = "";
+      try {
+        await (h.stdout as ReadableStream).getReader().read();
+        (Atomics as any).wait = (a: Int32Array, at: number, v: number, ms = 0) => { pauses++; writeFileSync(go, ""); for (;;) { try { readFileSync(f); break; } catch { if (h.exitCode !== null) break; wait(a, at, v, 20); } } return wait(a, at, v, ms); };
+        record(ag, tree, "fail", ["two"]);
+      } catch (e) { why = (e as Error).message; } finally { Atomics.wait = wait; writeFileSync(go, ""); await h.exited; }
+      check("a result that another program holds for a moment is written all the same (Windows)", !why && pauses > 0 && rec()?.failed.join() === "two", `${pauses} ${why}`);
+    }
     check("no part of a record is left in the store", !readdirSync(join(gitDir, "apad-selftest")).some((x) => /tmp|away/.test(x)), readdirSync(join(gitDir, "apad-selftest")).join());
   }
 
