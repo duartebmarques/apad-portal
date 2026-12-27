@@ -2,7 +2,7 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-Each project has a page of its own, and APAD's own names no longer say Claude.
+Each project has a page of its own, and APAD's names for things are simpler.
 
 ### Added
 - **Project page:** press a project in the side panel to see its sessions, *To do*, *Done* and *History*.

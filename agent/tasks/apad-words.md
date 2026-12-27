@@ -13,3 +13,6 @@ Done-when:
 - 2026-12-27: decided and written.
 - 2026-12-27: the project's page merged in; its new texts name Claude nowhere else. All texts, checks and tour labels follow the list; decision D142; `text-lint` holds it, seen to fail for each of its three steps. Found on the way: `tools/update.ts` named Claude (now "ask it"); the check of the shortened consent text looked for a word the new text no longer has (now it would fail again). Not run: selftest, browser checks, tour, Windows; pictures not taken.
 - 2026-12-27: the first message of *Fix it* can pass its limit of 4,000 characters by up to 61 when every kind of problem comes at once with few files; so before this change too.
+- 2026-12-27 product: Disagree with APAD as the actor everywhere. Answer: changed, only the state says "APAD is working"; a session asks and needs permission.
+- 2026-12-27 product: Disagree with another wording for "Ask ... to fix it". Answer: changed, it is "Fix it".
+- 2026-12-27: built (texts, D142, the check). Hosted: two labels over five words, mended; the menu's answer about private notes that came late replaced a newer one, an older fault, mended with a check that forces the order.
