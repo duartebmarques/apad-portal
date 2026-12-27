@@ -150,7 +150,7 @@ export function nextTurn(cur: Turn | null, event: string, input: Record<string, 
     }
     case "Stop": {
       const wakes = running(input.background_tasks, "subagent", "workflow"), over = wakes ? {} : { over: true as const };
-      if (wakes || running(input.background_tasks, "teammate")) return asks && cur!.agent ? (wakes === !cur!.over ? null : { ...cur!, over: undefined, ...over }) /* one of them still asks */ : { s: "work", at: now, from, ...over };
+      if (wakes || running(input.background_tasks, "teammate")) return asks && cur!.agent ? (wakes === !cur!.over ? null : { ...cur!, at: now, over: undefined, ...over }) /* one of them still asks; the time is the end's, by which its sound is told from an earlier one */ : { s: "work", at: now, from, ...over };
       const beside = programs(input.background_tasks); return { s: "done", at: now, from, ...lastQuestion(input.last_assistant_message), ...(beside ? { beside } : {}) };
     }
     case "StopFailure": return { s: "done", at: now, what: "error", from, error: TURN_ERRORS.find((e) => e === input.error) ?? "unknown", ...planOf(input.last_assistant_message) };
@@ -160,25 +160,52 @@ export function nextTurn(cur: Turn | null, event: string, input: Record<string, 
 }
 
 /** The hooks of one end run side by side, so the one that writes this mark cannot know whether another one (the playbook's look for servers left running)
- *  holds the end back and Claude goes on. Claude Code writes it into the conversation's file once all of them have answered: what held it, then a summary.
- *  open = not written yet. No page of Claude Code's documents these lines, so an end without them counts as one after `wait`: longer than the playbook's hook takes. */
+ *  holds the end back and Claude goes on. Claude Code writes it into the conversation's file: what each hook answered as it answers, which may be before
+ *  this mark, and a summary once all of them have. open = no summary yet. No page of Claude Code's documents these lines, so an end without them counts
+ *  as one after `wait`: longer than the playbook's hook takes. */
 export const HOOKS_MS = 15_000;
-const LOG_MAX = 4 << 20;
-export function endOf(t: Turn, now: number, wait = HOOKS_MS): "ended" | "held" | "open" {
-  if (!t.log) return "ended";
-  let text = "", fd: number | null = null;
+const LOG_MAX = 4 << 20, LOG_BACK = 256 << 10;
+type Log = NonNullable<Turn["log"]>;
+/** The whole lines of a conversation from `back` bytes before the mark on; `before` = written before it. null = it cannot be read. */
+function talk(log: Log, back: number): { text: string; before: boolean }[] | null {
+  let fd: number | null = null;
   try {
-    fd = openSync(t.log.file, "r"); const b = Buffer.alloc(Math.min(LOG_MAX, Math.max(0, fstatSync(fd).size - t.log.from)));
-    text = b.toString("utf8", 0, readSync(fd, b, 0, b.length, t.log.from));
-  } catch { return "ended"; } finally { if (fd !== null) closeSync(fd); }
+    fd = openSync(log.file, "r"); const start = Math.max(0, log.from - back), b = Buffer.alloc(Math.min(log.from - start + LOG_MAX, Math.max(0, fstatSync(fd).size - start))), n = readSync(fd, b, 0, b.length, start);
+    const out: { text: string; before: boolean }[] = []; // the last one may be half written: left out; the first may be cut: no JSON
+    for (let i = 0, e = b.indexOf(10); e >= 0 && e < n; i = e + 1, e = b.indexOf(10, i)) out.push({ text: b.toString("utf8", i, e), before: start + e < log.from });
+    return out;
+  } catch { return null; } finally { if (fd !== null) closeSync(fd); }
+}
+const parsed = (text: string): any => { try { return JSON.parse(text); } catch { return null; } };
+const isSummary = (j: any) => j?.type === "system" && j.subtype === "stop_hook_summary";
+/** A Stop hook held the end back: with `{"decision":"block"}` there are both lines, with exit code 2 only the second. */
+const holds = (j: any) => (j?.type === "attachment" && j.attachment?.type === "hook_blocking_error" && j.attachment.hookEvent === "Stop")
+  || (j?.type === "user" && j.isMeta === true && typeof j.message?.content === "string" && j.message.content.startsWith("Stop hook feedback:"));
+/** Which versions of Claude Code write the summary, as far as this server has seen: `seen` do; `without` = an end of that version waited in vain, and where. */
+export interface Summaries { seen: Set<string>; without: Map<string, Log> }
+export const noSummaries = (): Summaries => ({ seen: new Set(), without: new Map() });
+
+export function endOf(t: Turn, now: number, wait = HOOKS_MS, known = noSummaries()): "ended" | "held" | "open" {
+  if (!t.log) return "ended";
+  const lines = talk(t.log, LOG_BACK); if (!lines) return "ended";
   let held = false;
-  for (const line of text.split("\n").slice(0, -1)) { // the last one may be half written
-    if (!/hook_blocking_error|stop_hook_summary/.test(line)) continue;
-    let j: any; try { j = JSON.parse(line); } catch { continue; }
-    if (j?.type === "attachment" && j.attachment?.type === "hook_blocking_error" && j.attachment.hookEvent === "Stop") held = true;
-    else if (j?.type === "system" && j.subtype === "stop_hook_summary") return j.preventedContinuation !== true && (held || j.hookAdditionalContext?.length > 0) ? "held" : "ended";
+  for (const { text, before } of lines) {
+    if (!/hook_blocking_error|stop_hook_summary|Stop hook feedback:|"assistant"/.test(text)) continue;
+    const j = parsed(text), sum = isSummary(j);
+    if (sum && typeof j.version === "string") known.seen.add(j.version);
+    if (holds(j)) held = true;
+    else if (before && (sum || j?.type === "assistant")) held = false; // what stands before it was about an earlier end
+    else if (sum) return j.preventedContinuation !== true && (held || j.hookAdditionalContext?.length > 0) ? "held" : "ended";
   }
-  return Math.abs(now - t.at) > wait ? "ended" : "open";
+  let version: string | null = null; for (let i = lines.length - 1; i >= 0 && !version; i--) { const v = parsed(lines[i].text)?.version; if (typeof v === "string") version = v; }
+  if (version && !known.seen.has(version)) {
+    const vain = known.without.get(version), since = vain && talk(vain, 0); // the summary may have come after the wait: a hook that took longer
+    if (since?.some((l) => l.text.includes("stop_hook_summary") && isSummary(parsed(l.text)))) known.seen.add(version);
+    else if (since) return "ended";
+  }
+  if (Math.abs(now - t.at) <= wait) return "open";
+  if (version && !known.seen.has(version)) known.without.set(version, t.log);
+  return "ended";
 }
 
 export const turnFile = (dir: string, id: string) => join(dir, `${id}.turn`);

@@ -7,16 +7,20 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { quietNetSelf, WIN } from "../server/os";
-import { endOf, HOOKS_MS, limitOf, markTurn, nextTurn, readTurn, TURN_ERRORS, turnFile, turnsKnown, turnText, type Turn } from "../server/turnmark";
-import { limitReset } from "../server/usage";
+import { endOf, HOOKS_MS, limitOf, markTurn, nextTurn, noSummaries, readTurn, TURN_ERRORS, turnFile, turnsKnown, turnText, type Turn } from "../server/turnmark";
+import { limitReset, UsageStore } from "../server/usage";
+import { SessionManager } from "../server/sessions";
+import { loadConfig } from "../server/config";
 import { sayText, takeOut } from "../server/say";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
 await quietNetSelf(); // D109
 
-/** What Claude Code 2.1.358 writes into a conversation's file once all Stop hooks have answered, as seen in a run with a hook that held the end back. */
-const line = (o: object) => `${JSON.stringify(o)}\n`, sum = (more = {}) => line({ type: "system", subtype: "stop_hook_summary", hookCount: 2, hookErrors: [], hookAdditionalContext: [], preventedContinuation: false, stopReason: "", ...more });
-const why = (hookEvent = "Stop") => line({ type: "attachment", attachment: { type: "hook_blocking_error", hookName: hookEvent, hookEvent, blockingError: { blockingError: "Still running: adb", command: "x" } } }), HELD = line({ type: "user", isMeta: true, message: { content: "Stop hook feedback:\nStill running: adb" } }) + why() + sum({ hookErrors: ["Still running: adb"] });
+/** What Claude Code 2.1.358 writes into a conversation's file once all Stop hooks have answered, as seen in runs with a hook that held the end back:
+ *  HELD by its JSON answer, HELD2 by exit code 2. What held it stands there as soon as that hook has answered, the summary comes once all have. */
+const line = (o: object) => `${JSON.stringify({ version: "2.1.358", ...o })}\n`, sum = (more = {}) => line({ type: "system", subtype: "stop_hook_summary", hookCount: 2, hookErrors: [], hookAdditionalContext: [], preventedContinuation: false, stopReason: "", ...more });
+const why = (hookEvent = "Stop") => line({ type: "attachment", attachment: { type: "hook_blocking_error", hookName: hookEvent, hookEvent, blockingError: { blockingError: "Still running: adb", command: "x" } } }), said = (content: string) => line({ type: "user", isMeta: true, rowSource: "hook", message: { role: "user", content: `Stop hook feedback:\n${content}` } });
+const HOLD = said("Still running: adb") + why(), HELD = HOLD + sum({ hookErrors: ["Still running: adb"] }), HOLD2 = said("[bash hold.sh]: say OK again\n"), SUM2 = sum({ hookErrors: ["[bash hold.sh]: say OK again\n"] }), HELD2 = HOLD2 + SUM2;
 const results: boolean[] = [];
 const check = checker("turns", results);
 /** Its sessions end first: a server ended hard on Windows leaves their programs running in the folder that is deleted next. */
@@ -76,13 +80,41 @@ try {
     const left = [undefined, [task("shell")], [task("shell"), task("monitor"), task("shell", "completed")], [task("shell"), task("subagent")], [task("MCP task")]].map((b) => end("Done.", b).beside ?? 0).join(" "), f = join(base, "beside.turn"); writeFileSync(f, JSON.stringify(end("Done.", [task("shell")]))); const kept = readTurn(f)?.beside; writeFileSync(f, JSON.stringify({ s: "done", at: 1, beside: "2" })); const bad = readTurn(f)?.beside;
     check("a turn that ends while programs run beside it says how many, those that ended and helpers left out; the mark keeps it", left === "0 1 2 0 1" && kept === 1 && bad === undefined && nextTurn(end("Done.", [task("shell")]), "UserPromptSubmit", {}, 10)?.beside === undefined, JSON.stringify([left, kept, bad]));
     const over = [[task("teammate")], [task("teammate"), task("shell")], [task("teammate"), task("subagent")], [task("workflow")]].map((b) => (end("x", b).over ? 1 : 0)).join(""), asking = nextTurn({ s: "work", at: 1, from: 1 }, "PermissionRequest", { tool_name: "Bash", agent_id: "a1" }, 5)!, stops = (c: Turn, t: string) => nextTurn(c, "Stop", { background_tasks: [task(t)] }, 9), mate = stops(asking, "teammate")!, both = stops(mate, "subagent")!;
-    check("where only teammates are listed as running the mark says that the turn itself is over, also while one of them asks; not where a helper works", over === "1100" && mate.s === "ask" && mate.at === 5 && mate.over === true && stops(asking, "subagent") === null && both.s === "ask" && !both.over, JSON.stringify([over, mate, both])); }
+    check("where only teammates are listed as running the mark says that the turn itself is over, also while one of them asks; not where a helper works", over === "1100" && mate.s === "ask" && mate.at === 9 && mate.since === 5 && mate.over === true && stops(asking, "subagent") === null && both.s === "ask" && !both.over, JSON.stringify([over, mate, both])); }
   { // an end another hook holds back: the conversation's file says it, from where it ended when the hook ran
     const f = join(base, "talk.jsonl"), old = HELD + line({ type: "assistant", message: { content: "Done." } }), t: Turn = { s: "done", at: 1000, log: { file: f, from: Buffer.byteLength(old) } };
     const say = (more: string, now = 1001, turn = t) => { writeFileSync(f, old + more); return endOf(turn, now); };
     const got = [say(""), say(sum()), say(HELD), say(HELD.slice(0, -1)), say(HELD.slice(0, -40)), say(sum({ hookAdditionalContext: ["go on"] })), say(sum({ hookErrors: ["a hook that failed"] })), say(why("SubagentStop") + sum()), say(why() + sum({ preventedContinuation: true })), say(line({ type: "user", message: { content: HELD } })), say(sum() + HELD), say("", 1000 + HOOKS_MS + 1), say(HELD, 1001, { s: "done", at: 1000 }), endOf({ ...t, log: { file: join(base, "none.jsonl"), from: 0 } }, 1001)].join(" ");
     check("an end of a turn: held back or not, as Claude Code writes it into the conversation once every hook has answered; not known before; a hook that only failed holds nothing; without a word it counts as an end after a while, and at once where there is no such file",
       got === "open ended held open open held ended ended ended open ended ended ended ended", got);
+    { const answer = line({ type: "assistant", message: { content: "Done." } }), late = (before: string, after: string) => { writeFileSync(f, before + after); return endOf({ s: "done", at: 1000, log: { file: f, from: Buffer.byteLength(before) } }, 1001); };
+      const two = [say(HELD2), say(HOLD2), say(HOLD2 + sum({ preventedContinuation: true })), say(line({ type: "user", message: { content: "Stop hook feedback:\nmy own words" } }) + sum())].join(" ");
+      check("a hook that holds the end back with exit code 2 counts as one that holds it; a message of the user's with the same words does not", two === "held open ended ended", two);
+      const big = line({ type: "user", message: { content: "é".repeat(400_000) } }) + answer;
+      const got = [late(answer + HOLD, sum()), late(answer + HOLD2, SUM2), late(answer + HOLD, ""), late(big + HOLD2, SUM2), late(answer + HELD, sum()), late(HOLD + answer, sum()), late(big, sum())].join(" ");
+      check("what held the end counts also where it stands before the place APAD's hook noted; what held an earlier end, up to its summary or this end's answer, does not", got === "held held open held ended ended ended", got); }
+    { // a version that writes no summary
+      const w = noSummaries(), over = 1000 + HOOKS_MS + 1, v = (version: string, more = {}) => line({ type: "assistant", version, message: { content: "Done." }, ...more }), end = (name: string, text: string, now: number, more = "") => { const file = join(base, `${name}.jsonl`), from = Buffer.byteLength(text); writeFileSync(file, text + more); return endOf({ s: "done", at: 1000, log: { file, from } }, now, HOOKS_MS, w); };
+      const got = [end("a", v("9.0.1"), 1001), end("a", v("9.0.1"), over), end("b", v("9.0.1"), 1001), end("c", v("9.0.2"), 1001)].join(" "); // the first waits, the next does not, another version waits itself
+      appendFileSync(join(base, "a.jsonl"), sum({ version: "9.0.1" })); const slow = [end("b", v("9.0.1"), 1001), end("b", v("9.0.1"), over), end("d", v("9.0.1"), 1001)].join(" "); // it came after all: a hook had taken longer than the wait
+      const had = [end("e", v("9.0.3"), 1001, sum({ version: "9.0.3" })), end("f", v("9.0.3"), over), end("g", v("9.0.3"), 1001)].join(" "), none = [end("h", line({ type: "assistant", version: 7 }), over), end("i", line({ type: "assistant", version: 7 }), 1001)].join(" ");
+      check("where a version of Claude Code writes no summary only the first end waits, those after it count at once; not for another version, not once a summary of that version was seen, also one that came late, and not where the version is not known",
+        got === "open ended ended open" && slow === "open ended open" && had === "ended ended open" && none === "ended open", JSON.stringify([got, slow, had, none])); }
+    { // the server's side of it, with a session of its own making and the marks the hooks write
+      const st = join(base, "mgr"), cf = join(base, "mgr.md"), dir = join(base, "mgr-project"); for (const d of [st, dir]) mkdirSync(d); writeFileSync(cf, `## Projects\n- root: ${base}\n`);
+      const us = new UsageStore(st, () => "subscription"), m = new SessionManager(loadConfig(cf), st, us, join(base, "mgr-work")), t0 = Date.now(), tick = async () => { const n = Date.now(); await until(() => Date.now() > n); };
+      const add = (id: string) => { const s: any = { id, name: id, running: true, turns: true, turn: null, limit: null, meta: { path: dir, mode: "new" }, lastEnterAt: 0, lastOutAt: 0 }; m.sessions.set(id, s); return s; };
+      const event = async (id: string, e: string, input: object) => { await tick(); const at = markTurn(us.dir, id, e, JSON.stringify(input)); if (e === "Stop") writeFileSync(us.doneFile(id), String(at)); return at; }, look = () => { const d = m.pollDone(); m.pollTurns(); return d; };
+      await until(() => Date.now() > t0); const s = add("one"), busy: (string | null)[] = [], sees = () => { s.lastOutAt = Date.now(); busy.push(m.turnBusy(dir)); };
+      writeFileSync(f, old); s.lastEnterAt = Date.now(); await event("one", "UserPromptSubmit", {}); look(); sees();
+      await event("one", "Stop", { transcript_path: f }); look(); sees(); appendFileSync(f, HELD); look(); sees(); s.lastOutAt = Date.now() - 121_000; busy.push(m.turnBusy(dir));
+      await event("one", "PermissionRequest", { tool_name: "Bash" }); look(); sees(); await event("one", "PostToolUse", { tool_name: "Bash" }); await event("one", "Stop", { transcript_path: f, stop_hook_active: true }); look(); sees();
+      check("a session whose end was held back, or is not known to be one yet, is in the middle of a turn, so its project's rules files wait; one that printed nothing for two minutes and one whose turn is over are not", JSON.stringify(busy) === JSON.stringify(["one", "one", "one", null, "one", null]), JSON.stringify(busy));
+      const run = (type: string) => ({ background_tasks: [{ type, status: "running" }] }), asked = await event("one", "PermissionRequest", { tool_name: "Bash", agent_id: "a1" }), first = await event("one", "Stop", run("subagent")), a = look(), second = await event("one", "Stop", run("teammate")), b = look();
+      check("an end after a teammate asked keeps its sound: its mark has the time of the end, not of the question", asked < first && first < second && a.length === 1 && a[0].goesOn && b.length === 1 && b[0].at === second && !b[0].goesOn && s.turn.s === "ask" && s.turn.since === asked, JSON.stringify([asked, first, second, a, b, s.turn]));
+      m.sessions.delete("one"); const plain = line({ type: "assistant", version: "9.1.0" }), file = join(base, "plain.jsonl"), ends: number[] = []; writeFileSync(file, plain); add("two");
+      for (const at of [1, 0]) { await tick(); const now = Date.now(); writeFileSync(turnFile(us.dir, "two"), JSON.stringify({ s: "done", at: at || now, log: { file, from: Buffer.byteLength(plain) } })); writeFileSync(us.doneFile("two"), String(now)); ends.push(look().length); }
+      check("the server keeps in mind that a version writes no summary: the end after one that waited in vain gives its sound at the first look", ends.join() === "1,1", ends.join()); }
     // the mark, through the same calls the hook programs make
     const at = (id: string) => turnFile(base, id), stop = (id: string, active: unknown, more = {}) => markTurn(base, id, "Stop", JSON.stringify({ transcript_path: f, stop_hook_active: active, last_assistant_message: "All done.", ...more })), tool = (id: string) => markTurn(base, id, "PostToolUse", JSON.stringify({ tool_name: "Bash" }));
     writeFileSync(f, old); markTurn(base, "h1", "UserPromptSubmit", "{}"); const from = readTurn(at("h1"))!.from!, wrote = stop("h1", false), first = readTurn(at("h1"))!; appendFileSync(f, HELD);

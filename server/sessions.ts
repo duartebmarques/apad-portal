@@ -91,7 +91,7 @@ import { shownTitle } from "./hide";
 import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, limitReset, notesStartCommand, type UsageStore } from "./usage";
 import { HOOK_S, START_EVENTS } from "./notes-start";
 import type { NotesAt } from "./notes-portal";
-import { cut, endOf, HOOKS_MS, limitOf, mayBeLimit, TURN_EVENTS, turnText, type Limit, type Turn } from "./turnmark";
+import { cut, endOf, HOOKS_MS, limitOf, mayBeLimit, noSummaries, TURN_EVENTS, turnText, type Limit, type Turn } from "./turnmark";
 
 export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean; /** events: the project whose work the page shows */ work?: string }
 type Viewer = ServerWebSocket<ViewerData>;
@@ -1139,7 +1139,8 @@ export class SessionManager {
   }
 
   /** D124: a Claude Code session of `dir` (or a folder in it) in the middle of a turn, by what the server can tell:
-   *  Enter was pressed in it after its last finished turn (D111's Stop-hook mark) and it printed within the last
+   *  Enter was pressed in it after its last finished turn (D111's Stop-hook mark), or its hooks say that the turn goes on
+   *  (D131: also after an end that was held back, whose mark is there too), and it printed within the last
    *  2 minutes. Its name, or null. A turn waiting longer than that on a question counts as not running. */
   turnBusy(dir: string): string | null {
     const d = real(dir) ?? dir, now = Date.now();
@@ -1148,7 +1149,7 @@ export class SessionManager {
       const p = real(s.meta.path) ?? s.meta.path;
       if (!(samePath(p, d) || inside(p, d))) continue;
       let done = 0; try { done = Number(readFileSync(this.usage.doneFile(s.id), "utf8").trim()) || 0; } catch {}
-      if (s.lastEnterAt > done && now - s.lastOutAt < 120_000) return s.name;
+      if ((s.lastEnterAt > done || s.turn?.s === "work" || s.turn?.s === "ask") && now - s.lastOutAt < 120_000) return s.name;
     }
     return null;
   }
@@ -1167,10 +1168,11 @@ export class SessionManager {
     return out;
   }
   private ends = new Map<string, { at: number; end: "ended" | "held" }>();
+  private summaries = noSummaries();
   /** D131 (j): did that end of a turn hold? What is known once is not read again. */
   private endOf(id: string, t: Turn): "ended" | "held" | "open" {
     const known = this.ends.get(id); if (known?.at === t.at) return known.end;
-    const end = endOf(t, Date.now(), limit(HOOKS_MS)); if (end !== "open") this.ends.set(id, { at: t.at, end });
+    const end = endOf(t, Date.now(), limit(HOOKS_MS), this.summaries); if (end !== "open") this.ends.set(id, { at: t.at, end });
     return end;
   }
 
