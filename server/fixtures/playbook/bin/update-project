@@ -136,7 +136,7 @@ class Refused(Exception):
 
 # ---------------------------------------------------------------- shared code: one definition, in its owner
 FINGERPRINTS = ("norm_text", "norm_line", "fp", "label_of", "read_templates", "load_history")  # bin/stamp-history
-ADOPTION = ("instruction_file", "outside_fences", "hook_state", "claude_skips_agents")  # bin/adoption-check
+ADOPTION = ("instruction_file", "outside_fences", "hook_state", "HOOK_EVENTS", "claude_skips_agents")  # bin/adoption-check
 LOCKS = None  # bin/lock, for the per-project lock
 
 
@@ -290,7 +290,7 @@ def hook_misfit(data):
     hooks = json.loads(data.decode("utf-8-sig")).get("hooks", {}) if data is not None else {}
     if not isinstance(hooks, dict):
         return '"hooks" is not an object'
-    events = [(e, hooks.get(e, [])) for e in ("PreToolUse", "SubagentStop")]
+    events = [(e, hooks.get(e, [])) for e in HOOK_EVENTS]
     return next(('"%s" in "hooks" is not a list' % e for e, entries in events if not isinstance(entries, list)), "") or \
         next(('"hooks" of entry %d in "%s" is not a list' % (n, e) for e, entries in events for n, entry in enumerate(entries, 1)
               if isinstance(entry, dict) and not isinstance(entry.get("hooks", []), list)), "")
@@ -667,10 +667,10 @@ class Plan:
             return
         try:
             state = hook_state(data.decode("utf-8")) if data is not None else False
-            ends = state and hook_state(data.decode("utf-8"), "SubagentStop")
+            missing = [e for e in HOOK_EVENTS if data is None or not hook_state(data.decode("utf-8"), e)]
         except UnicodeDecodeError:
-            state = ends = None
-        if ends:
+            state, missing = None, HOOK_EVENTS
+        if not missing:
             self.item(HOOK, "hook", "same", 0, "current", id=iid, have=sha(data))
             return
         if state is None:
@@ -678,16 +678,20 @@ class Plan:
                       "routing hook stays off: fix the file, then run again" % HOOK, id=iid, have=sha(data),
                       safe=False, for_you=True)
             return
+        gaps = [(end, loss) for event, end, loss in (
+            ("SubagentStop", "a helper end", "its step would stay open in the record of stages (bin/record)"),
+            ("Stop", "the end of a turn", "a server a session leaves running is not told to it (bin/strays)")) if event in missing]
+        unseen = "the routing hook does not see " + " or ".join(end for end, _ in gaps)
         wrong = hook_misfit(data)
         if wrong:
             self.item(HOOK, "hook", "keep", 2, "%s in %s, so bin/route-gate does not change it and %s: fix the file, then run "
-                      "again" % (wrong, HOOK, "the routing hook does not see a helper end" if state else
+                      "again" % (wrong, HOOK, unseen if state else
                                  "the routing hook stays off"), id=iid, have=sha(data), safe=False, for_you=True)
             return
         self.writes[HOOK] = None  # bin/route-gate writes it, keeping every entry already there
-        self.item(HOOK, "hook", "add", 2, "the routing hook does not see a helper end: its step would stay open in the "
-                  "record of stages (bin/record)" if state else "the routing hook is off: sessions here are not sent to "
-                  "the rule file a step needs (bin/route-gate)", id=iid, have=sha(data) if data is not None else None)
+        self.item(HOOK, "hook", "add", 2, unseen + ": " + "; ".join(loss for _, loss in gaps) if state else "the routing "
+                  "hook is off: sessions here are not sent to the rule file a step needs (bin/route-gate)", id=iid,
+                  have=sha(data) if data is not None else None)
 
     # ---- CLAUDE.md beside an AGENTS.md that holds the block
     def plan_import(self):
