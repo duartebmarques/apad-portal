@@ -9,6 +9,15 @@ Done-when:
 - a check fails when a new user-facing text names Claude outside the list of places where it is the fact
 - the whole checks on both systems, the pictures looked at
 
+Product: a portal in the browser over a person's coding sessions and projects.
+Users: people who build software with an AI, many not developers; computer and phone.
+Journey: open APAD, see what needs an answer, press a project, see To do, Done and History, start something to do, come back to the list; open APAD menu, Rules and Settings.
+Launch: a frozen copy (git archive) with its own port and state folder, a stand-in for Claude Code.
+Probe: the project's page (Start, New session, Continue, History, Show all, Back), the new names in the menu, Settings, notices and Private notes.
+Screenshots: agent/evidence/words
+Screens: project, project-history-open, project-waits, project-others-work, project-ended-here, project-background, project-weeks-of-use, everyday, the menu, Settings
+Compare with: usage-near-limit, find-in-use
+
 ## Log
 - 2026-12-27: decided and written.
 - 2026-12-27: the project's page merged in; its new texts name Claude nowhere else. All texts, checks and tour labels follow the list; decision D142; `text-lint` holds it, seen to fail for each of its three steps. Found on the way: `tools/update.ts` named Claude (now "ask it"); the check of the shortened consent text looked for a word the new text no longer has (now it would fail again). Not run: selftest, browser checks, tour, Windows; pictures not taken.
@@ -16,3 +25,4 @@ Done-when:
 - 2026-12-27 product: Disagree with APAD as the actor everywhere. Answer: changed, only the state says "APAD is working"; a session asks and needs permission.
 - 2026-12-27 product: Disagree with another wording for "Ask ... to fix it". Answer: changed, it is "Fix it".
 - 2026-12-27: built (texts, D142, the check). Hosted: two labels over five words, mended; the menu's answer about private notes that came late replaced a newer one, an older fault, mended with a check that forces the order.
+- 2026-12-27: an answer asked for before the server told of something newer brought the older sessions or usage back (seen once as a started session that vanished); mended at every place that asks for them, with a check that forces the order.

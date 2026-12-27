@@ -1001,8 +1001,8 @@
       retry = setTimeout(async () => {
         // after a server restart the session may be gone (dismissed / other state dir): stop retrying
         try {
-          const se = await api("/api/sessions");
-          setSessions(se.sessions); // fresh state (e.g. interrupted + resumable) before reattaching
+          const was = told.sessions, se = await api("/api/sessions");
+          if (was === told.sessions) setSessions(se.sessions); // fresh state (e.g. interrupted + resumable) before reattaching
           if (current && !se.sessions.some((x) => x.id === current.id)) { wantOpen = false; banner("session no longer exists (APAD restarted)"); return; }
         } catch {}
         if (wantOpen) connect();
@@ -1130,6 +1130,8 @@
 
   // ---- the sessions ----
   let lastSessions = [];
+  /** How often the server told every page how its sessions and the usage are: an answer asked for before the last time is older than what the page shows. */
+  const told = { sessions: 0, usage: 0 };
   let releaseAsked = false; // D68: the release check of the portal opening, once per page
   let updateOffered = ""; const seenEnded = new Set();
   let endsSeen = null;
@@ -1239,7 +1241,7 @@
   const hideSession = async (s) => { if (await entryDo(`/api/sessions/${s.id}`, { method: "DELETE" }) && current && current.id === s.id) clearCurrent(); };
   async function endSession(s) { // one that can be continued leaves the list on the server too, and the page with it
     if (!await entryDo(`/api/sessions/${s.id}/end`, { method: "POST" })) return;
-    try { setSessions((await api("/api/sessions")).sessions); } catch {}
+    try { const was = told.sessions, l = (await api("/api/sessions")).sessions; if (was === told.sessions) setSessions(l); } catch {}
   }
   const rename = (s, name) => { if (name !== (s.title || "")) entryDo(`/api/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ label: name }) }); };
   /** `there`: on the project's own page nothing leads to it */
@@ -4247,15 +4249,15 @@
   async function refresh() {
     if (!token) { showLogin(); return; }
     try {
-      const [pr, se, us, info] = await Promise.all([api("/api/projects"), api("/api/sessions"), api("/api/usage"), api("/api/info")]);
+      const was = { ...told }, [pr, se, us, info] = await Promise.all([api("/api/projects"), api("/api/sessions"), api("/api/usage"), api("/api/info")]);
       const older = olderPage(info.pageCode); if (older && !inUse()) { location.reload(); return; }
       sayOlder(older); setInfo(info);
       api("/api/playbook").then(setPlaybook).catch(() => {});
       loadRules(); // D124
       $("stopped").hidden = true; // APAD was started again (double-click): the page is live again
       setProjects(pr);
-      setUsage(us);
-      setSessions(se.sessions);
+      if (was.usage === told.usage) setUsage(us);
+      if (was.sessions === told.sessions) setSessions(se.sessions);
       openPending(); // an artifact link this page was opened with
       if (!events) openEvents();
       if (!releaseAsked && !info.devFolder) { releaseAsked = true; releaseAuto(); setInterval(releaseAuto, 3600e3); } // D68, D118
@@ -4327,6 +4329,8 @@
     events = sock;
     sock.onmessage = (ev) => {
       let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.type === "hello" || m.type === "sessions") told.sessions++;
+      if (m.type === "hello" || m.type === "usage") told.usage++;
       if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); followJobs(m.jobs); panel.draw(); foreignSessions = m.foreign || []; renderParallel(); if (work || projOn) workShown(); if ($("launch").open && launchProject) loadMockups(launchProject); /* what was told of them before this connection */ }
       else if (m.type === "git") setGit(m.git);
       else if (m.type === "backup") setCopy(m.path, m.copy); // D132

@@ -14,6 +14,7 @@ Each project has a page of its own, and APAD's names for things are simpler.
 
 ### Fixed
 - **APAD menu:** *Private notes* no longer shows up or goes away wrongly when you open the menu twice in a row.
+- **New sessions:** one you just started no longer disappears from the side panel for a moment.
 
 ### After updating
 Nothing to do.

@@ -65,6 +65,11 @@ export async function panelPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     await p.ev(`(()=>{const st=window.__stage;for(let i=0;i<10;i++){window.__push({type:'sessions',sessions:JSON.parse(JSON.stringify(st.sessions))});window.__push({type:'usage',usage:JSON.parse(JSON.stringify(st.usage))})}return 1})()`); await p.ev("window.apad.refresh()"); await Bun.sleep(400); const still = await json("window.__mut");
     await push({ type: "usage", usage: usage(13) }); await p.waitFor(`${usageFoot}.includes('13 %')`, 3000); const foot = await json("[...new Set(window.__mut)]");
     check("panel (3): ten equal pushes and an equal answer change nothing in the panel, and new usage numbers touch the foot only", still.length === 0 && J(foot) === J(["foot"]), J([still.length, [...new Set(still)].slice(0, 8), foot]));
+    // the page asks how all is, and the server tells of something newer while one of the answers is on its way
+    await at("everything-at-once"); const older = JSON.parse(String(await p.ev(`(async()=>{const st=window.__stage,f=window.fetch,wasSessions=st.sessions;let go;window.fetch=(u,o)=>String(u).includes('/api/info')?new Promise((ok)=>{go=()=>{window.fetch=f;ok(f(u,o))}}):f(u,o);
+      const asked=window.apad.refresh();while(!go)await new Promise((ok)=>setTimeout(ok,5));const next=wasSessions.map((s)=>({...s,title:'newer '+s.id,label:'newer '+s.id}));st.sessions=next;window.__push({type:'sessions',sessions:next});window.__push({type:'usage',usage:${J(usage(37))}});st.sessions=wasSessions;go();await asked;
+      return JSON.stringify([document.getElementById('panel-list').textContent.includes('newer '),document.getElementById('panel-foot').textContent.includes('37'),!!go])})()`)));
+    check("panel (3): an answer that was asked for before the server told of something newer does not bring the older sessions or usage back", J(older) === J([true, true, true]), J(older));
 
     // ---- (4) the focus and an open menu ----
     const S4 = [session("home-lab", "Set up the two new disks", works(3)), session("film-export", "Subtitles in two languages", works(1))], next = [{ ...S4[0], turn: asks(0, "Which one first?") }, S4[1]];
