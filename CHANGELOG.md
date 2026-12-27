@@ -15,7 +15,7 @@ Warnings about other sessions come only when somebody else really works in your 
 ### After updating
 Nothing to do.
 
-## APAD 1.5.0 (PENDING)
+## APAD 1.5.0 (2026-12-27 02:26 UTC)
 A private note that cannot be sent no longer leaves you stuck.
 
 ### Added
