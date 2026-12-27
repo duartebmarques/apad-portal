@@ -116,13 +116,13 @@ export function secretLines(text: string): Set<number> {
   return out;
 }
 /** An ordinary sentence: three words in a row; and a run of letters as only a key's own lines have. */
-const SENTENCE = /(?:^|\s)\p{L}+\s+\p{L}+\s+\p{L}+(?=[\s.,;:!?)]|$)/u, KEY_RUN = /[A-Za-z0-9+\/=]{32}/, KEY_BEGIN = /-----BEGIN [^-]*PRIVATE KEY/;
+const SENTENCE = /(?:^|\s)\p{L}+\s+\p{L}+\s+\p{L}+(?=[\s.,;:!?)]|$)/u, KEY_RUN = /[A-Za-z0-9+\/=]{32}/, KEY_LINE = /^\W*[A-Za-z0-9+\/=]{32,}\W*$/, KEY_BEGIN = /-----BEGIN [^-]*PRIVATE KEY/;
 /** Lines (from 1) where a secret was found, in order, a private key with all of its lines: only its first one is known by its form. Where nothing up to the end
  *  is a key's run, a sentence shows that the text only names that form: it is kept from there on. In doubt a line is the key's. */
 export function wholeKeys(lines: string[], found: Iterable<number>): number[] {
   const out = new Set(found); for (const n of [...out]) {
     if (!KEY_BEGIN.test(lines[n - 1] ?? "") || /-----END /.test(lines[n - 1])) continue;
-    const end = lines.findIndex((l, i) => i >= n && /-----END /.test(l)), next = lines.findIndex((l, i) => i >= n && KEY_BEGIN.test(l)); let last = end + 1; if (end < 0) for (last = n; lines[last]?.trim(); ) last++;
+    const end = lines.findIndex((l, i) => i >= n && /-----END /.test(l)), next = lines.findIndex((l, i) => i >= n && KEY_BEGIN.test(l)); let last = end + 1; if (end < 0) for (last = n; lines[last]?.trim() || KEY_LINE.test(lines.slice(last).find((l) => l.trim()) ?? ""); ) last++; // an empty line stands before the letters of some kinds
     if (next >= 0) last = Math.min(last, next); // the next key is found by its own first line
     const body = lines.slice(n, last), told = body.some((l) => KEY_RUN.test(l)) ? -1 : body.findIndex((l) => SENTENCE.test(l)); if (told >= 0) last = n + told;
     for (let i = n + 1; i <= last; i++) out.add(i);
