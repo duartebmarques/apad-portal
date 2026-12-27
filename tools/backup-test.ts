@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { quietNetSelf } from "../server/os";
 import { BACKUP_DESC, Backups, copyOwners, pushWhy, repoName } from "../server/backup";
+import { GIT_FIX } from "../server/say";
 import { githubStandIn } from "./github-standin";
 import { gitTrace } from "./git-trace";
 import { startTestServer } from "./test-server";
@@ -73,7 +74,7 @@ try {
 
     // the other device was faster: never forced; a public repository; another one of that name
     const dev = join(base, "device"); g(base, "clone", "-q", bare("more"), dev); commit(dev, "theirs"); g(dev, "push", "-q", "origin", "main"); const theirsNow = refs("more"); commit(more, "mine"); await e.round();
-    check("the copy has commits this folder lacks: it waits and says so, and nothing is forced", e.v(more)?.state === "waits" && /commits that this folder never had/.test(e.v(more)?.why ?? "") && refs("more") === theirsNow, e.v(more));
+    check("the copy has commits this folder lacks: it waits and says so, with what a press solves, and nothing is forced", e.v(more)?.state === "waits" && e.v(more)?.fix === GIT_FIX && !e.v(fresh)?.fix && /commits that this folder never had/.test(e.v(more)?.why ?? "") && refs("more") === theirsNow, e.v(more));
     { // rewritten here: GitHub's branch is always the newest version, each older one stays under a name of its own
       const d = project("amended", { "a.txt": "1\n" }), am = engine([d]), at = (s: string) => new Date(am.now).toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-") + s; await am.round(); const v1 = head(d), t1 = at(""); writeFileSync(join(d, "a.txt"), "2\n"); g(d, "commit", "-qa", "--amend", "-m", "better"); await am.round(); const v2 = head(d), s2 = am.v(d), r2 = refs("amended"), up = g(d, "rev-parse", "--abbrev-ref", "@{u}").out;
       const v2b = commit(d); await am.round(); const r2b = refs("amended"); am.now += 60_000; const t3 = at(""); g(d, "commit", "-q", "--allow-empty", "--amend", "-m", "again"); await am.round(); const v3 = head(d);
@@ -160,6 +161,13 @@ try {
     check("the server asks nothing of GitHub before the yes; the yes is kept in the settings and the copy is made by itself", asks && !before && yes.status === 200 && first && !i2.safety.ask.includes("backup") && i2.safety.ask.length === 3 && /- project_backup: yes/.test(readFileSync(cfg, "utf8")) && refs("novel").endsWith(head(d)), [asks, before, yes, await copy()]);
     const id = (await api("/api/sessions", { path: d })).session.id, h = commit(d, "a turn's work"), hook = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server", "donehook.ts"), id], { stdin: new Blob(["{}"]), stdout: "ignore", stderr: "ignore", env: { ...process.env, APAD_USAGE_DIR: join(state, "usage") } }); await hook.exited;
     check("a session's turn ended: its new commits go by themselves", await until(() => refs("novel").endsWith(h), 30_000), refs("novel"));
+    { // another device was faster: what a press on the copy's line does
+      const two = join(base, "two"); g(base, "clone", "-q", bare("novel"), two); const press = () => api("/api/fix", { kind: GIT_FIX, project: d }), apart = async () => { g(two, "pull", "-q", "--ff-only"); commit(two, "there"); g(two, "push", "-q"); commit(d, "here"); await api("/api/sessions", { path: d }).then(async (s) => api(`/api/sessions/${s.session.id}/kill`, {})); await api("/api/backup", { path: d, do: "start" }); return until(async () => (await copy())?.fix === GIT_FIX, 30_000); };
+      const a = await apart(), p = await press(), id2 = p.session?.id; g(d, "merge", "-q", "--no-edit", "origin/main"); const h2 = head(d); writeFileSync(join(state, "usage", `${id2}.done`), `${Date.now()}\n`); const sent2 = await until(async () => refs("novel").endsWith(h2) && (await copy())?.state === "ok", 30_000), over = (await copy())?.fix; await api(`/api/sessions/${id2}/kill`, {}); await until(async () => !(await api("/api/sessions")).sessions.some((s: any) => s.id === id2 && s.running));
+      check("the copy has commits of another device: its line carries what a press solves, the press opens a session, and once the two are combined APAD sends them by itself", a && p.status === 201 && p.session.workTask === GIT_FIX && sent2 && !over, [a, p, over, await copy()]);
+      const b = await apart(); g(d, "fetch", "-q", "origin"); g(d, "merge", "-q", "--no-edit", "origin/main"); const h3 = head(d), q = await press();
+      check("combined by hand: a press says solved, starts nothing, and the copy goes at once", b && q.status === 409 && q.solved === true && await until(() => refs("novel").endsWith(h3), 30_000), [b, q, await copy()]);
+    }
     const r = [await api("/api/backup", { path: home, do: "stop" }), await api("/api/backup", { path: d, do: "send", head: "x" }), await api("/api/backup", { path: d, do: "stop" }), await api("/api/safety", { answer: "maybe", parts: ["backup"] })];
     check("a folder that is no project, and an unknown request: refused; Stop answers at once", r[0].status === 403 && r[1].status === 400 && r[2].copy?.state === "stopped" && r[3].status === 400, r);
   }

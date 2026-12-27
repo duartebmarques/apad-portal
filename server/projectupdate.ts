@@ -18,7 +18,8 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { gitEnv as baseEnv } from "./integrate";
 import { bornMark, ENDED, pythonArgv, writeAtomic, run as runProgram, stillRuns, WIN } from "./os";
 import { inside, samePath } from "./paths";
-import { guardEnv, inFolder, literalPaths, NO_HOOKS, parseZ, REFUSE, refusal, repoGuardBasis, sameBasis } from "./gitsafe";
+import { guardEnv, inFolder, literalPaths, NO_HOOKS, ofAnother, parseZ, REFUSE, refusal, repoGuardBasis, sameBasis } from "./gitsafe";
+import { GIT_FIX } from "./say";
 import { limit, testSwitch } from "./testswitch";
 
 export type State = "up-to-date" | "can-update" | "needs-you" | "waiting" | "updating" | "error" | "not-set-up" | "other-playbook";
@@ -75,6 +76,8 @@ export interface Entry {
   cause: Cause | null;
   /** cause unsaved: the files whose changes the user can save with Save my change (`save`), paths in the project */
   unsaved: string[];
+  /** a problem a press solves: its kind (server/fixes.ts) */
+  fix?: string;
 }
 type Proj = { name: string; path: string };
 
@@ -200,7 +203,7 @@ const noPython = () => `Checking a project's rules files needs Python 3, which i
 async function tool(pb: string, dir: string, args: string[], timeout = limit(60_000)) {
   const py = process.env.APAD_TEST_NO_PYTHON ? null : pythonArgv();
   if (!py) return { code: -1, out: "", err: "", noPython: true };
-  const over = await guardOf(dir, true), guard = guardEnv(over), no = `${UNREAD}${refusal(over)}`;
+  const over = await guardOf(dir, true), guard = guardEnv(over), no = guard ? "" : await ofAnother(dir) ? "git status fails: dubious ownership" : `${UNREAD}${refusal(over)}`;
   if (!guard) return { code: 2, out: JSON.stringify({ tool: "update-project", state: "error", error: no }), err: no, noPython: false };
   stats.spawns++;
   return { ...(await run([...py, join(pb, "bin", "update-project"), dir, ...args], { env: gitEnv({ ...guard, PYTHONDONTWRITEBYTECODE: "1", PYTHONIOENCODING: "utf-8" }), timeout })), noPython: false };
@@ -421,8 +424,8 @@ function checkWhy(p: Proj, err: string): { cause: Cause; why: string } {
       : s?.isDirectory() ? `its ${file} is a folder, not a file. Rename or remove that folder, ${again}` : s && s.size > 2_000_000 ? `its ${file} is larger than 2 MB. Move most of its text into other files, ${again}`
       : `APAD is not allowed to read its ${file}. Give your user the right to read that file, ${again}` };
   }
-  if (err.startsWith(UNREAD)) return { cause: "git-read", why: `${err}. Ask a session in ${p.name} to look at that, ${again}` };
-  if (/git status fails/.test(err)) return { cause: "git-read", why: /dubious ownership/.test(err) ? `its folder belongs to another user of this computer, so git does not read it. Make your user the owner of the folder, ${again}` : `git could not read the project's state. Ask a session in ${p.name} to run a git status and mend what it reports, ${again}` };
+  if (err.startsWith(UNREAD)) return { cause: "git-read", why: `${err}.` };
+  if (/git status fails/.test(err)) return { cause: "git-read", why: /dubious ownership/.test(err) ? `its folder belongs to another user of this computer, so git does not read it.` : "git could not read the project's state." };
   if (/is missing next to this tool/.test(err)) return { cause: "playbook", why: `a file of APAD's rules is missing. Update APAD, ${again}` };
   if (err === NO_ANSWER) return { cause: "tool", why: `${NO_ANSWER}; the computer may be very busy. Press Check now to try again.` };
   return { cause: "tool", why: "the tool that updates the rules stopped with an error (the details are in APAD's log). Press Check now to try again; updating APAD brings a newer tool." };
@@ -752,7 +755,7 @@ export class ProjectUpdates {
       if (plan.noPython) return { ...e, state: "error", cause: "python", sentence: plan.error! };
       const w = checkWhy(p, plan.error ?? "");
       if (w.cause === "tool" || w.cause === "git-read") console.error(`rules update: check of ${p.path}: ${plan.error}`);
-      return { ...e, state: "error", cause: w.cause, sentence: `APAD could not check ${p.name}'s rules files: ${w.why}` };
+      return { ...e, state: "error", cause: w.cause, sentence: `APAD could not check ${p.name}'s rules files: ${w.why}`, ...(w.cause === "git-read" && { fix: GIT_FIX }) };
     }
     const items = plan.items ?? [];
     const pre = items.filter((i) => i.kind === "precondition");
@@ -771,7 +774,7 @@ export class ProjectUpdates {
     const by: By = e.held ? "held" : this.auto() ? "auto" : "off", wait = (cause: Cause, sentence: string): Entry => ({ ...e, state: "waiting", cause, sentence });
     if (pre.length) {
       const op = gitOperation(p.path);
-      if (op) return wait("git", opWait(op, p.name, by));
+      if (op) return { ...wait("git", opWait(op, p.name, by)), fix: GIT_FIX };
       if (pre.some((i) => i.id === "precondition#lock")) return wait("lock", LOCK_WAIT);
       return { ...e, state: "error", cause: "link", sentence: `APAD could not check ${p.name}'s rules files: its folder agent/.update-backup is a link, and APAD keeps no backup through a link. Delete that link, then press Check now.` };
     }
@@ -814,7 +817,7 @@ export class ProjectUpdates {
 
   /** The user's Update in the dialog: the plan they saw (`hash`) and the choices they took (`take`); each other choice
    *  is kept as they wrote it and not asked again while that line stays the same. */
-  apply(p: Proj, hash: string, take: string[]): Promise<{ ok: true; entry: Entry } | { changed: true; entry: Entry } | { error: string; status: number }> {
+  apply(p: Proj, hash: string, take: string[]): Promise<{ ok: true; entry: Entry } | { changed: true; entry: Entry } | { error: string; status: number; fix?: string }> {
     return this.serial(p.path, async () => {
       const ch = playbookFor(p.path, this.o.pb());
       if (!ch.pb) return { error: "APAD does not update this project's rules files: it uses other rules.", status: 409 };
@@ -824,19 +827,19 @@ export class ProjectUpdates {
       this.failed.delete(p.path);
       const plan = await this.plan(p.path, ch.pb, true);
       const j = this.judge(p, ch.pb, plan);
-      if (plan.state === "error") return { error: j.sentence ?? "APAD could not check this project.", status: 409 };
+      if (plan.state === "error") return { error: j.sentence ?? "APAD could not check this project.", status: 409, fix: j.fix };
       if (plan.plan_hash !== hash) return { changed: true as const, entry: this.publish(j) };
       const items = plan.items ?? [], choices = items.filter((i) => i.action === "choice" && !i.dirty);
       const bad = take.filter((t) => !choices.some((c) => c.id === t));
       if (bad.length) return { error: `Not a choice of this update: ${bad.join(", ")}.`, status: 400 };
-      if (j.state === "waiting" || j.state === "error") return { error: j.sentence!, status: 409 };
+      if (j.state === "waiting" || j.state === "error") return { error: j.sentence!, status: 409, fix: j.fix };
       const writes = items.some(isChange) || take.length > 0;
       const why = writes ? await this.cannotWrite(p, plan) : null;
       if (why) return { error: `${why.say} ${why.hand}`, status: 409 };
       if (writes) {
         const a = await this.applyNow(p.path, ch.pb, plan, { safe: false, how: "chosen", hash, take });
         if ("changed" in a) return { changed: true as const, entry: this.publish(this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true))) };
-        if ("waiting" in a) return { error: a.hand, status: 409 };
+        if ("waiting" in a) return { error: a.hand, status: 409, ...(a.cause === "git" && { fix: GIT_FIX }) };
         if ("error" in a) return { error: a.error, status: 500 };
         if (a.failed) { const e = this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true)); this.publish(e); return { error: a.failed, status: 500 }; }
       }
@@ -848,19 +851,19 @@ export class ProjectUpdates {
   /** "Save my change" (D124 (k)): one commit on the current branch of exactly `files`, the files the project waits for as
    *  the page showed them, each as it is on disk; everything else staged or changed stays as it is, nothing is pushed.
    *  Then the waiting update follows at once (with automatic updating on, and not after an Undo). */
-  save(p: Proj, files: string[]): Promise<{ ok: true; saved: { files: string[]; branch: string }; entry: Entry } | { changed: true; entry: Entry } | { error: string; status: number; cause?: "identity" }> {
+  save(p: Proj, files: string[]): Promise<{ ok: true; saved: { files: string[]; branch: string }; entry: Entry } | { changed: true; entry: Entry } | { error: string; status: number; cause?: "identity"; fix?: string }> {
     return this.serial(p.path, async () => {
-      const no = (why: string) => ({ error: `Your change was not saved: ${why}`, status: 409 });
+      const no = (why: string, fix?: string): { error: string; status: number; fix?: string } => ({ error: `Your change was not saved: ${why}`, status: 409, ...(fix && { fix }) });
       const ch = playbookFor(p.path, this.o.pb()); if (!ch.pb) return no("APAD does not update this project's rules files, so there is nothing it waits for.");
       const s = await this.settle(p.path, ch.pb); if (s.state === "wait") return no(s.hand.replace(/^An/, "an")); if (s.state === "failed") return { error: s.sentence, status: 500 };
-      const op = gitOperation(p.path); if (op) return no(`${op.replace(/^A /, "a ")} is in progress in ${p.name}. Finish or cancel it first, then save your change.`);
+      const op = gitOperation(p.path); if (op) return no(`${op.replace(/^A /, "a ")} is in progress in ${p.name} and has to be finished or cancelled first.`, GIT_FIX);
       const j = this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true));
       if (j.state === "waiting" && j.cause === "lock") return no("another update of this project's rules files is running. Try again in a minute.");
       if (!j.unsaved.length || [...j.unsaved].sort().join("\n") !== [...new Set(files)].sort().join("\n")) return { changed: true as const, entry: this.publish(j) };
       const names = listNames(j.unsaved), top = ["--", ...j.unsaved];
       const branch = (await git(p.path, ["symbolic-ref", "--short", "-q", "HEAD"])).out.trim();
-      if (!branch) return no(`${p.name} is on no branch at the moment (it shows an older or single version), and a change saved there is easily lost. Switch it to a branch first (a session there can do that), then save your change.`);
-      if ((await git(p.path, ["ls-files", "-u", ...top])).out.trim()) return no(`${names} still ${j.unsaved.length === 1 ? "has" : "have"} a conflict from combining two versions. Settle it first (a session there can do that), then save your change.`);
+      if (!branch) return no(`${p.name} is on no branch at the moment (it shows an older or single version), and a change saved there is easily lost.`, GIT_FIX);
+      if ((await git(p.path, ["ls-files", "-u", ...top])).out.trim()) return no(`${names} still ${j.unsaved.length === 1 ? "has" : "have"} a conflict from combining two versions.`, GIT_FIX);
       if (this.o.busy?.(p.path)) return no(`a session in ${p.name} is in the middle of a turn and may still be changing files. Try again when it has finished.`);
       if (!(await hasIdentity(p.path))) return { ...no("git has no name and e-mail on this computer yet. Set them once in Check APAD (Set name and e-mail…), then save your change."), cause: "identity" as const };
       const c = await commitPaths(p.path, j.unsaved, `chore: save changes to ${names}\n\nSaved from APAD at the user's request (Save my change); only: ${j.unsaved.join(", ")}`, this.scratch, true);
@@ -910,7 +913,7 @@ export class ProjectUpdates {
    *  stays and is named); in git one new commit records that (no history is rewritten). APAD then does not make the
    *  same update again by itself. `at`: the time of the update the person was shown; another one is never undone in its
    *  place, and while one runs the answer is no at once (it would only wait for it, to undo that one). */
-  async undo(p: Proj, at?: string): Promise<{ ok: true; restored: string[]; left: string[]; entry: Entry } | { error: string; status: number }> {
+  async undo(p: Proj, at?: string): Promise<{ ok: true; restored: string[]; left: string[]; entry: Entry } | { error: string; status: number; fix?: string }> {
     if (at !== undefined && this.running.has(p.path)) return { error: `${p.name}'s rules files are being updated right now, so nothing was put back.`, status: 409 };
     return this.serial(p.path, async () => {
       const ch = playbookFor(p.path, this.o.pb()), pb = ch.pb ?? this.o.pb(), isGit = gitDir(p.path) !== null;
@@ -923,9 +926,9 @@ export class ProjectUpdates {
       const man = manifestOf(last.backup);
       if (!man) return { error: "The backup of that update is gone, so it cannot be undone.", status: 409 };
       if (isGit) {
-        const op = gitOperation(p.path); if (op) return { error: `${op} is in progress in this project; finish or cancel it first, then undo.`, status: 409 };
-        const staged = (await git(p.path, ["diff", "--cached", "--name-only", "-z", "--relative", "--", ...last.files.map((f) => f.path)])).out.split("\0").filter(Boolean);
-        if (staged.length) return { error: `${listNames(staged)} ${staged.length === 1 ? "has" : "have"} staged changes; commit or unstage them first, then undo.`, status: 409 };
+        const op = gitOperation(p.path); if (op) return { error: `${op} is in progress in this project and has to be finished or cancelled before the undo.`, status: 409, fix: GIT_FIX };
+        const staged = await this.staged(p.path, last);
+        if (staged.length) return { error: `${listNames(staged)} ${staged.length === 1 ? "has" : "have"} staged changes, which the undo would mix with its own.`, status: 409, fix: GIT_FIX };
         if (!(await hasIdentity(p.path))) return { error: NO_ID, status: 409 };
       }
       const now = (rel: string) => { const b = readB(join(p.path, ...rel.split("/"))); return b ? sha(b) : null; };
@@ -940,6 +943,11 @@ export class ProjectUpdates {
       return { ok: true as const, restored: s.restored, left: s.left, entry };
     }).then((r) => { this.later(p, this.entries.get(p.path) ?? this.blank(p)); return r; });
   }
+
+  /** The files of an update that have staged changes: its Undo waits for them. */
+  private staged = async (dir: string, last: LastUpdate) => (last.files.length ? zOut((await git(dir, ["diff", "--cached", "--name-only", "-z", "--relative", "--", ...last.files.map((f) => f.path)])).out) : []);
+  /** The same for the newest update that can be undone. */
+  async undoHeld(dir: string): Promise<string[]> { const last = this.record(dir).last; return last && !last.undone && gitDir(dir) ? this.staged(dir, last) : []; }
 
   /** Before and after of one file of the newest update (text up to 200 KB; null = not text or too large). */
   fileChange(dir: string, path: string): { path: string; reason: string; before: string | null; after: string | null; changedSince: boolean } | null {
@@ -965,6 +973,7 @@ export class ProjectUpdates {
     if (plan.state !== "error") return { setUp: true };
     if (/not set up with the playbook/.test(plan.error ?? "")) return { setUp: false };
     console.error(`rules update: is ${dir} set up: ${plan.error}`);
-    return { setUp: false, why: `APAD could not tell whether ${p.name} is set up with the playbook: ${checkWhy(p, plan.error ?? "").why.replace(/press Check now/g, "add the project again").replace(/Press Check now/g, "Add the project again")}` };
+    const why = checkWhy(p, plan.error ?? "").why.replace(/press Check now/g, "add the project again").replace(/Press Check now/g, "Add the project again");
+    return { setUp: false, why: `APAD could not tell whether ${p.name} is set up with the playbook: ${why}${/add the project again/i.test(why) ? "" : " Add the project again once that is put right."}` };
   }
 }

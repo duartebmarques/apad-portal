@@ -13,6 +13,7 @@ import { basename, join, resolve } from "node:path";
 import { hookAdded, lockFile, ProjectUpdates, stats, type Entry } from "../server/projectupdate";
 import * as pih from "../server/integrate";
 import { stamp } from "../server/playbook";
+import { GIT_FIX } from "../server/say";
 import { bornMark, pythonArgv, quietNetSelf } from "../server/os";
 import { testPort } from "./test-port";
 import { startTestServer } from "./test-server";
@@ -171,6 +172,8 @@ try {
     check("after an undo APAD does not make the same update again by itself; it says why and stays offered", again.state === "can-update" && again.held && head(d) === head(d) && g(d, "rev-list", "--count", "HEAD").out === "3" && /after your Undo/.test(again.sentence ?? ""), again);
     check("an update undone is not offered for undo again", "error" in await pu.undo(proj(d)));
     const d2 = fixture(AGES[0]); await pu.refresh(proj(d2), { auto: true });
+    { const f = pu.record(d2).last!.files[0].path, none = await pu.undoHeld(d2); writeFileSync(join(d2, f), `${txt(join(d2, f))}\nstaged\n`); g(d2, "add", "--", f); const held = await pu.undoHeld(d2), r = await pu.undo(proj(d2)); g(d2, "reset", "-q", "--hard"); writeFileSync(join(d, "CLAUDE.md"), "mine\n"); g(d, "add", "CLAUDE.md"); const undone = await pu.undoHeld(d); g(d, "reset", "-q", "--hard");
+      check("a staged change in a file of the update holds its undo back: refused, with what a press solves, and the file is named to it; without one, or with the update undone already, nothing is held", !none.length && held.join() === f && "error" in r && r.fix === GIT_FIX && /staged changes, which the undo would mix with its own\.$/.test(r.error) && !(await pu.undoHeld(d2)).length && !undone.length, { none, held, r }); }
     const lf = pu.record(d2).last!.files.find((f) => f.path === "CLAUDE.md")!;
     writeFileSync(join(d2, "CLAUDE.md"), txt(join(d2, "CLAUDE.md")) + "My later line.\n"); g(d2, "commit", "-qam", "later");
     const u2 = await pu.undo(proj(d2));
@@ -219,6 +222,10 @@ try {
     const d8 = fixture(AGES[0]);
     await wait(d8, () => { const b0 = branch(d8); g(d8, "switch", "-q", "-c", "side"); writeFileSync(join(d8, "x.txt"), "side\n"); g(d8, "add", "x.txt"); g(d8, "commit", "-qm", "side"); g(d8, "switch", "-q", b0); writeFileSync(join(d8, "x.txt"), "main\n"); g(d8, "add", "x.txt"); g(d8, "commit", "-qm", "main"); g(d8, "merge", "side"); },
       /A merge is in progress/, "a merge in progress: waiting; nothing written");
+    { const was = pu.entry(d8)?.fix; g(d8, "merge", "--abort"); const now = await pu.refresh(proj(d8), { force: true, auto: true });
+      check("... the wait for a merge carries what a press solves, and no other state does; with the merge ended it is gone", was === GIT_FIX && !now.fix && now.state === "up-to-date" && !pu.entry(d6)?.fix && !pu.entry(d7)?.fix, { was, now }); }
+    { const d = fixture(AGES[0]); process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = "1"; const e = await pu.refresh(proj(d), { force: true, auto: true }), s = await pu.setUp(d); delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER; const ok = await pu.refresh(proj(d), { force: true, auto: true });
+      check("a folder of another user: the check says so and carries what a press solves; asked while a project is added, it says to add it again", e.state === "error" && e.cause === "git-read" && e.fix === GIT_FIX && / its folder belongs to another user of this computer, so git does not read it\.$/.test(e.sentence ?? "") && !s.setUp && /Add the project again once that is put right\.$/.test(s.why ?? "") && !ok.fix && ok.state === "up-to-date", { e, s, ok }); }
     const d9 = fixture(AGES[0]);
     process.env.GIT_CONFIG_GLOBAL = EMPTY;
     await wait(d9, () => {}, /no name and e-mail .*Check APAD \(Set name and e-mail…\)/, "friction 12: git has no name and e-mail: waiting with that reason (not a raw git error), nothing written");
@@ -521,13 +528,14 @@ try {
       && g(d, "status", "--porcelain").out === st0 && g(d, "ls-files", "-s", "--", "a.txt", "b.txt").out === ix && txt(join(d, "a.txt")) === "a, more\n" && txt(join(d, "CLAUDE.md")).includes(own), { w, s, log, st: g(d, "status", "--porcelain").out, st0 });
     const d2 = base0(); g(d2, "add", "CLAUDE.md"); writeFileSync(join(d2, "CLAUDE.md"), txt(join(d2, "CLAUDE.md")) + "and more\n"); const s2 = await pu.save(proj(d2), ["CLAUDE.md"]);
     check("... a file partly staged is saved whole, as it is on disk", "ok" in s2 && g(d2, "show", "HEAD~1:CLAUDE.md").out.includes("and more") && !/CLAUDE/.test(g(d2, "status", "--porcelain").out), s2);
-    const refused = async (name: string, d: string, re: RegExp, prep = () => {}) => { prep(); const h = head(d), st = g(d, "status", "--porcelain").out, r = await pu.save(proj(d), ["CLAUDE.md"]);
-      check(`Save my change ${name}: refused in plain words, nothing changed`, "error" in r && re.test(r.error) && !/fatal|HEAD|rebase-merge|update-project/.test(r.error) && head(d) === h && g(d, "status", "--porcelain").out === st, { r, st }); return r; };
+    const refused = async (name: string, d: string, re: RegExp, fix = false) => { const h = head(d), st = g(d, "status", "--porcelain").out, r = await pu.save(proj(d), ["CLAUDE.md"]);
+      check(`Save my change ${name}: refused in plain words, nothing changed${fix ? ", and a session can solve it" : ""}`, "error" in r && re.test(r.error) && r.fix === (fix ? GIT_FIX : undefined) && !/fatal|HEAD|rebase-merge|update-project/.test(r.error) && head(d) === h && g(d, "status", "--porcelain").out === st, { r, st }); return r; };
     const twoSides = (d: string) => { const b0 = branch(d); g(d, "switch", "-q", "-c", "side"); writeFileSync(join(d, "x.txt"), "side\n"); g(d, "add", "x.txt"); g(d, "commit", "-qm", "side"); g(d, "switch", "-q", b0); writeFileSync(join(d, "x.txt"), "main\n"); g(d, "add", "x.txt"); g(d, "commit", "-qm", "main"); };
-    await refused("during a merge", base0((d) => { twoSides(d); g(d, "merge", "side"); }), /a merge is in progress .* Finish or cancel it first, then save your change\.$/);
-    await refused("during a rebase", base0((d) => { twoSides(d); g(d, "rebase", "side"); }), /a rebase is in progress/);
-    await refused("during a cherry-pick", base0((d) => { twoSides(d); g(d, "cherry-pick", "side"); }), /a cherry-pick is in progress/);
-    await refused("on no branch", base0((d) => g(d, "switch", "-q", "--detach")), /is on no branch at the moment .* Switch it to a branch first/);
+    await refused("during a merge", base0((d) => { twoSides(d); g(d, "merge", "side"); }), /a merge is in progress .* has to be finished or cancelled first\.$/, true);
+    await refused("during a rebase", base0((d) => { twoSides(d); g(d, "rebase", "side"); }), /a rebase is in progress/, true);
+    await refused("during a cherry-pick", base0((d) => { twoSides(d); g(d, "cherry-pick", "side"); }), /a cherry-pick is in progress/, true);
+    await refused("on no branch", base0((d) => g(d, "switch", "-q", "--detach")), /is on no branch at the moment .* is easily lost\.$/, true);
+    await refused("with a conflict from an older stash", base0((d) => { writeFileSync(join(d, "CLAUDE.md"), `${txt(join(d, "CLAUDE.md"))}one\n`); g(d, "stash", "-q"); writeFileSync(join(d, "CLAUDE.md"), `${txt(join(d, "CLAUDE.md"))}two\n`); g(d, "commit", "-qam", "two"); g(d, "stash", "pop"); }), /CLAUDE\.md still has a conflict from combining two versions\.$/, true);
     const t = base0(); busyFor = t; await refused("while a session is in the middle of a turn", t, /a session in .* is in the middle of a turn/); busyFor = "";
     const i = base0(); process.env.GIT_CONFIG_GLOBAL = EMPTY; const ri = await refused("without a name and e-mail in git", i, /Check APAD \(Set name and e-mail…\), then save your change/) as any; process.env.GIT_CONFIG_GLOBAL = GCFG;
     check("Save my change refused for git's missing name and e-mail says so as its cause (the page offers the form)", ri.cause === "identity", ri);

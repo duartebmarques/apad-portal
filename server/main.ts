@@ -43,6 +43,7 @@ import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
 import { NOTES_FIX, SAY_MAX, sayText } from "./say";
 import { Fixes, kinds } from "./fixes";
+import { gitFacts } from "./gitfacts";
 import { startKeeper } from "./runtimes";
 import { awaitStart, endStart, noteStart, startGuard } from "./startwait";
 import { TASKS, taskList } from "./tasks";
@@ -460,7 +461,14 @@ notes.start();
  *  while the session starts). */
 const freshRules = async (p: { path: string; name: string }) => { if (!holdsOwnPointers(p.path)) await Promise.race([pu.refresh({ name: p.name, path: p.path }, { auto: cfg.updateRules }).catch(() => null), Bun.sleep(15_000)]); };
 // Fix it: a press starts a session that knows the problem
-const fixes = new Fixes({ kinds: kinds({ notes }), sessions, safe: SAFE, hide: (t) => redact(t, logSecrets()), ready: freshRules });
+/** A project's rules files as they are now (null: APAD keeps none there). */
+const rulesNow = async (path: string) => { const p = updatable().find((x) => samePath(x.path, path)); return p ? pu.refresh(p, { force: true, auto: cfg.updateRules }) : null; };
+/** The private copy waits for what was put right: its round comes now, not in a quarter of an hour. */
+const copyAgain = (path: string) => { if (backups.view(path)?.fix) void backups.round([path]).catch((e) => console.error("apad: private copies:", (e as Error).message)); };
+/** Everything that can name a problem of a project's history looks anew, and the open pages get what it finds. */
+const gitAgain = (path: string) => { if (cfg.gitCheck) void gitc.check(path, { anew: true }).then(gitPush, () => {}); void rulesNow(path).catch((e) => console.error("apad: rules files:", (e as Error).message)); copyAgain(path); };
+const fixes = new Fixes({ kinds: kinds({ notes, project: (at) => projects.resolve(at),
+  git: { look: (path) => gitFacts(path, { check: (p) => gitc.check(p, { fetch: cfg.gitCheck, anew: true }), changes: (p) => gitc.changes(p), rules: (p) => pu.entry(p), rulesNow, undoHeld: (p) => pu.undoHeld(p), copy: (p) => backups.view(p) }), after: gitAgain } }), sessions, safe: SAFE, hide: (t) => redact(t, logSecrets()), ready: freshRules });
 // D138: one yes for the four parts; each answer stands where its part keeps it
 const COPIES_OFFLINE = /could not be reached|did not answer in time/, copiesOffline = () => backups.all().some((v) => v.state === "waits" && COPIES_OFFLINE.test(v.why ?? ""));
 const safety: Safety = new Safety({ state: STATE, safe: SAFE, unused: () => (account.waits() ? unusedSignIn() : account.unsaid),
@@ -920,7 +928,7 @@ async function projectUpdateApi(req: Request, url: URL, p: string): Promise<Resp
     if (!Array.isArray(take) || !take.every((t: unknown) => typeof t === "string" && t.length > 0 && t.length < 300) || take.length > 200) return json({ error: "take must be a list of choice ids" }, 400);
     const r = await pu.apply(pr, b.hash, take);
     if ("changed" in r) return json({ error: "The update changed since it was shown; it is shown again.", changed: true, plan: await pu.view(pr) }, 409);
-    if ("error" in r) return json({ error: r.error }, r.status);
+    if ("error" in r) return json({ error: r.error, fix: r.fix }, r.status);
     return json({ project: r.entry });
   }
   if (p === "/api/project-update/save") { // Save my change: one commit of the files the project waits for, then its update
@@ -929,13 +937,13 @@ async function projectUpdateApi(req: Request, url: URL, p: string): Promise<Resp
     if (!Array.isArray(files) || !files.length || files.length > 200 || !files.every((f: unknown) => typeof f === "string" && f.length > 0 && f.length < 300)) return json({ error: "files must be the list of files to save, as the project's state names them (unsaved)" }, 400);
     const r = await pu.save(pr, files);
     if ("changed" in r) return json({ error: "The files with changes are others than shown; they are shown again. Nothing was saved.", changed: true, project: r.entry }, 409);
-    return "error" in r ? json({ error: r.error, ...(r.cause ? { cause: r.cause } : {}) }, r.status) : json({ saved: r.saved, project: r.entry });
+    return "error" in r ? json({ error: r.error, ...(r.cause ? { cause: r.cause } : {}), fix: r.fix }, r.status) : json({ saved: r.saved, project: r.entry });
   }
   if (p === "/api/project-update/undo") {
     const pr = puProject(b?.path); if (pr instanceof Response) return pr;
     if (b.at !== undefined && typeof b.at !== "string") return json({ error: "at must be the time of the update to undo, as the project's last update gives it" }, 400);
     const r = await pu.undo(pr, b.at);
-    return "error" in r ? json({ error: r.error }, r.status) : json(r);
+    return "error" in r ? json({ error: r.error, fix: r.fix }, r.status) : json(r);
   }
   if (p === "/api/project-update/auto") {
     if (typeof b?.on !== "boolean") return json({ error: "on must be true or false" }, 400);
@@ -1165,8 +1173,8 @@ async function api(req: Request, url: URL): Promise<Response> {
     const live = [...sessions.sessions.values()].filter((s) => s.running && s.meta.mode !== "task" && dirKey(s.meta.path) === dirKey(proj.path));
     if (live.length && b.confirm !== true) return json({ error: "confirm", confirm: `APAD is working in this folder (${live.length === 1 ? "1 session" : `${live.length} sessions`}): its files will change under it. Bring it up to date anyway?` }, 409);
     const why = await gitc.fastForward(proj.path);
-    const g = gitc.get(proj.path); if (g) gitPush(g);
-    return why ? json({ error: why, git: g }, 409) : json({ ok: true, git: g });
+    const g = gitc.get(proj.path); if (g) gitPush(g); if (!why) copyAgain(proj.path);
+    return why ? json({ error: why, git: g, fix: g?.fix }, 409) : json({ ok: true, git: g });
   }
   if (p === "/api/safety" && (req.method === "GET" || req.method === "POST")) { // D138: one answer for private copies, private notes, published pages and guardrails
     if (SAFE) return json({ error: "APAD runs in safe mode: your settings have errors. Put them right first (APAD menu → Settings)." }, 409);

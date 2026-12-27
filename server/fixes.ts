@@ -2,7 +2,7 @@
 // words them for a session and starts it, or shows the one that is at it already. The page sends only the kind and the folder, never the
 // words. A state that names a problem carries `fix`: the id of its kind, which is also what its session is told by (`workTask`). The
 // problem is gone when the module that found it finds nothing more, never because a session says so.
-import { fixNotes, NOTES_FIX } from "./say";
+import { fixGit, fixNotes, GIT_FIX, NOTES_FIX, type GitFacts } from "./say";
 import type { NotesPortal } from "./notes-portal";
 import type { Session, SessionManager } from "./sessions";
 import { samePath } from "./paths";
@@ -24,10 +24,16 @@ export interface Kind<F = any> {
   /** its session ended a turn (`turn`) or itself: look anew and give the page the state */
   after?(p: Place, turn: boolean): void;
 }
-export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved"> }
+/** Where a kind gets its facts, and who looks anew after its session. */
+interface Source<F> { look: (path: string) => Promise<F | null>; after: (path: string) => void }
+export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved">; /** a project of the user's list */ project: (at: string) => Place | null; git: Source<GitFacts> }
 type NotesFacts = NonNullable<Awaited<ReturnType<NotesPortal["problems"]>>>;
+/** A problem of a project. Nothing left: whoever still shows it looks anew too. */
+const ofProject = <F>(d: Parts, id: string, label: string, of: Source<F>, say: Kind<F>["say"]): Kind<F> => ({ id, label, say, place: (at) => (at === null ? null : d.project(at)),
+  look: async (p) => { const f = await of.look(p.path); if (!f) of.after(p.path); return f; }, after: (p) => of.after(p.path) });
 export const kinds = (d: Parts): Kind[] => [
   { id: NOTES_FIX, label: "Fix private notes", place: (at) => (at === null ? null : d.notes.home(at)), look: (p) => d.notes.problems(p), say: (f) => fixNotes(f.wrong), told: (p, f) => d.notes.mending(p.path, f), after: (p, turn) => d.notes.solved(p.path, turn) } satisfies Kind<NotesFacts>,
+  ofProject(d, GIT_FIX, "Fix the project's history", d.git, fixGit),
 ];
 
 interface Deps {

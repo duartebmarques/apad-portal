@@ -91,18 +91,11 @@ const SENDS: RegExp[] = [
 /** Does this text send the person to a session? Tags inside a sentence do not hide it. */
 export const sends = (text: string) => { const t = text.replace(/<\/?[a-z][^<>]*>/gi, ""); return SENDS.some((re) => re.test(t)); };
 /** What takes the place of such a text: a kind of server/fixes.ts, a session or an action that is there already ("playbook", "update"), APAD's own change of one line ("instructions"). */
-type Todo = "git" | "two" | "rules" | "board" | "notes-out" | "notes-folder" | "claude-settings" | "instructions" | "playbook" | "update";
+type Todo = "two" | "rules" | "board" | "notes-out" | "notes-folder" | "claude-settings" | "instructions" | "playbook" | "update";
 /** One place: its file and its words as they stand in the source. `todo`: it gets its button; `why`: it stays, for this reason. */
 export type Sent = { file: string; text: string } & ({ todo: Todo } | { why: string });
 /** Every text that sends the person to a session today. An entry covers one place and must match, so the list only gets shorter; at the end no `todo` is left. */
 export const SENT: Sent[] = [
-  { file: "server/gitcheck.ts", text: "ask a session in this project to combine them", todo: "git" },
-  { file: "server/gitcheck.ts", text: "Commit them (or ask a session to)", todo: "git" },
-  { file: "server/backup.ts", text: "A session in this project can bring the two together.", todo: "git" },
-  { file: "server/projectupdate.ts", text: "Ask a session in ${p.name} to look at that", todo: "git" },
-  { file: "server/projectupdate.ts", text: "Ask a session in ${p.name} to run a git status and mend what it reports", todo: "git" },
-  { file: "server/projectupdate.ts", text: "Switch it to a branch first (a session there can do that)", todo: "git" },
-  { file: "server/projectupdate.ts", text: "Settle it first (a session there can do that)", todo: "git" },
   { file: "server/projectupdate.ts", text: "Open it in a text editor and save it again with the encoding UTF-8, or ask a session in ${p.name} to do that", todo: "rules" },
   { file: "server/work.ts", text: "ask a session of this project to join them into one", todo: "two" },
   { file: "server/notes-portal.ts", text: "ask a session in this project to take it off that list", todo: "notes-out" },

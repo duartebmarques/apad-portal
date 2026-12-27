@@ -11,6 +11,7 @@ import { inFolder, netRisk, refusal, repoGuard, type For } from "./gitsafe";
 import { maskUrls, redact } from "./redact";
 import { run as runProgram } from "./os";
 import { key } from "./paths";
+import { GIT_FIX } from "./say";
 
 export type GitWord = "gone" | "up-to-date" | "behind" | "ahead" | "diverged" | "no-upstream" | "detached" | "no-remote" | "not-git" | "no-git" | "busy" | "unknown";
 export interface GitState {
@@ -32,6 +33,7 @@ export interface GitState {
   /** D98: the server's branch moved while a session was open here, and not by a push from this computer */
   movedElsewhere?: { count: number; author: string; subject: string; at: number } | null;
   text: string; short: string;
+  /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string;
 }
 
 const LIMIT_MS = Number(process.env.APAD_GIT_TIMEOUT_MS) || limit(15_000); // tests: a shorter wait for a server that never answers
@@ -59,6 +61,11 @@ export function reachOf(err: string, killed: boolean): { kind: "offline" | "auth
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const ago = (t: number) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 
+/** Is it a state that a session can put right (server/gitfacts.ts finds the facts)? A search for a fault ("a bisect") is somebody's work, not left over. */
+const wrong = (s: GitState) => s.state === "diverged" || (s.state === "behind" && s.dirty > 0) || (s.state === "busy" && s.busy !== "a bisect");
+/** What a project's folder holds that is in no commit, over the whole repository: names from its top. */
+export interface Changes { conflicts: string[]; changed: string[]; staged: number; /** files git does not know, a folder of them as one */ fresh: number }
+
 /** The plain sentence and the chip's few characters for a state. */
 export function words(s: GitState): { text: string; short: string } {
   const up = s.upstream ?? "its server", rem = up.split("/")[0], dirty = s.dirty ? ` ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet.` : "";
@@ -85,7 +92,7 @@ export function words(s: GitState): { text: string; short: string } {
     case "up-to-date": return { text: `${lead}${lead ? "u" : "U"}p to date with ${up}${lead ? "" : ` (checked ${ago(s.fetchedAt ?? s.at)})`}.${dirty}${sub}${moved}`, short: s.reach ? "git ?" : "✓ git" };
     case "behind": return { text: `${lead}${up} has ${plural(s.behind, "newer commit")} not in this folder${latest}.${dirty}${sub}${s.canUpdate ? "" : s.dirty ? " Get newer code is offered once the changes here are committed (or set aside)." : ""}${moved}`, short: `↓${s.behind}` };
     case "ahead": return { text: `${lead}${plural(s.ahead, "commit")} here ${s.ahead === 1 ? "is" : "are"} not on ${up} yet.${dirty}${sub}${moved}`, short: `↑${s.ahead}` };
-    case "diverged": return { text: `${lead}${lead ? "this" : "This"} folder and ${up} both have new commits (${s.ahead} here, ${s.behind} there${latest}): they need to be combined — ask a session in this project to combine them.${dirty}${sub}${moved}`, short: `↓${s.behind}↑${s.ahead}` };
+    case "diverged": return { text: `${lead}${lead ? "this" : "This"} folder and ${up} both have new commits (${s.ahead} here, ${s.behind} there${latest}): they need to be combined.${dirty}${sub}${moved}`, short: `↓${s.behind}↑${s.ahead}` };
   }
 }
 
@@ -98,12 +105,12 @@ export class GitChecker {
   get(path: string): GitState | null { return this.cache.get(key(path)) ?? null; }
   all(): GitState[] { return [...this.cache.values()]; }
 
-  /** One check per folder at a time (a second caller gets the same answer). `fetch`: ask the server first. */
-  check(path: string, o: { fetch?: boolean; maxAge?: number } = {}): Promise<GitState> {
+  /** One check per folder at a time (a second caller gets the same answer). `fetch`: ask the server first. `anew`: never the answer of a check that had begun before. */
+  check(path: string, o: { fetch?: boolean; maxAge?: number; anew?: boolean } = {}): Promise<GitState> {
     const k = key(path), c = this.cache.get(k);
     if (c && o.maxAge !== undefined && Date.now() - c.at < o.maxAge) return Promise.resolve(c);
-    const f = this.inflight.get(k); if (f) return f;
-    const p = this.run(path, !!o.fetch).then((s) => { const prev = this.cache.get(k); if (prev?.movedElsewhere && s.movedElsewhere === undefined && s.behind > 0) s.movedElsewhere = prev.movedElsewhere; Object.assign(s, words(s)); this.cache.set(k, s); return s; })
+    const f = this.inflight.get(k); if (f) { const next = () => this.check(path, { ...o, anew: false }); return o.anew ? f.then(next, next) : f; }
+    const p = this.run(path, !!o.fetch).then((s) => { const prev = this.cache.get(k); if (prev?.movedElsewhere && s.movedElsewhere === undefined && s.behind > 0) s.movedElsewhere = prev.movedElsewhere; Object.assign(s, words(s)); if (wrong(s)) s.fix = GIT_FIX; this.cache.set(k, s); return s; })
       .finally(() => this.inflight.delete(k));
     this.inflight.set(k, p);
     return p;
@@ -180,6 +187,18 @@ export class GitChecker {
     return s;
   }
 
+  /** What is in no commit; null = git did not answer. */
+  async changes(path: string): Promise<Changes | null> {
+    const env = checkEnv(), guard = await repoGuard(path, env, this.git, undefined, "outside"), r = await run(inFolder(this.git, guard, path, ["status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=all"]), path, env, this.limit);
+    if (r.code !== 0) return null; const c: Changes = { conflicts: [], changed: [], staged: 0, fresh: 0 }, l = r.out.split("\0");
+    for (let i = 0; i < l.length; i++) {
+      const x = l[i][0], y = l[i][1], name = l[i].slice(3); if (!name) continue;
+      if (x === "?") c.fresh++; else if (x === "U" || y === "U" || (x === y && /[AD]/.test(x))) c.conflicts.push(name); else { c.changed.push(name); if (x !== " ") c.staged++; }
+      if (/[RC]/.test(x + y)) i++; // a renamed one: its old name follows
+    }
+    return c;
+  }
+
   /** The branch's tip on the server, without fetching (ls-remote: writes nothing, takes no lock). null = unknown. */
   async remoteTip(path: string): Promise<{ tip: string | null; local: string | null; reach: GitState["reach"] }> {
     const risk = await netRisk(path, checkEnv(), this.git), env = checkEnv(risk ? undefined : this.token() || undefined);
@@ -198,7 +217,7 @@ export class GitChecker {
   async fastForward(path: string): Promise<string | null> {
     const s = await this.check(path);
     if (s.state !== "behind") return s.state === "up-to-date" ? "It is already up to date." : `Not offered: ${s.text}`;
-    if (!s.canUpdate) return `Not done: ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet, and APAD never risks them. Commit them (or ask a session to), then try again.`;
+    if (!s.canUpdate) return `Not done: ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet, and APAD never risks them. It can be done once they are committed or set aside.`;
     const env = checkEnv(); // a fast-forward is local: no token
     const guard = await repoGuard(path, env, this.git, undefined, "outside"), inSync = await this.subs(path, env, " ");
     const m = await run(inFolder(this.git, guard, path, ["merge", "--ff-only", "--quiet", "@{u}"]), path, env, 60_000);

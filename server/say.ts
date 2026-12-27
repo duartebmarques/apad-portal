@@ -36,6 +36,11 @@ const FIX: [FixKind | "held" | "memory", what: string, todo: string][] = [
   ["held", "Another device has its own version under this name, so nothing of the project syncs", "Keep what is here under a free name, so that this name is free for the other version. If the .gitignore of the notes left the old name out, first add the new name there: it must stay left out."],
   ["memory", "Files of Claude Code's own memory that seem to hold a password or key, in that folder, so not copied into the notes", "Do not open or read these either: follow PASSWORDS."],
 ];
+/** Names in a message: `n` of them stand there, the others are counted. */
+interface Named { all: string[]; n: number }
+const named = (x: Named) => (x.n ? `${x.all.slice(0, x.n).join(", ")}${x.n < x.all.length ? ` and ${x.all.length - x.n} more` : ""}` : `${x.all.length} files`);
+/** One more name of each kind in turn, as long as all of it fits. */
+const grow = (of: Named[], text: () => string) => { for (let more = true; more; ) { more = false; for (const x of of) { if (x.n >= x.all.length) continue; x.n++; if (text().length <= SAY_MAX) more = true; else x.n--; } } };
 /** Of very many the first: APAD looks again after the session. */
 function atLines(l: number[]): string {
   const runs: [number, number][] = []; for (const n of l) { const r = runs[runs.length - 1]; if (r && n === r[1] + 1) r[1] = n; else runs.push([n, n]); }
@@ -50,7 +55,7 @@ export function fixNotes(w: NotesWrong): string {
   const text = () => sayText([
     `APAD keeps this project's private notes (its folder agent/private) the same on all my devices, but something there cannot be sent. Please solve it now, by yourself; ask me only where a rule below says so.`,
     folder ? `Claude Code's own memory of this project lies outside the notes, in the folder ${folder}.` : "",
-    ...of.map((x) => `PROBLEM: ${x.what}: ${x.n ? `${x.all.slice(0, x.n).join(", ")}${x.n < x.all.length ? ` and ${x.all.length - x.n} more` : ""}` : `${x.all.length} files`}. ${x.todo}`),
+    ...of.map((x) => `PROBLEM: ${x.what}: ${named(x)}. ${x.todo}`),
     ...(w.memory?.doubt ? [`PROBLEM: What was remembered in that folder was not copied, as it may also belong to another project. Change nothing there; write what surely belongs to this project, without any password or key, into agent/private/memory and list it in MEMORY.md there. Ask me where you are not sure.`] : []),
     ...(failed ? [`PROBLEM: The last sync failed with the message ${fromProject(failed)}. Find the cause. If the rules do not let you remove it, change nothing and tell me in plain words what I can do.`] : []),
     later ? "More is wrong there than fits here, perhaps files with a password too: open no file there that you need not, and say at the end that APAD shows the rest and that I press Fix it again." : "",
@@ -70,7 +75,43 @@ export function fixNotes(w: NotesWrong): string {
   for (const kind of ["unreadable", "case", "name", "big", "held", ...(kept ? ["secret"] : [])]) { const i = of.findIndex((x) => x.kind === kind); if (i < 0 || of.length < 2 || fits()) continue; of.splice(i, 1); later = true; if (kind === "secret") secret = false; }
   // begun with one name of each: without any, the words on how to find them all can be too much where all the names are not
   if (fits()) for (const x of of) x.n = 1; else if (failed && text().length > SAY_MAX) { failed = ""; later = true; }
-  // one more name of each kind in turn, as long as all of it fits
-  for (let more = true; more; ) { more = false; for (const x of of) { if (x.n >= x.all.length) continue; x.n++; if (text().length <= SAY_MAX) more = true; else x.n--; } }
-  return text();
+  grow(of, text); return text();
+}
+
+/** The task of a session that puts a project's history (git) in order: one for all of a project's git problems, as two sessions must not combine in one folder. */
+export const GIT_FIX = "apad:git";
+/** What stands in the way in a project's git folder (server/gitfacts.ts): states, counts and names, never what a commit says. */
+export interface GitFacts {
+  branch: string | null; /** the server's branch, `origin/main` */ upstream: string | null; ahead: number; behind: number;
+  /** a merge, rebase, cherry-pick or revert that was begun: "a merge" */ op: string | null;
+  /** files with a conflict */ conflicts: string[]; /** files with changes that no commit has */ changed: string[]; /** how many of these are staged */ staged: number; /** files git does not know */ fresh: number;
+  /** the server is the private copy that APAD keeps */ own: boolean; /** that copy has commits that this folder never had */ theirs: boolean;
+  /** on no branch, with changes that wait to be saved */ loose: boolean; /** files of the rules whose staged changes keep APAD's Undo from working */ held: string[];
+  /** git does not read the folder: "owner" = it belongs to another user, else what was said; "" = it does */ unread: string;
+}
+/** What Claude is asked to do about it. Whatever could lose work is asked first; each side is marked before anything is combined. */
+export function fixGit(w: GitFacts, busy: boolean): string {
+  const files = (x: string[]): Named => ({ all: x.map((n) => fromProject(n)), n: 0 }), conflicts = files(w.conflicts), changed = files(w.changed), held = files(w.held), of = [conflicts, changed, held];
+  const here = `this folder${w.branch ? ` (branch ${fromProject(w.branch)})` : ""}`, there = w.upstream ? fromProject(w.upstream) : "the server", n = (k: number) => `${k} new commit${k === 1 ? "" : "s"}`;
+  const both = w.ahead > 0 && w.behind > 0, combine = !!w.op || !!w.conflicts.length || w.behind > 0 || w.theirs;
+  const text = () => sayText([
+    `Please put this project's history (git) in order with me: APAD found the problems below. Above all, no work may be lost: no commit, and no change that is not committed. Use plain words: I may not know git.`,
+    w.op ? `PROBLEM: ${w.op[0].toUpperCase()}${w.op.slice(1)} was begun here and is not finished. Find out what it should bring together and how far it is, tell me, and ask me whether to finish or to end it, and what each does to the work in it. Do neither before I answer.` : "",
+    conflicts.all.length ? `PROBLEM: Files with a conflict from combining two versions: ${named(conflicts)}. Parts may be settled already: lose nothing of that. See CONFLICTS.` : "",
+    both ? `PROBLEM: Both sides have new commits: ${here} ${n(w.ahead)}, ${there} ${n(w.behind)}. Combine them.` : w.behind ? `PROBLEM: ${there} has ${n(w.behind)} that ${here} lacks${w.changed.length ? ", and files here have changes that are not committed. Settle those first, then bring the commits in" : ". Bring them in"}.` : "",
+    w.theirs ? `PROBLEM: My private copy of this project on GitHub (the remote origin) has commits that this folder never had, so APAD sends nothing there. Fetch them, tell me what they are, and combine them with what is here.` : "",
+    w.loose ? `PROBLEM: The folder is on no branch, and a commit made now is easily lost. Find out which branch the work belongs to, and ask me before you switch.` : "",
+    held.all.length ? `PROBLEM: APAD cannot undo its last update of the project's rules, because these files have staged changes: ${named(held)}. Ask me whether to commit these or only to unstage them, which keeps them in the files.` : "",
+    w.unread === "owner" ? `PROBLEM: Git does not read this folder, because it belongs to another user of this computer. Find out who owns it and its .git folder and tell me. Ask me before you change the owner or make an exception for it in my git settings (safe.directory); if it takes an administrator, only explain it.` : w.unread ? `PROBLEM: APAD could not read the project's git state: ${fromProject(w.unread)}. Find the cause; ask me before you change a setting or anything in the .git folder.` : "",
+    changed.all.length ? `NOT COMMITTED: ${named(changed)} ${changed.all.length === 1 ? "has changes" : "have changes"} that no commit holds${w.staged ? " (some staged)" : ""}: they exist only here. BEFORE you touch, stage, commit, stash or overwrite any of them, show me what changed and ask me: save them as a commit, or set them aside: git stash push with a name, at the end git stash apply --index, and the stash itself stays.` : "",
+    w.fresh ? `${w.fresh} new file${w.fresh === 1 ? " is" : "s are"} unknown to git: leave ${w.fresh === 1 ? "it" : "them"} in place, and stop if something would overwrite ${w.fresh === 1 ? "it" : "them"}.` : "",
+    combine ? `COMBINE: First only look (git status, log, diff) and tell me what is on each side. Then, before the first change, mark where each side stands: one new branch at the last commit of each, named apad-before- with the date and here or there; tell me the names and delete none. Combine by git merge, never by a rebase. Where the sides changed different lines, go on by yourself. Then run the project's test (its command is in agent/TOOLS.md, if there is one): changes can fit as text and still break the program. If it fails, tell me before you go on.` : "",
+    combine ? `CONFLICTS: Where both sides changed the same lines, show me each such place in plain words and ask me what counts. Never take one side as a whole.` : "",
+    `ASK ME FIRST, each time: to finish or end a step that was begun; a rebase, reset, forced push or git clean; to delete a file, branch, stash or mark; to put an older version over a changed file; to combine histories without a common commit; ${w.own ? "any push. My private copy needs none: APAD sends the result by itself" : "every push to a server"}.`,
+    combine || changed.all.length ? `At the end check that every commit and every change from before is still there.` : "",
+    fixRules(busy),
+  ].join(" "));
+  const some = of.filter((x) => x.all.length); for (const x of some) x.n = 1;
+  if (text().length > SAY_MAX) for (const x of some) x.n = 0;
+  grow(some, text); return text();
 }
