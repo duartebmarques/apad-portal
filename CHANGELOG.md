@@ -2,17 +2,18 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
-A session no longer ends its work with a forgotten server still running.
+Before it finishes, a session now checks for servers it left running.
 
 ### Added
-- **Forgotten servers:** before a session ends its answer, APAD's rules check once whether it left a server running. If so, the session stops it or tells you why it stays.
-- **From earlier sessions too:** a server that one of them forgot is stopped if nothing uses it and it starts again by itself. Any other is only named to you.
+- **Forgotten servers:** a session may start a program that keeps running in the background, such as a test website. Before it finishes, it now checks once for those it left, and stops them or tells you why they stay.
+- **From earlier sessions too:** a leftover server that nothing uses is stopped if it starts again by itself when needed. For any other, the session tells you and suggests stopping it.
+- **On Windows** this so far covers only the server of adb, the Android tool.
 
 ### Changed
-- **Your projects:** they get this with the next update of their rules files. *Undo* takes it back.
+- **Your projects:** those that use APAD's rules get this with their next rules update. *Undo* on the page *Rules* takes back that whole update.
 
 ### Fixed
-- **Sound and *finished*:** they come only when the session has really ended, not when a check sends it back to work.
+- **Finished notice and sound:** they come only when the session has really finished, not when a check sends it back to work.
 
 ### After updating
 Nothing to do.
