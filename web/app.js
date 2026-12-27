@@ -2356,8 +2356,11 @@
   // the tool's reason in plain words: no command options, tool names or file paths of the playbook
   const REASON_WORDS = [[/a retired stamp line, exactly as a playbook version wrote it \(the block holds what it said\): removed: .*$/, "an old line that is no longer needed is removed (the new lines say the same)"],
     [/an untouched copy an older playbook wrote: the new template replaces it/, "your copy is exactly as APAD wrote it before: the current version replaces it"],
-    [/^the routing hook is off.*$/, "two entries are added, so that sessions are told which rule file to read before a step and the end of each helper they start is recorded"],
+    [/^the routing hook is off.*$/, "three entries are added, so that sessions are told which rule file to read before a step, the end of each helper they start is recorded, and before a session ends its answer it checks once whether it left a server running"],
+    [/^the routing hook does not see a helper end or the end of a turn.*$/, "two entries are added, so that the end of each helper a session starts is recorded and before a session ends its answer it checks once whether it left a server running"], [/^a server a session leaves running is not told to it.*$/, ""],
     [/^the routing hook does not see a helper end.*$/, "an entry is added so that the end of each helper a session starts is recorded"],
+    [/^the routing hook does not see the end of a turn.*$/, "an entry is added, so that before a session ends its answer it checks once whether it left a server running"],
+    [/(?:, so (?:bin\/route-gate|APAD) does not change it)? and the routing hook does not see .*$/, ", so this check stays incomplete here until the file is mended"],
     [/^\S+ does not point to the playbook.*$/, "a line is added that makes sessions load the rules"], [/^the `([^`]+?):?` line is missing from \S+$/, "the “$1” line is added"],
     [/(?:, so bin\/route-gate does not change it)? and the routing hook stays off: fix the file, then run again$/, ", so sessions here are not told which rule file to read before a step"],
     [/so the routing hook is not switched on here/, "so sessions here are not told which rule file to read before a step"], [/the routing hook stays off/, "sessions here are not told which rule file to read before a step"],
