@@ -20,6 +20,26 @@ Constraints:
 - Tests under `python3 agentic-pipeline-playbook/bin/lock take checks-heavy --limit 900 --wait 3000 --owner rerun -- <command>`, one program at a time: gate-test, and selftest phases of the changed files. APAD_TEST_NO_OPEN=1. The whole selftest is left to the coordinator.
 - Commit `wip:` on feat/rerun-failed-phases and push it, without force.
 
+## Step 2: the review's findings
+Base: fdfbf17
+Start from: tools/commit-gate.ts, server/selftest.ts, tools/release.ts, tools/gate-test.ts, docs/spec/D126.md
+Design (line numbers of the base):
+- First merge the main branch. No new options; the change stays small.
+- server/selftest.ts:3405: a rerun completes although the check that failed never ran again. Each name in `first.failed` must stand as ok in the rerun (exception: the "ran to the end" names).
+- server/selftest.ts:25, tools/commit-gate.ts:92: a newer whole run that ended without a result (killed, crash, hang) makes the older failure not completable.
+- tools/commit-gate.ts:75: `keepOutput` also keeps the logs that `green/<tree>` names.
+- tools/commit-gate.ts:145: completion removes the claim, so a code can get a second rerun and lose the first failure. One rerun a code until a whole run passes.
+- tools/commit-gate.ts:143: `green/<tree>` is written although a newer failing run landed between; a late error leaves "pass" although "not completed" was said. Test with two worktrees.
+- Windows: a rename refused for a moment is tried again (use a helper the project has); the stopped-rerun test runs there too where a portable stop exists.
+- New rule: `--failed` refuses when a phase of the newest failure also failed in the whole run before it on the same code; one plain line, which names the whole selftest.
+Done-when:
+- the ordinary case, through the real entry with planted phases: one failed check in one phase of an unchanged tree is completed by `--failed` straight away, and the failed run's last line names that command
+- a check in tools/gate-test.ts for each line above, each seen red without its mend (throwaway copy); gate-test passes
+- docs/spec/D126.md and agent/tools/selftest.md say it
+Constraints:
+- A release run uses this computer: run only `nice -n 15 runtime/bun tools/gate-test.ts`, one at a time, APAD_TEST_NO_OPEN=1. Do not run the whole checks and do not wait for them; hand back their `run-checks` command.
+- Commit `wip:` on feat/rerun-failed-phases and push, without force, after the mends and at the end. Work only in this worktree; leave no program or temp folder.
+
 ## Log
 - 2026-12-26 22:50: task written, base main after 1.4.2.
 - 2026-12-26: step 1 built (`selftest --failed`). Tested on Linux: gate-test, and the phases gate, release, rules, guards, ci-tools, leak, workflows, project-gate. Each refusal's check was seen failing without its rule. Open: the whole selftest, Windows, review.
