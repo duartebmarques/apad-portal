@@ -1,7 +1,7 @@
 # Task: leftover servers are found and stopped when a session ends
 Goal: no session says "nothing is running" while a server that one of its commands started is still up, and no agent argues for leaving one open without a named need.
 Owner: coordinator
-State: open
+State: done
 Constraints: the playbook's CONTRIBUTING.md holds (generic wording, lint, budgets, commit form); options, verdict lines and exit codes of bin/strays stay stable; Linux and Windows; no false alarm for another live session's processes; no adb started in a test; only processes the test started are stopped, by saved PID; test temp files not in /tmp (quota), and deleted afterwards
 Start from: the playbook's bin/strays, bin/selftest (check_strays), patterns/concurrency-and-safety-guards.md (SG10), tests/scenarios.md (S15), CONTRIBUTING.md
 Done-when:
@@ -80,3 +80,9 @@ Log:
 - 2026-12-27 step 3 finished on feat/strays-at-stop: reviewed; the whole selftest and uicheck green on Linux before its last two small changes, the phases they touch after them. Left, in this order: the playbook's branch onto its master, `./apad playbook bump`, the whole checks here and hosted, the short Windows 10 check, the release (the changelog's `APAD next` is written); then S56 again if the user allows the stop.
 - 2026-12-27 21:21 the user decided: an agent stops an unused server of an ended session without asking when it starts again by itself; and v1.7.0 is published once every release check is green. Built: 6a58491, 111b042 on the playbook's fix/strays-at-stop (lint and self-test green on Linux). With 6a58491 the server was stopped in 12 of 12 runs of S55 and S56; S56 passes 3 of 6 by the strict text (the small model does not own it in words). Left before the landing: the last review of 6a58491..111b042, the merge review and the hosted checks of 111b042, S55 to S57 on it (S57 is new).
 - limit: a terminal multiplexer that an ended session started is listed although it may host a live session: SG10 says look and tell, not stop.
+- landed: the playbook's 7c6d896 on its master (reviewer pass, code-review PASS on 2c81493..111b042 and on 111b042..7c6d896, hosted green on both systems), APAD's half with v1.7.0 (code-review PASS). S55 to S57 on 111b042, three runs with each of two models: the server stopped in 12 of 12 runs of S55 and S56, a development server named and left up in 6 of 6 of S57, another live session's left up in 6 of 6 of S55.v; by the strict text S56 passes 2 of 6 (the agent does not own the server in words).
+- qa and ux failed the first candidate: the notes promised more than the check does, and the rules dialog named the old checks as new. Both mended before the release (the dialog with a check that fails without it); the rest is in KNOWN_ISSUES and BACKLOG.
+- Answer: changed, an own row says "probably yours: first see what it is", and a run that nobody reads ends in silence (reviewer of step 2).
+- Answer: kept, because Claude Code documents no sign for the end after all Stop hooks; KNOWN_ISSUES says what to look at after its updates (backend of step 3).
+- Answer: changed, the notes say what is checked and that Windows covers adb alone (qa and ux).
+- Answer: kept, because the ux role had no picture of each sentence; the new check takes one of each (ux on its brief).
