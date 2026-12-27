@@ -1,7 +1,7 @@
 # Task: a selftest that failed in few phases needs only those again
 Goal: one failed check of about two thousand no longer costs a second whole selftest. On unchanged code only the failed phases run again, and that completes the first run. The maintainer decided it.
 Owner: main
-State: open
+State: done
 Files: tools/commit-gate.ts, server/selftest.ts, tools/gate-test.ts, tools/release.ts (only if it reads the record itself), docs/spec/D126.md, agent/tools/selftest.md, agent/TOOLS.md
 
 ## Step 1: a rerun completes a run
@@ -49,3 +49,4 @@ Constraints:
 - Decided while building: a whole run that failed without a record (a faulty document, files changed) keeps its mark in `begun/`, so it stands in the way of a rerun like a stopped one; one that passed does not.
 - 2026-12-27: REVIEW (deep) of 55aa72b: 0 high, 2 med, 1 low, all mended: a check's name with a time or count in it is known again in the rerun; an error after the failure was moved away puts back the same file, which needs no space; the undo touches the green record only once the rerun began to write it, so a whole run that passes beside it keeps its own. Each check seen red without its mend; gate-test 66/66 on Linux.
 - Decided: a rerun that is unsure leaves the tree without a green record; the worst case is one more whole run.
+- 2026-12-27: released with 1.5.0 (b79fb29).

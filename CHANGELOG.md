@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD next
+## APAD 1.5.0 (2026-12-27)
 A private note that cannot be sent no longer leaves you stuck.
 
 ### Added

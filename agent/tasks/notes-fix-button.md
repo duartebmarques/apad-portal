@@ -1,7 +1,7 @@
 # Task: a note that cannot be sent gets a button that solves it
 Goal: the private notes page never leaves the user with a problem and only advice. Where files are not sent for a reason that can be put right, one press opens a new Claude session in that project which solves it by itself.
 Owner: main
-State: open
+State: done
 Files: server/notes-portal.ts, server/main.ts (only if needed), web/app.js, tools/notes-portal-test.ts, tools/ui-notes-states.ts, tools/ui-check-notes.ts, docs/spec/D101.md, CHANGELOG.md
 
 ## Step 1: the button and its instructions
@@ -45,3 +45,4 @@ Screenshots: agent/evidence/notes-fix-button/notes-fix-*.png
 - 2026-12-27: the first release run was red twice: the tour had no picture of "Open the session" (added; the phone tour shows it), and one check of penpot that has nothing to do with this change (KNOWN_ISSUES). Its review: 0 high, 3 low; mended: a note that only names a private key's first line loses nothing of what follows; the two others are in KNOWN_ISSUES. Green after it: the parts itself (36) and memory (55), text lint, the phone tour.
 - 2026-12-27: REVIEW of 57db156: 1 med, right: the mend that kept ordinary text stopped inside a key written as source text, so its rest would have been sent. The whole stretch up to the END line decides now: with one long run of key letters in it all of it is the key; without one, a sentence shows a mere mention. Tests: quoted, commented out, source text, table, headers, two keys in a row. Green: itself 36, memory 55. A run between was void: the system temp folder's quota was full.
 - 2026-12-27: REVIEW of 676909e: 1 low, mended: a key without its last line is named to the end of its letters. The release run failed in one check of penpot again, another one. Causes: "ended hard" counted the sandbox's starter as the browser's page (mended); "a comment there": KNOWN_ISSUES. Decided: selftest --failed (rerun-failed-phases.md) lands in the same run, so that such a slip no longer costs a whole one.
+- 2026-12-27: released with 1.5.0 (b79fb29).
