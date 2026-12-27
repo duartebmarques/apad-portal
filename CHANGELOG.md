@@ -4,8 +4,11 @@ What changed for people who use APAD, newest version first; earlier versions are
 ## APAD next
 A session no longer ends its work with a forgotten server still running.
 
-### Changed
+### Added
 - **Forgotten servers:** before a session ends its answer, APAD's rules check once whether it left a server running. If so, the session stops it or tells you why it stays.
+- **From earlier sessions too:** a server that one of them forgot is stopped if nothing uses it and it starts again by itself. Any other is only named to you.
+
+### Changed
 - **Your projects:** they get this with the next update of their rules files. *Undo* takes it back.
 
 ### Fixed
