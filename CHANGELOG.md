@@ -1,6 +1,24 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD next
+Each project has a page of its own, and APAD's names for things are simpler.
+
+### Added
+- **Project page:** press a project in the side panel to see its sessions, *To do*, *Done* and *History*.
+- **Start**, on something to do, opens a session that says what it will do and waits for your yes.
+
+### Changed
+- **New session** comes first on a project's page: going on with an old session uses more of your limit.
+- **Simpler names:** *Claude is working* is now *APAD is working*, *Rules for Claude* is *Rules*, and *Claude's memory* is *Project memory*. What they do is the same.
+
+### Fixed
+- **APAD menu:** *Private notes* no longer shows up or goes away wrongly when you open the menu twice in a row.
+- **New sessions:** one you just started no longer disappears from the side panel for a moment.
+
+### After updating
+Nothing to do.
+
 ## APAD 1.5.1 (2026-12-27 04:05 UTC)
 Warnings about other sessions come only when somebody else really works in your project.
 

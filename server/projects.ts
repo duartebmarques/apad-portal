@@ -200,7 +200,7 @@ export function mainBranch(gitDir: string, now: string): string {
 /** A conversation's file at Claude Code, and its id. */
 export const TRANSCRIPT = /^([0-9a-f-]{36})\.jsonl$/;
 
-/** Does the list of the project's earlier sessions offer this conversation? By its rules: a regular file of Claude's that records this folder. */
+/** Does the History of the project's page offer this conversation? By its rules: a regular file of Claude's that records this folder. */
 export function isEarlierSession(cfg: Config, projectDir: string, id: string): boolean {
   const f = transcriptPath(cfg, projectDir, id);
   try { const st = lstatSync(f); return TRANSCRIPT.test(basename(f)) && st.isFile() && transcriptCwd(f, st.size) === projectDir; } catch { return false; }

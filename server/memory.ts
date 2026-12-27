@@ -156,6 +156,6 @@ export function bringMemory(o: { main: string; from: string; name: string; secre
     }
     endAfter("memory-index"); delete n.doubt; n.settled = Object.fromEntries(Object.entries(n.settled ?? {}).filter(([f, id]) => n.held[f] === id)); /* a file with a password that did not change stays dealt with */ note(mark, n);
     return to;
-  } catch (e) { console.error(`apad: Claude's memory of ${basename(o.main)} was not brought into its notes: ${(e as Error).message}`); return null; }
+  } catch (e) { console.error(`apad: the project memory of ${basename(o.main)} was not brought into its notes: ${(e as Error).message}`); return null; }
   finally { if (lock && typeof lock === "object" && "release" in lock) lock.release(); }
 }

@@ -68,6 +68,18 @@ try {
     const all = [SPEC, ...files.map((f) => `${SPEC_DIR}/${f}`)].map((f) => own(f) ?? ""), ids = new Set([...all[0].matchAll(/^- (D\d+) /gm)].map((m) => m[1])), lost = [...new Set(all.join("\n").match(/\bD\d{1,3}\b/g))].filter((d) => !ids.has(d) && d !== "D999"); // D999: the made-up number of an example
     check("every file of the spec has its line in docs/SPEC.md, and every decision a paragraph refers to by number exists", files.length > 0 && files.every((f) => named.has(f)) && files.length === named.size && !lost.length, JSON.stringify([files.filter((f) => !named.has(f)), files.length, named.size, lost]));
   }
+  { // D142: Claude is named only where it is the fact
+    const { docNameProblems, hits, nameStep, withoutComments } = await import("./text-lint");
+    const wrong = [["Claude is working", "APAD menu → Rules for Claude", "Ask Claude to fix it", "May Claude run a command?", "Claude's memory is left out."], ["Opens a Claude Code session in this project."], ["What Claude remembers about each project", "Claude stopped because of an error."]].map((l, i) => l.filter((x) => nameStep(x) !== i + 1));
+    const fine = ["APAD is working", "Sign in to Claude", "Claude Code does not answer", "Claude pauses until 3:40 PM", "Claude's sign-in is missing", "A Claude Code session that this APAD did not start is working here", "asked Claude Code itself"].filter((x) => nameStep(x));
+    const log = "## APAD next\nOne.\n- **Simpler names:** *Claude is working* is now *APAD is working*.\n- Claude does it.\n\n## APAD 1.0.0\n- Claude does it.\n", logged = docNameProblems("CHANGELOG.md", log);
+    const code = withoutComments("say(\"Claude waits\"); // Claude\n/* Claude\nClaude */ say(`https://x // Claude`);\n * Claude").join("\n");
+    check("no text names Claude where it is not the fact; each of the three steps finds a planted one, what is the fact passes, and comments and released notes are left out", !hits.length && !wrong.flat().length && !fine.length && logged.length === 1 && /^CHANGELOG\.md:4: /.test(logged[0]) && code.match(/Claude/g)?.length === 2, JSON.stringify({ hits: hits.slice(0, 5), wrong, fine, logged, code }));
+    // the yes to private notes leaves out what sessions remember where the user left it out: the words are cut from the text itself
+    const js = own("web/app.js")!, a = js.indexOf("const REMEMBERED ="), z = js.indexOf("\n", js.indexOf("const safeSay =", a)), at = (out: boolean) => new Function("info", `${js.slice(a, z)}\nreturn SAFE_UI.find((x) => x[0] === "notes").slice(2).map(safeSay)`)({ notesMemoryOut: out }) as string[];
+    const whole = at(false), short = at(true);
+    check("the question for private notes names what sessions remember, and each of its texts loses exactly these words where the user left it out", whole.length === 3 && whole.every((t, i) => /what sessions remember about them,/.test(t) && !/remember/.test(short[i]) && /projects,? and (the|a) record/.test(short[i])), JSON.stringify({ whole, short }));
+  }
   // the helpers without CLAUDE.md: the hook's answer in a copy with and without private rules
   const copy = join(base, "copy"); mkdirSync(join(copy, "agent", "private"), { recursive: true });
   for (const d of ["server", "tools"]) cpSync(join(APAD_DIR, d), join(copy, d), { recursive: true, filter: (f) => !/[\\/]fixtures$/.test(f) });

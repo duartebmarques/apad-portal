@@ -226,7 +226,7 @@ function installWin(f: Feature): Rec {
   writeFileSync(vbs, "\ufeff" + ENTRY_VBS.replace(/\n/g, "\r\n"), { encoding: "utf16le" });
   for (const x of files) {
     mkdirSync(dirname(x), { recursive: true });
-    writeLnk(x, `//nologo "${vbs}" ${id} ${f === "autostart" ? "start-d" : "open"}`, `${f === "autostart" ? "Starts the APAD portal when you sign in" : "APAD: Claude Code sessions in your browser"}. ${MARK}=${id}`);
+    writeLnk(x, `//nologo "${vbs}" ${id} ${f === "autostart" ? "start-d" : "open"}`, `${f === "autostart" ? "Starts the APAD portal when you sign in" : "Opens APAD in your browser"}. ${MARK}=${id}`);
   }
   return { kind: f === "autostart" ? "startup" : undefined, files: [...files, join(apadData(), `${id}.folder`), join(apadData(), `${id}.files`)], at };
 }
@@ -268,7 +268,7 @@ function install(f: Feature): Rec {
     return { kind: "xdg", files: [path, join(apadData(), `${id}.folder`), join(apadData(), `${id}.files`)], at };
   }
   const icon = join(APAD_DIR, "web", "apad.svg");
-  const entry = `[Desktop Entry]\nType=Application\nName=APAD\nComment=Claude Code sessions in your browser\nExec=/bin/sh ${desktopArg(sh)} ${id} open\nIcon=${iniValue(icon)}\nTerminal=false\nCategories=Development;\n${MARK}=${id}\n`;
+  const entry = `[Desktop Entry]\nType=Application\nName=APAD\nComment=Opens APAD in your browser\nExec=/bin/sh ${desktopArg(sh)} ${id} open\nIcon=${iniValue(icon)}\nTerminal=false\nCategories=Development;\n${MARK}=${id}\n`;
   const files: string[] = [];
   const apps = join(dataHome(), "applications"); mkdirSync(apps, { recursive: true });
   const a = join(apps, `${name}.desktop`); files.push(a);

@@ -39,7 +39,7 @@ const local = git("status", "--porcelain", "--untracked-files=no", "--ignore-sub
 if (behind === "0") { say(`APAD is up to date (${git("rev-parse", "--short", "HEAD").out}).`); say("STATE: up-to-date"); done(0); }
 say("Incoming changes:"); say(git("log", "--format=  %s", "HEAD..@{u}").out);
 if (ahead !== "0") {
-  say(`This APAD folder also has ${ahead} change(s) of its own that are not on the update server, so it cannot simply move forward. Nothing was changed. Open a session in the APAD folder (APAD menu → Update) and ask Claude to combine them.`);
+  say(`This APAD folder also has ${ahead} change(s) of its own that are not on the update server, so it cannot simply move forward. Nothing was changed. Open a session in the APAD folder (APAD menu → Update) and ask it to combine them.`);
   say("STATE: diverged"); done(1);
 }
 if (local) say("STATE: local-changes");

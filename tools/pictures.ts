@@ -64,7 +64,7 @@ export const COMPUTER_ROWS = ["systems", "claude hud", "gh", "python", "git id",
 /** The text of the rows as a computer in daily use gives it; the tour's own paths would show otherwise. */
 export const HEALTHY_ROWS: Record<string, string> = {
   bun: "1.3.4 (this folder's own: runtime/bun)", systems: "Ready for Linux and Windows: a copy of this folder starts on either, also without internet",
-  claude: "Claude Code 2.1.328 (~/.local/bin/claude)", "sign-in": "this computer's Claude login (subscription)", "claude hud": "Claude HUD is installed and set up the standard way. It shows in every Claude session, in APAD and in your own terminal.",
+  claude: "Claude Code 2.1.328 (~/.local/bin/claude)", "sign-in": "this computer's Claude login (subscription)", "claude hud": "Claude HUD is installed and set up the standard way. It shows in every session, in APAD and in your own terminal.",
   git: "git version 2.52.0", gh: "logged in", python: "Python 3.13.7", "git id": "set for saving playbook lessons", config: "your settings are valid",
   projects: `~/Projects (${SAMPLE_PROJECTS.length} projects)`, secrets: "only you can open APAD's private folder (settings, sign-in, sessions)",
 };

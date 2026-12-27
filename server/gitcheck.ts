@@ -85,7 +85,7 @@ export function words(s: GitState): { text: string; short: string } {
     case "up-to-date": return { text: `${lead}${lead ? "u" : "U"}p to date with ${up}${lead ? "" : ` (checked ${ago(s.fetchedAt ?? s.at)})`}.${dirty}${sub}${moved}`, short: s.reach ? "git ?" : "✓ git" };
     case "behind": return { text: `${lead}${up} has ${plural(s.behind, "newer commit")} not in this folder${latest}.${dirty}${sub}${s.canUpdate ? "" : s.dirty ? " Get newer code is offered once the changes here are committed (or set aside)." : ""}${moved}`, short: `↓${s.behind}` };
     case "ahead": return { text: `${lead}${plural(s.ahead, "commit")} here ${s.ahead === 1 ? "is" : "are"} not on ${up} yet.${dirty}${sub}${moved}`, short: `↑${s.ahead}` };
-    case "diverged": return { text: `${lead}${lead ? "this" : "This"} folder and ${up} both have new commits (${s.ahead} here, ${s.behind} there${latest}): they need to be combined — ask Claude in the session to merge or rebase them.${dirty}${sub}${moved}`, short: `↓${s.behind}↑${s.ahead}` };
+    case "diverged": return { text: `${lead}${lead ? "this" : "This"} folder and ${up} both have new commits (${s.ahead} here, ${s.behind} there${latest}): they need to be combined — ask a session in this project to combine them.${dirty}${sub}${moved}`, short: `↓${s.behind}↑${s.ahead}` };
   }
 }
 
@@ -198,7 +198,7 @@ export class GitChecker {
   async fastForward(path: string): Promise<string | null> {
     const s = await this.check(path);
     if (s.state !== "behind") return s.state === "up-to-date" ? "It is already up to date." : `Not offered: ${s.text}`;
-    if (!s.canUpdate) return `Not done: ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet, and APAD never risks them. Commit them (or ask Claude to), then try again.`;
+    if (!s.canUpdate) return `Not done: ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet, and APAD never risks them. Commit them (or ask a session to), then try again.`;
     const env = checkEnv(); // a fast-forward is local: no token
     const guard = await repoGuard(path, env, this.git, undefined, "outside"), inSync = await this.subs(path, env, " ");
     const m = await run(inFolder(this.git, guard, path, ["merge", "--ff-only", "--quiet", "@{u}"]), path, env, 60_000);

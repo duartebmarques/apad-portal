@@ -635,7 +635,7 @@ async function safeguardsMissing(kind: "helper" | "sync" | "integrate", untruste
   if (!claudeProbe) await reprobe();
   const pr = claudeProbe;
   const who = kind === "helper" ? "The Settings helper" : kind === "sync" ? "The Playbook sync" : "The integration helper";
-  const instead = kind === "helper" ? "Use the Settings form instead (APAD menu → Settings)" : kind === "sync" ? "Do the sync yourself instead: open a session in the Playbook (APAD menu → Rules for Claude)"
+  const instead = kind === "helper" ? "Use the Settings form instead (APAD menu → Settings)" : kind === "sync" ? "Do the sync yourself instead: open a session in the Playbook (APAD menu → Rules)"
     : "The plain steps (download, branch, playbook stamp, check) are done without it; update Claude Code from APAD menu → Check APAD to get the helper";
   if (!pr || (pr.state !== "ok" && pr.state !== "rejects-flags")) return `${who} needs a working Claude Code (${pr?.detail || "not checked yet"}). ${instead}, or install Claude Code from APAD menu → Check APAD.`;
   const need: [boolean, string][] = [[pr.caps.appendSystemPromptFile, "its instructions file (--append-system-prompt-file)"], [pr.caps.allowedTools, "its list of allowed commands (--allowedTools)"],
@@ -991,7 +991,7 @@ async function integrateApi(req: Request, p: string): Promise<Response | null> {
       mine = proj.path; adding.add(mine);
       const was = await pu.setUp(proj.path);
       if (was.why) return json({ error: was.why }, 409);
-      if (was.setUp) return json({ error: `${proj.name} is already set up with the playbook. APAD keeps its rules files up to date by itself; what needs your choice stands in APAD menu → Rules for Claude.`, setUp: true }, 409);
+      if (was.setUp) return json({ error: `${proj.name} is already set up with the playbook. APAD keeps its rules files up to date by itself; what needs your choice stands in APAD menu → Rules.`, setUp: true }, 409);
       rec = { id, createdAt: now, source: "local", untrusted: b.untrusted === true, dir: proj.path, workDir: proj.path, name: proj.name, state: "preparing", steps: {} };
     }
     pih.saveRec(STATE, rec);
@@ -1157,7 +1157,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const proj = projects.resolve(typeof b?.path === "string" ? b.path : null);
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const live = [...sessions.sessions.values()].filter((s) => s.running && s.meta.mode !== "task" && dirKey(s.meta.path) === dirKey(proj.path));
-    if (live.length && b.confirm !== true) return json({ error: "confirm", confirm: `Claude is working in this folder (${live.length === 1 ? "1 session" : `${live.length} sessions`}): its files will change under it. Bring it up to date anyway?` }, 409);
+    if (live.length && b.confirm !== true) return json({ error: "confirm", confirm: `APAD is working in this folder (${live.length === 1 ? "1 session" : `${live.length} sessions`}): its files will change under it. Bring it up to date anyway?` }, 409);
     const why = await gitc.fastForward(proj.path);
     const g = gitc.get(proj.path); if (g) gitPush(g);
     return why ? json({ error: why, git: g }, 409) : json({ ok: true, git: g });
@@ -1189,8 +1189,9 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/work" && req.method === "GET") { // D139: what waits, is in progress, planned and done in a project
     const proj = projects.resolve(url.searchParams.get("path")); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const who = workWho(proj.path), id = url.searchParams.get("task"); if (id !== null && (!id || id.length > 400)) return json({ error: "task must name one task of this project." }, 400);
-    await work.asked(proj.path, who); if (id === null) return json({ work: await work.board(proj.path, who), from: notes.from(proj.path) }); // `from`: how old what other devices sent is (D101 j)
-    const task = await work.path(proj.path, id, who); return task ? json({ task, from: notes.from(proj.path) }) : json({ error: lookUp(proj.path)?.kind === "absent" ? NOT_HERE : "This task is not in the project any more." }, 404);
+    const state = lookUp(proj.path)?.kind === "private" ? { state: "agent/private/work" } : {}; // where its plan and tasks lie, when not in its own agent/: a session's first message names the file
+    await work.asked(proj.path, who); if (id === null) return json({ work: await work.board(proj.path, who), from: notes.from(proj.path), ...state }); // `from`: how old what other devices sent is (D101 j)
+    const task = await work.path(proj.path, id, who); return task ? json({ task, from: notes.from(proj.path), ...state }) : json({ error: lookUp(proj.path)?.kind === "absent" ? NOT_HERE : "This task is not in the project any more." }, 404);
   }
   if (p === "/api/session-text" && req.method === "GET") { // D94: the true text behind the select view's copy
     const s = sessions.sessions.get(url.searchParams.get("id") ?? "");

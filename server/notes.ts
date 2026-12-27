@@ -119,7 +119,7 @@ export const RECORD_WAIT = 15 * 60e3, recordHeld = (from: unknown) => { const le
 /** (m) Claude's own memory */
 const UNDER_MEMORY = /^memory\//i;
 /** Did the user, in this APAD folder, leave it out? Then what changes under `memory/` is held here, whoever wrote it; what the last commit has goes where the notes go, what comes from other devices is received. */
-const memoryOut = (c: Ctx) => !c.mount && json(read(join(storeOf(c), "portal.json")))?.memory === "out", MEMORY_OUT_WHY = "Claude's memory, left out by you; what is on GitHub already stays there";
+const memoryOut = (c: Ctx) => !c.mount && json(read(join(storeOf(c), "portal.json")))?.memory === "out", MEMORY_OUT_WHY = "project memory, left out by you; what is on GitHub already stays there";
 /** This device as it records: the name the user gave it (its entry among the devices), else as before there were any. */
 const me = (c: Ctx): { name: string; email: string; named: boolean } => { const id = deviceId(), d = readDevices(join(storeOf(c), "main")).find((x) => x.id === id); return { name: d?.name ?? deviceName(mountOf(c)), email: deviceEmail(id), named: !!d }; };
 /** The name of this device's own files in a mount: its `.here` (never synced), else the computer's name. */

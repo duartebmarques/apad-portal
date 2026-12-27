@@ -37,7 +37,7 @@ const list = (x: string[]) => x.slice(0, 5).join(", ") + (x.length > 5 ? ` and $
 /** git's environment here: what is searched and what is sent are the very objects, never a local replacement (`git replace`). */
 const gitVars = (token?: string) => ({ ...checkEnv(token), GIT_NO_REPLACE_OBJECTS: "1" });
 
-/** What a project's dialog says of its copy. `at`: when it was last found up to date; for one that is switched off or
+/** What a project's settings say of its copy. `at`: when it was last found up to date; for one that is switched off or
  *  stopped, the last copy. `head`: the commit a find was made at. `needs`: nothing goes on without the user. `signin`: a
  *  GitHub sign-in is what is missing. */
 export interface CopyView { path: string; state: "ok" | "working" | "waits" | "found" | "stopped" | "off"; why?: string; needs?: boolean; /** a Claude session can take out what is in the way: what it is asked (server/say.ts) */ claude?: string; signin?: boolean; at?: number; url?: string; head?: string; /** files too large to be searched for keys */ unsearched?: number; branch?: string }
@@ -363,7 +363,7 @@ async function contents(argv: string[], cwd: string, ids: string[], each: (id: s
 }
 
 const notPrivate = (repo: string) => `${repo} is not private on GitHub, so APAD sends nothing there. Make it private on GitHub; APAD then goes on by itself.`;
-const THEIRS = "The copy has commits that this folder never had. A Claude session in this project can bring the two together.";
+const THEIRS = "The copy has commits that this folder never had. A session in this project can bring the two together.";
 /** Why GitHub did not take or answer it, in one plain sentence (git's own words go to the log). */
 export function pushWhy(err: string, killed: boolean): { why: string; needs?: boolean; signin?: boolean; offline?: boolean } {
   if (/GH007|private email address/i.test(err)) return { needs: true, why: `GitHub refused it because your commits carry an e-mail address that you keep private there. Allow it on GitHub: Settings → Emails → "Block command line pushes that expose my email".` };

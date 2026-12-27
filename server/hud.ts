@@ -254,7 +254,7 @@ export function probeHud(c: HudCtx): HudProbe {
     return out("install", "Claude HUD needs Node.js 22.18 or newer on this computer. APAD installs it and sets the status line again.", ["runtime"], ["Install Node.js (the current long-term version, for your user only) and set Claude HUD's status line again."]);
   }
   if (!reasons.length) {
-    return out("ok", `Claude HUD${rec.version ? " " + rec.version : ""} is installed and set up the standard way. It shows in every Claude session${cfgInApad ? " inside APAD" : ", in APAD and in your own terminal"}.`);
+    return out("ok", `Claude HUD${rec.version ? " " + rec.version : ""} is installed and set up the standard way. It shows in every session${cfgInApad ? " inside APAD" : ", in APAD and in your own terminal"}.`);
   }
   return adjustOrLeave(out, choice, reasons);
 }

@@ -1,6 +1,6 @@
-// The one door of the browser checks and the tour to the side panel and a project's dialog (drawer step 3): what a
+// The one door of the browser checks and the tour to the side panel, a project's page and its settings: what a
 // person does there, as in-page JavaScript (text for Page.ev and Page.waitFor) and as CSS selectors (Page.click, a
-// shot's clip). Step 7 of the drawer changes a project's page here, not in each check.
+// shot's clip). A change of the panel changes this file, not each check.
 
 const J = JSON.stringify;
 const byId = (id: string) => `document.getElementById('${id}')`;
@@ -100,8 +100,8 @@ export const projectButtons = all("#panel-list .p-row");
 export const projectNames = `${projectRows}.map((l)=>l.dataset.project)`;
 export const firstProjectRow = "document.querySelector('#panel-list li[data-project]')";
 export const projectRow = (name: string) => `${projectRows}.find((l)=>l.dataset.project===${J(name)})`;
-/** Is the project in the panel, as a row or by one of its sessions? */
-export const projectKnown = (name: string) => `!!(${projectRow(name)}||${entryOf(name)})`;
+/** Is the project in the panel's list, as a row or by one of its sessions? A project's page that stands over the list is left for it. */
+export const projectKnown = (name: string) => `!!(${toList}&&(${projectRow(name)}||${entryOf(name)}))`;
 function entryOf(name: string) { return `${sessionRows}.find((l)=>[...l.querySelectorAll('.p-name, .p-say')].some((e)=>e.textContent===${J(name)}))`; }
 /** The line in words where something is wrong with it ("" = nothing). */
 export const projectCare = (name: string) => `(${projectRow(name)}?.querySelector('small.care:not([hidden])')?.textContent??'')`;
@@ -127,24 +127,76 @@ export const cardAway = "document.querySelector('#notice .act').click()";
 export const cardPress = "document.querySelector('#notice .n-fix').click()";
 export const CARD_FOLDER = "#notice .n-fix";
 
-// ---- a project: its page (start, continue, earlier sessions) and its settings ----
-// Today both are one dialog that a press on the project's row opens
-// (of a project with sessions: from the dots of one of them, as its row is not in the list then).
-export const openProjectPage = (name: string) => `(()=>{const r=${projectRow(name)};if(r){r.querySelector('button').click();return 1}${entryOf(name)}.querySelector('.p-dots').click();${pressAct("Open the project")};return 1})()`;
-export const openProjectSettings = openProjectPage;
+// ---- a project's page in the panel: its sessions or the last one, To do and Done, its history; and Project settings, a dialog ----
+const rowsOf = (list: string) => `${all(`${list} .p-row`)}.filter((b)=>b.getClientRects().length).map((b)=>[...b.querySelectorAll('.nm, .p-r')].map((e)=>e.textContent).join(' | '))`;
+const rowOf = (list: string, text: string) => `${all(`${list} .p-row`)}.find((b)=>b.getClientRects().length&&b.querySelector('.nm').textContent.includes(${J(text)}))`;
+/** From a project's page (and the page of its history) back to the list, wherever one is. */
+export const toList = `(()=>{const b=${byId("proj-up")};for(let i=0;i<2&&b.getClientRects().length;i++)b.click();return 1})()`;
+/** One step back, as the arrow at the top does; its words. */
+export const PROJECT_UP = "#proj-up";
+export const pressUp = click(byId("proj-up"));
+export const upSays = `(${byId("panel-up")}.hidden?'':${byId("proj-up")}.textContent)`;
+/** Of a project with sessions: from the dots of one of them, as its row is not in the list then. */
+export const openProjectPage = (name: string) => `(()=>{${toList};const r=${projectRow(name)};if(r){r.querySelector('button').click();return 1}${entryOf(name)}.querySelector('.p-dots').click();${pressAct("Open the project")};return 1})()`;
+/** The project whose page is open ("" = none), and its words: when the last session was, and which. */
+export const projectPage = `(${byId("proj")}.hidden?'':${byId("proj-name")}.textContent)`;
+export const projectLead = `[${byId("proj-lead")},${byId("proj-last")}].filter((e)=>!e.hidden).map((e)=>e.textContent).join(' | ')`;
+export const projectButtons2 = `${all("#proj-go button")}.filter((b)=>!b.hidden).map((b)=>b.textContent+(b.classList.contains('go')?' (first)':''))`;
+export const pressContinue = click(byId("proj-continue"));
+export const pressNewSession = click(byId("proj-new"));
+export const projectHeadings = `${all("#proj-now h2")}.map((h)=>h.textContent)`;
+export const projectSessions = all("#proj-now li.p-now");
+export const projectSession = (text: string) => `${projectSessions}.find((l)=>l.textContent.includes(${J(text)}))`;
+/** Another project asks, above the page ("" = none). */
+export const projectAsks = `(${byId("proj-asks")}.hidden?'':${byId("proj-asks")}.textContent)`;
+export const pressProjectAsks = click(byId("proj-asks"));
+/** The switch To do / Done: `To do 4 (on)`; none where the project keeps no notes. */
+export const projectTabs = `(${byId("proj-tabs")}.hidden?[]:${all("#proj-tabs [role=tab]")}.map((b)=>b.textContent.trim()+(b.getAttribute('aria-selected')==='true'?' (on)':'')))`;
+export const pressTab = (which: "todo" | "done") => click(byId(`proj-tab-${which}`));
+export const todos = rowsOf("#proj-todo");
+export const todoRow = (text: string) => rowOf("#proj-todo", text);
+export const openTodo = (text: string) => click(todoRow(text));
+/** The opened one: `its title | what it says | its button` ("" = none is open). */
+export const todoOpen = `(()=>{const l=document.querySelector('#proj-todo li.open');return l?[l.querySelector('.nm'),l.querySelector('p'),l.querySelector('.p-big')].map((e)=>e.textContent).join(' | '):''})()`;
+export const pressTodo = "document.querySelector('#proj-todo li.open .p-big').click()";
+export const doneList = rowsOf("#proj-done");
+export const doneRow = (text: string) => rowOf("#proj-done", text);
+/** The way from the list in view to all of the project's work ("" = none). */
+export const allWork = `(${all("#proj .p-all")}.find((b)=>b.getClientRects().length)?.textContent??'')`;
+export const pressAllWork = `${all("#proj .p-all")}.find((b)=>b.getClientRects().length).click()`;
+/** What the page says where a list is empty, loads or cannot be read. */
+export const projectNotes = `${all("#proj .p-note, #talks .p-note")}.filter((e)=>e.getClientRects().length).map((e)=>e.textContent)`;
+/** History, closed until it is pressed: `History 8` ("" = none); then the newest three, and all of them on a page of their own. What ended in
+ *  APAD's own list stands there as on the list, with its dots; the conversations Claude Code keeps are rows. `title | when` for each. */
+export const historyHead = `(${byId("proj-past")}.hidden?'':${byId("proj-past-h")}.textContent)`;
+export const HISTORY_BUTTON = "#proj-past-more";
+/** The button's words and whether it is open. */
+export const historyButton = `[${byId("proj-past-more")}.textContent,${byId("proj-past-more")}.getAttribute('aria-expanded')]`;
+export const openHistory = `(()=>{const b=${byId("proj-past-more")};if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`;
+const pastItems = `${all("#proj-past li, #talks li")}.filter((l)=>l.getClientRects().length)`;
+export const history = `${pastItems}.map((l)=>[l.querySelector('.p-lead, .nm'),l.querySelector('.p-when, .p-r')].map((e)=>e.textContent).join(' | '))`;
+export const historyRow = (text: string) => `${pastItems}.find((l)=>l.textContent.includes(${J(text)}))?.querySelector('button')`;
+export const historyAll = byId("proj-all");
+export const pressHistoryAll = `(()=>{${openHistory};${click(byId("proj-all"))};return 1})()`;
+export const HISTORY_MORE = "#talks .p-more:not([hidden])";
+/** Somebody works there without this APAD, said above New session ("" = nobody). */
+export const projectOthers = `(${byId("proj-others")}.hidden?'':${byId("proj-others")}.textContent)`;
+export const pressProjectOthers = click(byId("proj-others"));
+/** Its foot: Project settings, and below it what needs care. */
+export const PROJECT_SETTINGS = "#proj-settings";
+export const settingsCare = `(${byId("proj-settings")}.querySelector('small').hidden?'':${byId("proj-settings")}.querySelector('small').textContent)`;
+export const openProjectSettings = (name: string) => `(()=>{${openProjectPage(name)};${click(byId("proj-settings"))};return 1})()`;
 export const PROJECT_DIALOG = "#launch";
 export const projectDialog = byId("launch");
 export const projectDialogOpen = `${projectDialog}.open`;
-export const closeProject = `${projectDialog}.close()`;
+/** Closes the settings and goes back to the list; on a phone the drawer closes too. */
+export const closeProject = `(()=>{${projectDialog}.close();${toList};${hidePanel};return 1})()`;
 export const PROJECT_CANCEL = "#launch-cancel";
-export const projectTitle = byId("launch-title");
+export const projectTitle = byId("launch-name");
 export const projectWorkButton = byId("launch-work");
 export const startButton = byId("launch-new");
 export const startOptions = byId("launch-args");
 export const startCommand = byId("launch-cmd");
-export const earlierList = byId("launch-convs");
-export const EARLIER_MORE = "#launch-convs li.more";
-export const inEarlier = (what: string) => `#launch-convs ${what}`;
 
 // ---- the APAD menu ----
 export const MENU_BUTTON = "#apad-menu";
@@ -156,10 +208,10 @@ export const MENU_ENTRIES = "#menu .m-go";
 export const menuEntry = (page: string) => `document.querySelector('${MENU_ENTRIES}[data-page="${page}"]')`;
 export const openMenuPage = (page: string) => click(menuEntry(page));
 
-// ---- the new homes (step 5): the page Rules for Claude, the dialog Usage, New project's other way in ----
+// ---- the new homes (step 5): the page Rules, the dialog Usage, New project's other way in ----
 export const openRulesPage = openMenuPage("playbook");
 export const rulesHeadings = `[...document.querySelectorAll('#pbm-rules .pr-n')].map((h)=>h.textContent)`;
-/** A project on the page Rules for Claude: its row (undefined where only its name stands under a heading), and its words. */
+/** A project on the page Rules: its row (undefined where only its name stands under a heading), and its words. */
 export const ruleOf = (name: string) => `[...document.querySelectorAll('#pbm-rules .pr-p')].find((l)=>l.querySelector('.pr-name').textContent===${J(name)})`;
 export const ruleSays = (name: string) => `(${ruleOf(name)}?.querySelector('.pr-last')?.textContent??'')`;
 export const undoRuleOf = (name: string) => click(`${ruleOf(name)}.querySelector('.pr-undo')`);
@@ -183,15 +235,15 @@ export const pressHaveOne = click(byId("newproj-have"));
 export const pageError = byId("artview-card");
 /** "Add a project you already have": New project's other way in. */
 export const pressAddProject = `(()=>{${pressNewProject};${pressHaveOne};return 1})()`;
-/** Which state's heading a project stands under on the page Rules for Claude: choice, error, off, unsaved, undone, waiting, auto, updating, ok, other ("" = none). */
+/** Which state's heading a project stands under on the page Rules: choice, error, off, unsaved, undone, waiting, auto, updating, ok, other ("" = none). */
 export const ruleState = (name: string) => `((${ruleOf(name)}?.closest('#pbm-rules > li')??[...document.querySelectorAll('#pbm-rules > li')].find((l)=>(l.querySelector('.pr-who')?.textContent??'').replace(/^No update yet: /,'').split(', ').includes(${J(name)})))?.className.match(/pr-(\\w+)/)?.[1]??'')`;
 /** Why it waits or failed, as the page says it. */
 export const ruleWhy = (name: string) => `(${ruleOf(name)}?.querySelector('.pr-why')?.textContent??'')`;
 export const ruleButton = (name: string) => `${ruleOf(name)}?.querySelector('.rd-now')`;
 /** Choose…, Save… or Update rules… of a project: the one dialog. */
 export const openRuleOf = (name: string) => click(`${ruleOf(name)}.querySelector('.rd-now')`);
-/** The Work page of a project, from the project's dialog, which is closed behind it. */
-export const openWork = (name: string) => `(()=>{${openProjectPage(name)};${click(projectWorkButton)};${closeProject};return 1})()`;
+/** The Work page of a project, from its settings, which are closed behind it. */
+export const openWork = (name: string) => `(()=>{${openProjectSettings(name)};${click(projectWorkButton)};${closeProject};return 1})()`;
 /** The notes on the start page stand one under the other: the page moves the lower ones a frame after one above them grew. */
 export const notesPlaced = `(()=>{let y=0;for(const id of ["updnote","topnote","getstarted"]){const n=document.getElementById(id);if(!n.checkVisibility())continue;const r=n.getBoundingClientRect();if(r.top<y)return false;y=r.bottom}return true})()`;
 /** Page code: what keeps the start page's notice from being read or answered, "" = nothing: each line of it and each button, brought into view, lies within the screen and under nothing (a text with a paragraph in it begins with an empty box above that: not looked at). */
@@ -202,6 +254,7 @@ export const IN_REACH = `(()=>{const n=document.getElementById('topnote'),bad=[]
   n.scrollIntoView({block:'start'});return bad.join(' ; ')})()`;
 /** An init script for `page()`: keeps the page's live connection where `connected` finds it. While a notes state is staged (`window.__notes`,
  *  tools/ui-notes-states.ts) the real server's own word about the notes does not reach the page: it comes whenever the server has looked. */
-export const EVENTS_INIT = `(()=>{const W=window.WebSocket;window.WebSocket=class extends W{constructor(...a){super(...a);if(String(a[0]).includes('/ws/events')){window.__events=this;this.addEventListener('message',(e)=>{if(window.__notes&&typeof e.data==='string'&&JSON.parse(e.data).type==='notes')e.stopImmediatePropagation()})}}}})();`;
+/* `window.__info`: what a check stages of APAD's state holds against the server's own word in the same way, until the check deletes it. */
+export const EVENTS_INIT = `(()=>{const W=window.WebSocket;window.WebSocket=class extends W{constructor(...a){super(...a);if(String(a[0]).includes('/ws/events')){window.__events=this;this.addEventListener('message',(e)=>{if(typeof e.data!=='string'||!(window.__notes||window.__info))return;const m=JSON.parse(e.data);if(window.__notes&&m.type==='notes')e.stopImmediatePropagation();if(window.__info&&m.type==='config'){e.stopImmediatePropagation();this.onmessage({data:JSON.stringify({...m,info:{...m.info,...window.__info}})})}})}}}})();`;
 /** What the server tells every page reaches this one: a page is open before that. A check that has the server say something waits for it. */
 export const connected = `(!!window.__events&&window.__events.readyState===1)`;

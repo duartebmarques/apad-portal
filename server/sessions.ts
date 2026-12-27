@@ -536,7 +536,7 @@ export class Session {
     if (this.running || this.canResume()) return null;
     if (this.meta.mode === "task") return null; // QE-14: tasks are not conversations
     if (this.meta.mode === "helper" || this.meta.mode === "sync") return "helper sessions are not resumed — start a new one instead";
-    if (!this.meta.claudeSessionId) return "Claude's session id was never seen (no status update) — nothing to resume here; the project's dialog lists its past conversations"; // QG-10: same promise as Check APAD
+    if (!this.meta.claudeSessionId) return "This conversation's id was never seen (no status update) — nothing to resume here; the project's page lists its past sessions under History"; // QG-10: same promise as Check APAD
     return "no conversation was recorded (no reply yet) — nothing to resume";
   }
 
@@ -548,7 +548,7 @@ export class Session {
     return [this.meta.transcriptPath, transcriptPath(this.mgr.cfg, this.meta.path, this.meta.claudeSessionId)].some((t) => !!t && existsSync(t)); // no transcript = no conversation happened; `--resume` would just fail
   }
 
-  /** D141 (h): is its conversation, once ended, to be continued from the earlier sessions of a listed project, and nothing
+  /** D141 (h): is its conversation, once ended, to be continued from the History of a listed project, and nothing
    *  lost by it? Those start as any new one does: not for APAD's own kinds (an integration helper's guards would be gone),
    *  not for one with options of the user's own (they would be gone too), nor where that list does not offer it. */
   returns(listed: () => { path: string }[] = () => this.mgr.listed()): boolean {

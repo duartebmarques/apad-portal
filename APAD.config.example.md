@@ -13,7 +13,7 @@ Format: `- key: value` bullets under headings. Blank value = default. Lines star
 > scrollback_bytes = per-session replay buffer for reattach (default 2097152 = 2 MiB).
 > bind: keep 127.0.0.1 (this computer only; `localhost` means the same). Remote access is deliberately not set up yet; any other address exposes a shell to the network over plain HTTP, protected only by the access_token.
 > device_name = how this computer is named in Remote Control's session list (blank = this computer's own name).
-> done_sound blank = yes: when Claude finishes its turn in a session, or needs an answer in one you are not looking at, every open APAD page plays a short fanfare (also on a phone). Browsers allow sound only after you have tapped or typed on the page once. no = silent.
+> done_sound blank = yes: when a session finishes its turn, or one you are not looking at needs an answer, every open APAD page plays a short fanfare (also on a phone). Browsers allow sound only after you have tapped or typed on the page once. no = silent.
 
 ## Projects
 - root: ~/Projects
@@ -49,7 +49,7 @@ Format: `- key: value` bullets under headings. Blank value = default. Lines star
 ## Penpot
 - penpot_url:
 - penpot_token:
-> penpot_token = with a token of your Penpot account, APAD puts every mockup made in your projects there by itself, and tells Claude what you change in it. Blank = off, and nothing is sent. Set it only in APAD menu → Sign-in & secrets.
+> penpot_token = with a token of your Penpot account, APAD puts every mockup made in your projects there by itself, and tells the next session what you change in it. Blank = off, and nothing is sent. Set it only in APAD menu → Sign-in & secrets.
 > penpot_url blank = https://design.penpot.app; the address of your own Penpot otherwise.
 
 ## GitHub
@@ -59,5 +59,5 @@ Format: `- key: value` bullets under headings. Blank value = default. Lines star
 - artifact_copies:
 > token blank = use the machine's `gh`/git credentials.
 > project_backup: yes = APAD keeps a private copy of each project that has no git server of its own in your GitHub account, and keeps it current by itself. Blank = no, and the start page asks once.
-> artifact_copies: yes = the pages Claude publishes (artifacts) are also copied to your private repository apad-private-notes on GitHub. no = their copies stay on this computer. Blank = no, and the start page asks once; where such copies were sent before this setting existed, that goes on.
+> artifact_copies: yes = the claude.ai pages your sessions publish (artifacts) are also copied to your private repository apad-private-notes on GitHub. no = their copies stay on this computer. Blank = no, and the start page asks once; where such copies were sent before this setting existed, that goes on.
 > Both have their switch in APAD menu → Keep my work safe, as project_gate has. A yes is for one GitHub account, so a yes written here that nothing was sent for yet is asked about once more on the start page.

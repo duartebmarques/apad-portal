@@ -584,8 +584,8 @@ export class ProjectUpdates {
     if (!maybeSetUp(p.path)) return this.publish(base);
     const ch = playbookFor(p.path, this.o.pb());
     if (!ch.pb) return this.publish({ ...base, state: "other-playbook", playbook: ch.at, sentence: ch.kind === "too-old"
-      ? `This project uses the rules of another APAD folder (${ch.at}), which is too old to update projects: update that APAD, or switch this project to this APAD's rules (APAD menu → Rules for Claude).`
-      : `This project uses the rules at ${ch.at}, whose tools APAD does not run: to have its rules files updated, switch it to this APAD's rules (APAD menu → Rules for Claude).` });
+      ? `This project uses the rules of another APAD folder (${ch.at}), which is too old to update projects: update that APAD, or switch this project to this APAD's rules (APAD menu → Rules).`
+      : `This project uses the rules at ${ch.at}, whose tools APAD does not run: to have its rules files updated, switch it to this APAD's rules (APAD menu → Rules).` });
     let plan = await this.plan(p.path, ch.pb, !!o.force);
     if (o.force) this.failed.delete(p.path);
     let entry = this.judge(p, ch.pb, plan);

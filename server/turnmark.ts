@@ -66,12 +66,12 @@ function askedBy(tool: string, input: Record<string, unknown>): Asked {
     const choices = qs.slice(0, QUESTIONS_MAX).map((q) => (Array.isArray(q.options) ? q.options : []).slice(0, CHOICES_MAX).map((o: any) => cut(words(o?.label), CHOICE_MAX)).filter(Boolean));
     return { text: all.map((q) => cut(q, QUESTION_MAX)), choices, ...(qs.length > QUESTIONS_MAX || all.some((q) => q.length > QUESTION_MAX) ? { cut: true } : {}) };
   }
-  if (tool === "ExitPlanMode") { const h = firstLine(/^[ \t]{0,3}#{1,6}[ \t]+(.*)$/m.exec(words(i.plan))?.[1]).replace(/[ \t]*#*$/, "").replace(/[.:]$/, ""); return { text: [h ? `Claude has a plan: ${h}. May it start?` : "Claude has a plan. May it start?"] }; }
+  if (tool === "ExitPlanMode") { const h = firstLine(/^[ \t]{0,3}#{1,6}[ \t]+(.*)$/m.exec(words(i.plan))?.[1]).replace(/[ \t]*#*$/, "").replace(/[.:]$/, ""); return { text: [h ? `The session has a plan: ${h}. May it start?` : "The session has a plan. May it start?"] }; }
   const command = firstLine(i.description) || firstLine(i.command), file = fileName(i.file_path ?? i.notebook_path, input.cwd), url = firstLine(i.url);
-  if (/^(Bash|PowerShell|Monitor)$/.test(tool) && command) return { text: [`May Claude run a command? ${command}`] };
-  if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(tool) && file) return { text: [`May Claude change ${file}?`] };
-  if (tool === "WebFetch" && url) return { text: [`May Claude open ${url}?`] };
-  return tool ? { text: [`May Claude use ${tool}?`] } : {};
+  if (/^(Bash|PowerShell|Monitor)$/.test(tool) && command) return { text: [`May the session run a command? ${command}`] };
+  if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(tool) && file) return { text: [`May the session change ${file}?`] };
+  if (tool === "WebFetch" && url) return { text: [`May the session open ${url}?`] };
+  return tool ? { text: [`May the session use ${tool}?`] } : {};
 }
 /** The last paragraph of an answer when it ends in a question mark. Whether the user has to answer it, nobody can tell. */
 function lastQuestion(message: unknown): Asked {
@@ -91,14 +91,14 @@ function planOf(message: unknown): Pick<Turn, "plan"> {
   return hit ? { plan: hit[1].toLowerCase() } : /\bnot your usage limit\b/i.test(m) ? { plan: "none" } : {};
 }
 
-const ASKED: Record<string, string> = { permission: "Claude needs your permission to go on.", question: "Claude has a question for you. Open the session to read it.", form: "A connected tool asks you something." };
-const FAILED = { away: "Claude could not be reached. Open the session to try again.", sign: "Claude is not signed in any more. Menu, More, Sign-in.", account: "There is a problem with your Claude account. The session says which.", other: "Claude stopped because of an error. The session says which.", plan: "Your plan's limit is reached. The session says when it resets." };
+const ASKED: Record<string, string> = { permission: "The session needs your permission to go on.", question: "The session has a question for you. Open it to read the question.", form: "A connected tool asks you something." };
+const FAILED = { away: "Claude could not be reached. Open the session to try again.", sign: "Claude is not signed in any more. Menu, More, Sign-in.", account: "There is a problem with your Claude account. The session says which.", other: "The work stopped because of an error. The session says which.", plan: "Your plan's limit is reached. The session says when it resets." };
 const WHY: Record<TurnError, string> = { server_error: FAILED.away, unknown: FAILED.away, rate_limit: FAILED.away, authentication_failed: FAILED.sign, oauth_org_not_allowed: FAILED.sign, cloud_credential_error: FAILED.sign,
   billing_error: FAILED.account, account_on_hold: FAILED.account, max_output_tokens: FAILED.other, invalid_request: FAILED.other, model_not_found: FAILED.other };
 /** What a page shows below the session's title; null = nothing to say. */
 export function turnText(t: Turn, limit: Limit | null = null): string[] | null {
   if (t.s === "ask") return t.text ?? [t.what === "permission" ? ASKED.permission : ASKED.question];
-  if (t.what === "error") return limit?.reset ? ["The limit has reset. Open the session and tell Claude to go on."] : limit ? null : [t.plan && t.plan !== "none" ? FAILED.plan : WHY[t.error ?? "unknown"]];
+  if (t.what === "error") return limit?.reset ? ["The limit has reset. Open the session and tell it to go on."] : limit ? null : [t.plan && t.plan !== "none" ? FAILED.plan : WHY[t.error ?? "unknown"]];
   return t.s === "done" ? t.text ?? null : null;
 }
 
