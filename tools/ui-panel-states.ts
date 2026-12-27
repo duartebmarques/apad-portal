@@ -54,7 +54,7 @@ export const usage = (five: number | null, more: object = {}, x: object = {}) =>
 const GONE = "settings.md line 4: projects folder not found: /media/stick/Projects — plug it in, or change it in APAD menu → Settings";
 const LONG = "Compare the three ways to keep the photographs and write down which one costs least over ten years";
 
-// ---- what a project's page shows: its board as the server tells it (server/work.ts), its earlier sessions ----
+// ---- what a project's page shows: its board as the server tells it (server/work.ts), its past conversations ----
 export const uuid = (n: number) => `c0ffee00-0000-4000-8000-${String(n).padStart(12, "0")}`, sum12 = (n: number) => `ab${String(n).padStart(10, "0")}`;
 const BLANK = { kind: "task", id: null as string | null, title: "", text: "", more: null, state: "planned", at: null as number | null, day: false, session: null, by: null, steps: null };
 export const card = (id: string, title: string, state = "planned", x: object = {}) => ({ ...BLANK, id, title, state, text: { planned: "Planned, not started.", done: "Done.", stopped: "Stopped during the review.", running: "Being built: the screens (Frontend).", progress: "In progress, steps not recorded." }[state] ?? "", sum: sum12(7), ...x });
@@ -63,7 +63,7 @@ type Card = ReturnType<typeof card> | ReturnType<typeof wish>;
 export const board = (x: { waiting?: Card[]; progress?: Card[]; planned?: Card[]; done?: Card[]; notes?: object[]; noted?: boolean }) => ({ line: "", empty: false, noted: true, waiting: [], progress: [], planned: [], done: [], notes: [], ...x });
 export interface Holds { board: ReturnType<typeof board>; talks: { id: string; title: string | null; mtime: number }[] }
 const OLD: [string, number][] = [["A first look at the old files", at(17, 9)], ["Why is the list empty on Mondays?", at(11, 9)], ["Colours for the evening", at(2, 9)], ["Make the search faster", at(-2, 9)], ["Names for the parts", at(-5, 9)], ["A plan for the first version", at(-10, 9)], ["Move everything to the new folder", at(-11, 9)], ["Start", at(-12, 9)]];
-/** `n` earlier sessions after the last one, the sample's titles over and over with a number from the second round on */
+/** `n` past sessions after the last one, the sample's titles over and over with a number from the second round on */
 /** `from`: the first id; a conversation is in one project only */
 export const talksOf = (last: string, when: number, n: number, from = 1) => [{ id: uuid(from), title: last, mtime: when }, ...Array.from({ length: n }, (_, i) => ({ id: uuid(from + i + 1), title: `${OLD[i % 8][0]}${i > 7 ? ` (${Math.floor(i / 8) + 1})` : ""}`, mtime: OLD[i % 8][1] - Math.floor(i / 8) * 30 * 86400e3 }))];
 const tasks = (l: string[]) => l.map((t, i) => card(`plan-${i + 1}`, t)), over = (l: [string, number, string?][]) => l.map(([t, d, conv], i) => card(`ready-${i + 1}`, t, "done", { at: at(d, 0), day: true, ...(conv && { conv }) }));
@@ -82,7 +82,7 @@ const BUSY: Holds = { board: board({
 
 export interface State { what: string; projects: P[]; sessions: ReturnType<typeof session>[]; /** the session on the screen */ on?: number; usage?: object; find?: string; end?: boolean; lost?: boolean; info?: object; focus?: boolean;
   /** notifications were not offered yet */ offer?: boolean; /** the panel is shut (a phone) */ shut?: boolean; /** the small menu that is open: of the entry with these words, "apad", or "page" (the open session's) */ menu?: string; /** and the step taken in it */ step?: string;
-  /** the project whose page is open, by its name; its earlier sessions; the half of the switch, the to-do opened */ page?: string; past?: boolean; tab?: "done"; task?: string;
+  /** the project whose page is open, by its name; its history opened, or all of it on its page; the half of the switch, the to-do opened */ page?: string; history?: boolean; past?: boolean; tab?: "done"; task?: string;
   /** what a project holds instead of the sample's */ holds?: Record<string, Holds>; /** its answers are held back, or fail */ hold?: boolean; broken?: boolean;
   /** what git says of the projects, who else is at work, the last conversation of the project one was in last */ git?: object[]; foreign?: object[]; talk?: string }
 const day = (x: Partial<State> = {}): Omit<State, "what"> => ({ projects: few(), sessions: [disk(), subs()], on: 1, ...x });
@@ -126,7 +126,8 @@ export const HOMES: Record<string, () => State> = {
   "menu-near-the-end": () => ({ ...HOMES["several-sessions"](), what: "the menu of an entry near the lower edge", menu: "Fixed address" }),
   "menu-of-apad": () => ({ what: "Menu at the foot", ...day({ menu: "apad" }) }),
   // a project's page
-  "project": () => ({ what: "a project's page: where one was last, what is to do, its earlier sessions", ...calm() }),
+  "project": () => ({ what: "a project's page: where one was last, what is to do, its history closed", ...calm() }),
+  "project-history-open": () => ({ what: "the same, its history opened: the newest three and the way to all", ...calm({ history: true, end: true }) }),
   "project-item-open": () => ({ what: "the same, something to do opened: one button", ...calm({ task: "Photo for each recipe" }) }),
   "project-another-asks": () => ({ what: "the same while another project asks", ...day({ page: "recipe-box" }) }),
   "project-done-list": () => ({ what: "the same, what is done", ...calm({ tab: "done" }) }),
@@ -136,19 +137,22 @@ export const HOMES: Record<string, () => State> = {
   "project-several-sessions": () => ({ ...HOMES["several-sessions"](), what: "the page of a project with several sessions", page: "home-lab" }),
   "project-long-texts": () => ({ ...HOMES["long-texts"](), what: "a project's page with a long name and long texts", page: "family-photo-archive-1987-to-2024" }),
   "project-new": () => ({ what: "the page of a project just made", ...day({ projects: [project("letters-to-anna", null, "weather-station"), ...few()], page: "letters-to-anna" }) }),
-  "past-sessions": () => ({ what: "a project's earlier sessions, all of them", ...calm({ past: true }) }),
+  "past-sessions": () => ({ what: "a project's history, all of it", ...calm({ past: true }) }),
   // not in the mockup
-  "project-weeks-of-use": () => ({ what: "a project's page after weeks of use: more to do than stands there, sessions that work and that stopped, a copy or self-test that needs care", ...day({ projects: [{ ...project("garden-planner", ago(3)), git: { main: true, branch: "main", dirty: false, fails: true } }, project("garden-planner", at(3, 9), "podcast-cutter", "/home/anna/Old projects"), ...few().filter((p) => p.name !== "garden-planner")], holds: { "garden-planner": BUSY }, page: "garden-planner", on: 1,
+  "project-weeks-of-use": () => ({ what: "a project's page after weeks of use: more to do than stands there, a session that works and four that ended, a copy or self-test that needs care", ...day({ projects: [{ ...project("garden-planner", ago(3)), git: { main: true, branch: "main", dirty: false, fails: true } }, project("garden-planner", at(3, 9), "podcast-cutter", "/home/anna/Old projects"), ...few().filter((p) => p.name !== "garden-planner")], holds: { "garden-planner": BUSY }, page: "garden-planner", on: 1,
     sessions: [disk(), session("garden-planner", "Rain and watering", works(12)), gone("garden-planner", "Rows for the beans", at(25, 11, 15)), gone("garden-planner", "Seeds that are left", at(24, 20)), gone("garden-planner", "Colours for the beds", at(23, 20)), gone("garden-planner", "A plan for the winter", at(22, 20))] }) }),
-  "project-weeks-of-use-end": () => ({ ...HOMES["project-weeks-of-use"](), what: "the same, its end", end: true }),
+  "project-weeks-of-use-end": () => ({ ...HOMES["project-weeks-of-use"](), what: "the same, its end, the history opened: sessions that ended in APAD and older ones", end: true, history: true }),
+  "project-ended-here": () => ({ what: "the last session ended in APAD's own list: it is the last session, and stands in the history with its last screen", ...calm({ sessions: [subs(), gone("recipe-box", "Weigh in grams", at(25, 13, 5))], on: 0, history: true, end: true }) }),
+  "project-others-work": () => ({ what: "somebody works in the project without this APAD: said in amber above New session", ...calm({ foreign: [{ project: "/home/anna/Projects/recipe-box", startedAt: new Date(ago(20)).toISOString(), status: "" }] }) }),
+  "project-background": () => ({ what: "two sessions of the project: one read, whose background task still runs, stands as working; one at rest", ...calm({ sessions: [subs(), seen("recipe-box", "Sort the shopping list by aisle", at(25, 14, 20), { turn: { ...done(at(25, 14, 20)), beside: 1 } }), seen("recipe-box", "Weigh in grams", at(25, 13, 5))], on: 0 }) }),
   "project-waits": () => ({ what: "a task that waits for the user, opened: its question and Answer", ...calm({ page: "garden-planner", holds: { "garden-planner": BUSY }, task: "Warn when frost" }) }),
   "project-busy-done": () => ({ what: "more done than stands there", ...calm({ page: "garden-planner", holds: { "garden-planner": BUSY }, tab: "done" }) }),
   "project-nothing-noted": () => ({ what: "a project with notes in which nothing is open", ...calm({ page: "bike-log", holds: { "bike-log": { board: board({}), talks: talksOf("Rides from the old watch", at(21, 9), 1) } } }) }),
-  "project-loading": () => ({ what: "a project's page while APAD reads what is to do and its earlier sessions", ...calm({ hold: true }) }),
-  "project-unread": () => ({ what: "what is to do and the earlier sessions could not be read", ...calm({ page: "tax-letters", broken: true }) }),
+  "project-loading": () => ({ what: "a project's page while APAD reads what is to do and its past sessions", ...calm({ hold: true }) }),
+  "project-unread": () => ({ what: "what is to do and the past sessions could not be read", ...calm({ page: "tax-letters", broken: true }) }),
   "project-lost": () => ({ what: "APAD does not answer while a project's page is open", ...calm({ lost: true }) }),
   "project-menu": () => ({ what: "the menu of a session on its project's page", ...day({ page: "home-lab", menu: "Which disk" }) }),
-  "past-sessions-many": () => ({ what: "27 earlier sessions: the end of the first page, with Show older", ...calm({ page: "bike-log", past: true, end: true, holds: { "bike-log": { ...holdsOf("bike-log"), talks: talksOf("Rides from the old watch", at(21, 9), 27) } } }) }),
+  "past-sessions-many": () => ({ what: "27 past sessions: the end of the first page, with Show older", ...calm({ page: "bike-log", past: true, end: true, holds: { "bike-log": { ...holdsOf("bike-log"), talks: talksOf("Rides from the old watch", at(21, 9), 27) } } }) }),
   "page-asks": () => ({ what: "no session open while one asks: its question and the way there", ...day({ on: undefined, shut: true }) }),
   "page-limit": () => ({ what: "a limit near its end, on a phone with the panel shut", ...day({ usage: usage(92), shut: true }) }),
   "page-limit-no-session": () => ({ what: "the same with no session open", projects: few(), sessions: [], usage: usage(92), shut: true }),
@@ -178,7 +182,7 @@ export function staged(name: string | State): string {
     if (s.find !== undefined) { document.getElementById("find-open").click(); const f = document.getElementById("find"); f.value = s.find; f.dispatchEvent(new Event("input")); }
     if (s.page) { const $ = (id) => document.getElementById(id); if (s.hold) st.hold = new Promise((ok) => { st.release = ok; }); st.broken = !!s.broken; st.asked = [];
       const r = [...document.querySelectorAll("#panel-list li[data-project]")].find((e) => e.dataset.project === s.page); if (r) r.querySelector("button").click(); else { [...document.querySelectorAll("#panel-list li.p-now")].find((e) => [...e.querySelectorAll(".p-name, .p-say")].some((x) => x.textContent === s.page)).querySelector(".p-dots").click(); [...document.querySelectorAll("#p-menu button")].find((e) => e.textContent === "Open the project").click(); }
-      if (!s.hold) await wait(() => (s.broken ? /could not/.test($("proj-wait").textContent) : $("proj-wait").hidden) && ($("proj-last").hidden || $("proj-last").textContent.trim())); if (s.tab) $("proj-tab-" + s.tab).click(); if (s.task) [...document.querySelectorAll("#proj-todo .p-row")].find((e) => e.textContent.includes(s.task)).click(); if (s.past) $("proj-all").click(); sc.scrollTop = 0; if (document.activeElement) document.activeElement.blur(); }
+      if (!s.hold) await wait(() => (s.broken ? /could not/.test($("proj-wait").textContent) : $("proj-wait").hidden) && ($("proj-last").hidden || $("proj-last").textContent.trim())); if (s.tab) $("proj-tab-" + s.tab).click(); if (s.task) [...document.querySelectorAll("#proj-todo .p-row")].find((e) => e.textContent.includes(s.task)).click(); if (s.history || s.past) $("proj-past-more").click(); if (s.past) $("proj-all").click(); sc.scrollTop = 0; if (document.activeElement) document.activeElement.blur(); }
     if (s.lost) { window.__down(true); await wait(() => document.getElementById("panel").classList.contains("lost")); } if (s.end) sc.scrollTop = 1e6; await wait(() => document.getElementById("placeholder").hidden || !document.getElementById("rest").hidden);
     if (s.menu) { const l = [...document.querySelectorAll("#panel-list li.p-now, #proj-now li.p-now")].find((e) => e.textContent.includes(s.menu)), b = s.menu === "apad" ? document.getElementById("apad-menu") : s.menu === "page" ? document.getElementById("bar-more") : l.querySelector(".p-dots"); b.scrollIntoView({ block: "nearest" }); b.click(); if (s.step) [...document.querySelectorAll("#p-menu button")].find((e) => e.textContent === s.step).click(); if (s.step !== "Rename") document.activeElement.blur(); } // a finger sees no focus ring
     return 1; })().catch((e) => [String(e && e.stack), ...(window.__stage.errors || [])].join(" | "))`;

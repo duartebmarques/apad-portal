@@ -124,8 +124,8 @@ window.apadPanel = (app) => {
   }
   function draw() {
     const all = app.projects(), loaded = app.loaded(), at = page && all.find((p) => app.key(p.path) === app.key(page.path)); if (page && !at && loaded) { away(); app.trail(); } // its folder has gone
-    const had = document.activeElement, mine = scroll.contains(had), li = mine && had.closest("li[data-sid]"), lists = li ? [...li.closest(".p-g").parentNode.children] : [];
-    const was = li && { g: li.closest(".p-g"), i: [...li.parentNode.children].indexOf(li), after: lists.slice(lists.indexOf(li.closest(".p-g")) + 1), before: lists.slice(0, lists.indexOf(li.closest(".p-g"))).reverse() };
+    const had = document.activeElement, mine = scroll.contains(had), li = mine && had.closest("li[data-sid]"), boxOf = (e) => e.closest(".p-g, #proj-past, #talks"), lists = li ? [...boxOf(li).parentNode.children] : [];
+    const was = li && { g: boxOf(li), i: [...li.parentNode.children].indexOf(li), after: lists.slice(lists.indexOf(boxOf(li)) + 1), before: lists.slice(0, lists.indexOf(boxOf(li))).reverse() };
     const names = new Map(); for (const p of all) names.set(p.name.toLowerCase(), (names.get(p.name.toLowerCase()) || 0) + 1); const twin = (p) => names.get(p.name.toLowerCase()) > 1;
     const ses = app.sessions().map((s) => ({ s, at: placeOf(s) })); for (const x of ses) x.at.time = x.at.lasts ? lasts(x.at.at) : stamp(x.at.at);
     say(ses);
@@ -170,12 +170,12 @@ window.apadPanel = (app) => {
     return out;
   }
 
-  // ---- a project's page: its sessions, or where one was last; what is to do and done; its earlier sessions, the first of them here and
-  // all on a page of their own. app.js asks the server for it (`work`, `talks`) and says what a press does ----
-  const lines = new Map(), LISTED = 5, EARLIER = 3; let page = null, busy = "", asking = false; // `asking`: Show older was pressed, it gives the focus on itself; page: { path, past: its earlier sessions are shown, tab, open: the to-do opened, top: how far its page was scrolled }
+  // ---- a project's page: its sessions, or where one was last; what is to do and done; its history, closed: opened, the newest of its
+  // past sessions, and all on a page of their own. app.js asks the server for it (`work`, `talks`) and says what a press does ----
+  const lines = new Map(), LISTED = 5, PAST = 3; let page = null, busy = "", asking = false; // `asking`: Show older was pressed, it gives the focus on itself; page: { path, past: the page of its past sessions is shown, history: they are open on its own page, tab, open: the to-do opened, top: how far its page was scrolled }
   /** what is pressed starts Claude: it says so until the session is there, and nothing else starts meanwhile */
   async function begin(key, run) { if (busy) return; busy = key; draw(); try { await run(); } finally { busy = ""; draw(); } }
-  /** a line of a list: an earlier session, something done. `x`: { key, title, says: its day, name: the spoken one, run, starts } */
+  /** a line of a list: a past session, something done. `x`: { key, title, says: its day, name: the spoken one, run, starts } */
   function lineOf(x) {
     let l = lines.get(x.key); if (!l) { const n = mk("span", "nm"), r = mk("span", "p-r"), b = button("p-row", n, r, drawn(GO)); l = mk("li", "", b); l._p = { n, r, b }; lines.set(x.key, l); }
     const { n, r, b } = l._p; name(n, x.title); text(r, busy === x.key ? "Opening…" : x.says); attr(b, "aria-label", x.name); b.onclick = () => (x.starts ? begin(x.key, x.run) : x.run()); return l;
@@ -195,13 +195,16 @@ window.apadPanel = (app) => {
   /** a day in words, where the sentence has room for it */
   function dayWords(t) { const n = Math.round((dayOf(now()) - dayOf(t)) / DAY); return n <= 0 ? `today, ${app.clock(t)}` : n === 1 ? "yesterday" : n < 6 ? new Date(t).toLocaleDateString(undefined, { weekday: "long" }) : stamp(t); }
   function drawProject(p, ses, twin) {
-    const w = app.work(p), T = app.talks(p), care = app.care(p), own = ses.length > 0, top = own ? null : T.list[0], has = !own && (T.known ? !!top : (p.conversations === null ? !!p.last : p.conversations > 0)), rest = top ? T.list.slice(1) : T.list, lead = $("proj-lead"), last = $("proj-last"), go = $("proj-continue"), fresh = $("proj-new");
+    const w = app.work(p), T = app.talks(p), care = app.care(p), over = ses.filter((x) => x.at.is === "stopped"), own = ses.length > over.length, asks = ses.some((x) => x.at.is === "asks"),
+      ended = own || !(T.known || T.failed) ? null : over.filter((x) => x.s.canResume).sort((a, b) => b.at.at - a.at.at)[0], talk = own ? null : T.list[0] || null, kept = !!ended && (!talk || ended.at.at > talk.at), // the last session: one that ended here and stands in APAD's own list, or a conversation
+      top = kept ? { title: ended.s.title || "New session", at: ended.at.at } : talk, has = !own && (!!top || (!T.known && (p.conversations === null ? !!p.last : p.conversations > 0))), rest = top && !kept ? T.list.slice(1) : T.list, lead = $("proj-lead"), last = $("proj-last"), go = $("proj-continue"), fresh = $("proj-new");
     text($("proj-up").querySelector(".nm"), page.past ? p.name : "All projects"); tile($("proj").querySelector(".p-tile"), p.name, p); name($("proj-name"), p.name); text($("proj-where"), twin ? folderOf(p) : ""); hide($("proj-where"), !twin);
     { const e = $("proj-settings").querySelector("small"); text(e, care); hide(e, !care); }
     // where one was last; with a session of it in the list that stands there instead. A new session leads: an old one is read again as a whole, which costs far more
     const when = (top && top.at) || p.last; text(lead, has ? `Last session${when ? `, ${dayWords(when)}` : ""}` : p.last ? "There is no session to go on with. Start one and tell Claude what you want to do." : "No session yet. Start one and tell Claude what you want to make."); hide(lead, own);
     name(last, top ? top.title : "\u00a0"); hide(last, !has || (T.failed && !top)); // its place is kept until the name is there
-    hide(go, !has); text(go, busy === "go on" ? "Opening…" : "Continue"); go.onclick = () => begin("go on", () => app.goOn(p, top ? top.id : null)); text(fresh, busy === "new" ? "Opening…" : "New session"); fresh.onclick = () => begin("new", () => app.startIn(p));
+    hide(go, !has); text(go, busy === "go on" ? "Opening…" : "Continue"); go.onclick = () => begin("go on", () => (kept ? app.resume(ended.s.id) : app.goOn(p, top ? top.id : null))); cls(fresh, `p-big${asks ? "" : " go"}`); /* its question comes first */ text(fresh, busy === "new" ? "Opening…" : "New session"); fresh.onclick = () => begin("new", () => app.startIn(p));
+    { const e = $("proj-others"), t = app.others(p); text(e.firstChild, t); hide(e, !t); } // who works here without this APAD: said before another session starts; one's own stand above, each a press away
     // to do and done, where the project keeps such notes
     const on = !!w && !!w.noted, tab = page.tab; hide($("proj-tabs"), !on); hide($("proj-todo"), !on || tab !== "todo"); hide($("proj-done"), !on || tab !== "done"); const wait = $("proj-wait"), says = !w ? "Reading what is to do here…" : w.failed ? "What is to do here could not be read. APAD tries again by itself." : ""; text(wait, says); cls(wait, `p-note${w ? "" : " late"}`); hide(wait, !says);
     if (on) {
@@ -209,12 +212,14 @@ window.apadPanel = (app) => {
       if (page.open && !w.todo.slice(0, LISTED).some((x) => x.key === page.open)) page.open = "";
       listed($("proj-todo"), w.todo, todo, w.todo.length ? "" : w.unread ? "Not everything that is noted here could be read." : "Nothing is noted here.", w.more, p); listed($("proj-done"), w.done.map((x) => { const says = !x.at ? "" : x.day && dayOf(x.at) >= dayOf(now()) ? "today" : stamp(x.at); return { ...x, says: says === "today" ? "Today" : says, name: `${x.title}, done${says && ` ${says}`}. ${x.leads}` }; }), lineOf, w.done.length ? "" : "Nothing is finished yet.", w.more, p);
     }
-    // its earlier sessions
-    const row1 = (c) => lineOf({ key: `talk ${c.id}`, title: c.title, says: stamp(c.at), name: `${c.title}, ${stamp(c.at)}. Go on with this session`, starts: true, run: () => app.goOn(p, c.id) }), past = $("proj-past"), left = !T.next ? rest.length : p.conversations === null ? null : Math.max(rest.length, p.conversations - T.shown - (top ? 1 : 0));
-    hide(past, !rest.length); text($("proj-past-h").querySelector("span"), left === null ? "" : String(left)); hide($("proj-all"), rest.length <= EARLIER && !T.next); $("proj-all").onclick = () => earlier(true);
-    const box = $("talks"), more = box.querySelector(".p-more") || button("p-more"), note = box.querySelector(".p-note"), say = T.failed ? "The earlier sessions could not be read. APAD tries again by itself." : ""; if (!more.isConnected) note.before(more);
-    order(past.querySelector("ul"), page.past ? [] : rest.slice(0, EARLIER).map(row1)); order(box.querySelector("ul"), page.past ? rest.map(row1) : []); text($("proj-past-say"), say); hide($("proj-past-say"), !say); text(note, say); hide(note, !say);
-    hide(more, !T.next); text(more, "Show older"); more.onclick = async () => { const n = rest.length; asking = true; try { await app.older(); } finally { asking = false; } if (page && page.past) { const l = box.querySelectorAll("li"); if (document.activeElement === document.body || document.activeElement === more) { const to = l[n] || (more.hidden && l[l.length - 1]); if (to) to.querySelector("button").focus({ preventScroll: true }); } } };
+    // its history: what ended in APAD's own list, with its last screen and its dots, and the conversations Claude Code keeps, the newest first
+    const row1 = (c) => lineOf({ key: `talk ${c.id}`, title: c.title, says: stamp(c.at), name: `${c.title}, ${stamp(c.at)}. Go on with this session`, starts: true, run: () => app.goOn(p, c.id) }), past = $("proj-past"), left = !T.next ? rest.length : p.conversations === null ? null : Math.max(rest.length, p.conversations - T.shown - (talk && !kept ? 1 : 0)), n = left === null ? null : left + over.length, open = page.history, unfold = $("proj-past-more");
+    const all = [...over.map((x) => ({ at: x.at.at, li: () => drawEntry(x.s, x.at, false, true) })), ...rest.map((c) => ({ at: c.at, li: () => row1(c) }))].sort((a, b) => b.at - a.at);
+    hide(past, !all.length); text($("proj-past-h").querySelector("span"), n === null ? "" : String(n)); hide($("proj-all"), !open || (all.length <= PAST && !T.next)); $("proj-all").onclick = () => pastPage(true);
+    text(unfold, `${open ? "Hide" : "Show"} past session${n === 1 ? "" : "s"}`); attr(unfold, "aria-expanded", String(open)); unfold.onclick = () => { page.history = !open; draw(); };
+    const box = $("talks"), more = box.querySelector(".p-more") || button("p-more"), note = box.querySelector(".p-note"), say = T.failed ? "The past sessions could not be read. APAD tries again by itself." : ""; if (!more.isConnected) note.before(more);
+    order(past.querySelector("ul"), page.past || !open ? [] : all.slice(0, PAST).map((x) => x.li())); order(box.querySelector("ul"), page.past ? all.map((x) => x.li()) : []); text($("proj-past-say"), say); hide($("proj-past-say"), !say); text(note, say); hide(note, !say);
+    hide(more, !T.next); text(more, "Show older"); more.onclick = async () => { const had = new Set(box.querySelectorAll("li")); asking = true; try { await app.older(); } finally { asking = false; } if (page && page.past) { const l = box.querySelectorAll("li"); if (document.activeElement === document.body || document.activeElement === more) { const to = [...l].find((e) => !had.has(e)) || (more.hidden && l[l.length - 1]); if (to) to.querySelector("button").focus({ preventScroll: true }); } } };
     for (const [k, l] of lines) if (!l.isConnected) lines.delete(k);
     return page.past ? [] : headings(ses, true);
   }
@@ -230,7 +235,7 @@ window.apadPanel = (app) => {
   const first = () => [...panel.querySelectorAll("button")].find((b) => b.getClientRects().length) || opener;
   /** a project's page; on a phone the drawer opens with it */
   function project(path) {
-    shut(false); if (!page) scrolled = scroll.scrollTop; finding = null; page = { path, past: false, tab: "todo", open: "", top: 0 }; app.enter(path); draw(); scroll.scrollTop = 0; if (narrow.matches) show(true); $("proj-up").focus({ preventScroll: true }); below();
+    shut(false); if (!page) scrolled = scroll.scrollTop; finding = null; page = { path, past: false, history: false, tab: "todo", open: "", top: 0 }; app.enter(path); draw(); scroll.scrollTop = 0; if (narrow.matches) show(true); $("proj-up").focus({ preventScroll: true }); below();
   }
   let scrolled = 0; const away = () => { page = null; app.enter(null); };
   /** back to the list, to where one was in it */
@@ -238,8 +243,8 @@ window.apadPanel = (app) => {
     if (!page) return; shut(false); const path = page.path; away(); draw(); scroll.scrollTop = scrolled; below(); app.trail(); if (!focus) return;
     const l = rows.get(path), s = app.sessions().find((x) => app.project(x) && app.key(x.path) === app.key(path)), e = l && l.isConnected ? l : s && entries.get(s.id); (e && e.isConnected ? e.querySelector("button") : first()).focus({ preventScroll: true });
   }
-  function earlier(on) { shut(false); if (on) page.top = scroll.scrollTop; page.past = on; draw(); scroll.scrollTop = on ? 0 : page.top; below(); app.trail(); (on ? $("proj-up") : $("proj-all").hidden ? first() : $("proj-all")).focus({ preventScroll: true }); }
-  const up = () => { if (page.past) earlier(false); else home(); };
+  function pastPage(on) { shut(false); if (on) { page.top = scroll.scrollTop; page.history = true; } page.past = on; draw(); scroll.scrollTop = on ? 0 : page.top; below(); app.trail(); (on ? $("proj-up") : $("proj-all").hidden ? first() : $("proj-all")).focus({ preventScroll: true }); }
+  const up = () => { if (page.past) pastPage(false); else home(); };
   $("proj-up").onclick = up;
   /** a new question is read out once, and nothing else */
   function say(ses) {
@@ -378,7 +383,10 @@ window.apadPanel = (app) => {
   // the browser's Back on a phone: what lies over the page here, and the way out of the uppermost (app.js keeps the one trail)
   const depth = () => (narrow.matches ? (open() ? 1 + Number(!!page) + Number(!!page && page.past) : 0) + Number(!!popped) : 0), back = () => { if (popped) shut(); else if (page) up(); else show(false, true); };
   /** on a phone: where one is in the panel, and back there once the page that lay over it is there again */
-  const where = () => (narrow.matches && open() && page ? { path: page.path, past: page.past } : null), again = (w) => { if (!narrow.matches || !app.projects().some((p) => p.path === w.path)) return; project(w.path); if (w.past) earlier(true); };
+  const where = () => (narrow.matches && open() && page ? { path: page.path, past: page.past } : null), again = (w) => { if (!narrow.matches || !app.projects().some((p) => p.path === w.path)) return; project(w.path); if (w.past) pastPage(true); };
 
-  return { draw, foot, bar, lost, place: placeOf, needs, show, project, where, again, isLost: () => !!lostSince, depth, back };
+  /** who else works in a project has changed: a word of its page, or of the bar */
+  const others = () => { if (page) draw(); else bar(); };
+
+  return { draw, foot, bar, others, lost, place: placeOf, needs, show, project, where, again, isLost: () => !!lostSince, depth, back };
 };

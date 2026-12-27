@@ -900,7 +900,7 @@
     return L;
   }
   function renderParallel() {
-    panel.bar();
+    panel.others();
     if ($("launch").open && launchProject) renderLaunchOthers(launchProject);
   }
   /** The project's dialog: one's own open sessions are the normal case, a calm line each that leads there; only who works here without this APAD is a warning. */
@@ -1227,7 +1227,7 @@
     sessions: () => lastSessions, projects: () => lastProjects.projects, loaded: () => lastProjects !== NOT_ASKED, current: () => (current ? current.id : null), now, clock, key: pkey,
     project: (s) => (s.mode === "task" ? null : projOf(s.path)), care: (p) => [copyOf(p) && copyOf(p).needs && "Not backed up", p.git && p.git.fails && "Its self-test fails"].filter(Boolean).join(". "),
     open: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) attach(s); }, acts: entryActs, menu: apadMenu, askMenu, trail: () => workTrail(),
-    enter: enterProject, work: projWork, talks: projTalks, older: () => askTalks(true), goOn, startIn: (p) => startSession(p), openWork: (path) => { const p = projOf(path); if (p) openWork(p); }, settings: (path) => { const p = projOf(path); if (p) openLaunch(p); },
+    enter: enterProject, work: projWork, talks: projTalks, older: () => askTalks(true), goOn, resume: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) return resumeSession(s); }, others: (p) => { const o = othersFor(p.path, null); return strangers(o) ? othersWords({ ...o, here: [] }) : ""; }, startIn: (p) => startSession(p), openWork: (path) => { const p = projOf(path); if (p) openWork(p); }, settings: (path) => { const p = projOf(path); if (p) openLaunch(p); },
     usage: footUsage, news: menuNews, openUsage: openUsageBox, page: pageNow, pageMenu, openPage: () => { const p = current && projOf(current.path); if (p) panel.project(p.path); }, newProject: () => newProject(),
   });
   function drawSessions() { seeTurn(); const n = lastSessions.filter(waits).length; document.title = n ? `(${n}) APAD` : "APAD"; panel.draw(); renderHome(); }
@@ -1244,7 +1244,7 @@
   function entryActs(id, there) {
     const s = lastSessions.find((x) => x.id === id); if (!s) return null; const p = s.mode === "task" ? null : projOf(s.path), over = lastSessions.filter((x) => panel.place(x).is === "stopped" && (!there || (x.mode !== "task" && pkey(x.path) === pkey(s.path)))), title = s.title || ""; // `over`: what stands under History where one is, not what an error stopped unseen
     const ends = s.mode === "task" ? "The task stops where it is." : ["helper", "sync"].includes(s.mode) ? "Claude stops working on it."
-      : s.endRemoves ? `Claude stops working on it. You can continue it later from the project's earlier sessions${s.label ? ", which have Claude's own title for it, not your name" : ""}.`
+      : s.endRemoves ? `Claude stops working on it. You can continue it later from the project's History${s.label ? ", under Claude's own title, not your name" : ""}.`
       : `Claude stops working on it. It moves to History, ${s.turn || s.reached ? "where you can continue it" : "with its last screen"}.`; // the server knows which (D141 h)
     return { label: `${s.name}${title && title !== s.name ? `, ${title}` : ""}`, items: [
       ...(!s.running && s.canResume ? [{ label: "Continue", wait: true, run: () => resumeSession(s) }] : []),
@@ -1678,8 +1678,8 @@
     setKids(v.el.steps, v.map.legs().filter((l) => l.visit).map((l) => { const x = l.visit, wait = Number.isFinite(x.waited) && x.waited >= 15 ? `began ${apadOrbit.spent(x.waited)} after the step before` : "";
       return wEl("li", "", wEl("span", resultLook(x), `${stationName(l.to)} · ${apadOrbit.roleOf(x)}: ${resultWord(x)}`), wEl("small", "", [apadOrbit.spent(v.map.minutes(x)), x.why, wait].filter(Boolean).join(" · "))); }));
   }
-  // ---- a project's page (web/panel.js draws it, D141 l): its board and its earlier sessions, asked for while the page is in sight ----
-  let proj = null, projOn = false; // { path, board, failed, busy, again; list: earlier sessions or null, next: where older ones begin or null, lost, reading, stale, key }
+  // ---- a project's page (web/panel.js draws it, D141 l): its board and its past conversations, asked for while the page is in sight ----
+  let proj = null, projOn = false; // { path, board, failed, busy, again; list: past conversations or null, next: where older ones begin or null, lost, reading, stale, key }
   function enterProject(path) {
     if (path === (projOn ? proj.path : null)) return; projOn = !!path;
     if (path && !(proj && proj.path === path)) proj = { path, board: null, failed: false, busy: false, again: false, list: null, next: null, lost: false, reading: false, stale: false, key: "" };
@@ -1691,7 +1691,7 @@
     a.busy = false; if (proj === a) panel.draw(); if (a.again) { a.again = false; if (proj === a) askBoard(); }
   }
   const talksKey = (path) => { const p = projOf(path); return p ? `${p.last || 0} ${p.conversations}` : ""; }, talksLook = () => { if (projOn && proj.failed) askBoard(); if (projOn && !proj.reading && (proj.lost || proj.key !== talksKey(proj.path))) askTalks(); }; // with each list of projects: what could not be read is tried again
-  /** the newest page of the earlier sessions, or (`older`) the next one. An answer can hold none of this project's: its folder at Claude Code can be shared with another path */
+  /** the newest page of the past conversations, or (`older`) the next one. An answer can hold none of this project's: its folder at Claude Code can be shared with another path */
   async function askTalks(older = false) {
     const a = proj; if (!projOn || !projOf(a.path) || (older && a.next === null)) return; if (a.reading) { a.stale = a.stale || !older; return; }
     a.reading = true; a.key = talksKey(a.path); let from = older ? a.next : 0; const got = [];
@@ -1702,7 +1702,7 @@
     } catch (e) { if (e.message !== "unauthorized") a.lost = true; }
     a.reading = false; if (proj === a) panel.draw(); if (a.stale) { a.stale = false; if (proj === a) await askTalks(); }
   }
-  /** its earlier sessions without those that stand above as sessions (`shown`: how many of these were left out) */
+  /** its past conversations without those of a session in the list (`shown`: how many of these were left out) */
   function projTalks(p) {
     const a = proj && proj.path === p.path ? proj : null, own = new Set(lastSessions.filter((s) => s.mode !== "task" && pkey(s.path) === pkey(p.path)).map((s) => s.claudeSessionId)), all = (a && a.list) || [], list = all.filter((c) => !own.has(c.id));
     return { known: !!(a && a.list), failed: !!(a && a.lost), list: list.map((c) => ({ id: c.id, title: c.title || "Unnamed session", at: c.mtime })), shown: all.length - list.length, next: !!a && a.next !== null };

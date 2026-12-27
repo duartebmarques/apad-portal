@@ -2719,7 +2719,7 @@ console.log("stand-in installer: claude placed");`);
   await post(`/api/sessions/${se.id}/kill`);
   let ended: any = null; await until(async () => !(!(ended = (await get("/api/sessions")).sessions.find((x: any) => x.id === se.id && x.state === "ended"))));
   const promise = cs.reduced.find((r: string) => r.includes("conversation id")) ?? "";
-  const listed = /<h2 id="proj-past-h">Earlier sessions /.test(readFileSync(join(APAD_DIR, "web", "index.html"), "utf8")), TO = /the project's page lists its earlier sessions/;
+  const listed = /<h2 id="proj-past-h">History /.test(readFileSync(join(APAD_DIR, "web", "index.html"), "utf8")), TO = /the project's page lists its past sessions under History/;
   check("no --session-id: Check APAD's Resume promise matches the ended session (no id → not resumable, both point to the list on the project's page) (QG-10)", !!ended && ended.canResume === false && TO.test(ended.resumeWhy ?? "") && TO.test(promise) && !/falls back/.test(promise) && listed,
     JSON.stringify({ ended: ended && [ended.canResume, ended.resumeWhy], promise }));
   // QG-04: the Settings helper never starts without its safeguards
@@ -3437,7 +3437,7 @@ async function sessionStartPhase() {
       ["a folder that is not listed", add({ path: other }), false], ["options of the user's own", add({ extra: ["--permission-mode", "plan"] }), false], ["a conversation that says another folder", add({}, other), false]];
     const told = new Map(mgr.list().map((x) => [x.id, x.endRemoves])), got: string[] = [];
     for (const [what, id, want] of cases) { const r = await mgr.end(id); if (r?.removed !== want || mgr.sessions.has(id) === want || told.get(id) !== want) got.push(`${what}: ${JSON.stringify(r)}, told ${told.get(id)}`); }
-    check("End session: a session leaves the list only where the earlier sessions of a listed project offer its conversation and nothing of its guards is lost; any other stays under Stopped, and the answer and the list say which (D141)", got.length === 0 && (await mgr.end("none")) === null, got.join("; "));
+    check("End session: a session leaves the list only where the History of a listed project's page offers its conversation and nothing of its guards is lost; any other stands in History itself, and the answer and the list say which (D141)", got.length === 0 && (await mgr.end("none")) === null, got.join("; "));
   }
   // Remote Control (D95): the rules, straight on the method (no server needed)
   const meta = (o: any = {}) => ({ id: "x", path: "/p/proj", name: "proj", label: "fix it", mode: "new", resumeId: null, extra: [], claudeSessionId: null, transcriptPath: null, startedAt: "", endedAt: null, exitCode: null, state: "live", ...o });

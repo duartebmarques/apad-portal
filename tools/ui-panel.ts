@@ -127,10 +127,10 @@ export const cardAway = "document.querySelector('#notice .act').click()";
 export const cardPress = "document.querySelector('#notice .n-fix').click()";
 export const CARD_FOLDER = "#notice .n-fix";
 
-// ---- a project's page in the panel: its sessions or the last one, To do and Done, its earlier sessions; and Project settings, a dialog ----
+// ---- a project's page in the panel: its sessions or the last one, To do and Done, its history; and Project settings, a dialog ----
 const rowsOf = (list: string) => `${all(`${list} .p-row`)}.filter((b)=>b.getClientRects().length).map((b)=>[...b.querySelectorAll('.nm, .p-r')].map((e)=>e.textContent).join(' | '))`;
 const rowOf = (list: string, text: string) => `${all(`${list} .p-row`)}.find((b)=>b.getClientRects().length&&b.querySelector('.nm').textContent.includes(${J(text)}))`;
-/** From a project's page (and its earlier sessions) back to the list, wherever one is. */
+/** From a project's page (and the page of its history) back to the list, wherever one is. */
 export const toList = `(()=>{const b=${byId("proj-up")};for(let i=0;i<2&&b.getClientRects().length;i++)b.click();return 1})()`;
 /** One step back, as the arrow at the top does; its words. */
 export const PROJECT_UP = "#proj-up";
@@ -166,13 +166,22 @@ export const allWork = `(${all("#proj .p-all")}.find((b)=>b.getClientRects().len
 export const pressAllWork = `${all("#proj .p-all")}.find((b)=>b.getClientRects().length).click()`;
 /** What the page says where a list is empty, loads or cannot be read. */
 export const projectNotes = `${all("#proj .p-note, #talks .p-note")}.filter((e)=>e.getClientRects().length).map((e)=>e.textContent)`;
-/** Earlier sessions: `Earlier sessions 8` and the first three; all of them on a page of their own. */
-export const earlierHead = `(${byId("proj-past")}.hidden?'':${byId("proj-past-h")}.textContent)`;
-export const earlier = `[...${rowsOf("#proj-past")},...${rowsOf("#talks")}]`;
-export const earlierRow = (text: string) => `(${rowOf("#proj-past", text)}||${rowOf("#talks", text)})`;
-export const EARLIER_ALL = "#proj-all";
-export const pressEarlierAll = click(byId("proj-all"));
-export const EARLIER_MORE = "#talks .p-more:not([hidden])";
+/** History, closed until it is pressed: `History 8` ("" = none); then the newest three, and all of them on a page of their own. What ended in
+ *  APAD's own list stands there as on the list, with its dots; the conversations Claude Code keeps are rows. `title | when` for each. */
+export const historyHead = `(${byId("proj-past")}.hidden?'':${byId("proj-past-h")}.textContent)`;
+export const HISTORY_BUTTON = "#proj-past-more";
+/** The button's words and whether it is open. */
+export const historyButton = `[${byId("proj-past-more")}.textContent,${byId("proj-past-more")}.getAttribute('aria-expanded')]`;
+export const openHistory = `(()=>{const b=${byId("proj-past-more")};if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`;
+const pastItems = `${all("#proj-past li, #talks li")}.filter((l)=>l.getClientRects().length)`;
+export const history = `${pastItems}.map((l)=>[l.querySelector('.p-lead, .nm'),l.querySelector('.p-when, .p-r')].map((e)=>e.textContent).join(' | '))`;
+export const historyRow = (text: string) => `${pastItems}.find((l)=>l.textContent.includes(${J(text)}))?.querySelector('button')`;
+export const historyAll = byId("proj-all");
+export const pressHistoryAll = `(()=>{${openHistory};${click(byId("proj-all"))};return 1})()`;
+export const HISTORY_MORE = "#talks .p-more:not([hidden])";
+/** Somebody works there without this APAD, said above New session ("" = nobody). */
+export const projectOthers = `(${byId("proj-others")}.hidden?'':${byId("proj-others")}.textContent)`;
+export const pressProjectOthers = click(byId("proj-others"));
 /** Its foot: Project settings, and below it what needs care. */
 export const PROJECT_SETTINGS = "#proj-settings";
 export const settingsCare = `(${byId("proj-settings")}.querySelector('small').hidden?'':${byId("proj-settings")}.querySelector('small').textContent)`;

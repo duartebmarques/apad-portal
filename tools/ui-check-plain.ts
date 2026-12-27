@@ -22,7 +22,7 @@ import { githubStandIn } from "./github-standin";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
 import type { launchBrowser, Page } from "./ui-shot";
-import { pressAddProject, pressRestHave, BAR, barName, barSays, openSession, openPageMenu, actNames, pressAct, restHead, restSays, restButtons, panelLost, pressPanelButton, closePanel, showPanel, hidePanel, panelInView, panelAway, askAgain, panelHeadings, inSessions, under, inProjects, projectKnown, pressNewProject, usageFoot, cardSays, cards, CARD_FOLDER, openProjectPage, PROJECT_DIALOG, EARLIER_MORE, earlier, earlierHead, pressEarlierAll, toList, menuButton, openMenu, MENU_ENTRIES, menuEntry, openMenuPage, USAGE_BUTTON, usageDialog, askUsageAgain, usageWords, HAVE_ONE, ANEW, pageError, showPast } from "./ui-panel";
+import { pressAddProject, pressRestHave, BAR, barName, barSays, openSession, openPageMenu, actNames, pressAct, restHead, restSays, restButtons, panelLost, pressPanelButton, closePanel, showPanel, hidePanel, panelInView, panelAway, askAgain, panelHeadings, inSessions, under, inProjects, projectKnown, pressNewProject, usageFoot, cardSays, cards, CARD_FOLDER, openProjectPage, PROJECT_DIALOG, HISTORY_MORE, history, historyHead, openHistory, pressHistoryAll, toList, menuButton, openMenu, MENU_ENTRIES, menuEntry, openMenuPage, USAGE_BUTTON, usageDialog, askUsageAgain, usageWords, HAVE_ONE, ANEW, pageError, showPast } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -413,9 +413,10 @@ export async function plainPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     }
 
     // ---- past conversations ----
-    await pg.ev(`${openProjectPage("recipes")}; 1`); const t0 = await pg.waitFor(`${earlier}.length===3&&${earlier}[0].startsWith('talk 27 ')&&${earlierHead}==='Earlier sessions 27'`, 8000); await pg.ev(`${pressEarlierAll}; 1`); const t1 = await pg.waitFor(`${earlier}.length===25&&!!document.querySelector('${EARLIER_MORE}')`, 8000); await pg.ev(`document.querySelector('${EARLIER_MORE}').focus();document.querySelector('${EARLIER_MORE}').click(); 1`);
-    const t2 = await pg.waitFor(`${earlier}.length===27&&${earlier}[26].startsWith('talk 1 ')&&!document.querySelector('${EARLIER_MORE}')&&document.activeElement.textContent.startsWith('talk 2')`, 8000);
-    check("a project's page: its earlier sessions, the newest first, three of them and how many there are; Show all and Show older go on until every one is there", t0 && t1 && t2, J([t0, t1, t2, await pg.ev(`document.activeElement.outerHTML.slice(0,300)`), await pg.ev(earlierHead), await pg.ev(`${earlier}.join('|')`)])); await pg.ev(`${toList}; 1`);
+    const here = (await call("/api/sessions")).sessions.filter((x: any) => !x.running && x.name === "recipes").length; // what ended in APAD's own list stands there too, and is newer
+    await pg.ev(`${openProjectPage("recipes")}; 1`); const shut = await pg.waitFor(`${historyHead}==='History ${27 + here}'&&${history}.length===0`, 8000); await pg.ev(`${openHistory}; 1`); const t0 = shut && await pg.waitFor(`${history}.length===3&&(${here}>2||${history}[${here}].startsWith('talk 27 '))`, 8000); await pg.ev(`${pressHistoryAll}; 1`); const t1 = await pg.waitFor(`${history}.length===${25 + here}&&!!document.querySelector('${HISTORY_MORE}')`, 8000); await pg.ev(`document.querySelector('${HISTORY_MORE}').focus();document.querySelector('${HISTORY_MORE}').click(); 1`);
+    const t2 = await pg.waitFor(`${history}.length===${27 + here}&&${history}[${26 + here}].startsWith('talk 1 ')&&!document.querySelector('${HISTORY_MORE}')&&document.activeElement.textContent.startsWith('talk 2')`, 8000);
+    check("a project's page: its history is closed and says how many past sessions there are; opened, the newest three; Show all and Show older go on until every one is there", t0 && t1 && t2, J([t0, t1, t2, await pg.ev(`document.activeElement.outerHTML.slice(0,300)`), await pg.ev(historyHead), await pg.ev(`${history}.join('|')`)])); await pg.ev(`${toList}; 1`);
 
     // ---- what is still to do before a session can start (staged): called by what it is about ----
     // staged and read in one step: news of the real server would replace what is staged before a second one

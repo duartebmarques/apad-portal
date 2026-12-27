@@ -501,7 +501,7 @@ async function dialogTour(p: Page, s: { api: (q: string, o?: RequestInit) => Pro
   await shoot(p, "integrate-dialog", "New project's other way in: a project you already have, set up with the playbook", async (q) => { await q.ev(closeAll); await q.ev(`${pressAddProject}; 1`); await still(q); }, "#integ");
   const dots = async (q: Page, act = "") => { await q.ev(closeAll); if (await q.ev(`innerWidth < 720`)) { await q.ev(`${openPanel}; 1`); await still(q); } await q.ev(`document.querySelector('#panel-list .p-now:not(.stopped) .p-dots').click(); 1`); await still(q); if (act) { await q.ev(`${pressAct(act)}; 1`); await still(q); } };
   await shoot(p, "session-acts", "the dots of the running session: what can be done with it", (q) => dots(q));
-  await shoot(p, "session-acts-stopped", "the dots of a session that stopped", async (q) => { await q.ev(closeAll); if (await q.ev(`innerWidth < 720`)) await q.ev(`${openPanel}; 1`); await q.ev(`document.querySelector('#panel-list .p-now.stopped .p-dots').click(); 1`); await still(q); });
+  await shoot(p, "session-acts-stopped", "the dots of a session that stopped", async (q) => { await q.ev(closeAll); if (await q.ev(`innerWidth < 720`)) await q.ev(`${openPanel}; 1`); await q.ev(`${showPast};document.querySelector('#panel-list .p-now.stopped .p-dots').click(); 1`); await still(q); });
   await shoot(p, "confirm-close-session", "End session of the running session: the question in its place", (q) => dots(q, "End session"));
   await p.ev(closeAll);
 }
