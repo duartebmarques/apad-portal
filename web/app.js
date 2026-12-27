@@ -3403,7 +3403,7 @@
       if (bad && bad.status === 409) await loadNotes(); // solved meanwhile, or something else is wrong now: the page shows how it is
       nUi.busy = null; if (r) { nDraw(k); $("menu").close(); return startSession({ path: p.project }, { say: r.say, task: r.task, label: "Fix private notes" }); }
       if (bad.message === "unauthorized") return nDraw();
-      const now = bad.status === 409 && notes.projects.find((x) => x.project === p.project);
+      const now = bad.status === 409 && !info.safe && notes.projects.find((x) => x.project === p.project);
       if (now && !now.fix) { nUi.calm = { k: p.project, sent: p.sent }; if (now.group === "in") nSay(nCalm(now)); return nDraw(`row:${p.project}`); }
       nUi.err = { k, calm: !!now, text: now ? `${nLeftOut(now) ? "The list of files has changed" : "The problem has changed"}. Check it, then press Fix it.` : artWhy(bad) }; nSay(nUi.err.text); nDraw(k); }), "Claude solves it in a new session. It may ask you something, and always asks before deleting the only copy of a file.")]; };
   /** Fix it found nothing to put right. "Sent" is only said once a sync has sent the project since: until then the mended files are still only here */

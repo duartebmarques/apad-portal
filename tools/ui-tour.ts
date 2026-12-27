@@ -20,7 +20,7 @@ import { until } from "./wait";
 import { HOMES, SCREEN, STAGE_INIT, staged } from "./ui-panel-states";
 import { LONG, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
-import { panelLost, barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, showPast, hidePast, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
+import { EVENTS_INIT, panelLost, barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, showPast, hidePast, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 process.env.APAD_HUD_AUTO ??= "off";
@@ -117,7 +117,7 @@ const notes: string[] = [], overflow: string[] = [], faint = new Map<string, str
 let cov: { missing: CovEntry[]; text: string } | null = null;
 const b0 = await launchBrowser(join(tmp, "browser"), { pictures: true });
 const COUNT_INIT = `window.__open = 0; { const f = window.fetch; window.fetch = (...a) => { window.__open++; return f(...a).finally(() => { window.__open--; }); }; }`; // `still` waits for the page's own requests
-const b = { page: (url: string, init = "") => b0.page(url, `${COUNT_INIT};${COVERAGE_INIT};${init}`), close: () => b0.close() }; // every page traces where its controls come from (D99)
+const b = { page: (url: string, init = "") => b0.page(url, `${COUNT_INIT};${COVERAGE_INIT};${EVENTS_INIT};${init}`), close: () => b0.close() }; // every page traces where its controls come from (D99)
 // D99: every control the page can show, and the shots each one was seen in (visible and enabled)
 let covEntries: CovEntry[] = []; const covSeen = new Map<string, string[]>();
 async function covNote(p: Page, shot: string) {

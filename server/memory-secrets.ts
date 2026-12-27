@@ -103,7 +103,8 @@ export function secretLines(text: string): Set<number> {
       const cs = cells(l); if (head?.some((k) => cs[k] && isValue(cs[k]))) out.add(i);
       if (!RULE.test(ls[i + 1] ?? "") && cs.some((c, k) => isName(c) && cs[k + 1] && isValue(cs[k + 1]))) out.add(i);
     } else head = null;
-    // a name alone, and its value on the next lines
+    // a name alone, and its value on the next lines; the last line of a key names it too, but what follows is no part of it
+    if (/-----END /.test(l)) continue;
     const t = seen(l).replace(/^[\s>#*+-]+|[*_`"']+|\s+$/g, ""), named = HAS.test(t) && !l.includes("|") && (/[:=]$/.test(t) || (t.split(/\s+/).length <= 5 && (HARDS.test(t) || /^\s*#/.test(l)))) && isName(t.replace(/[:=]$/, "")); if (!named) continue;
     for (let j = i + 1, n = 0; j < ls.length && n < 12; j++) {
       const v = ls[j].replace(/^[\s>*+-]+|^\s*\d+[.)]\s+/, "").trim(); if (!v || /^(```|~~~)/.test(v)) continue;
