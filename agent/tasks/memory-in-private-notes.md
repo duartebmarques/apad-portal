@@ -1,7 +1,7 @@
 # Task: Claude's own memory writes into the private notes
 Goal: what a session learns is there on each of the user's devices, by the ability Claude Code already has; no copy of it is made anywhere, nothing has to be triggered.
 Owner: coordinator
-State: open
+State: done
 Done-when:
 - with private notes on, each session APAD starts in a project gets `autoMemoryDirectory` = `<project>/agent/private/memory` with APAD's `--settings`; a worktree gets the folder of its main checkout; the notes' sync carries it as any note, checked for keys and passwords
 - what the old folder of a project holds is brought over once (the old one is left as it is), the user is told in one line
@@ -22,6 +22,7 @@ Log:
 - 2026-12-26 after a second review: the notes begin no longer anew for another GitHub account, the yes to it covers Claude's memory and names it; the files to be copied are listed before (See them); two memories begun apart have one index with the lines of both; 227 ways to write a password or PIN found, 7 of 215 harmless lines held back. Each new check was seen to fail without its change.
 - 2026-12-26 after a third review: Leave it out also holds what is under `memory/` already, whoever wrote it; two indexes begun apart become one only with exactly the same headings. Each new check was seen to fail without its change; 2,000 pairs of indexes made at random.
 - 2026-12-26 after a fourth review: what was recorded in the notes before Leave it out stays in their history and goes where they go, also to another account on its yes; the answer, the question for that account, D101 (m) and D138 say so. Making the last commit anew without `memory/` was tried and went: deleted notes came back and changed ones were there twice. Both cases of the review are checks, seen to fail with it. Passed: phases notes-memory, notes-both, notes-guards, notes-ended, notes-portal, notes-sync, safety, rules, leak, release, r10 and `ui-check-notes --devices`. Not tried: Windows, the real Claude Code with these changes.
+- 2026-12-27 done: released with v1.4.0. Not tried: between two real devices, and with the real Claude Code on Windows (agent/STATUS.md, Not verified).
 - Answer: changed, only the doubtful lines of the index stay behind at the copy; at a sync the whole index waits.
 - Answer: changed, the notes do not begin anew for another account: the question for that account names the memory, and the notes keep one history.
 - Answer: kept, because a yes to private notes covers the memory, told once with a way to leave it out (D101 m): the 15 minutes begin when the line has stood on the screen.

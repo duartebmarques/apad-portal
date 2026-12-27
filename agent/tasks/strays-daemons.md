@@ -1,4 +1,4 @@
-# Task: a server that detached itself is found at wrap-up, and stopped instead of defended
+# Task: leftover servers are found and stopped when a session ends
 Goal: no session says "nothing is running" while a server that one of its commands started is still up, and no agent argues for leaving one open without a named need.
 Owner: coordinator
 State: open
