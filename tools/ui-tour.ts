@@ -17,7 +17,8 @@ import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type Co
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
-import { HOMES, SCREEN, STAGE_INIT, staged } from "./ui-panel-states";
+import { HOMES, SCREEN, session, STAGE_INIT, staged, works } from "./ui-panel-states";
+import { NOTES_FIX } from "../server/say";
 import { LONG, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { COMPUTER_ROWS, HEALTHY_ROWS, NOT_HEALTHY, PICTURE_CAP, PICTURE_DIR, PICTURES, SAMPLE_PROJECTS, SAMPLE_SCREEN } from "./pictures";
 import { EVENTS_INIT, panelLost, barSays, openSession, pageSays, pressPage, openPageMenu, closeSmallMenu, pressPanelButton, panelIsOpen, openPanel, closePanel, showPanel, hidePanel, askAgain, sessionRows, under, openSessionRow, pressAct, showPast, hidePast, pressNewProject, usageFoot, usageNear, openProjectPage, openProjectSettings, PROJECT_DIALOG, projectDialogOpen, closeProject, EARLIER_MORE, menuButton, openMenu, MENU_ENTRIES, openMenuPage, ruleOf, undoRuleOf, seeRuleOf, undoAllRules, undoneSays, rulesNotices, openUsage, usageDialog, askUsageAgain, pressHaveOne, pressAddProject, ruleState, ruleButton, openRuleOf, openWork, projectRows } from "./ui-panel";
@@ -337,6 +338,8 @@ async function notesTour(p: Page) {
     ["held", "two projects that wait as a whole: another device's version of a file that is left out here, and a sync that failed; each says that nothing is lost", at(STATES.held, ["list"])],
     ["held-open", "the project that waits as a whole, opened: one button solves it in a new session of that project", at(STATES.held, ["list", `row:${W}`])],
     ["failed-open", "the project whose last sync failed, opened: the same button", at(STATES.held, ["list", "row:/sample/apad"])],
+    ["held-working", "the same project while the session that solves it runs: the button opens that one", async (pg) => { await at(STATES.held, ["list", `row:${W}`])(pg); // the page is told of such a session, as the server does
+      await pg.ev(`window.__events.onmessage({data:${J(J({ type: "sessions", sessions: [session("website", null, works(1), { path: W, workTask: NOTES_FIX })] }))}}); 1`); await pg.waitFor(`/^Open the session/.test((${byKey(`fix:${W}`)}||{}).textContent||'')`); }],
     ["cannot", "projects that cannot sync (a notes folder that is no ordinary folder; notes that would become part of the project), each with its reason and nothing to press", at(STATES.cannot, ["list"])],
     ["many", "14 projects: how many are in sync, no project's name", at(STATES.many)],
     ["many-list", "the list of 14 projects opened, two with a very long name, with a search field", at(STATES.many, ["list"])],
@@ -346,7 +349,7 @@ async function notesTour(p: Page) {
     ["error", "APAD does not answer while the page loads: the error and Try again only", async (pg) => { await at(STATES.on)(pg); await pg.ev(`(()=>{window.__notes.fail=true;document.getElementById('nav-notes-go').click();return 1})()`); await pg.waitFor(`!document.getElementById('notes-err').hidden`); }],
   ];
   try {
-    for (const [name, what, prep] of shots) await shoot(p, `menu-notes-${name}`, `${menu}: ${what}`, prep, PAGES);
+    for (const [name, what, prep] of shots) { await shoot(p, `menu-notes-${name}`, `${menu}: ${what}`, prep, PAGES); if (name === "held-working") await p.ev(`window.apad.refresh().then(() => 1)`); } // the real sessions again
     const card = (st: NotesState, o: Parameters<typeof safetyFor>[1] = {}) => async (pg: Page) => { await at(st, ["on"], { safety: safetyFor("ann", o) })(pg); await pg.waitFor(`document.getElementById('safe').open`); };
     await shoot(p, "notes-card", `${menu} → Turn on private notes…: the card of "Keep my work safe", for the notes alone (D138)`, card(STATES.off));
     await shoot(p, "notes-card-again", `${menu}, turned off after use → Turn on private notes…: the card also says that what was made meanwhile is included and which project stays stopped`, card(STATES.offagain, { earlier: true, stopped: [{ name: "notes-app", path: "/sample/notes-app" }] }));

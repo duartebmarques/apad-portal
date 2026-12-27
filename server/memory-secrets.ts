@@ -115,12 +115,14 @@ export function secretLines(text: string): Set<number> {
   }
   return out;
 }
-/** Lines (from 1) where a secret was found, in order, a private key with all of its lines: only its first one is known by its form. */
+/** A line as a key has it between its first and its last: one run of its letters, also quoted or behind a comment sign, an empty line or one of its headers. */
+const KEY_BODY = /^\W*(?:[A-Za-z0-9+\/=]+\W*)?$|^\W*(?:Proc-Type|DEK-Info|Version|Comment): /;
+/** Lines (from 1) where a secret was found, in order, a private key with all of its lines: only its first one is known by its form. A text that only names that form goes on in sentences: they are no key. */
 export function wholeKeys(lines: string[], found: Iterable<number>): number[] {
   const out = new Set(found); for (const n of [...out]) {
     if (!/-----BEGIN [^-]*PRIVATE KEY/.test(lines[n - 1] ?? "") || /-----END /.test(lines[n - 1])) continue;
     const end = lines.findIndex((l, i) => i >= n && /-----END /.test(l)); let last = end + 1; if (end < 0) for (last = n; lines[last]?.trim(); ) last++;
-    for (let i = n + 1; i <= last; i++) out.add(i);
+    for (let i = n + 1; i <= last && (KEY_BODY.test(lines[i - 1]) || i === end + 1); i++) out.add(i);
   }
   return [...out].sort((a, b) => a - b);
 }
