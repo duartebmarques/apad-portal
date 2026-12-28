@@ -3588,7 +3588,7 @@ async function gitCheckPhase() {
   const [sp, sl, sd, sn, sb] = [await gc.check(plain), await gc.check(loc), await gc.check(det), await gc.check(b), await gc.check(a)];
   rmSync(join(busyGd, "MERGE_HEAD"));
   check("git check: not a git folder / history only here / not on a branch / a branch not linked to the server / a merge in progress — each said in plain words, only the last three with a chip (D96)",
-    sp.state === "not-git" && sp.short === "" && sl.state === "no-remote" && sl.short === "" && sd.state === "detached" && sn.state === "no-upstream" && /not linked/.test(sn.text) && sb.state === "busy" && /A merge is in progress/.test(sb.text),
+    sp.state === "not-git" && sp.short === "" && sl.state === "no-remote" && sl.short === "" && sd.state === "detached" && sn.state === "no-upstream" && /not linked/.test(sn.text) && sb.state === "busy" && /^A merge was begun in this folder and is not finished yet\./.test(sb.text) && !/alone/.test(sb.text),
     JSON.stringify([sp.state, sl.state, sd.state, sn.state, sb.state, sb.text]));
   // a server that cannot be reached: said, the counts as of the last fetch, never a prompt, back within the time limit
   G(b, "checkout", "-q", "main");

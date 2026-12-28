@@ -2,7 +2,7 @@
 // words them for a session and starts it, or shows the one that is at it already. The page sends only the kind and the folder, never the
 // words. A state that names a problem carries `fix`: the id of its kind, which is also what its session is told by (`workTask`). The
 // problem is gone when the module that found it finds nothing more, never because a session says so.
-import { BOARD_FIX, CHECKS_FIX, fixBoard, fixChecks, fixFolder, fixGit, fixHistory, fixNotes, fixNotesOut, fixRulesFile, fixTest, fixTwo, GIT_FIX, HISTORY_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, RULES_FIX, SETTINGS_FIX, STAMP_FIX, TEST_FIX, TWO_FIX, fixSettings, fixStamp, type BoardFacts, type ChecksFacts, type FolderFacts, type GitFacts, type HistoryFacts, type NotesOutFacts, type RulesFacts, type SettingsFacts, type StampFacts, type TestFacts, type TwoFacts } from "./say";
+import { BOARD_FIX, CHECKS_FIX, fixBoard, fixChecks, fixFolder, fixGit, fixHistory, fixNotes, fixNotesOut, fixRulesFile, fixTest, fixTwo, GIT_FIX, HISTORY_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, RULES_FIX, SETTINGS_FIX, STAMP_FIX, TEST_FIX, TWO_FIX, fixSettings, fixStamp, type BoardFacts, type ChecksFacts, type FolderFacts, type GitFacts, type HistoryFacts, type NotesOutFacts, type Others, type RulesFacts, type SettingsFacts, type StampFacts, type TestFacts, type TwoFacts } from "./say";
 import type { NotesPortal } from "./notes-portal";
 import type { Session, SessionManager } from "./sessions";
 import { samePath } from "./paths";
@@ -17,8 +17,10 @@ export interface Kind<F = any> {
   place(at: string | null): Place | null;
   /** the facts of this moment; null = nothing to solve. Refuses with an error that has a `status` */
   look(p: Place): Promise<F | null>;
-  /** the first message (server/say.ts, at most SAY_MAX); `busy`: APAD knows of a session that works in this folder right now */
-  say(f: F, busy: boolean): string;
+  /** the first message (server/say.ts, at most SAY_MAX); `o`: the other sessions APAD knows of in this folder */
+  say(f: F, o: Others): string;
+  /** Claude Code itself asks before each step, whatever the user's mode is: for what rewrites or could show what cannot be had back */
+  asks?: boolean;
   /** in no project: its session runs in APAD's work folder, as a special one of its own (mode `fix`), with these options of Claude Code */
   options?: string[];
   /** no session can solve it: APAD does it by itself and tells what; null = a session can, "" = nothing left */
@@ -31,9 +33,11 @@ export interface Kind<F = any> {
 /** Where a kind gets its facts, and who looks anew after its session. */
 interface Source<F> { look: (path: string) => Promise<F | null>; after: (path: string) => void }
 export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved" | "leftOut" | "folder" | "lookAgain">; /** a project of the user's list */ project: (at: string) => Place | null; git: Source<GitFacts>; test: Source<TestFacts>; history: Source<HistoryFacts>; board: Source<BoardFacts>; two: Source<TwoFacts>; rules: Source<RulesFacts>; checks: Source<ChecksFacts>; stamp: Source<StampFacts>; claude: { work: () => string; look: () => Promise<SettingsFacts | null>; own: () => Promise<string | null>; after: () => void } }
+/** Without it a session runs in the mode the user has, which can be one that asks nothing. */
+const ASKS = ["--permission-mode", "default"];
 type NotesFacts = NonNullable<Awaited<ReturnType<NotesPortal["problems"]>>>;
 /** A problem of a project. Nothing left: whoever still shows it looks anew too. */
-const ofProject = <F>(d: Parts, id: string, label: string, of: Source<F>, say: Kind<F>["say"]): Kind<F> => ({ id, label, say, place: (at) => (at === null ? null : d.project(at)),
+const ofProject = <F>(d: Parts, id: string, label: string, of: Source<F>, say: Kind<F>["say"], asks?: boolean): Kind<F> => ({ id, label, say, asks, place: (at) => (at === null ? null : d.project(at)),
   look: async (p) => { const f = await of.look(p.path); if (!f) of.after(p.path); return f; }, after: (p) => of.after(p.path) });
 export const kinds = (d: Parts): Kind[] => [
   { id: NOTES_FIX, label: "Fix private notes", place: (at) => (at === null ? null : d.notes.home(at)), look: (p) => d.notes.problems(p), say: (f) => fixNotes(f.wrong), told: (p, f) => d.notes.mending(p.path, f), after: (p, turn) => d.notes.solved(p.path, turn) } satisfies Kind<NotesFacts>,
@@ -41,19 +45,19 @@ export const kinds = (d: Parts): Kind[] => [
   { id: NOTES_FOLDER, label: "Fix the notes folder", place: (at) => (at === null ? null : d.notes.home(at)), look: (p) => d.notes.folder(p), say: fixFolder, after: (p) => d.notes.lookAgain(p.path) } satisfies Kind<FolderFacts>,
   ofProject(d, GIT_FIX, "Fix the project's history", d.git, fixGit),
   ofProject(d, TEST_FIX, "Fix the self-test", d.test, fixTest),
-  ofProject(d, HISTORY_FIX, "Fix the private copy", d.history, fixHistory),
+  ofProject(d, HISTORY_FIX, "Fix the private copy", d.history, fixHistory, true),
   ofProject(d, BOARD_FIX, "Fix the Work page", d.board, fixBoard),
   ofProject(d, TWO_FIX, "Join what two devices changed", d.two, fixTwo),
   ofProject(d, RULES_FIX, "Fix the project's rules files", d.rules, fixRulesFile),
   ofProject(d, CHECKS_FIX, "Fix the safety checks", d.checks, fixChecks),
   ofProject(d, STAMP_FIX, "Make room for the playbook", d.stamp, fixStamp),
   // without the user's own settings Claude Code does not stop at its question about them; and it asks before each step, as their file can hold keys
-  { id: SETTINGS_FIX, label: "Fix Claude Code's settings", place: (at) => (at === null ? { path: d.claude.work(), name: "Fix Claude Code's settings" } : null), look: async () => { const f = await d.claude.look(); if (!f) d.claude.after(); return f; }, say: (f) => fixSettings(f),
-    options: ["--setting-sources", "project,local", "--permission-mode", "default"], own: () => d.claude.own(), after: () => d.claude.after() } satisfies Kind<SettingsFacts>,
+  { id: SETTINGS_FIX, label: "Fix Claude Code's settings", place: (at) => (at === null ? { path: d.claude.work(), name: "Fix Claude Code's settings" } : null), look: async () => { const f = await d.claude.look(); if (!f) d.claude.after(); return f; }, say: fixSettings, asks: true,
+    options: ["--setting-sources", "project,local"], own: () => d.claude.own(), after: () => d.claude.after() } satisfies Kind<SettingsFacts>,
 ];
 
 interface Deps {
-  kinds: Kind[]; sessions: Pick<SessionManager, "create" | "special" | "turnBusy"> & { sessions: ReadonlyMap<string, Session> }; safe: boolean;
+  kinds: Kind[]; sessions: Pick<SessionManager, "create" | "special" | "others"> & { sessions: ReadonlyMap<string, Session> }; safe: boolean;
   /** what looks like a key, or is a saved one, taken out of a message */ hide: (t: string) => string;
   /** what goes before a session starts in a project (its rules files, D124) */ ready: (p: Place) => Promise<unknown>;
 }
@@ -64,7 +68,7 @@ export class Fixes {
   private byId: Map<string, Kind>;
   constructor(private d: Deps) { this.byId = new Map(d.kinds.map((k) => [k.id, k])); }
   /** What the session is told of these facts. */
-  message(k: Kind, f: unknown, busy = false): string { return this.d.hide(k.say(f, busy)); }
+  message(k: Kind, f: unknown, o: Others): string { return this.d.hide(k.say(f, o)); }
   /** The newest session that solves this there. */
   private at(id: string, path: string): Session | undefined {
     return [...this.d.sessions.sessions.values()].filter((s) => s.running && s.meta.workTask === id && samePath(s.meta.path, path)).reduce<Session | undefined>((a, s) => (a && a.meta.startedAt > s.meta.startedAt ? a : s), undefined);
@@ -85,7 +89,8 @@ export class Fixes {
     const did = await k.own?.(f) ?? null; if (did !== null) { k.after?.(p, false); return did ? { status: 200, body: { done: did } } : solved; }
     // nothing is awaited from here to the start: two pages that press at once get one session
     const there = this.shown(k.id, p.path, b.again); if (there) return { status: 200, body: { session: there.info(), created: false } };
-    const s = k.options ? this.d.sessions.special("fix", p.path, k.label, [this.message(k, f), "@SETTINGS", "--session-id", "@SESSION_ID", ...k.options], b.cols, b.rows, k.id)[0] : this.d.sessions.create({ path: p.path, name: p.name, cols: b.cols, rows: b.rows, mode: "new", label: k.label, say: this.message(k, f, !!this.d.sessions.turnBusy(p.path)), workTask: k.id });
+    const say = this.message(k, f, this.d.sessions.others(p.path)), extra = k.asks ? ASKS : [];
+    const s = k.options ? this.d.sessions.special("fix", p.path, k.label, [say, "@SETTINGS", "--session-id", "@SESSION_ID", ...k.options, ...extra], b.cols, b.rows, k.id)[0] : this.d.sessions.create({ path: p.path, name: p.name, cols: b.cols, rows: b.rows, mode: "new", label: k.label, say, extra, workTask: k.id });
     k.told?.(p, f); return { status: 201, body: { session: s.info(), created: true } };
   }
   /** A session ended a turn (`turn`), or itself. */

@@ -41,7 +41,7 @@ const argvAt = (d: any) => join(base, d.name, "session.json"), argvOf = async (d
 /** a session is ended, and is known to be */
 const ends = async (d: any, id: string) => { const h = { authorization: `Bearer ${d.s.token}`, origin: d.s.base, "content-type": "application/json" }; await fetch(`${d.s.base}/api/sessions/${id}/kill`, { method: "POST", headers: h, body: "{}" }); await until(async () => !((await (await fetch(`${d.s.base}/api/sessions`, { headers: h })).json()) as any).sessions.find((x: any) => x.id === id)?.running); };
 /** the same press without a server: what `q` finds in the project, and what its session would be told */
-const pressed = async (q: any, project: string) => { let say = ""; const s = { id: "s", running: true, meta: {}, info: () => ({ id: "s" }) }, r = await new Fixes({ kinds: kinds({ notes: q }), sessions: { sessions: new Map(), create: (o: any) => { say = o.say; return s; }, turnBusy: () => null } as any, safe: false, hide: (t) => t, ready: async () => {} }).press({ kind: NOTES_FIX, project }); return { ...r, say }; };
+const pressed = async (q: any, project: string) => { let say = ""; const s = { id: "s", running: true, meta: {}, info: () => ({ id: "s" }) }, r = await new Fixes({ kinds: kinds({ notes: q }), sessions: { sessions: new Map(), create: (o: any) => { say = o.say; return s; }, others: () => ({ open: 0, busy: false }) } as any, safe: false, hide: (t) => t, ready: async () => {} }).press({ kind: NOTES_FIX, project }); return { ...r, say }; };
 const N = await import("../server/notes"), D = await import("../server/notes-devices");
 
 
@@ -217,7 +217,7 @@ try {
   check("a sync that did nothing is shown as waiting with the reason, never as synced", u4?.state === "waiting" && /not on the branch/.test(u4.stuck?.message) && u5?.state === "synced", `${J(u4)} ${J(u5)}`);
   // ---- agent/private is a repository of the user's own ----
   const own = project(desk.root, "own-repo", "https://github.com/ann/own-repo.git"); put(notesOf(own), { "mine.md": "mine\n" }); G(notesOf(own), "init", "-q"); G(notesOf(own), "add", "-A"); G(notesOf(own), "commit", "-q", "-m", "mine"); const u6 = row(await synced(desk), "own-repo");
-  check("a project whose agent/private is a git repository of something else is listed with that reason", u6?.state === "cannot" && u6.group === "out" && /^not sent: its notes folder has a history or settings that APAD did not make, so APAD leaves it alone/.test(u6.text), J(u6));
+  check("a project whose agent/private is a git repository of something else is listed with that reason", u6?.state === "cannot" && u6.group === "out" && /^not sent: its notes folder has a history or settings that APAD did not make$/.test(u6.text), J(u6));
   { // one without a commit, of the user's own; and one APAD was ended in while it made it
     const at = join(base, "Fresh"), empty = project(at, "own-empty", "https://github.com/ann/own-empty.git"), begun = project(at, "begun", "https://github.com/ann/begun.git"), of = [{ path: empty, name: "own-empty" }, { path: begun, name: "begun" }], X = "https://example.invalid/mine.git"; for (const p of [empty, begun]) put(notesOf(p), { "n.md": "n\n" });
     G(notesOf(empty), "init", "-q", "-b", "main"); G(notesOf(empty), "remote", "add", "origin", X); mkdirSync(join(notesOf(begun), ".git")); const cfg = () => read(join(notesOf(empty), ".git", "config")), c0 = cfg(), files = () => J(readdirSync(notesOf(empty)).sort()), f0 = files();

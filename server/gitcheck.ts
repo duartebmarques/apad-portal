@@ -87,11 +87,11 @@ export function words(s: GitState): { text: string; short: string } {
     case "no-remote": return { text: `This project's history is only on this computer (no git server is set up for it).${dirty}${sub}`, short: "" };
     case "detached": return { text: `Not on a branch (a fixed version is checked out), so APAD cannot compare it with a server.${dirty}${sub}`, short: "git ?" };
     case "no-upstream": return { text: `The branch ${s.branch} is not linked to a branch on a server, so APAD cannot compare it.${dirty}${sub}`, short: "git ?" };
-    case "busy": return { text: `${s.busy![0].toUpperCase()}${s.busy!.slice(1)} is in progress in this folder; APAD leaves it alone.${dirty}`, short: "git …" };
+    case "busy": return { text: `${s.busy![0].toUpperCase()}${s.busy!.slice(1)} ${wrong(s) ? "was begun in this folder and is not finished yet." : "is in progress in this folder; APAD leaves it alone."}${dirty}`, short: "git …" };
     case "gone": return { text: `The branch ${up.slice(rem.length + 1)} no longer exists on ${rem} (it was deleted there), so this folder's ${s.branch} has nothing to compare with.${dirty}${sub}`, short: "git ?" };
     case "up-to-date": return { text: `${lead}${lead ? "u" : "U"}p to date with ${up}${lead ? "" : ` (checked ${ago(s.fetchedAt ?? s.at)})`}.${dirty}${sub}${moved}`, short: s.reach ? "git ?" : "✓ git" };
     case "behind": return { text: `${lead}${up} has ${plural(s.behind, "newer commit")} not in this folder${latest}.${dirty}${sub}${s.canUpdate ? "" : s.dirty ? " Get newer code is offered once the changes here are committed (or set aside)." : ""}${moved}`, short: `↓${s.behind}` };
-    case "ahead": return { text: `${lead}${plural(s.ahead, "commit")} here ${s.ahead === 1 ? "is" : "are"} not on ${up} yet.${dirty}${sub}${moved}`, short: `↑${s.ahead}` };
+    case "ahead": return { text: `${lead}${plural(s.ahead, "commit")} here ${s.ahead === 1 ? "is" : "are"} not on ${up} yet. That is no problem: ${s.ahead === 1 ? "it is" : "they are"} saved on this computer until ${s.ahead === 1 ? "it is" : "they are"} sent there.${dirty}${sub}${moved}`, short: `↑${s.ahead}` };
     case "diverged": return { text: `${lead}${lead ? "this" : "This"} folder and ${up} both have new commits (${s.ahead} here, ${s.behind} there${latest}): they need to be combined.${dirty}${sub}${moved}`, short: `↓${s.behind}↑${s.ahead}` };
   }
 }

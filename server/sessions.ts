@@ -16,7 +16,7 @@ import { apadPython } from "./python";
 import type { Config } from "./config";
 import { APAD_DIR, splitCommand } from "./config";
 import { checkWrite, ensureWork, isApadFolder } from "./layout";
-import { OWN_TASK } from "./say";
+import { OWN_TASK, type Others } from "./say";
 import { inside, key, permPath, plainText, real, samePath } from "./paths";
 
 export const HELPER_OPENING = "Hi! Please help me set up APAD (the setup helper flow).";
@@ -1145,16 +1145,20 @@ export class SessionManager {
    *  (D131: also after an end that was held back, whose mark is there too), and it printed within the last
    *  2 minutes. Its name, or null. A turn waiting longer than that on a question counts as not running. */
   turnBusy(dir: string): string | null {
-    const d = real(dir) ?? dir, now = Date.now();
-    for (const s of this.sessions.values()) {
-      if (!s.running || s.meta.mode === "task") continue;
-      const p = real(s.meta.path) ?? s.meta.path;
-      if (!(samePath(p, d) || inside(p, d))) continue;
+    const now = Date.now();
+    for (const s of this.openIn(dir)) {
       let done = 0; try { done = Number(readFileSync(this.usage.doneFile(s.id), "utf8").trim()) || 0; } catch {}
       if ((s.lastEnterAt > done || s.turn?.s === "work" || s.turn?.s === "ask") && now - s.lastOutAt < 120_000) return s.name;
     }
     return null;
   }
+  /** The running Claude Code sessions of `dir` or a folder in it. */
+  private openIn(dir: string): Session[] {
+    const d = real(dir) ?? dir;
+    return [...this.sessions.values()].filter((s) => { if (!s.running || s.meta.mode === "task") return false; const p = real(s.meta.path) ?? s.meta.path; return samePath(p, d) || inside(p, d); });
+  }
+  /** What a session that is about to start in `dir` is told of the others there. */
+  others(dir: string): Others { return { open: this.openIn(dir).length, busy: !!this.turnBusy(dir) }; }
 
   /** D111: the running sessions whose Claude Code finished a turn since the last call, with when. `goesOn`: it is
    *  not finished, helpers work on or one of them asks, teammates left out (D131 g; the hook writes the turn's mark before this one), or a hook held
