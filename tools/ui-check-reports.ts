@@ -2,7 +2,7 @@
 // does, against a real server whose GitHub is the local stand-in (tools/github-standin.ts; APAD_NO_FETCH is set, so
 // nothing reaches the real one). The server's journal is seeded with faults of each kind (ready, security, waiting for
 // a repeat, not APAD's) before it starts.
-//  privacy: nothing reaches GitHub while reports are off, nor after Ask me each time until the user opened a report to
+//  privacy: nothing reaches GitHub while reports are off, nor after Turn on problem reports until the user opened a report to
 //           post it (then only whose sign-in it is); the page asks /api/reports/send only from a shown report's one leading button.
 //  text:    the preview is word for word what the stand-in GitHub receives (an issue, a comment, and a private report);
 //           a text that changed after it was shown (409 changed) is shown again with a note, and posted only after a
@@ -127,8 +127,8 @@ setInterval(() => {}, 1000);
     const pvOff = await p.waitFor(`document.querySelector('${rowSel(sigReady, "rep-pv-body")}')`, 5000);
     const shownOff = String(await p.ev(`document.querySelector('${rowSel(sigReady, "rep-pv-body")}').textContent`)), srvPv = (await call("GET", `/api/reports/preview?sig=${sigReady}`)).j;
     const offButtons = Number(await p.ev(`document.querySelectorAll('#reports-sec .rep-pv-send, #reports-sec .rep-pv-alt').length`));
-    check("problem reports page, off (the default): the consent card shows the consent text word for word (in labelled groups, none ending in a dangling colon, public and under your GitHub name emphasised); that APAD posts none of these unless the user does stands once under the heading, and an entry has a word of its own only where it differs; with Ask me each time (first) · Not now and no automatic choice; every row can be looked at, none can be sent; its text is the server's; nothing reached GitHub",
-      listed && off.card && off.text === CONSENT && off.dangling === 0 && off.labels.join('|') === "Public|In a report|Never in a report|Who can see it|Your control" && off.once === "APAD posts none of these unless you open one and post it." && off.strong.join('|') === 'public|under your GitHub name' && off.badges.filter((t) => !/Not caused by APAD/.test(t)).every((t) => t === "" || t === "Stays on this computer") && off.badges.filter((t) => !t).length === 9 && off.buttons.join("|") === "Ask me each time*|Not now" && off.sends === 0 && off.shows === 11 && !off.on && !off.stop && pvOff && shownOff === srvPv?.body && offButtons === 0 && ghCalls() === 0 && (await calls("/api/reports/send")) === 0,
+    check("problem reports page, off (the default): the consent card shows the consent text word for word (in labelled groups, none ending in a dangling colon, public and under your GitHub name emphasised); that APAD posts none of these unless the user does stands once under the heading, and an entry has a word of its own only where it differs; with Turn on problem reports (first) · Not now and no automatic choice; every row can be looked at, none can be sent; its text is the server's; nothing reached GitHub",
+      listed && off.card && off.text === CONSENT && off.dangling === 0 && off.labels.join('|') === "Public|In a report|Never in a report|Who can see it|Your control" && off.once === "APAD posts none of these unless you open one and post it." && off.strong.join('|') === 'public|under your GitHub name' && off.badges.filter((t) => !/Not caused by APAD/.test(t)).every((t) => t === "" || t === "Stays on this computer") && off.badges.filter((t) => !t).length === 9 && off.buttons.join("|") === "Turn on problem reports*|Not now" && off.sends === 0 && off.shows === 11 && !off.on && !off.stop && pvOff && shownOff === srvPv?.body && offButtons === 0 && ghCalls() === 0 && (await calls("/api/reports/send")) === 0,
       JSON.stringify({ listed, off, pvOff, same: shownOff === srvPv?.body, offButtons, gh: gh.seen.map((x) => x.path) }));
     const noClose = !(await p.ev(`!!document.querySelector('#reports-sec .rep-pv-close')`)), hide = [await p.ev(`document.querySelector('${rowSel(sigReady, "rep-line")}').getAttribute('aria-expanded')`), /Hide/.test(await text(rowSel(sigReady, "rep-line")))];
     await clickIn(rowSel(sigReady, "rep-line")); await Bun.sleep(200);
@@ -159,7 +159,7 @@ setInterval(() => {}, 1000);
     await shot(p, "reports-off");
     await p.ev(`(()=>{document.getElementById('rep-turnon').click();return 1})()`); await Bun.sleep(200);
     const back = JSON.parse(String(await p.ev(`JSON.stringify({ card: !document.getElementById('rep-optin').hidden, focus: document.activeElement && document.activeElement.id })`)));
-    check("problem reports page: Not now keeps them off and leaves the way to turn them on (focus on it); Turn on shows the choice again (focus on Ask me each time)",
+    check("problem reports page: Not now keeps them off and leaves the way to turn them on (focus on it); Turn on shows the choice again (focus on Turn on problem reports)",
       !nn.card && nn.line && nn.focus === "rep-turnon" && back.card && back.focus === "rep-ask", JSON.stringify({ nn, back }));
 
     // ---- off, and the user asks for one report (D123 l): shown with everything the yes needs; no Enter but one on
@@ -217,7 +217,7 @@ setInterval(() => {}, 1000);
       /your disk is full/.test(env1[0]) && env1[1] === "Show me the report" && env2 && /your disk is full/.test(env3) && env4 && env5 && n2 === n1 + 1 && gh.issues.length === n2, JSON.stringify({ env1, env2, env3, env4, env5, n1, n2 }));
     const base1 = { send: await calls("/api/reports/send"), posts: posts(), issues: gh.issues.length };
 
-    // ---- Ask me each time: still nothing to GitHub; Send only on rows of APAD's that are ready ----
+    // ---- Turn on problem reports: still nothing to GitHub; Send only on rows of APAD's that are ready ----
     await p.ev(`(()=>{document.getElementById('rep-ask').click();return 1})()`);
     const asked = await p.waitFor(`!document.getElementById('rep-on').hidden && /^Problem reports are on\\. You see each report, and it is posted only when you press the button for it\\.$/.test(document.getElementById('rep-state').textContent) && !document.querySelector('#reports-sec input[type=radio], #rep-auto') && document.querySelector('${rowSel(sigReady, "rep-send")}')`, 5000);
     const ask = JSON.parse(String(await p.ev(`JSON.stringify({ focus: document.activeElement && document.activeElement.id, signin: document.getElementById('rep-signin').textContent, elig: document.getElementById('rep-elig').textContent,
@@ -226,7 +226,7 @@ setInterval(() => {}, 1000);
       envDismiss: !!document.querySelector('${rowSel(sigEnv, "rep-send")}') })`)));
     const mode = (await call("GET", "/api/reports")).j;
     await shot(p, "reports-ask");
-    check("problem reports page: Ask me each time turns them on in ask mode (focus on the line that says so; there is no other mode to choose); the sign-in line names the saved token; Send… on the ready rows of APAD only (not the one seen once, not this computer's), whose state is Review and post; the security row says it goes privately; still nothing was posted",
+    check("problem reports page: Turn on problem reports turns them on in ask mode (focus on the line that says so; there is no other mode to choose); the sign-in line names the saved token; Send… on the ready rows of APAD only (not the one seen once, not this computer's), whose state is Review and post; the security row says it goes privately; still nothing was posted",
       asked && mode?.mode === "ask" && ask.focus === "rep-state" && /posted under your GitHub account/.test(ask.signin) && !/token/i.test(ask.signin) && ask.send.length === 7 && ask.send.includes(sigHang) && !ask.send.includes(sigStays) && mode.consent.agreed === CONSENT_TEXT && ask.send.includes(sigLink) && ask.send.includes(sigReady) && ask.send.includes(sigSec)
         && ask.states.every((t: string) => /^Review and (post|send privately)$/.test(t)) && ask.sec === "Review and send privately" && !ask.envDismiss && posts() === base1.posts && (await calls("/api/reports/send")) === base1.send,
       JSON.stringify({ asked, mode: mode?.mode, ask }));
