@@ -1,6 +1,6 @@
 name: pr
 # Runs by itself on every pull request and every push to main: the leak guard over the tracked files and the new
-# commits (Linux), then the selftest on Linux and Windows, the ui-tour's coverage check (Linux) and the ui-tour on Windows. Read-only token, no secrets, never pull_request_target;
+# commits (Linux), then the selftest and the double-click path (launch-test) on Linux and Windows, the ui-tour's coverage check (Linux) and the ui-tour on Windows. Read-only token, no secrets, never pull_request_target;
 # nothing from the pull request (title, branch name, body) is ever placed in a run line. The full ci.yml and
 # leak.yml stay started by hand.
 on:
@@ -148,6 +148,39 @@ jobs:
           path: |
             ${{ runner.temp }}/uicheck.log
             ${{ runner.temp }}/uicheck
+          if-no-files-found: ignore
+          retention-days: 7
+  launch-test: # the double-click path; Windows runs it in windows-suites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the playbook at the commit this branch points at (public)
+        shell: bash
+        run: for n in 1 2 3; do git submodule update --init --quiet && exit 0; sleep $((n * 5)); done; exit 1 # GitHub refuses some of many clones made at once (403)
+      - name: Bun (official installer)
+        run: |
+          curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: logs folder (uploaded when the job fails, DP15)
+        run: mkdir -p "$RUNNER_TEMP/logs"
+      - name: launch-test
+        shell: bash
+        run: bun tools/launch-test.ts -v 2>&1 | tee "$RUNNER_TEMP/logs/launch-test.log"
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        run: |
+          o="$(git status --porcelain --ignored --untracked-files=all)"
+          [ -z "$o" ] || { echo "$o"; exit 1; }
+      - name: its log (failed job only)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-launch-test
+          path: ${{ runner.temp }}/logs
           if-no-files-found: ignore
           retention-days: 7
   ui-coverage:

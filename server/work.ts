@@ -16,9 +16,11 @@ import { SECOND } from "./notes-start";
 import { commonDir, copiesOf, findGitDir, itself, lookUp, parseOpen } from "./place";
 import { mainBranch } from "./projects";
 import { hideName, hider, savedForms, type Mask } from "./hide";
+import { BOARD_FIX, TWO_FIX, type TwoFacts } from "./say";
 import { limit } from "./testswitch";
 import type { TurnState, TurnWhat } from "./turnmark";
 import { ASKS, bareTitle, breath, COLOUR, current, cut, FIXES, headingOf, joinRecords, LINES_MAX, look, nextOf, parseLive, parseRecord, RECORD_MAX, returns, sentenceOf, type Alive, type Away, type Live, type Rec, type Station, type Visit } from "./workrecord";
+import { flow, type Flow, type How } from "./recorder";
 
 export interface Card {
   kind: "task" | "session" | "idea" | "commit";
@@ -66,7 +68,7 @@ export interface Board {
   /** the groups, in the order of the work */
   planned: Card[]; progress: Card[]; done: Card[];
   /** what could not be read, a plain line each; `left`: nothing is wrong with it, there is only too much to show */
-  notes: { title: string | null; text: string; left?: true }[];
+  notes: { title: string | null; text: string; left?: true; /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string }[];
 }
 /** One task's path (D139 d). `id` of a smaller part that is a section of its file: `<task>#<number>`. */
 export interface Path {
@@ -191,7 +193,7 @@ export class Work {
         const v = file(`${state}/tasks/${n}.md`, (t) => parseTask(t, hide)); if (!v) return []; const there = v.got && stateOf(v.got);
         return [{ name: n, t: v.got, why: v.why, is: { id: nameOf(n), device: deviceOf(n), state: there, needs: there === "waiting" ? sentence(cut(v.got!.needs)) : null, differs: here === there ? null : { here, there } } }];
       }), t = oneOf(r.got, more), title = sentence(t?.title ?? "") || sentence(cut(nameOf(name).replace(/[-_]+/g, " ").trim())), both = more.length ? changedOnTwo(more.map((v) => (v.t === null ? `The version from ${v.is.device} ${v.why}` : v.is.differs ? `The version from ${v.is.device} ${SAYS[v.is.state!]}${here ? `, the other one ${SAYS[here]}` : ""}.` : ""))) : "";
-      if (both) notes.push({ title, text: both, ...(more.every((v) => v.t) && { left: true as const }) });
+      if (both) notes.push({ title, text: both, fix: TWO_FIX, ...(more.every((v) => v.t) && { left: true as const }) });
       if (t) titles.add(bare(t.head)); if (!r.got && t) notes.push({ title, text: `One version of this task ${r.why}` });
       if (t) { await add(name, t, "", t.at, r, more, both); continue; }
       notes.push({ title: sentence(cut(nameOf(name).replace(/[-_]+/g, " ").trim())), text: `This task ${r.why}` }); // what is recorded of it still shows
@@ -209,7 +211,7 @@ export class Work {
     const ideas = away ? null : file(`${state}/ideas/BACKLOG.md`, (t) => parseBacklog(t, hide)); if (ideas && !ideas.got) notes.push({ title: "The list of plans", text: `It ${ideas.why}` });
     for (const n of noted && ideas ? secondsOf(base, `${state}/ideas`, "BACKLOG") : []) {
       const v = file(`${state}/ideas/${n}.md`, (t) => parseBacklog(t, hide)), had = new Set(ideas!.got?.map((i) => i.text)), only = v?.got?.filter((i) => !had.has(i.text)).length ?? 0; if (!v) continue;
-      notes.push({ title: "The list of plans", text: changedOnTwo([!v.got ? `The version from ${deviceOf(n)} ${v.why}` : only ? `${count(only, "plan is", "plans are")} only in the version from ${deviceOf(n)} and not shown here.` : ""]), ...(v.got && { left: true as const }) });
+      notes.push({ title: "The list of plans", text: changedOnTwo([!v.got ? `The version from ${deviceOf(n)} ${v.why}` : only ? `${count(only, "plan is", "plans are")} only in the version from ${deviceOf(n)} and not shown here.` : ""]), fix: TWO_FIX, ...(v.got && { left: true as const }) });
     }
     for (const f of [kept.files, kept.marks]) for (const k of f.keys()) if (!live.has(k) && !pipe.names.has(k.slice(RECORD.length))) f.delete(k);
     for (const n of kept.live.keys()) if (!runs.has(n)) kept.live.delete(n);
@@ -226,8 +228,9 @@ export class Work {
     const b: Board = { line: "", empty: false, noted: k.noted, waiting: [], planned: [], progress: [], done: [], notes: [...k.notes] }, waits = (group: Card[], c: Card) => { b.waiting.push(c); group.push(c); };
     const blank = { id: null, more: null, at: null, day: false, session: null, by: null, steps: null } satisfies Partial<Card>;
     const held = new Set(k.tasks.filter((it) => it.now.state === "waiting" || !it.below.length).map((it) => it.now.session?.id)); // the task's own card leads to it (that of one whose smaller ones wait leads to those)
+    b.notes = b.notes.map((n) => (n.left || n.fix ? n : { ...n, fix: BOARD_FIX })); const boxes = [BOARD_FIX, TWO_FIX].filter((k) => b.notes.some((n) => n.fix === k)); // the page shows each as one box, which leads to its session too
     for (const s of open) {
-      if (s.id !== null && held.has(s.id)) continue; const t = s.turn, c = { ...blank, kind: "session" as const, id: s.id, session: s.id, title: cut(k.hide(s.title)) || "Session", at: t?.at ?? s.startedAt };
+      if (s.id !== null && (held.has(s.id) || (s.task && boxes.includes(s.task)))) continue; const t = s.turn, c = { ...blank, kind: "session" as const, id: s.id, session: s.id, title: cut(k.hide(s.title)) || "Session", at: t?.at ?? s.startedAt };
       if (t?.s === "ask") waits(b.progress, { ...c, state: "waiting", text: ASKED[t.what ?? "question"] });
       else if (t?.s === "work") b.progress.push({ ...c, state: "working", text: "APAD is working." });
       else b.progress.push({ ...c, state: "open", text: s.id === null ? "Open elsewhere on this computer." : !t ? "Open." : t.what === "error" ? "The work stopped because of an error." : t.s === "done" ? "The session has finished its answer." : "Idle." });
@@ -244,7 +247,7 @@ export class Work {
     if (sorted.length > IDEAS_MAX) b.notes.push({ title: null, text: `${count(sorted.length - IDEAS_MAX, "more plan is", "more plans are")} not shown.`, left: true });
     const newest = (x: Card, y: Card) => (y.at ?? 0) - (x.at ?? 0); b.done.sort(newest);
     for (const l of [b.waiting, b.progress]) l.sort((x, y) => Number(y.kind === "session") - Number(x.kind === "session") || newest(x, y)); // a session waits or works at this moment
-    const first = firstLine(b), busy = b.waiting.length > 0 || b.progress.length > 0; if (k.away && busy) b.notes.push({ title: null, text: NOT_HERE, left: true });
+    const first = firstLine(b, boxes.map((k) => ({ n: b.notes.filter((x) => x.fix === k).length, works: open.filter((s) => s.id !== null && s.task === k).reduce<Open | null>((a, s) => (a && (a.startedAt ?? 0) > (s.startedAt ?? 0) ? a : s), null)?.turn?.s === "work" }))), busy = b.waiting.length > 0 || b.progress.length > 0; if (k.away && busy) b.notes.push({ title: null, text: NOT_HERE, left: true });
     return { ...b, ...first, ...(k.away && { empty: false, ...(!busy && { line: NOT_HERE }) }) };
   }
 
@@ -254,11 +257,11 @@ export class Work {
     let it = only(id), step: Task["steps"][number] | null = null; const m = it ? null : /^(.+)#(\d{1,4})$/s.exec(id);
     if (m) { it = only(m[1]); step = it?.t?.steps.find((s) => s.n === Number(m[2])) ?? null; if (!step) it = null; }
     if (!it) return null;
-    const pause = breath(), all = step ? it.visits.filter((v) => v.r.step === step.n) : it.visits, old = (it.rec?.old ?? []).filter((r) => !step || r.step === step.n), back = returns([...look(old, () => null, [], false, Date.now()), ...all]), v = current(all), notes: Path["notes"] = [], say = (text: string, left?: true) => { notes.push({ title: null, text, ...(left && { left }) }); };
+    const pause = breath(), all = step ? it.visits.filter((v) => v.r.step === step.n) : it.visits, old = (it.rec?.old ?? []).filter((r) => !step || r.step === step.n), back = returns([...look(old, () => null, [], false, Date.now()), ...all]), v = current(all), notes: Path["notes"] = [], say = (text: string, left?: true, fix?: string) => { notes.push({ title: null, text, ...(fix && { fix }), ...(left && { left }) }); };
     const asks = it.asks && (!step || it.asks.v.r.step === step.n) ? it.asks : null, where = step ? partOf(it, step.n, k.hide) : it.now, visits: Path["visits"] = [];
     const openOf = (x: Visit | null) => (x?.r.sid ? who.open.find((o) => o.id !== null && o.sid === x.r.sid)?.id ?? null : null);
     for (const x of all) { await pause(); visits.push({ at: x.at, station: x.r.station, role: x.r.role, result: x.result, why: whyOf(x, k.hide) || null, minutes: x.minutes, waited: x.waited, ...(x.quiet && { quiet: true as const, ...(x.sign && { sign: x.sign }), session: openOf(x) }), ...(x.on && { on: x.on }) }); }
-    if (it.both) say(it.both, it.versions.every((x) => x.state));
+    if (it.both) say(it.both, it.versions.every((x) => x.state) || undefined, TWO_FIX);
     if (it.broken) say(`The record of its steps ${it.broken}`);
     if (it.rec?.cut) say("The oldest steps are no longer in the record.", true);
     if (old.length) say(`${count(old.length, "older step is", "older steps are")} not shown.`, true);
@@ -294,15 +297,15 @@ export class Work {
   /** Called once a second while a page is connected: looks at each project a page asked about, every second in the first
    *  minute, then every 5 for as long as it is among the `shown` ones; seldomer where a look costs much. `who` null = no longer listed. */
   async tick(who: (path: string) => Who | null, changed: (path: string) => void, shown: ReadonlySet<string>): Promise<void> {
-    if (this.ticking) return; this.ticking = true;
+    if (this.ticking) return; this.ticking = true; let workFlow: Flow | undefined, how: How = "same";
     try {
       for (const p of [...this.pages.values()]) {
-        const now = performance.now(); if (!p.seen || now < p.next - 100) continue;
+        const now = performance.now(); if (!p.seen || now < p.next - 100) continue; workFlow ??= flow("work-look", { tick: true }); workFlow.step("look");
         const fresh = now - p.asked < 60e3, on = fresh || shown.has(p.path), w = on ? who(p.path) : null; if (!w) { this.pages.delete(p.path); if (on) changed(p.path); continue; } // no longer listed, or its folder is gone: the page that shows it asks, and is told so
         const sign = await this.sign(p.path, w); p.next = nextLook(now, fresh ? 1000 : 5000);
-        if (sign !== p.seen && this.pages.get(p.path) === p) { p.seen = sign; changed(p.path); }
+        if (sign !== p.seen && this.pages.get(p.path) === p) { workFlow.step("tell"); how = "done"; p.seen = sign; changed(p.path); }
       }
-    } finally { this.ticking = false; }
+    } finally { this.ticking = false; workFlow?.end(how); }
   }
 
   /** A file of the project, taken apart; null = there is none. Read again only when its time or size changed. */
@@ -398,7 +401,7 @@ const nextLook = (began: number, least: number) => { const now = performance.now
 /** A stick's clock ticks every 2 s: a file changed this moment can change again under the same time. One of the future has its time from elsewhere. */
 const settled = (st: Stats) => Math.abs(Date.now() - st.mtimeMs) > 3000;
 const ASKED: Record<TurnWhat, string> = { permission: "The session needs your permission to go on.", plan: "The session has a plan for you to approve.", question: "The session has a question for you.", error: "The session has a question for you." };
-const POINTER = "is only a pointer to a file kept somewhere else, so it is not shown.";
+const POINTER = "is only a pointer to a file kept somewhere else.";
 const markOf = (st: Stats) => `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
 
 const said = new WeakMap<object, { hide: Mask; text: string }>();
@@ -469,7 +472,7 @@ function recordsOf(dir: string, open: (at: string) => ReturnType<typeof parseOpe
   const pipe = (at: string, note = ""): Pipe => ({ at, live: at && itself(join(at, "live")) ? join(at, "live") : "", copies, names: new Set([...seen].sort((x, y) => y[1] - x[1]).slice(0, TASKS_MAX).map(([n]) => n)), note, over: all.length - copies.length });
   for (const c of copies) try { add(c.at); } catch {} // being replaced: the next look has it
   const at = common ? join(common, "pipeline") : ""; try { if (!at || !lstatSync(at)) return pipe(""); } catch { return pipe(""); }
-  if (!itself(at)) return pipe("", lstatSync(at).isSymbolicLink() ? "The record of this project's steps is only a pointer to a folder kept somewhere else, so it is not shown." : "The record of this project's steps could not be read.");
+  if (!itself(at)) return pipe("", lstatSync(at).isSymbolicLink() ? "The record of this project's steps is only a pointer to a folder kept somewhere else." : "The record of this project's steps could not be read.");
   try { add(at); return pipe(at); } catch { return pipe("", "The record of this project's steps could not be read."); }
 }
 /** The file of the run `run` that has not ended; null = there is none. */
@@ -489,7 +492,7 @@ const there = (dir: string, rel: string) => { try { lstatSync(join(dir, ...rel.s
 /** Another version of a task, as read: its name, its text and what is told of it. */
 interface Second { name: string; t: Task | null; why: string; is: Version }
 const SAYS: Record<Says, string> = { waiting: "waits for you", done: "is done", off: "is off the list", progress: "is in progress", planned: "is not started" };
-const changedOnTwo = (more: string[]) => ["Changed on two devices.", ...more.filter(Boolean), "Both versions are kept: ask a session of this project to join them into one."].join(" ");
+const changedOnTwo = (more: string[]) => ["Changed on two devices.", ...(more.some(Boolean) ? more.filter(Boolean) : ["The text differs."]), "Both versions are kept."].join(" ");
 /** The task that all its versions make: what any of them asks of the user, the parts of all, the newest line of a log; all else as in the first that could be read. */
 function oneOf(first: Task | null, more: Second[]): Task | null {
   const all = [...(first ? [{ t: first, on: "" }] : []), ...more.flatMap((v) => (v.t ? [{ t: v.t, on: v.is.device }] : []))], t = all[0]?.t; if (all.length < 2) return t ?? null;
@@ -506,11 +509,24 @@ const NO_TASKS: Names = { names: [], seconds: new Map(), note: "", over: 0 };
 /** The task files in the folder `rel` of `dir`, newest first (of one with two versions, its newest); `over`: how many more there are. `notes`: they are private notes. */
 function taskNames(dir: string, rel: string, notes: boolean): Names {
   const at = join(dir, ...rel.split("/")), seconds: Names["seconds"] = new Map(); let all: string[]; if (!there(dir, rel)) return NO_TASKS;
-  if (!own(dir, rel)) return { ...NO_TASKS, note: "The folder with this project's tasks is only a pointer to a folder kept somewhere else, so they are not shown." };
+  if (!own(dir, rel)) return { ...NO_TASKS, note: "The folder with this project's tasks is only a pointer to a folder kept somewhere else." };
   try { all = readdirSync(at).filter((n) => /^[^.].*\.md$/i.test(n) && !/^readme\.md$/i.test(n) && n.endsWith(".md")); } catch { return { ...NO_TASKS, note: "The folder with this project's tasks could not be read." }; }
   if (notes) { const is = new Set(all); all = all.filter((n) => { const name = n.slice(0, -3), first = name.replace(SECOND, ""); if (first === name || !is.has(`${first}.md`)) return true; seconds.set(first, [...(seconds.get(first) ?? []), name]); return false; }); }
   const time = (n: string) => { try { return lstatSync(join(at, `${n}.md`)).mtimeMs; } catch { return 0; } }, seen = all.sort().slice(0, NAMES_MAX).map((f) => { const n = f.slice(0, -3); return { n, t: Math.max(time(n), ...(seconds.get(n) ?? []).map(time)) }; }).sort((x, y) => y.t - x.t);
   return { names: seen.slice(0, TASKS_MAX).map((x) => x.n), seconds, note: "", over: Math.max(0, all.length - TASKS_MAX) };
+}
+
+/** The folder of the tasks and plans, for a session that begins in `path`: from there, or whole where it lies elsewhere (a worktree, a folder below the checkout). */
+export function stateFolder(path: string): string {
+  const place = lookUp(path); if (place?.kind !== "private") return "agent";
+  return samePath(real(path) ?? path, place.main) ? "agent/private/work" : join(place.main, "agent", "private", "work").replaceAll("\\", "/");
+}
+/** All that was changed on two devices in a project's tasks and list of plans, also of tasks the page does not show; null = nothing. */
+export function changedTwice(path: string): TwoFacts | null {
+  const place = lookUp(path); if (place?.kind !== "private") return null; // only private notes have second versions
+  const at = "agent/private/work", md = (n: string) => `${n}.md`, plans = there(place.main, `${at}/ideas/BACKLOG.md`) ? secondsOf(place.main, `${at}/ideas`, "BACKLOG") : [];
+  const pairs = [...[...taskNames(place.main, `${at}/tasks`, true).seconds].map(([first, l]) => ({ first: `tasks/${md(first)}`, others: [...l].sort().map((n) => `tasks/${md(n)}`) })).sort((a, b) => (a.first < b.first ? -1 : 1)), ...(plans.length ? [{ first: "ideas/BACKLOG.md", others: plans.map((n) => `ideas/${md(n)}`) }] : [])];
+  return pairs.length ? { where: stateFolder(path), pairs } : null;
 }
 
 /** The last commits of the main branch, and the task files removed in its last WALK commits. Of these only the ones that
@@ -569,10 +585,13 @@ async function landings(dir: string, now: Git, todo: (readonly [string, number])
   }
 }
 
-/** The page's first line: what waits for the user, then as many as the column In progress shows, else what there is instead. */
-function firstLine(b: Board): { line: string; empty: boolean } {
-  const waits = b.waiting.length, going = b.progress.filter((c) => c.state !== "waiting").length;
-  if (waits || going) return { line: [waits && `${count(waits, "thing waits", "things wait")} for you.`, going && `${going} in progress.`].filter(Boolean).join(" "), empty: false };
+/** The page's first line: what waits for the user, then as many as the column In progress shows, else what there is instead. `boxes`: each problem the
+ *  page has a box for: how many things it names, and whether a session works on it. What nobody works on needs the user as well, thing by thing as the box counts them;
+ *  a repair under way is no work of the project and is said on its own. */
+function firstLine(b: Board, boxes: { n: number; works: boolean }[]): { line: string; empty: boolean } {
+  const shown = b.waiting.length + b.progress.length + b.planned.length + b.done.length > 0, needs = shown ? boxes.reduce((n, x) => n + (x.works ? 0 : x.n), 0) : 0, repairs = shown ? boxes.reduce((n, x) => n + (x.works ? x.n : 0), 0) : 0, fixing = repairs ? `APAD is fixing ${count(repairs, "thing", "things")}.` : "", waits = b.waiting.length + needs, going = b.progress.filter((c) => c.state !== "waiting").length;
+  if (needs) { const rest = firstLine({ ...b, waiting: [] }, boxes.filter((x) => x.works)).line; return { line: `${count(waits, "thing needs", "things need")} you.${/^Nothing here|finished lately/.test(rest) ? "" : ` ${rest}`}`, empty: false }; }
+  if (waits || going || repairs) return { line: [waits && `${count(waits, "thing waits", "things wait")} for you.`, going && `${going} in progress.`, fixing].filter(Boolean).join(" "), empty: false };
   if (b.planned.length) return { line: `Nothing is in progress; ${b.planned.length} planned.`, empty: false };
   if (b.done.length) return { line: "Nothing is in progress. This was finished lately.", empty: false };
   return b.notes.length ? { line: "Nothing can be shown here now.", empty: false } : { line: "Nothing here yet: what is planned, done and finished in this project shows here.", empty: true };

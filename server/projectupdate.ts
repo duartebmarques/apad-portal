@@ -11,15 +11,18 @@
 // One rule for every step: what a step read before it waited (an await, another process) is read again, or claimed under
 // the records' lock, at the point where it acts. `may` (the switch, the project still listed), `claim`/`own` (the
 // pending record), commitPaths' `still` (the bytes it commits) and its look at the index and HEAD are those points.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { gitEnv as baseEnv } from "./integrate";
 import { bornMark, ENDED, pythonArgv, writeAtomic, run as runProgram, stillRuns, WIN } from "./os";
 import { inside, samePath } from "./paths";
-import { guardEnv, inFolder, literalPaths, NO_HOOKS, parseZ, REFUSE, refusal, repoGuardBasis, sameBasis } from "./gitsafe";
+import { guardEnv, inFolder, literalPaths, NO_HOOKS, ofAnother, parseZ, REFUSE, refusal, repoGuardBasis, sameBasis } from "./gitsafe";
+import { GIT_FIX, RULES_FIX, type RulesWrong } from "./say";
+import { halfDone, halfWay, opProblem, type Problem } from "./problem";
 import { limit, testSwitch } from "./testswitch";
+import { flow, type Flow, type How } from "./recorder";
 
 export type State = "up-to-date" | "can-update" | "needs-you" | "waiting" | "updating" | "error" | "not-set-up" | "other-playbook";
 export interface Item {
@@ -75,6 +78,11 @@ export interface Entry {
   cause: Cause | null;
   /** cause unsaved: the files whose changes the user can save with Save my change (`save`), paths in the project */
   unsaved: string[];
+  /** a problem a press solves: its kind (server/fixes.ts) */
+  fix?: string;
+  /** and what the page says of it */ problem?: Problem;
+  /** cause unreadable: what is wrong with which file */
+  wrong?: RulesWrong;
 }
 type Proj = { name: string; path: string };
 
@@ -97,7 +105,7 @@ const listNames = (a: string[]) => (a.length <= 3 ? a.join(", ") : `${a.slice(0,
 /** Whether the update follows by itself once a wait ends: not with automatic updating off, not after the user's Undo. */
 type By = "auto" | "off" | "held";
 const follow = (by: By, when: string) => (by === "auto" ? `APAD updates this project by itself once ${when}.` : by === "held" ? `You undid this update, so APAD leaves it to you: press Update rules once ${when}.` : `Automatic updating is off: press Update rules once ${when}.`);
-const opWait = (op: string, name: string, by: By) => `${op} is in progress in ${name}. ${follow(by, "it is finished or cancelled")}`;
+const opWait = (op: string, name: string, by: By) => `${halfDone(op)} in ${name}. ${follow(by, "that is finished or taken back")}`;
 /** waits the change key cannot see ending: checked again on a timer */
 const UNSEEN = new Set<Cause | null>(["lock", "turn", "identity", "stopped", "history"]);
 const NO_ANSWER = "the tool that updates the rules gave no answer";
@@ -109,16 +117,29 @@ const SAFE_TEXT = "Nothing you wrote is affected.";
 /** Why a write failed, from the tool's or the system's message: the cause and what to do (D124 (d)). */
 function failWhy(raw: string, file = "its files"): string {
   if (/copy in the backup is missing or changed/.test(raw)) return `its copy in the restore point is missing or was changed, so APAD leaves ${file} as it is.`;
-  if (/ENOSPC|EDQUOT|no space left|disk full|not enough space|quota exceeded/i.test(raw)) return "the disk is full. Free some space, then press Check now.";
-  if (/EACCES|EPERM|EROFS|permission denied|access is denied|not permitted|read-only file system/i.test(raw)) return `APAD is not allowed to write ${file}. Give your user the right to change the project's folder, then press Check now.`;
-  if (/EBUSY|being used by another process|sharing violation/i.test(raw)) return `another program has ${file} open. Close it there, then press Check now.`;
-  if (/bytes changed since|became a link/.test(raw)) return `${file} changed while APAD was writing. Press Check now to try again.`;
-  if (/timed out/.test(raw)) return "it took longer than two minutes, which a slow or unplugged disk can cause. Press Check now to try again.";
-  return "the tool that updates the rules stopped with an error (the details are in APAD's log). Press Check now to try again; updating APAD brings a newer tool.";
+  if (/ENOSPC|EDQUOT|no space left|disk full|not enough space|quota exceeded/i.test(raw)) return "the disk is full. Free some space, then press Check again.";
+  if (/EACCES|EPERM|EROFS|permission denied|access is denied|not permitted|read-only file system/i.test(raw)) return `APAD is not allowed to write ${file}. Give your user the right to change the project's folder, then press Check again.`;
+  if (/EBUSY|being used by another process|sharing violation/i.test(raw)) return `another program has ${file} open. Close it there, then press Check again.`;
+  if (/bytes changed since|became a link/.test(raw)) return `${file} changed while APAD was writing. Press Check again.`;
+  if (/timed out/.test(raw)) return "it took longer than two minutes, which a slow or unplugged disk can cause. Press Check again.";
+  return "the tool that updates the rules stopped with an error (the details are in APAD's log). Press Check again; updating APAD brings a newer tool.";
 }
 
-/** The same words where Undo, not Check now, tries again. */
-const undoWhy = (raw: string, file?: string) => failWhy(raw, file).replace(/Press Check now/g, "Press Undo").replace(/press Check now/g, "press Undo again");
+const NO_RIGHT = /EACCES|EPERM|permission denied|access is denied|not permitted/i;
+/** Those of `files` that the user's rights keep APAD from writing, tried as the tool writes them: a new file beside each (it is gone again at once), on
+ *  Windows the file itself too, as nothing is put in the place of one that is read-only. A full disk or a drive that cannot be written is not among them. */
+export function notWritable(dir: string, files: string[]): string[] {
+  const no = (f: () => void) => { try { f(); return false; } catch (e) { return /^(EACCES|EPERM)$/.test((e as any)?.code ?? ""); } }, seen = new Map<string, boolean>();
+  return [...new Set(files)].filter((rel) => {
+    const file = join(dir, ...rel.split("/")); let at = dirname(file);
+    while (at !== dir && at !== dirname(at)) { try { lstatSync(at); break; } catch (e) { if ((e as any)?.code !== "ENOENT") break; at = dirname(at); } } // the first folder that is there
+    if (!seen.has(at)) seen.set(at, no(() => { const probe = join(at, `.apad-${randomBytes(6).toString("hex")}.tmp`); closeSync(openSync(probe, "wx")); rmSync(probe, { force: true }); }));
+    return seen.get(at)! || (WIN && no(() => { try { closeSync(openSync(file, "r+")); } catch (e) { if ((e as any)?.code !== "ENOENT") throw e; } }));
+  });
+}
+
+/** The same words where Undo, not Check again, tries again. */
+const undoWhy = (raw: string, file?: string) => failWhy(raw, file).replace(/Press Check again/g, "Press Undo").replace(/press Check again/g, "press Undo again");
 /** The files the tool names as failed, with its reason. */
 const toolErrors = (out: string) => [...out.matchAll(/^error\s+(.+?): (.*)$/gm)].map((m) => ({ path: m[1], why: m[2].trim() }));
 
@@ -200,7 +221,7 @@ const noPython = () => `Checking a project's rules files needs Python 3, which i
 async function tool(pb: string, dir: string, args: string[], timeout = limit(60_000)) {
   const py = process.env.APAD_TEST_NO_PYTHON ? null : pythonArgv();
   if (!py) return { code: -1, out: "", err: "", noPython: true };
-  const over = await guardOf(dir, true), guard = guardEnv(over), no = `${UNREAD}${refusal(over)}`;
+  const over = await guardOf(dir, true), guard = guardEnv(over), no = guard ? "" : await ofAnother(dir) ? "git status fails: dubious ownership" : `${UNREAD}${refusal(over)}`;
   if (!guard) return { code: 2, out: JSON.stringify({ tool: "update-project", state: "error", error: no }), err: no, noPython: false };
   stats.spawns++;
   return { ...(await run([...py, join(pb, "bin", "update-project"), dir, ...args], { env: gitEnv({ ...guard, PYTHONDONTWRITEBYTECODE: "1", PYTHONIOENCODING: "utf-8" }), timeout })), noPython: false };
@@ -392,7 +413,7 @@ function plainReason(i: Item): string {
     : "You changed this line; APAD has a newer text for it";
   if (i.kind === "retired-line" || i.action === "remove") return i.reason;
   return i.reason.replace(/ \(uncommitted changes in this file: commit them, then run again\)/, " (it has a change that is not saved to the project's history yet)").replace(/: --take .*?(?=;|$)/g, "")
-    .replace(/,? then run again/g, ", then press Check now").replace(/\(run again\)/g, "").replace(/ and adoption-check A4 fails,/, ",").replace(/so bin\/route-gate does not change it/, "so APAD does not change it").replace(/ \(bin\/(?:route-gate|record|strays)\)/g, "");
+    .replace(/,? then run again/g, ", then press Check again").replace(/\(run again\)/g, "").replace(/ and adoption-check A4 fails,/, ",").replace(/so bin\/route-gate does not change it/, "so APAD does not change it").replace(/ \(bin\/(?:route-gate|record|strays)\)/g, "");
 }
 
 // ---------------- the change key (D107's idea): a check runs again only when what it reads changed ----------------
@@ -412,20 +433,21 @@ function changeKey(pb: string, dir: string): string {
 const historyOf = (pb: string) => { const b = readB(join(pb, "templates", "history.txt")); return b ? sha(b) : ""; };
 /** The changes of a plan whatever the files look like otherwise (no line number, date or git state): what an Undo holds. */
 const changeKeys = (plan: Plan) => (plan.items ?? []).filter((i) => CHANGE.has(i.action)).map((i) => [i.path, i.kind, i.action, i.removed ?? (i.kind === "block-line" ? i.id : ""), i.new ?? ""].join("\0"));
-/** Why a check failed: the cause in plain words and what to do (D124 (d)). */
-function checkWhy(p: Proj, err: string): { cause: Cause; why: string } {
-  const file = err.match(/(\S+) is not (?:a readable text file|UTF-8 text)/)?.[1], again = "then press Check now.";
+/** Why a check failed: the cause in plain words, and what to do where no press solves it (D124 (d)). `hand`: what to do where there is no such button, as the project is not listed yet. */
+function checkWhy(p: Proj, err: string): { cause: Cause; why: string; wrong?: RulesWrong; hand?: string } {
+  const file = err.match(/(\S+) is not (?:a readable text file|UTF-8 text)/)?.[1], again = "then press Check again.";
   if (file) {
     let s: ReturnType<typeof statSync> | null = null; try { s = statSync(join(p.path, ...file.split("/"))); } catch {}
-    return { cause: "unreadable", why: /UTF-8/.test(err) ? `its ${file} contains characters APAD cannot read. Open it in a text editor and save it again with the encoding UTF-8, or ask a session in ${p.name} to do that, ${again}`
-      : s?.isDirectory() ? `its ${file} is a folder, not a file. Rename or remove that folder, ${again}` : s && s.size > 2_000_000 ? `its ${file} is larger than 2 MB. Move most of its text into other files, ${again}`
-      : `APAD is not allowed to read its ${file}. Give your user the right to read that file, ${again}` };
+    const is = (what: RulesWrong["what"], why: string, hand: string) => ({ cause: "unreadable" as const, why, hand, wrong: { what, files: [file] } });
+    return /UTF-8/.test(err) ? is("encoding", `its ${file} is saved in an older format, with characters that APAD cannot read.`, `Save it again with the encoding UTF-8, ${again}`)
+      : s?.isDirectory() ? is("folder", `its ${file} is a folder, not a file.`, `Rename or remove that folder, ${again}`) : s && s.size > 2_000_000 ? is("big", `its ${file} is larger than 2 MB.`, `Move most of its text into other files, ${again}`)
+      : is("read", `APAD is not allowed to read its ${file}.`, `Give your user the right to read that file, ${again}`);
   }
-  if (err.startsWith(UNREAD)) return { cause: "git-read", why: `${err}. Ask a session in ${p.name} to look at that, ${again}` };
-  if (/git status fails/.test(err)) return { cause: "git-read", why: /dubious ownership/.test(err) ? `its folder belongs to another user of this computer, so git does not read it. Make your user the owner of the folder, ${again}` : `git could not read the project's state. Ask a session in ${p.name} to run a git status and mend what it reports, ${again}` };
+  if (err.startsWith(UNREAD)) return { cause: "git-read", why: `${err}.` };
+  if (/git status fails/.test(err)) return { cause: "git-read", why: /dubious ownership/.test(err) ? `its folder belongs to another user of this computer, so git does not read it.` : "git could not read the project's state." };
   if (/is missing next to this tool/.test(err)) return { cause: "playbook", why: `a file of APAD's rules is missing. Update APAD, ${again}` };
-  if (err === NO_ANSWER) return { cause: "tool", why: `${NO_ANSWER}; the computer may be very busy. Press Check now to try again.` };
-  return { cause: "tool", why: "the tool that updates the rules stopped with an error (the details are in APAD's log). Press Check now to try again; updating APAD brings a newer tool." };
+  if (err === NO_ANSWER) return { cause: "tool", why: `${NO_ANSWER}; the computer may be very busy. Press Check again.` };
+  return { cause: "tool", why: "the tool that updates the rules stopped with an error (the details are in APAD's log). Press Check again; updating APAD brings a newer tool." };
 }
 
 /** Test switch: this process ends here as if killed (the steps an update can be cut off between). */
@@ -506,7 +528,25 @@ export class ProjectUpdates {
    *  update cut off part-way once it is listed again). */
   forget(keep: Set<string>) { for (const k of new Set([...this.entries.keys(), ...this.cache.keys(), ...this.timers.keys()])) if (!keep.has(k)) this.drop(k); }
   private drop(k: string) { this.entries.delete(k); this.cache.delete(k); this.failed.delete(k); clearTimeout(this.timers.get(k)); this.timers.delete(k); }
-  private publish(e: Entry): Entry { if (!this.still(e.path)) { this.drop(e.path); return e; } const old = this.entries.get(e.path); this.entries.set(e.path, e); if (JSON.stringify(old) !== JSON.stringify(e)) this.o.onChange?.(e); return e; }
+  private publish(entry: Entry): Entry { const e = this.told(entry.state === "error" && entry.cause === "update" && this.denied.has(entry.path) ? { ...entry, fix: RULES_FIX } : entry); if (!this.still(e.path)) { this.drop(e.path); return e; } const old = this.entries.get(e.path); this.entries.set(e.path, e); if (JSON.stringify(old) !== JSON.stringify(e)) this.o.onChange?.(e); return e; }
+
+  /** What the page's block says of a problem that a press solves. */
+  private told(e: Entry): Entry {
+    const { problem: _, ...rest } = e, said = (e.sentence ?? "").replace(/^APAD could not (?:check|update) .*?'s rules files(?:, and nothing was changed)?: /s, "").replace(/^./, (c) => c.toUpperCase()), file = e.wrong?.files[0];
+    if (!e.fix) return rest;
+    if (e.cause === "git") return { ...rest, problem: opProblem(gitOperation(e.path) ?? "a step", (e.sentence ?? "").replace(/^.*?\. /s, "")) };
+    if (e.cause === "git-read") return { ...rest, problem: { title: "APAD cannot read this project's history", text: /belongs to another user/.test(said) ? "The project's folder belongs to another user of this computer." : "Until it can, its rules files are not checked and nothing newer comes in.", left: "it still cannot be read", detail: said } };
+    if (file) return { ...rest, problem: { ...{ encoding: { title: `APAD cannot read the rules file ${file}`, text: "It is saved in an older format, with characters that APAD does not understand.", detail: `${file} is not saved as UTF-8.` }, folder: { title: `The rules file ${file} is missing`, text: "A folder with that name stands in its place." },
+      big: { title: `The rules file ${file} is too large`, text: "It is larger than 2 MB, and APAD reads none that large." }, read: { title: `APAD cannot read the rules file ${file}`, text: "Your user of this computer has no right to read it." } }[e.wrong!.what as "encoding" | "folder" | "big" | "read"], left: "the rules file still cannot be read" } };
+    return { ...rest, problem: { title: "APAD may not change this project's rules files", text: "Your user of this computer has no right to change them, so they were not updated.", left: "they still cannot be changed", detail: said } };
+  }
+
+  /** Files that the last update or Undo of a project could not write for want of rights. */
+  private denied = new Map<string, string[]>();
+  private noRight(dir: string, raw: string, files: string[]) { const l = NO_RIGHT.test(raw) ? notWritable(dir, files) : []; if (l.length) this.denied.set(dir, l); }
+  private rightsFix(dir: string): { fix?: string } { return this.denied.has(dir) ? { fix: RULES_FIX } : {}; }
+  /** Those of them that are not writable now either. */
+  stillDenied(dir: string): string[] { const l = notWritable(dir, this.denied.get(dir) ?? []); if (!l.length) this.denied.delete(dir); return l; }
 
   /** The plan of `dir` (a new check when `force`, or when what it reads changed). */
   private async plan(dir: string, pb: string, force: boolean): Promise<Plan> {
@@ -544,7 +584,7 @@ export class ProjectUpdates {
   }
 
   /** Check one project (a lookup when nothing it reads changed), and when automatic updating is on (`auto`) make its
-   *  safe changes, if the switch is still on when it comes to that. `force` = Check now: a new check whatever the key
+   *  safe changes, if the switch is still on when it comes to that. `force` = Check again: a new check whatever the key
    *  says. A project taken off the list while this waited its turn is left alone. */
   refresh(p: Proj, o: { force?: boolean; auto: boolean }): Promise<Entry> {
     return this.serial(p.path, async () => (this.still(p.path) ? this.later(p, await this.refreshNow(p, o).catch((e) => this.threw(p, e))) : this.publish(this.blank(p))));
@@ -571,17 +611,17 @@ export class ProjectUpdates {
     (t as any).unref?.(); this.timers.set(p.path, t);
     return e;
   }
-  /** Updates that failed and are not tried again by themselves while the plan is the same (Check now tries again). */
+  /** Updates that failed and are not tried again by themselves while the plan is the same (Check again tries again). */
   private failed = new Map<string, { hash: string; sentence: string }>();
   private async refreshNow(p: Proj, o: { force?: boolean; auto: boolean }): Promise<Entry> {
     const base = this.blank(p);
-    if (!existsSync(p.path)) return this.publish({ ...base, state: "error", cause: "gone", sentence: `APAD could not check ${p.name}'s rules files: its folder is gone (moved or deleted). Put it back, or take it out of your project folders, then press Check now.` });
+    if (!existsSync(p.path)) return this.publish({ ...base, state: "error", cause: "gone", sentence: `APAD could not check ${p.name}'s rules files: its folder is gone (moved or deleted). Put it back, or take it out of your project folders, then press Check again.` });
     if (this.record(p.path).pending) { // a run cut off part-way, or a commit still to be made: first of all
       const c = playbookFor(p.path, this.o.pb()), s = await this.settle(p.path, c.pb ?? this.o.pb());
       if (s.state === "wait") return this.publish({ ...base, state: "waiting", cause: s.cause, sentence: s.sentence, playbook: c.pb });
       if (s.state === "failed") return this.publish({ ...base, state: "error", cause: "update", sentence: s.sentence, playbook: c.pb });
       const rec = this.record(p.path); base.last = rec.last ?? null;
-      if (s.state === "back" && (rec.stops?.n ?? 0) > 1) this.failed.set(p.path, { hash: rec.stops!.hash, sentence: `APAD could not update ${p.name}'s rules files: the update was stopped part-way ${rec.stops!.n} times, so APAD put the files back as they were and does not try again by itself. Press Check now to try again; updating APAD brings a newer tool.` });
+      if (s.state === "back" && (rec.stops?.n ?? 0) > 1) this.failed.set(p.path, { hash: rec.stops!.hash, sentence: `APAD could not update ${p.name}'s rules files: the update was stopped part-way ${rec.stops!.n} times, so APAD put the files back as they were and does not try again by itself. Press Check again; updating APAD brings a newer tool.` });
     }
     if (!maybeSetUp(p.path)) return this.publish(base);
     const ch = playbookFor(p.path, this.o.pb());
@@ -658,7 +698,7 @@ export class ProjectUpdates {
       const u = await tool(pb, dir, ["--undo", q.backup], limit(120_000));
       if (u.noPython) return { state: "failed", sentence: noPython() };
       if (u.code === 3) return ran ? (clear(), { state: "wait", cause: "lock", sentence: LOCK_WAIT, hand: LOCK_HAND }) : stop("stopped", null);
-      if (u.code !== 0 && u.code !== 1) { const raw = `${u.out}\n${u.err}`; console.error(`rules update: undo in ${dir}: ${verdictOf(u.out) || u.err.trim().split("\n").pop()}`); if (u.code !== ENDED) clear(); return { state: "failed", sentence: `APAD could not undo the update of ${name}'s rules files: ${undoWhy(raw)}` }; }
+      if (u.code !== 0 && u.code !== 1) { const raw = `${u.out}\n${u.err}`; console.error(`rules update: undo in ${dir}: ${verdictOf(u.out) || u.err.trim().split("\n").pop()}`); if (u.code !== ENDED) clear(); this.noRight(dir, raw, q.pre ?? []); return { state: "failed", sentence: `APAD could not undo the update of ${name}'s rules files: ${undoWhy(raw)}` }; }
       cutAt("undone");
       const was = (f: string) => man!.files.find((x) => x.path === f)?.before;
       const restored = (q.pre ?? []).filter((f) => now(f) === was(f)), last = this.record(dir).last, errs = toolErrors(u.out).filter((x) => now(x.path) !== was(x.path));
@@ -669,6 +709,7 @@ export class ProjectUpdates {
       if (errs.length) { // not undone: what went back is committed and held, and Undo stays offered for the rest
         console.error(`rules update: undo in ${dir}: ${errs.map((x) => `${x.path}: ${x.why}`).join("; ")}`);
         end(note, (r) => { if (restored.length && r.last?.backup === q.backup) { r.last.back = back; hold(r); } });
+        this.noRight(dir, errs.map((x) => x.why).join("\n"), errs.map((x) => x.path));
         return { state: "failed", sentence: `APAD could not put back ${listNames(errs.map((x) => x.path))} of ${name}'s rules files${back.length ? " (the others are back as they were)" : "; nothing was changed"}: ${undoWhy(errs[0].why, errs[0].path)}` };
       }
       end(note, (r) => { if (r.last?.backup === q.backup) { r.last.undone = { at: r.last.undone?.at ?? new Date().toISOString(), restored: back, left, commit, note }; delete r.last.back; } hold(r); });
@@ -703,6 +744,7 @@ export class ProjectUpdates {
         if ((u.code !== 0 && u.code !== 1) || errs.length) { // APAD's own half-made change: kept as such and tried again while that can work
           console.error(`rules update: put back in ${dir}: ${errs.map((x) => `${x.path}: ${x.why}`).join("; ") || verdictOf(u.out) || u.err.trim().split("\n").pop()}`);
           if (u.code !== ENDED && !(errs.length && errs.every((x) => !/copy in the backup/.test(x.why)))) clear();
+          this.noRight(dir, errs.map((x) => x.why).join("\n") || `${u.out}\n${u.err}`, (errs.length ? errs : ours()).map((x) => x.path));
           return { state: "failed", sentence: `${STOPPED(name)} APAD could not put ${errs.length ? listNames(errs.map((x) => x.path)) : "its files"} back: ${failWhy(errs[0]?.why ?? `${u.out}\n${u.err}`, errs[0]?.path)} The files as they were are in ${q.backup}.` };
         }
       }
@@ -752,7 +794,7 @@ export class ProjectUpdates {
       if (plan.noPython) return { ...e, state: "error", cause: "python", sentence: plan.error! };
       const w = checkWhy(p, plan.error ?? "");
       if (w.cause === "tool" || w.cause === "git-read") console.error(`rules update: check of ${p.path}: ${plan.error}`);
-      return { ...e, state: "error", cause: w.cause, sentence: `APAD could not check ${p.name}'s rules files: ${w.why}` };
+      return { ...e, state: "error", cause: w.cause, sentence: `APAD could not check ${p.name}'s rules files: ${w.why}`, ...(w.cause === "git-read" && { fix: GIT_FIX }), ...(w.wrong && { fix: RULES_FIX, wrong: w.wrong }) };
     }
     const items = plan.items ?? [];
     const pre = items.filter((i) => i.kind === "precondition");
@@ -771,9 +813,9 @@ export class ProjectUpdates {
     const by: By = e.held ? "held" : this.auto() ? "auto" : "off", wait = (cause: Cause, sentence: string): Entry => ({ ...e, state: "waiting", cause, sentence });
     if (pre.length) {
       const op = gitOperation(p.path);
-      if (op) return wait("git", opWait(op, p.name, by));
+      if (op) return { ...wait("git", opWait(op, p.name, by)), fix: GIT_FIX };
       if (pre.some((i) => i.id === "precondition#lock")) return wait("lock", LOCK_WAIT);
-      return { ...e, state: "error", cause: "link", sentence: `APAD could not check ${p.name}'s rules files: its folder agent/.update-backup is a link, and APAD keeps no backup through a link. Delete that link, then press Check now.` };
+      return { ...e, state: "error", cause: "link", sentence: `APAD could not check ${p.name}'s rules files: its folder agent/.update-backup is a link, and APAD keeps no backup through a link. Delete that link, then press Check again.` };
     }
     if (waitFiles.length) {
       const one = waitFiles.length === 1, its = one ? "that change is" : "those changes are", due = items.some((i) => CHANGE.has(i.action));
@@ -814,7 +856,7 @@ export class ProjectUpdates {
 
   /** The user's Update in the dialog: the plan they saw (`hash`) and the choices they took (`take`); each other choice
    *  is kept as they wrote it and not asked again while that line stays the same. */
-  apply(p: Proj, hash: string, take: string[]): Promise<{ ok: true; entry: Entry } | { changed: true; entry: Entry } | { error: string; status: number }> {
+  apply(p: Proj, hash: string, take: string[]): Promise<{ ok: true; entry: Entry } | { changed: true; entry: Entry } | { error: string; status: number; fix?: string }> {
     return this.serial(p.path, async () => {
       const ch = playbookFor(p.path, this.o.pb());
       if (!ch.pb) return { error: "APAD does not update this project's rules files: it uses other rules.", status: 409 };
@@ -824,21 +866,21 @@ export class ProjectUpdates {
       this.failed.delete(p.path);
       const plan = await this.plan(p.path, ch.pb, true);
       const j = this.judge(p, ch.pb, plan);
-      if (plan.state === "error") return { error: j.sentence ?? "APAD could not check this project.", status: 409 };
+      if (plan.state === "error") return { error: j.sentence ?? "APAD could not check this project.", status: 409, fix: j.fix };
       if (plan.plan_hash !== hash) return { changed: true as const, entry: this.publish(j) };
       const items = plan.items ?? [], choices = items.filter((i) => i.action === "choice" && !i.dirty);
       const bad = take.filter((t) => !choices.some((c) => c.id === t));
       if (bad.length) return { error: `Not a choice of this update: ${bad.join(", ")}.`, status: 400 };
-      if (j.state === "waiting" || j.state === "error") return { error: j.sentence!, status: 409 };
+      if (j.state === "waiting" || j.state === "error") return { error: j.sentence!, status: 409, fix: j.fix };
       const writes = items.some(isChange) || take.length > 0;
       const why = writes ? await this.cannotWrite(p, plan) : null;
       if (why) return { error: `${why.say} ${why.hand}`, status: 409 };
       if (writes) {
         const a = await this.applyNow(p.path, ch.pb, plan, { safe: false, how: "chosen", hash, take });
         if ("changed" in a) return { changed: true as const, entry: this.publish(this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true))) };
-        if ("waiting" in a) return { error: a.hand, status: 409 };
-        if ("error" in a) return { error: a.error, status: 500 };
-        if (a.failed) { const e = this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true)); this.publish(e); return { error: a.failed, status: 500 }; }
+        if ("waiting" in a) return { error: a.hand, status: 409, ...(a.cause === "git" && { fix: GIT_FIX }) };
+        if ("error" in a) return { error: a.error, status: 500, ...this.rightsFix(p.path) };
+        if (a.failed) { const e = this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true)); this.publish(e); return { error: a.failed, status: 500, ...this.rightsFix(p.path) }; }
       }
       this.setRec(p.path, (r) => { const k = { ...(r.kept ?? {}) }; for (const c of choices) { if (take.includes(c.id)) delete k[c.id]; else k[c.id] = sha(c.yours ?? ""); } r.kept = k; delete r.hold; });
       return { ok: true as const, entry: this.publish(this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true))) };
@@ -848,19 +890,19 @@ export class ProjectUpdates {
   /** "Save my change" (D124 (k)): one commit on the current branch of exactly `files`, the files the project waits for as
    *  the page showed them, each as it is on disk; everything else staged or changed stays as it is, nothing is pushed.
    *  Then the waiting update follows at once (with automatic updating on, and not after an Undo). */
-  save(p: Proj, files: string[]): Promise<{ ok: true; saved: { files: string[]; branch: string }; entry: Entry } | { changed: true; entry: Entry } | { error: string; status: number; cause?: "identity" }> {
+  save(p: Proj, files: string[]): Promise<{ ok: true; saved: { files: string[]; branch: string }; entry: Entry } | { changed: true; entry: Entry } | { error: string; status: number; cause?: "identity"; fix?: string }> {
     return this.serial(p.path, async () => {
-      const no = (why: string) => ({ error: `Your change was not saved: ${why}`, status: 409 });
+      const no = (why: string, fix?: string): { error: string; status: number; fix?: string } => ({ error: `Your change was not saved: ${why}`, status: 409, ...(fix && { fix }) });
       const ch = playbookFor(p.path, this.o.pb()); if (!ch.pb) return no("APAD does not update this project's rules files, so there is nothing it waits for.");
       const s = await this.settle(p.path, ch.pb); if (s.state === "wait") return no(s.hand.replace(/^An/, "an")); if (s.state === "failed") return { error: s.sentence, status: 500 };
-      const op = gitOperation(p.path); if (op) return no(`${op.replace(/^A /, "a ")} is in progress in ${p.name}. Finish or cancel it first, then save your change.`);
+      const op = gitOperation(p.path); if (op) return no(`${p.name} is ${halfWay(op)}. Finish that, then save.`, GIT_FIX);
       const j = this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true));
       if (j.state === "waiting" && j.cause === "lock") return no("another update of this project's rules files is running. Try again in a minute.");
       if (!j.unsaved.length || [...j.unsaved].sort().join("\n") !== [...new Set(files)].sort().join("\n")) return { changed: true as const, entry: this.publish(j) };
       const names = listNames(j.unsaved), top = ["--", ...j.unsaved];
       const branch = (await git(p.path, ["symbolic-ref", "--short", "-q", "HEAD"])).out.trim();
-      if (!branch) return no(`${p.name} is on no branch at the moment (it shows an older or single version), and a change saved there is easily lost. Switch it to a branch first (a session there can do that), then save your change.`);
-      if ((await git(p.path, ["ls-files", "-u", ...top])).out.trim()) return no(`${names} still ${j.unsaved.length === 1 ? "has" : "have"} a conflict from combining two versions. Settle it first (a session there can do that), then save your change.`);
+      if (!branch) return no(`${p.name} is showing an earlier state of the project. A change saved now would not become part of the newest one.`, GIT_FIX);
+      if ((await git(p.path, ["ls-files", "-u", ...top])).out.trim()) return no(`${names} still ${j.unsaved.length === 1 ? "holds" : "hold"} two versions of the same lines, from putting two versions together.`, GIT_FIX);
       if (this.o.busy?.(p.path)) return no(`a session in ${p.name} is in the middle of a turn and may still be changing files. Try again when it has finished.`);
       if (!(await hasIdentity(p.path))) return { ...no("git has no name and e-mail on this computer yet. Set them once in Check APAD (Set name and e-mail…), then save your change."), cause: "identity" as const };
       const c = await commitPaths(p.path, j.unsaved, `chore: save changes to ${names}\n\nSaved from APAD at the user's request (Save my change); only: ${j.unsaved.join(", ")}`, this.scratch, true);
@@ -871,33 +913,36 @@ export class ProjectUpdates {
 
   /** The tool's apply with a new backup folder; written down first, ended by `settle`. */
   private applyNow(...a: Parameters<ProjectUpdates["applyIt"]>): Promise<ApplyResult> { this.running.add(a[0]); return this.applyIt(...a).finally(() => this.running.delete(a[0])); }
-  private async applyIt(dir: string, pb: string, plan: Plan, o: { safe: boolean; how: "automatic" | "chosen"; hash?: string; take?: string[] }): Promise<ApplyResult> {
+  private async applyIt(...a: Parameters<ProjectUpdates["applied"]>): Promise<ApplyResult> { const updateFlow = flow("rules-update"); a[4] = updateFlow; let how: How = "failed"; try { const r = await this.applied(...a); how = "files" in r ? "done" : "error" in r ? "failed" : "same"; return r; } finally { updateFlow.end(how); } }
+  private async applied(dir: string, pb: string, plan: Plan, o: { safe: boolean; how: "automatic" | "chosen"; hash?: string; take?: string[] }, updateFlow?: Flow): Promise<ApplyResult> {
     const root = join(this.o.backups, slugOf(dir)), name = basename(dir), take = o.take ?? [];
     let bdir = join(root, stampNow());
     for (let n = 2; existsSync(bdir); n++) bdir = join(root, `${stampNow()}-${n}`);
     mkdirSync(root, { recursive: true, mode: 0o700 });
-    const instr = plan.instruction_file ?? null, its = plan.items ?? [];
+    this.denied.delete(dir); const instr = plan.instruction_file ?? null, its = plan.items ?? [];
     // the last look before the first change: checking took a while (no await between here and the claim)
     if (o.how === "automatic" && !this.may(dir)) return { changed: true };
     if (this.o.busy?.(dir)) return { waiting: `A session in ${name} is in the middle of a turn. ${follow("auto", "it has finished")} Nothing to do here.`, hand: turnHand(name), cause: "turn" };
     if (!this.claim(dir, { kind: "update", backup: bdir, at: new Date().toISOString(), pid: process.pid, how: o.how, take, planHash: plan.plan_hash ?? "", instr, have: its.find((i) => i.path === instr && i.have)?.have ?? null,
       items: its.filter((i) => (CHANGE.has(i.action) && (i.safe || !o.safe)) || take.includes(i.id) || (i.path === instr && i.kind !== "precondition")) })) return { waiting: LOCK_WAIT, hand: LOCK_HAND, cause: "history" }; // another update, or its commit still to be made
-    const r = await tool(pb, dir, ["--apply", ...(o.safe ? ["--safe"] : []), ...(o.hash ? ["--plan-hash", o.hash] : []), ...take.flatMap((t) => ["--take", t]), "--backup", bdir], 120_000);
+    updateFlow?.step("apply"); const r = await tool(pb, dir, ["--apply", ...(o.safe ? ["--safe"] : []), ...(o.hash ? ["--plan-hash", o.hash] : []), ...take.flatMap((t) => ["--take", t]), "--backup", bdir], 120_000);
     if (r.noPython || r.code === 3) {
       this.setRec(dir, (x) => { delete x.pending; }); rmSync(bdir, { recursive: true, force: true });
       if (r.noPython) return { error: noPython() };
       if (/plan changed/.test(verdictOf(r.out))) return { changed: true };
-      const op = gitOperation(dir); return op ? { waiting: opWait(op, name, "auto"), hand: `${op} is in progress in ${name}. Finish or cancel it, then try again.`, cause: "git" } : { waiting: LOCK_WAIT, hand: LOCK_HAND, cause: "lock" };
+      const op = gitOperation(dir); return op ? { waiting: opWait(op, name, "auto"), hand: `${name} is ${halfWay(op)}. Finish that first.`, cause: "git" } : { waiting: LOCK_WAIT, hand: LOCK_HAND, cause: "lock" };
     }
     cutAt("written");
     const raw = `${r.out}\n${r.err}`, stopped = r.code !== 0 && r.code !== 1;
     if (stopped) console.error(`rules update: ${dir}: ${verdictOf(r.out) || r.err.trim().split("\n").pop() || `exit ${r.code}`}`);
-    const s = await this.settle(dir, pb, r);
+    updateFlow?.step("settle"); const s = await this.settle(dir, pb, r);
     if (s.state === "wait") return { waiting: s.sentence, hand: s.hand, cause: s.cause };
     if (s.state === "failed") return { error: s.sentence };
+    if (stopped) this.noRight(dir, raw, its.filter((i) => CHANGE.has(i.action)).map((i) => i.path));
     if (s.state === "back") return s.misfit ? { changed: true } : { error: `${STOPPED(name)} APAD put the files back as they were. The cause: ${failWhy(raw)}` };
     if (stopped && !(s.state === "done" && s.files.length)) return { error: `APAD could not update ${name}'s rules files, and nothing was changed: ${failWhy(raw)}` };
     const bad = toolErrors(r.out).filter((x) => !/bytes changed since/.test(x.why));
+    if (bad.length) this.noRight(dir, bad.map((x) => x.why).join("\n"), bad.map((x) => x.path));
     return { files: s.state === "done" ? s.files : [], failed: bad.length ? `APAD could not update ${listNames(bad.map((x) => x.path))} in ${name}: ${failWhy(bad[0].why, bad[0].path)}` : null };
   }
   /** The five newest backups of a project stay, with their copies of what was written. */
@@ -910,36 +955,41 @@ export class ProjectUpdates {
    *  stays and is named); in git one new commit records that (no history is rewritten). APAD then does not make the
    *  same update again by itself. `at`: the time of the update the person was shown; another one is never undone in its
    *  place, and while one runs the answer is no at once (it would only wait for it, to undo that one). */
-  async undo(p: Proj, at?: string): Promise<{ ok: true; restored: string[]; left: string[]; entry: Entry } | { error: string; status: number }> {
+  async undo(p: Proj, at?: string): Promise<{ ok: true; restored: string[]; left: string[]; entry: Entry } | { error: string; status: number; fix?: string }> {
     if (at !== undefined && this.running.has(p.path)) return { error: `${p.name}'s rules files are being updated right now, so nothing was put back.`, status: 409 };
     return this.serial(p.path, async () => {
       const ch = playbookFor(p.path, this.o.pb()), pb = ch.pb ?? this.o.pb(), isGit = gitDir(p.path) !== null;
       const was = await this.settle(p.path, pb);
       if (was.state === "wait") return { error: was.hand, status: 409 };
-      if (was.state === "failed") return { error: was.sentence, status: 500 };
+      if (was.state === "failed") return { error: was.sentence, status: 500, ...this.rightsFix(p.path) };
       const last = this.record(p.path).last;
       if (!last || last.undone) return { error: "There is no update of this project's rules files to undo.", status: 409 };
       if (at !== undefined && last.at !== at) return { error: `${p.name}'s rules files were updated again since this was shown, so nothing was put back.`, status: 409 };
       const man = manifestOf(last.backup);
       if (!man) return { error: "The backup of that update is gone, so it cannot be undone.", status: 409 };
       if (isGit) {
-        const op = gitOperation(p.path); if (op) return { error: `${op} is in progress in this project; finish or cancel it first, then undo.`, status: 409 };
-        const staged = (await git(p.path, ["diff", "--cached", "--name-only", "-z", "--relative", "--", ...last.files.map((f) => f.path)])).out.split("\0").filter(Boolean);
-        if (staged.length) return { error: `${listNames(staged)} ${staged.length === 1 ? "has" : "have"} staged changes; commit or unstage them first, then undo.`, status: 409 };
+        const op = gitOperation(p.path); if (op) return { error: `This project is ${halfWay(op)}. Finish that, then undo.`, status: 409, fix: GIT_FIX };
+        const staged = await this.staged(p.path, last);
+        if (staged.length) return { error: `${listNames(staged)} ${staged.length === 1 ? "has a change that was" : "have changes that were"} picked for saving and not saved yet, and the undo would mix ${staged.length === 1 ? "it" : "them"} with its own.`, status: 409, fix: GIT_FIX };
         if (!(await hasIdentity(p.path))) return { error: NO_ID, status: 409 };
       }
       const now = (rel: string) => { const b = readB(join(p.path, ...rel.split("/"))); return b ? sha(b) : null; };
       if (this.o.busy?.(p.path)) return { error: turnHand(basename(p.path)), status: 409 }; // as an update: the last look before the first change
       if (!this.claim(p.path, { kind: "undo", backup: last.backup, at: new Date().toISOString(), pid: process.pid, how: last.how, take: [], planHash: last.planHash, instr: null, have: null, items: [],
         pre: man.files.filter((f) => f.after !== f.before && now(f.path) === f.after).map((f) => f.path) }, (r) => r.last?.backup === last.backup && !r.last.undone)) return { error: LOCK_HAND, status: 409 };
-      const s = await this.settle(p.path, pb, { code: 0, out: "", err: "" });
+      this.denied.delete(p.path); const s = await this.settle(p.path, pb, { code: 0, out: "", err: "" });
       if (s.state === "wait") return { error: s.hand, status: 409 };
       if (s.state === "failed" && ch.pb) this.publish(this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true)));
-      if (s.state !== "undone") return { error: s.state === "failed" ? s.sentence : "APAD could not undo that update; nothing was put back. Press Check now, then try again.", status: 500 };
+      if (s.state !== "undone") return { error: s.state === "failed" ? s.sentence : "APAD could not undo that update; nothing was put back. Press Check again, then try again.", status: 500, ...(s.state === "failed" && this.rightsFix(p.path)) };
       const entry = this.publish(ch.pb ? this.judge(p, ch.pb, await this.plan(p.path, ch.pb, false)) : { ...(this.entries.get(p.path) ?? this.blank(p)), last: this.record(p.path).last ?? null });
       return { ok: true as const, restored: s.restored, left: s.left, entry };
     }).then((r) => { this.later(p, this.entries.get(p.path) ?? this.blank(p)); return r; });
   }
+
+  /** The files of an update that have staged changes: its Undo waits for them. */
+  private staged = async (dir: string, last: LastUpdate) => (last.files.length ? zOut((await git(dir, ["diff", "--cached", "--name-only", "-z", "--relative", "--", ...last.files.map((f) => f.path)])).out) : []);
+  /** The same for the newest update that can be undone. */
+  async undoHeld(dir: string): Promise<string[]> { const last = this.record(dir).last; return last && !last.undone && gitDir(dir) ? this.staged(dir, last) : []; }
 
   /** Before and after of one file of the newest update (text up to 200 KB; null = not text or too large). */
   fileChange(dir: string, path: string): { path: string; reason: string; before: string | null; after: string | null; changedSince: boolean } | null {
@@ -965,6 +1015,7 @@ export class ProjectUpdates {
     if (plan.state !== "error") return { setUp: true };
     if (/not set up with the playbook/.test(plan.error ?? "")) return { setUp: false };
     console.error(`rules update: is ${dir} set up: ${plan.error}`);
-    return { setUp: false, why: `APAD could not tell whether ${p.name} is set up with the playbook: ${checkWhy(p, plan.error ?? "").why.replace(/press Check now/g, "add the project again").replace(/Press Check now/g, "Add the project again")}` };
+    const w = checkWhy(p, plan.error ?? ""), why = `${w.why}${w.hand ? ` ${w.hand}` : ""}`.replace(/press Check again/g, "add the project again").replace(/Press Check again/g, "Add the project again");
+    return { setUp: false, why: `APAD could not tell whether ${p.name} is set up with the playbook: ${why}${/add the project again/i.test(why) ? "" : " Add the project again once that is put right."}` };
   }
 }

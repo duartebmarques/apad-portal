@@ -1,13 +1,15 @@
 // Per-OS layer (R11): everything that differs between Linux and Windows lives here, behind one small API.
 // Callers never branch on the platform themselves for these concerns.
 import { spawn } from "node:child_process";
-import { closeSync, constants as fsc, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, release, tmpdir } from "node:os";
+import { closeSync, constants as fsc, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, networkInterfaces, release, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { apadPython, pythonVersion, systemSearchPath } from "./python";
 import { checkWrite } from "./layout";
 import { limit, testSwitch } from "./testswitch";
-import { renameOver, writeAtomic as write } from "./atomic";
+import { held, renameOver, writeAtomic as write } from "./atomic";
+import { program, type Flow } from "./recorder";
+import { winProgram, type WinProgram } from "./winprogram";
 
 export const WIN = process.platform === "win32";
 /** Windows: npm installs a program as a script (`claude.cmd`) that starts the real one. A script runs through cmd.exe, which reads
@@ -216,6 +218,105 @@ export async function programs(): Promise<Program[]> {
   }
   throw new Error(`the list of running programs could not be had: ${why}`);
 }
+// ---- which program is behind a connection to this server (server/reports-api.ts asks before a report may be posted) ----
+/** device: another one; other-user: a program of another account here; own: one of this user's that no session started;
+ *  session: one that a session of this server started; unseen: it could not be looked at (never to be taken for "own"). */
+export type Peer = "device" | "other-user" | "own" | "session" | "unseen";
+export interface PeerAsk {
+  /** the other end of the connection, and the port of this server it reached */
+  address: string; port: number; to: number;
+  /** `NAME=value` that this server puts into the environment of its sessions, and only of its own */
+  mark: string;
+  /** the programs of its running sessions */
+  roots: number[];
+}
+/** Where the answers come from; tests give recorded ones. */
+export interface PeerSystem { win?: boolean; /** Linux: the folder of the processes */ proc?: string; uid?: number; here?: (address: string) => boolean; /** Windows: `netstat -ano`, and one program */ netstat?: () => Promise<string>; look?: (pid: number) => WinProgram | null }
+/** An address in one form: IPv4 also when it is written inside IPv6, no zone, no brackets. */
+export function plainAddress(a: string): string {
+  const x = a.replace(/^\[|\]$/g, "").replace(/%.*$/, "").toLowerCase(); if (!x.includes(":")) return x;
+  let c = x; try { c = new URL(`http://[${x}]/`).hostname.slice(1, -1); } catch { return x; }
+  const m = c.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/); if (!m) return c;
+  const [h, l] = [parseInt(m[1], 16), parseInt(m[2], 16)]; return `${h >> 8}.${h & 255}.${l >> 8}.${l & 255}`;
+}
+/** Is this address one of this computer's own? */
+export function ownAddress(a: string): boolean {
+  const x = plainAddress(a);
+  return /^127\./.test(x) || x === "::1" || Object.values(networkInterfaces()).some((l) => l?.some((i) => plainAddress(i.address) === x));
+}
+/** The kernel's own table of connections (/proc/net/tcp, tcp6): each word of an address has its bytes reversed. */
+export function kernelConnections(text: string): { address: string; port: number; to: number; uid: number; inode: string }[] {
+  const addr = (h: string) => { const b = (h.match(/.{8}/g) ?? []).map((w) => w.match(/../g)!.reverse()); return b.length === 1 ? b[0].map((x) => parseInt(x, 16)).join(".") : plainAddress(b.map((w) => `${w[0]}${w[1]}:${w[2]}${w[3]}`).join(":")); };
+  return text.split("\n").flatMap((l) => {
+    const c = l.trim().split(/\s+/), a = c[1]?.match(/^([0-9A-F]{8}|[0-9A-F]{32}):([0-9A-F]{4})$/), r = c[2]?.match(/:([0-9A-F]{4})$/);
+    return a && r && c.length > 9 ? [{ address: addr(a[1]), port: parseInt(a[2], 16), to: parseInt(r[1], 16), uid: Number(c[7]), inode: c[9] }] : [];
+  });
+}
+function linuxPeer(q: PeerAsk, proc: string, me: number): Peer {
+  const read = (f: string) => { try { return readFileSync(`${proc}/${f}`, "utf8"); } catch { return null; } }, at = plainAddress(q.address);
+  const hits = ["net/tcp", "net/tcp6"].flatMap((f) => kernelConnections(read(f) ?? "")).filter((c) => c.address === at && c.port === q.port && c.to === q.to);
+  // a connection whose program closed it, or ended, belongs to nobody any more: the kernel then says inode 0 and user 0
+  if (!hits.length || hits.some((c) => c.inode === "0")) return "unseen";
+  const mine = new Set(hits.filter((c) => c.uid === me).map((c) => `socket:[${c.inode}]`)); if (!mine.size) return "other-user";
+  const held = new Set<string>(), holders: number[] = [];
+  for (const n of readdirSync(proc)) {
+    if (!/^\d+$/.test(n)) continue;
+    let fds: string[]; try { fds = readdirSync(`${proc}/${n}/fd`); } catch { continue; } // another user's, or closed to every other program
+    for (const fd of fds) { let l = ""; try { l = readlinkSync(`${proc}/${n}/fd/${fd}`); } catch { continue; } if (mine.has(l)) { held.add(l); if (!holders.includes(Number(n))) holders.push(Number(n)); } }
+  }
+  if (held.size < mine.size) return "unseen";
+  let seen = true;
+  for (const h of holders) {
+    // the program itself and each one above it: a program can be started without the mark, but not without its starter
+    for (let p = h, up = 0; p > 1 && up < 200; up++) {
+      if (q.roots.includes(p)) return "session";
+      const env = read(`${p}/environ`); if (env !== null && env.split("\0").includes(q.mark)) return "session"; if (env === null && p === h) seen = false;
+      const st = read(`${p}/stat`); if (st === null) { if (p === h) seen = false; break; }
+      p = Number(st.slice(st.lastIndexOf(")") + 2).split(" ")[1]) || 0;
+    }
+  }
+  return seen ? "own" : "unseen";
+}
+/** The programs `netstat -ano` names for a connection from address:port to the port `to`. The word of the state is in the
+ *  system's language, so it is not read; 0 = a connection whose program is gone. */
+export function netstatOwners(text: string, address: string, port: number, to: number): number[] {
+  const at = plainAddress(address);
+  return [...new Set(text.split(/\r?\n/).flatMap((l) => {
+    const c = l.trim().split(/\s+/), a = c[1]?.match(/^(.*):(\d+)$/), r = c[2]?.match(/^(.*):(\d+)$/), pid = c[c.length - 1];
+    return c[0] === "TCP" && c.length >= 5 && a && r && /^\d+$/.test(pid) && plainAddress(a[1]) === at && Number(a[2]) === port && Number(r[2]) === to ? [Number(pid)] : [];
+  }))];
+}
+/** Windows: whose is the program `pid`? A session's when it, or a starter of it, carries the mark of this server's sessions or is
+ *  a session's own program. The mark is handed on to whatever a program starts, so it stays when the starters have ended,
+ *  after the session's end and over a restart of this server. A starter counts only while it is older than what it
+ *  started (a number is given out again). Git Bash hands its own programs their environment in another way, and
+ *  one started with an emptied one has none: neither holds USERPROFILE, which every program of a signed-in user has, a browser
+ *  above all. So a program without it could not be looked at. */
+export function windowsPeer(pid: number, roots: number[], mark: string, look: (pid: number) => WinProgram | null = winProgram): Peer {
+  const it = look(pid); if (!it) return "unseen";
+  for (let p = pid, x: WinProgram | null = it, n = 0; x && n < 200; n++) {
+    if (roots.includes(p) || x.env?.includes(mark)) return "session";
+    const up: WinProgram | null = x.up && x.up !== p ? look(x.up) : null; if (!up || up.born > x.born) break;
+    p = x.up; x = up;
+  }
+  return it.mine === false ? "other-user" : it.mine && it.env?.some((v) => /^USERPROFILE=./i.test(v)) ? "own" : "unseen";
+}
+/** Whose program is at the other end of this connection? Looked up each time: a connection says nothing about the next one. */
+export async function peerOf(q: PeerAsk, sys: PeerSystem = {}): Promise<Peer> {
+  try {
+    if (!q.address || !q.port) return "unseen";
+    if (!(sys.here ?? ownAddress)(q.address)) return "device";
+    if (sys.win ?? WIN) {
+      const ask = async (argv: string[]) => { const r = await run(argv, { env: process.env, timeout: limit(20_000) }); if (r.code !== 0) throw new Error(`${programName(argv)} gave no answer`); return r.out; };
+      const pids = netstatOwners(await (sys.netstat ?? (() => ask(["netstat.exe", "-ano", "-p", plainAddress(q.address).includes(":") ? "TCPv6" : "TCP"])))(), q.address, q.port, q.to);
+      if (!pids.length || pids.includes(0)) return "unseen";
+      const is: Peer[] = []; for (const pid of pids) is.push(windowsPeer(pid, q.roots, q.mark, sys.look));
+      return (["session", "unseen", "own", "other-user"] as const).find((x) => is.includes(x))!;
+    }
+    return process.platform === "linux" || sys.proc ? linuxPeer(q, sys.proc ?? "/proc", sys.uid ?? process.getuid!()) : "unseen";
+  } catch (e) { console.error(`apad: which program asked could not be found out: ${(e as Error).message.split("\n")[0].slice(0, 200)}`); return "unseen"; }
+}
+
 /** Ends every program whose command line `is` one meant, with all it started; looks again until there is none. For what
  *  descent does not reach: a Flatpak browser's pages are children of Flatpak's own service, and one that does not end
  *  keeps the browser's sandbox with it. So `is` must ask for something only the program meant has: a folder made for it.
@@ -251,10 +352,10 @@ export interface Ran { /** ENDED; 127: it could not be started */ code: number; 
  *  whole tree goes, and the answer does not wait for the output pipes: a program it started (git's transport helper) may
  *  hold them open for as long as a server stays silent (R10-05). A program that was ended or did not start is one line in
  *  the log, for the caller may see only an ordinary failure; `quiet`: where that is an answer the caller expects. */
-export async function run(argv: string[], o: { env: Record<string, string | undefined>; timeout: number; cwd?: string; input?: string | Uint8Array; started?: (p: Bun.Subprocess) => void; quiet?: boolean }): Promise<Ran> {
-  const none = new Uint8Array(0), say = (what: string) => { if (!o.quiet) console.error(`apad: ${programName(argv)} ${what}`); };
+export async function run(argv: string[], o: { env: Record<string, string | undefined>; timeout: number; cwd?: string; input?: string | Uint8Array; started?: (p: Bun.Subprocess) => void; quiet?: boolean; /** whose wait it is (recorder.ts) */ flow?: Flow }): Promise<Ran> {
+  let over = () => {}; const none = new Uint8Array(0), say = (what: string) => { if (!o.quiet) console.error(`apad: ${programName(argv)} ${what}`); };
   try {
-    const p = Bun.spawn(argv, { cwd: o.cwd, stdin: o.input === undefined ? "ignore" : Buffer.from(o.input as string), stdout: "pipe", stderr: "pipe", env: o.env, windowsHide: true } as any); o.started?.(p);
+    const p = Bun.spawn(argv, { cwd: o.cwd, stdin: o.input === undefined ? "ignore" : Buffer.from(o.input as string), stdout: "pipe", stderr: "pipe", env: o.env, windowsHide: true } as any); over = program(argv, { limit: o.timeout, pid: p.pid, flow: o.flow, env: o.env }); o.started?.(p);
     let t: Timer | undefined;
     const late = new Promise<null>((res) => { t = setTimeout(() => { if (!hasEnded(p)) void killTreeAsync(p.pid); try { p.kill("SIGKILL"); } catch {} res(null); }, o.timeout); });
     const r = await Promise.race([Promise.all([new Response(p.stdout as any).arrayBuffer(), new Response(p.stderr as any).text(), p.exited]), late]);
@@ -266,7 +367,7 @@ export async function run(argv: string[], o: { env: Record<string, string | unde
   } catch (e) {
     const name = programName(argv).split(" ")[0]; if (!noStart.has(name)) { noStart.add(name); say(`did not start (${(e as any)?.code ?? "no reason given"})`); } // once: a missing git is asked for again and again
     return { code: 127, out: "", err: (e as Error).message, raw: none, killed: false };
-  }
+  } finally { over(); }
 }
 
 /** atomic.ts, behind the guard of the program folder (D60). */
@@ -303,7 +404,7 @@ export function renameRetry(src: string, dst: string, ms = 2000): void {
   if (process.env.APAD_TEST_RENAME_FAIL && require("node:path").basename(src) === process.env.APAD_TEST_RENAME_FAIL) throw Object.assign(new Error(`test: ${src} is in use`), { code: "EBUSY" });
   for (let t = Date.now(); ;) {
     try { renameSync(src, dst); return; }
-    catch (e) { const c = (e as any)?.code; if (!WIN || Date.now() - t >= ms || !["EPERM", "EBUSY", "EACCES"].includes(c)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
+    catch (e) { const c = (e as any)?.code; if (!WIN || Date.now() - t >= ms || !["EPERM", "EBUSY", "EACCES"].includes(c)) throw e; held.wait(100); }
   }
 }
 
@@ -465,12 +566,14 @@ export async function gui(kind: GuiKind, title: string, text: string, stateDir?:
 /** D69 A two-button window that does NOT block (the server keeps serving while it is open): `answer` is "yes"
  *  (the first button), "no" (the second button or the window closed) or "none" (no way to show one here: no
  *  display, no kdialog/zenity, Windows without a desktop, or the test switches). `close()` takes the window away (the server stopped). */
-export function askWindow(title: string, text: string, yes: string, no: string): { answer: Promise<"yes" | "no" | "none">; close: () => void } {
+/** `aside`: it comes by itself, not on a click, so it stands in front of the other windows and leaves them the keyboard; what is typed
+ *  on into it anyway (a desktop that gives each new window the keyboard) means `no`, and closing it answers nothing ("closed"). */
+export function askWindow(title: string, text: string, yes: string, no: string, aside = false): { answer: Promise<"yes" | "no" | "none" | "closed">; close: () => void } {
   const none = { answer: Promise.resolve("none" as const), close: () => {} };
   const standIn = testSwitch("APAD_TEST_WINDOW");
   if (standIn) { // tests: a stand-in answers "yes" / "no" on its first output line
     const w = spawnWindow([process.execPath, standIn, "ask"], { ...process.env, APAD_MSG_TEXT: text, APAD_MSG_TITLE: title, APAD_MSG_YES: yes, APAD_MSG_NO: no }, () => {});
-    return { answer: w.done.then((r) => (r.last === "yes" ? "yes" : r.last === "no" ? "no" : "none")), close: w.close };
+    return { answer: w.done.then((r) => (r.last === "yes" ? "yes" : r.last === "no" || r.last === "closed" ? r.last : "none")), close: w.close };
   }
   if (process.env.APAD_GUI_LOG || process.env.APAD_NO_STATUS_WINDOW) return none;
   if (noOpen()) { wouldOpen(`a window: ${title}`); return none; } // QJ-14
@@ -481,15 +584,20 @@ export function askWindow(title: string, text: string, yes: string, no: string):
     argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
       // windowsHide (no console window) also hides the form's first showing: ShowWindow in Shown makes it visible
       "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::EnableVisualStyles(); " +
-      "Add-Type -Name Win -Namespace ApadUi -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int c);'; " +
-      "$f = New-Object System.Windows.Forms.Form; $f.Text = $env:APAD_MSG_TITLE; $f.Width = 460; $f.Height = 190; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.StartPosition = 'CenterScreen'; " +
+      "Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition 'using System; using System.Runtime.InteropServices; namespace ApadUi { public class Win { [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int c); } public class Aside : System.Windows.Forms.Form { protected override bool ShowWithoutActivation { get { return true; } } } }'; " +
+      `$f = New-Object ${aside ? "ApadUi.Aside" : "System.Windows.Forms.Form"}; ` +
+      "$f.Text = $env:APAD_MSG_TITLE; $f.Width = 460; $f.Height = 190; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.StartPosition = 'CenterScreen'; " +
       "$l = New-Object System.Windows.Forms.Label; $l.Text = $env:APAD_MSG_TEXT; $l.Left = 14; $l.Top = 12; $l.Width = 420; $l.Height = 80; $f.Controls.Add($l); " +
       "$y = New-Object System.Windows.Forms.Button; $y.Text = $env:APAD_MSG_YES; $y.Left = 150; $y.Top = 105; $y.Width = 130; $y.DialogResult = 'Yes'; $f.Controls.Add($y); " +
       "$n = New-Object System.Windows.Forms.Button; $n.Text = $env:APAD_MSG_NO; $n.Left = 295; $n.Top = 105; $n.Width = 130; $n.DialogResult = 'No'; $f.Controls.Add($n); " +
-      "$f.add_Shown({ [void][ApadUi.Win]::ShowWindow($f.Handle, 5); $f.Activate() }); $f.AcceptButton = $y; [Console]::Out.Write($f.ShowDialog())"];
+      (!aside ? "$f.add_Shown({ [void][ApadUi.Win]::ShowWindow($f.Handle, 5); $f.Activate() }); $f.AcceptButton = $y; [Console]::Out.Write($f.ShowDialog())"
+      // in front of all windows and without the keyboard (SW_SHOWNOACTIVATE), which ShowDialog would take; a click meant for what lay there before does not count in the first second
+      : "$f.TopMost = $true; $n.TabIndex = 0; $y.TabIndex = 1; $f.AcceptButton = $n; $script:said = 'Cancel'; $y.Enabled = $false; $n.Enabled = $false; $t = New-Object System.Windows.Forms.Timer; $t.Interval = 1000; $t.add_Tick({ $t.Stop(); $n.Enabled = $true; $y.Enabled = $true; [void]$n.Select() }); " +
+        "$y.add_Click({ $script:said = 'Yes'; $f.Close() }); $n.add_Click({ $script:said = 'No'; $f.Close() }); $f.add_Shown({ [void][ApadUi.Win]::ShowWindow($f.Handle, 4); $t.Start() }); [System.Windows.Forms.Application]::Run($f); [Console]::Out.Write($script:said)")];
   } else if (hasDisplay()) {
-    if (Bun.which("kdialog")) argv = ["kdialog", "--title", title, "--yes-label", yes, "--no-label", no, "--yesno", text];
-    else if (Bun.which("zenity")) argv = ["zenity", "--question", `--title=${title}`, `--text=${text}`, `--ok-label=${yes}`, `--cancel-label=${no}`];
+    // aside: Enter and Space press kdialog's first button, and closing the window is its third; zenity has a switch for the first
+    if (Bun.which("kdialog")) argv = ["kdialog", "--title", title, ...(aside ? ["--yes-label", no, "--no-label", yes, "--cancel-label", "Close", "--yesnocancel"] : ["--yes-label", yes, "--no-label", no, "--yesno"]), text];
+    else if (Bun.which("zenity")) argv = ["zenity", "--question", `--title=${title}`, `--text=${text}`, `--ok-label=${yes}`, `--cancel-label=${no}`, ...(aside ? ["--default-cancel"] : [])];
   }
   if (!argv) return none;
   let p: ReturnType<typeof Bun.spawn>;
@@ -499,7 +607,10 @@ export function askWindow(title: string, text: string, yes: string, no: string):
     const code = await p.exited;
     // Windows: no answer at all = the form could not be shown (no desktop: a service, a remote shell) → as without a display
     if (WIN && !out.trim()) return "none" as const;
-    return (WIN ? /^Yes/.test(out.trim()) : code === 0) ? "yes" as const : "no" as const;
+    if (WIN) return /^Yes/.test(out.trim()) ? "yes" as const : aside && /^Cancel/.test(out.trim()) ? "closed" as const : "no" as const;
+    // (kdialog that could not show it ends with another code)
+    if (aside && argv![0] === "kdialog") return (["no", "yes", "closed"] as const)[code] ?? "none" as const;
+    return code === 0 ? "yes" as const : "no" as const;
   })();
   return { answer, close: () => { try { if (WIN) killChild(p); else p.kill(); } catch {} } };
 }

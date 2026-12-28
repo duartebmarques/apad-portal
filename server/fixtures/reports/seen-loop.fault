@@ -1,0 +1,46 @@
+{
+ "apadDir": "/home/someone/APAD",
+ "playbookDir": "/home/someone/APAD/agentic-pipeline-playbook",
+ "input": {
+  "version": "v2026.12.07-f07f3d5",
+  "prerelease": false,
+  "bun": "1.4.5",
+  "claudeCode": "2.1.325",
+  "component": "apad",
+  "os": "linux",
+  "arch": "x64",
+  "count": 3,
+  "sessions": 2,
+  "firstSeenDays": 1,
+  "kind": "stall",
+  "seen": {
+   "sign": "loop-in-step",
+   "flow": "notes-round",
+   "steps": [
+    {
+     "flow": "update",
+     "step": "look",
+     "times": 1
+    },
+    {
+     "flow": "notes-round",
+     "step": "look",
+     "times": 3
+    },
+    {
+     "flow": "notes-round",
+     "step": "sync",
+     "times": 400
+    }
+   ],
+   "open": [
+    "update"
+   ],
+   "processor": 99.6,
+   "memory": 0.4,
+   "lasted": 95000,
+   "ended": "by-itself",
+   "slept": false
+  }
+ }
+}

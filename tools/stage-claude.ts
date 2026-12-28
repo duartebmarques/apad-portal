@@ -5,6 +5,7 @@
 // so it must not take --help for itself (tools/help.ts).
 import { appendFileSync } from "node:fs";
 import { killAll } from "../server/os";
+import { hookArgv } from "./suite";
 
 const VERSION = "2.1.358 (Claude Code)";
 const HELP = "Commands:\n  auth\nOptions:\n  --settings\n  --session-id\n  -r, --resume\n  -c, --continue\n  --append-system-prompt[-file]\n  --allowedTools\n  --disallowedTools";
@@ -32,11 +33,10 @@ async function session(a: string[], log: string): Promise<void> {
   note(`started (${source})`);
   console.log("Stand-in for Claude Code. Type the first prompt and press Enter.");
   const context: string[] = [], begun = Date.now();
-  const hooks = ((settings.hooks?.SessionStart ?? []) as { matcher?: string; hooks: { type: string; command: string; timeout?: number }[] }[])
+  const hooks = ((settings.hooks?.SessionStart ?? []) as { matcher?: string; hooks: { type: string; command: string; args?: string[]; timeout?: number }[] }[])
     .filter((g) => !g.matcher || g.matcher === "*" || new RegExp(`^(?:${g.matcher})$`).test(source)).flatMap((g) => g.hooks).filter((h) => h.type === "command");
   await Promise.all(hooks.map(async (h) => {
-    const argv = process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-Command", h.command] : ["/bin/sh", "-c", h.command];
-    const p = Bun.spawn(argv, { stdin: Buffer.from(JSON.stringify({ session_id: sid, cwd: process.cwd(), hook_event_name: "SessionStart", source })), stdout: "pipe", stderr: "pipe", windowsHide: true } as any);
+    const p = Bun.spawn(hookArgv(h), { stdin: Buffer.from(JSON.stringify({ session_id: sid, cwd: process.cwd(), hook_event_name: "SessionStart", source })), stdout: "pipe", stderr: "pipe", windowsHide: true } as any);
     let late = false; const timer = setTimeout(() => { late = true; killAll(p.pid); }, (h.timeout ?? 600) * 1000);
     const [out, err, code] = await Promise.all([new Response(p.stdout as any).text(), new Response(p.stderr as any).text(), p.exited]);
     clearTimeout(timer);

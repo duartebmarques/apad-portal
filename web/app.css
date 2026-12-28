@@ -131,6 +131,7 @@ body.keys-on #keys { display: flex; }
 }
 
 /* ---- M4/M5 ---- */
+#lost-here { position: absolute; z-index: 4; left: 20px; right: 20px; } #lost-here .un-h { display: block; margin-bottom: 4px; } #lost-here[hidden], body:not(.has-session) #lost-here { display: none; } @media (min-width: 720.1px) { #lost-here { display: none; } } /* a phone: the panel that says it is shut */
 #updnote, #topnote { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); z-index: 3; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--sel); padding: 6px 10px; font-size: 12px; }
 #updnote[hidden], #topnote[hidden] { display: none; }
 #updnote span, #topnote span { white-space: pre-line; overflow-wrap: anywhere; } /* a quoted reason stands on a line of its own (D130) */  /* D3a: lime only for brand, selection, running and OK */
@@ -236,7 +237,7 @@ dialog#menu { width: min(620px, calc(100vw - 24px)); max-height: 90vh; overflow:
 
 /* ---- R12 Get started ---- */
 #getstarted { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 24px)); z-index: 3; background: var(--panel); padding: 10px 14px; font-size: 13px; }
-#getstarted[hidden] { display: none; }
+#getstarted[hidden] { display: none; } #getstarted { overflow-y: auto; box-sizing: border-box; } #banner { z-index: 4; } /* over the notes above it: why something ended is always read */
 
 #getstarted ol { margin: 6px 0 0; padding-left: 0; list-style: none; }
 #getstarted li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 0; }
@@ -246,7 +247,7 @@ dialog#menu { width: min(620px, calc(100vw - 24px)); max-height: 90vh; overflow:
 #getstarted > .act { position: absolute; top: 4px; right: 6px; }
 
 @media (max-width: 720px), (pointer: coarse) { #getstarted .fix, #getstarted > .act { min-height: 44px; } #getstarted > .act { min-width: 44px; top: 0; right: 0; } #getstarted > b { display: block; padding-right: 40px; } #getstarted ol { margin-top: 14px; } } /* a finger hits both, and neither lies on the other */
-#integ-list li.integ { margin: 8px 0; padding-bottom: 6px; list-style: none; }
+#integ-list li.integ { overflow-wrap: anywhere; margin: 8px 0; padding-bottom: 6px; list-style: none; }
 #integ-list .int-own { color: var(--dim); overflow-wrap: anywhere; }
 p.warn { color: var(--warn); }
 
@@ -258,7 +259,7 @@ p.warn { color: var(--warn); }
 
 @media (pointer: coarse) { .n-fix { min-height: 44px; } }
 /* D73: keys only with a session */
-body:not(.has-session) #keys, body:not(.has-session) #attach { display: none !important; } /* keys only act on a session */
+body:not(.session-runs) #keys, body:not(.has-session) #attach { display: none !important; } /* keys only act on a session */
 
 body.offline #size-hint { display: none; }
 /* touch sizes */
@@ -348,7 +349,8 @@ dialog#task-confirm, dialog#ask { width: min(480px, calc(100vw - 24px)); }
 
 #task-confirm h2 { margin: 0 0 8px; font-size: 16px; color: var(--fg); }
 #task-confirm p, #ask p { font-size: 13.5px; margin: 6px 0; }
-.ln-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; } .ln-acts .ask-line { flex-basis: 100%; } .ask-line small { margin-left: 6px; }
+.ln-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.prob-kept[hidden] { display: none !important; } #launch-problems > .launch-looks, #launch-problems > .notes-calm { margin: 12px 0; }
 .set-lacks { grid-column: 1 / -1; margin-top: 6px; color: var(--warn); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .set-act { grid-column: 2 / -1; margin-top: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; } #menu .set-act small { margin: 0; } /* a row's own button, on a line of its own */
 .set-ok.wait { color: var(--warn); } .set-ok.wait.bad { color: var(--bad); } .set-ok.off { color: var(--dim); } .set-row.wait input { accent-color: var(--warn); }
@@ -371,7 +373,7 @@ dialog#task-confirm, dialog#ask { width: min(480px, calc(100vw - 24px)); }
   dialog#menu.m-paged #menu-where { display: block; }
   #menu button, #menu .fix, #menu .m-x, #menu .m-back, #task-confirm .row button, #ask .row button { min-height: 44px; }
   #menu .m-x { width: 44px; }
-  #menu details > summary { padding: 12px 0; }
+  #menu details > summary { padding: 13px 0; }
   #menu label.choice, #menu label.m-switch { min-height: 32px; }
 }
 @media (pointer: coarse) { #menu button, #menu .fix, #task-confirm .row button, #ask .row button { min-height: 44px; } }
@@ -389,7 +391,7 @@ dialog label { display: block; margin-top: 10px; color: var(--dim); font-size: 1
 dialog label.inline { display: inline; color: var(--fg); margin: 0 10px 0 0; }
 dialog input[type=text], dialog input[type=email], dialog select { display: block; width: 100%; margin-top: 3px; padding: 6px; font: 13px ui-monospace, monospace; }
 dialog ul { padding-left: 18px; }
-#integ-list { list-style: none; padding: 0; }
+#integ-list { list-style: none; padding: 0; } #integ-list .fix-part { margin: 8px 0; } #integ-list li > .row { margin-top: 8px; }
 #launch details.adv { margin-top: 14px; padding-top: 4px; }
 #launch details > summary { cursor: pointer; color: var(--dim); font-size: 12.5px; padding: 6px 0; }
 @media (max-width: 720px), (pointer: coarse) { dialog button, #launch details > summary { min-height: 44px; } }
@@ -493,11 +495,10 @@ dialog#artview .art-note { margin: 0; }
 @media (max-width: 720px), (pointer: coarse) { #art-retry, #art-signin, #artview-signin { min-height: 44px; } .av-back, .av-links a { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; } #art-list .art-row { min-height: 44px; } }
 /* ---- D123 Problem reports (APAD menu) ---- */
 #menu .rep-card { padding: 12px 14px; background: var(--raised); margin: 0 0 14px; max-width: 60em; }
-#rep-consent { margin: 0 0 12px; display: grid; grid-template-columns: 11em 1fr; gap: 8px 14px; font-size: 13.5px; line-height: 1.5; }
-#rep-consent dt { color: var(--fg2); font-weight: 600; } #rep-consent dd { margin: 0; color: var(--fg); }
-#rep-consent .rep-sub { margin: 4px 0 0; } #rep-consent .rep-sub dt, #rep-consent .rep-sub dd { display: inline; margin: 0; } #rep-consent .rep-sub dt::after { content: ":"; }
-#rep-consent strong { color: var(--fg); font-weight: 700; text-decoration: underline; text-decoration-color: var(--warn); text-underline-offset: 3px; }
-@media (max-width: 720px) { #rep-consent { grid-template-columns: 1fr; gap: 2px; } #rep-consent dd { margin-bottom: 8px; }
+.rep-consent { margin: 0 0 12px; display: grid; grid-template-columns: 11em 1fr; gap: 8px 14px; font-size: 13.5px; line-height: 1.5; }
+.rep-consent dt { color: var(--fg2); font-weight: 600; } .rep-consent dd { margin: 0; color: var(--fg); }
+.rep-consent strong { color: var(--fg); font-weight: 700; text-decoration: underline; text-decoration-color: var(--warn); text-underline-offset: 3px; }
+@media (max-width: 720px) { .rep-consent { grid-template-columns: 1fr; gap: 2px; } .rep-consent dd { margin-bottom: 8px; }
   #menu .rep-choices { flex-direction: column; align-items: stretch; } #menu .rep-choices button { width: 100%; } }
 .rep-top { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; margin-bottom: 8px; } .rep-top .m-state { margin: 0 !important; flex: 1 1 18em; }
 #menu fieldset.rep-mode { padding: 0; margin: 0 0 8px; } #menu fieldset.rep-mode legend { font-size: 12px; color: var(--dim); padding: 0; }
@@ -507,37 +508,22 @@ dialog#artview .art-note { margin: 0; }
 @media (max-width: 720px), (pointer: coarse) { #menu fieldset.rep-mode input[type=radio] { width: 22px; height: 22px; } }
 #menu .rep-first { padding: 4px 10px; margin: 8px 0; font-size: 13px; }
 #rep-noteligible, #rep-paused { margin: 8px 0; font-size: 13px; } #rep-noteligible p { margin: 0 0 6px; }
-#menu .rep-lists li.rep-row { display: block; padding: 10px 0; font-size: 13px; }
+#menu .rep-lists li.rep-row { display: block; padding: 0; font-size: 13px; }
 #menu .rep-lists li.empty { color: var(--dim); font-style: italic; padding: 8px 0; font-size: 13px; }
-#reports-sec.rep-stale .rep-lists, #reports-sec.rep-stale .rep-lists * { color: var(--dim) !important; } /* old: grey, never fainter than can be read */
-.rep-h { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; }
-@media (max-width: 720px) { .rep-h { flex-direction: column; align-items: flex-start; } }
+#reports-sec.rep-stale > :not(h3, #rep-err) { --fg: var(--dim); --fg2: var(--dim); --warn: var(--dim); --ok: var(--dim); --accent: var(--dim); --btn: var(--off); color: var(--dim); } #reports-sec.rep-stale > :not(h3, #rep-err) .primary { background: var(--off); color: var(--dim); } /* old: grey, never fainter than can be read; its buttons rest */
 .rep-t { font-weight: 600; font-size: 13.5px; overflow-wrap: anywhere; }
 .rep-st { font-size: 12px; padding: 1px 8px; border-radius: 10px; color: var(--fg2); }
 .rep-st.ok { color: var(--ok); } .rep-st.warn { color: var(--warn); }
-.rep-st a { color: inherit; }
-#menu .rep-st button.rep-update { padding: 0; font: inherit; color: inherit; text-decoration: underline; min-height: 0; }
-#rep-list li.rep-row small { display: block; font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
-#rep-list li.rep-row small.rep-why { color: var(--fg2); }
-#rep-list li.rep-row > .row { margin-top: 8px; }
-#menu .rep-note { margin: 6px 0 0; font-size: 12.5px; color: var(--fg2); } #menu .rep-note.err { color: var(--bad); }
-#menu .rep-note a, #rep-sent a { color: var(--fg); }
-#menu .rep-pv { position: relative; margin-top: 10px; padding: 10px; background: var(--bg); }
-#menu .rep-pv p { margin: 0 0 6px; font-size: 12.5px; } #menu .rep-pv .rep-pv-to { font-size: 13.5px; color: var(--fg); }
-#menu .rep-pv .rep-pv-to.private { font-weight: 600; padding-left: 8px; }
-#menu .rep-pv .rep-pv-whole { color: var(--fg2); font-size: 12.5px; }
-#menu .rep-pv button.rep-pv-copy { padding: 0 2px; font: inherit; color: var(--fg); text-decoration: underline; min-height: 0; }
-#menu .rep-pv .rep-pv-l { margin: 8px 0 2px; font-size: 12px; color: var(--dim); }
-#menu .rep-pv pre { margin: 0; color: var(--fg); background: var(--panel); max-height: none; overflow: visible; overflow-wrap: anywhere; }
-#menu .rep-pv .rep-pv-msg { margin-top: 8px; } #menu .rep-pv .rep-pv-msg:empty { display: none; } #menu .rep-pv .rep-pv-msg.err { color: var(--bad); }
-#menu .rep-pv a.rep-pv-issue { padding: 5px 10px; text-decoration: none; font-size: 12px; }
-@media (max-width: 720px), (pointer: coarse) { #menu .rep-pv a.rep-pv-issue { padding: 12px 12px; } }
-#menu #rep-sent li { font-size: 13px; padding: 6px 0; flex-wrap: wrap; }
+:is(#menu, #rq) .rep-note { margin: 0; font-size: 14px; line-height: 20px; color: var(--fg); } :is(#menu, #rq) .rep-note.err { color: var(--bad); }
+:is(#menu, #rq) .rep-note a { color: var(--fg); } #menu a.rep-line { text-decoration: none; box-sizing: border-box; }
 #reports-sec.rep-loading .rep-head, #reports-sec.rep-loading .rep-lists { display: none; }
-#menu .rep-pv .rep-pv-was { color: var(--fg); font-size: 13px; padding-left: 8px; } #menu .rep-pv a.rep-pv-was-link { color: var(--fg); }
-/* a phone: the preview's actions stacked full width, kept in view at the bottom while the text scrolls (Send last) */
-@media (max-width: 720px) { #menu .rep-pv > .row.end { flex-direction: column; align-items: stretch; position: sticky; bottom: 0; background: var(--bg); padding-top: 8px; margin: 0 -10px -10px; padding: 8px 10px 10px; }
-  #menu .rep-pv > .row.end button, #menu .rep-pv > .row.end a.rep-pv-issue { width: 100%; text-align: center; } }
+/* a report the user asks for: the way in, the form, and what a report opened to be posted says of itself */
+#menu .rep-new { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 0 0 14px; } .rep-new small { color: var(--dim); font-size: 12px; } #rep-new[hidden], #rep-later[hidden], #rep-form[hidden], #rep-flow-row[hidden] { display: none; }
+#menu .rep-form { margin: 0 0 14px; max-width: 60em; } #menu .rep-form p { margin: 0 0 8px; font-size: 12.5px; } #menu .rep-form p:empty { display: none; } #menu .rep-form #rep-form-gh { margin: 8px 0 0; }
+#menu .rep-form label { display: block; margin: 10px 0 4px; color: var(--fg); font-size: 13px; } #menu .rep-form select { display: block; width: 100%; text-overflow: ellipsis; max-width: 32em; margin: 0; padding: 6px 8px; min-height: 32px; font: inherit; font-size: 13px; } #menu .rep-form #rep-form-msg { margin: 10px 0 0; } #menu .rep-form .row { margin-top: 12px; }
+:is(#menu, #rq) .rep-facts { display: grid; grid-template-columns: 200px 1fr; gap: 6px 14px; margin: 0 0 10px; font-size: 13.5px; line-height: 1.45; } .rep-facts dt { color: var(--dim); } .rep-facts dd { margin: 0; color: var(--fg); overflow-wrap: anywhere; min-width: 0; } :is(#menu, #rq) .rep-facts a, :is(#menu, #rq) .rep-words a, #menu #rep-form-gh a { color: var(--fg); } :is(#menu, #rq) .rep-after .rep-words { margin: 8px 0 0; font-size: 14px; line-height: 20px; color: var(--fg); } #menu .rep-form .rep-form-private { margin: 6px 0 0; color: var(--fg); }
+@media (max-width: 720px) { :is(#menu, #rq) .rep-facts { grid-template-columns: 1fr; gap: 0; } .rep-facts dd { margin-bottom: 8px; } #menu .rep-new button { width: 100%; } }
+/* a phone: the preview's actions stacked full width below the text, so it is read before the last of them, which posts */
 /* D124 rules files kept current: the project dialog's line, the one dialog, the page Rules for Claude */
 /* amber only where the user is needed (D124 (j)); waiting grey; will update / updating calm */
 /* a failure red, an update that only waits for a click plain */
@@ -615,7 +601,7 @@ dialog#rules { width: min(680px, calc(100vw - 24px)); max-height: 90vh; overflow
 #menu .notes-row:hover { background: var(--hover); } #menu .notes-row:focus-visible { outline-offset: -2px; }
 .notes-l { min-width: 0; flex: 1; } .notes-l .notes-n, .notes-l .notes-meta { display: block; } .notes-chev { color: var(--dim); flex: none; }
 .notes-det { padding: 0 4px 10px; } .notes-det p.dim { margin: 0; } .notes-det > p { margin: 0 0 6px; } .notes-when { margin: 12px 0; } .notes-when:first-child { margin-top: 0; }
-.notes-act { margin: 10px 0 0; } .notes-act > span { display: block; margin-top: 6px; font-size: 13px; line-height: 18px; } .notes-act.notes-stop { margin-top: 28px; }
+.notes-act { margin: 10px 0 0; } .notes-act > span { display: block; margin-top: 8px; font-size: 13px; line-height: 18px; } .notes-act.notes-stop { margin-top: 28px; } #menu .notes-act > .row { margin: 0; }
 /* a folded line's further lines, and what it holds, begin where its first word does */
 #menu #notes-sec details > summary { padding-left: 16px; text-indent: -16px; } .notes-left :is(details > p, .notes-line) { padding-left: 16px; }
 .notes-left { margin: 6px 0; } .notes-left details { padding: 0 10px; margin: 6px 0; }
@@ -636,6 +622,7 @@ dialog#rules { width: min(680px, calc(100vw - 24px)); max-height: 90vh; overflow
 }
 /* D138: one yes for all that keeps the user's work safe: as a note over the page and as a dialog */
 .safe-why { color: var(--bad); } .safe-moved { color: var(--warn); } .safe-h { display: block; font-size: 14px; }
+#say-text { margin: 8px 0 0; max-height: min(30vh, 220px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; } #say-done { display: block; margin-top: 8px; } #say-done:empty { display: none; }
 #topnote .safe-n { white-space: normal; } #topnote:has(.safe-n) { font-size: 13px; padding: 10px 14px; } #topnote:has(.safe-n) .banner-act { min-height: 32px; padding: 4px 12px; }
 @media (max-width: 720px), (pointer: coarse) { #topnote:has(.safe-n) .banner-act { min-height: 44px; } }
 :is(.safe-n, #safe) p { margin: 6px 0; } #safe-err:empty { display: none; }
@@ -671,7 +658,7 @@ dialog#work[open] { display: flex; flex-direction: column; } dialog#work [hidden
 #work ul { list-style: none; margin: 0; padding: 0; } .work-plans { max-width: 70ch; } .work-plans li { padding: 8px 0; font-size: 14px; line-height: 1.4; } .work-plans b { font-weight: 600; }
 /* a question's button stands under it, for a long label and a long question */ #work .work-ask { flex-direction: column; align-items: stretch; gap: 0; } .work-ask > .work-open { align-self: flex-start; min-height: 34px; margin: 0 12px 12px; }
 .work-cols > div > section + section { margin-top: 28px; }
-.work-begin { margin-top: 12px; font-size: 14px; } .work-begin p { margin: 0 0 12px; } .work-begin .work-open, .work-lost .work-open { min-height: 34px; }
+.work-begin { margin-top: 12px; font-size: 14px; } .work-begin p { margin: 0 0 12px; } .work-begin .work-open { min-height: 34px; }
 #work .work-lost { margin: 12px 0 4px; max-width: 80ch; font-size: 14px; line-height: 1.45; } #work .work-lost ul { margin: 6px 0; } .work-lost p { margin: 0 0 10px; }
 body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: default; background: var(--panel); box-shadow: none; } body.offline #work :is(.work-open, [data-live]:hover .work-open) { background: none; color: var(--dim); font-weight: 400; box-shadow: none; }
 #work .work-notes { margin-top: 24px; color: var(--dim); font-size: 13px; } .work-notes li { padding: 2px 0; }
@@ -709,7 +696,7 @@ body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: d
    above, so what is said here holds whatever a part's own rule says ==== */
 
 /* ---- grounds: on each of them the ordinary button is one step lighter; --off is a button that rests ---- */
-#updnote, #topnote, #getstarted, #banner, #gh-code, .rep-card, .rep-pv, .news-next, .pb-item, .ri, #rules-result, .art-note.notes-good, #copy-msg:not(:empty), .work-say.chosen, #selview .sv-bar, .s-public,
+#updnote, #topnote, #getstarted, #banner, #gh-code, .rep-card, .rep-pv, .rep-after, .news-next, .pb-item, .ri, #rules-result, .art-note.notes-good, #copy-msg:not(:empty), .work-say.chosen, #selview .sv-bar, .s-public,
 :root:has(dialog[open]:is(#menu, #launch, #integ, #newproj, #rules, #work)) :is(#ask, #task-confirm, #browse, #safe) { --btn: #1f2a3b; --btn2: #2c3a50; --off: #1a2535; }
 
 #topnote.n-warn, #updnote.n-warn, .m-warn, .art-note:not(.notes-good, .art-bad), .s-warn, .work-wait, .work-ask { --btn: #2c3a50; --btn2: #34465f; --off: #1f2a3b; --rest: var(--fg2); }
@@ -718,24 +705,29 @@ body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: d
 [hidden] { display: none !important; }
 
 /* ---- buttons: the one leading (lime), ordinary, one that takes something away, resting, busy. Rows that open something are no buttons ---- */
-:where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .work-open, .work-all, .av-links a, #keys button, #selview .sv-bar button, #gh-code button, #login button, #launch-work, a.s-link, a.rep-pv-issue, .notes-a.primary):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-card, .rep-update, .rep-pv-copy, .act)) {
+:where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .work-open, .work-all, .av-links a, #keys button, #selview .sv-bar button, #gh-code button, #login button, #launch-work, a.s-link, .notes-a.primary):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-card, .rep-pv-copy, .rep-line, .act)) {
   background: var(--btn); color: var(--fg); border-radius: var(--r-s); font-size: 14px; line-height: 20px; font-weight: 600; min-height: 32px; padding: 6px 14px; text-decoration: none; }
-:where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .work-open, .work-all, .av-links a, #keys button, #selview .sv-bar button, #gh-code button, #launch-work):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-card, .rep-update, .rep-pv-copy, .act)):hover { background: var(--btn2); transition: background .15s; }
-:is(button, a, .work-open):is(.primary, .s-link), a.rep-pv-issue, .banner-act:not(.quiet), #gh-code #gh-code-go, #login button { background: var(--accent); color: var(--on-accent); }
-:is(button, a):is(.primary, .s-link):hover, a.rep-pv-issue:hover, .banner-act:not(.quiet):hover, #gh-code #gh-code-go:hover, #login button:hover, button.work-card:hover .work-open.primary { background: var(--accent2); }
+:where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .work-open, .work-all, .av-links a, #keys button, #selview .sv-bar button, #gh-code button, #launch-work):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-card, .rep-pv-copy, .rep-line, .act)):hover { background: var(--btn2); transition: background .15s; }
+:is(button, a, .work-open):is(.primary, .s-link), .banner-act:not(.quiet), #gh-code #gh-code-go, #login button { background: var(--accent); color: var(--on-accent); }
+:is(button, a):is(.primary, .s-link):hover, .banner-act:not(.quiet):hover, #gh-code #gh-code-go:hover, #login button:hover, button.work-card:hover .work-open.primary { background: var(--accent2); }
 button.danger.danger { background: var(--danger); color: var(--on-danger); } button.danger.danger:hover { background: var(--danger2); }
 /* one leading button on a screen: the first that waits; the usual one steps back where something must be put right first */
-.work-card ~ .work-card .work-open.primary, #getstarted .fix, #launch:has(.ask, .acc-choice, p .primary) #launch-new { background: var(--btn); color: var(--fg); }
-.work-card ~ .work-card .work-open.primary:hover, #getstarted .fix:hover, #launch:has(.ask, .acc-choice, p .primary) #launch-new:hover { background: var(--btn2); }
-#getstarted li:first-child .fix:first-of-type { background: var(--accent); color: var(--on-accent); } #getstarted li:first-child .fix:first-of-type:hover { background: var(--accent2); }
+.work-card ~ .work-card .work-open.primary, #getstarted .fix, #launch:has(.acc-choice, p .primary) #launch-new { background: var(--btn); color: var(--fg); }
+.work-card ~ .work-card .work-open.primary:hover, #getstarted .fix:hover, #launch:has(.acc-choice, p .primary) #launch-new:hover { background: var(--btn2); }
+#launch-problems > .prob:has(.primary) ~ .prob .primary, #launch:has(#launch-problems .primary) #launch-new, #rules:has(#rules-body .prob .primary) #rules-go { background: var(--btn); color: var(--fg); }
+#launch-problems > .prob:has(.primary) ~ .prob .primary:hover, #launch:has(#launch-problems .primary) #launch-new:hover, #rules:has(#rules-body .prob .primary) #rules-go:hover { background: var(--btn2); }
+#work #work-body > :is(.work-lost, .work-wait, .work-act):not([hidden]):has(.primary) ~ * :is(.work-lost, .fix-part) .primary, #work #work-body > :is(.work-lost, .work-wait, .work-act):not([hidden]):has(.primary) ~ .fix-part .primary, #work .work-lost:has(.primary) ~ .work-wait .primary { background: var(--btn); color: var(--fg); }
+#work #work-body > :is(.work-lost, .work-wait, .work-act):not([hidden]):has(.primary) ~ * :is(.work-lost, .fix-part) .primary:hover, #work #work-body > :is(.work-lost, .work-wait, .work-act):not([hidden]):has(.primary) ~ .fix-part .primary:hover, #work .work-lost:has(.primary) ~ .work-wait .primary:hover { background: var(--btn2); }
+#notes-body :is(.notes-list > li, .notes-list, .notes-g):has(.notes-act .primary) ~ * .notes-act .primary { background: var(--btn); color: var(--fg); } #notes-body :is(.notes-list > li, .notes-list, .notes-g):has(.notes-act .primary) ~ * .notes-act .primary:hover { background: var(--btn2); }
+#integ-list li:has(.primary) ~ li .primary, #getstarted li ~ li .fix-part .primary { background: var(--btn); color: var(--fg); } #getstarted li:first-child .fix:first-of-type { background: var(--accent); color: var(--on-accent); } #getstarted li:first-child .fix:first-of-type:hover { background: var(--accent2); }
 button:is(:disabled, [aria-disabled=true]):not(.act, .item, .m-x, .back, .work-card, .work-in, #bar *, #p-menu *) { background: var(--off) !important; color: var(--rest, var(--dim)) !important; opacity: 1; cursor: default; }
 button.busy { background: var(--off) !important; color: var(--fg2) !important; cursor: default; }
 button.busy::after, #updnote.n-busy .un-h::after, #menu .h-busy::after { content: ""; display: inline-block; width: 12px; height: 12px; margin-left: 8px; box-sizing: border-box; border: 2px solid var(--track); border-top-color: var(--fg); border-radius: 50%; vertical-align: -2px; animation: spin 1s linear infinite; }
 :is(dialog button, .banner-act, .fix, .n-fix, .work-open, .work-all):not(:disabled, .m-go, .act, .b-row, .art-row, .notes-row, .work-in, .work-card):active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { :is(button.busy, #updnote.n-busy .un-h, #menu .h-busy)::after { animation: none; } button:active { transform: none !important; } }
 @media (max-width: 720px), (pointer: coarse) {
-  :where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .work-open, .work-all, .av-links a, #gh-code button, #login button, #selview .sv-bar button, #launch-work, a.s-link, a.rep-pv-issue, .notes-a.primary):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-card, .rep-update, .rep-pv-copy, .act)) { min-height: 44px; border-radius: var(--r-m); padding: 6px 16px; }
-  :is(a.s-link, a.rep-pv-issue, .notes-a.primary) { padding-block: 12px; }
+  :where(dialog button, .fix, .banner-act, .n-fix, .browse-btn, .work-open, .work-all, .av-links a, #gh-code button, #login button, #selview .sv-bar button, #launch-work, a.s-link, .notes-a.primary):where(:not(.m-go, .m-x, .back, .art-row, .notes-row, .b-row, .work-in, .work-card, .rep-pv-copy, .rep-line, .act)) { min-height: 44px; border-radius: var(--r-m); padding: 6px 16px; }
+  :is(a.s-link, .notes-a.primary) { padding-block: 12px; }
 }
 /* back: an arrow and its word, in the second colour, the same on every page */
 .back:not(.m-back) { display: inline-flex; } .back { align-items: center; gap: 8px; min-height: 36px; padding: 6px 12px 6px 8px; border-radius: var(--r-m); font-size: 14px; line-height: 20px; font-weight: 400; color: var(--fg2); } .back:hover { background: var(--btn); color: var(--fg); }
@@ -904,7 +896,7 @@ dialog[data-under] /* another one lies over it (app.js) */ { --warn: var(--dim);
 body.offline #banner { display: none; } /* the one notice says it */
 
 /* ---- notices: the ground says how serious, the heading what it is, the buttons stand under the words ---- */
-#updnote, #topnote, #getstarted, #banner, #gh-code { border-radius: var(--r); background: var(--raised); padding: 14px 16px; font-size: 14px; line-height: 20px; box-shadow: 0 12px 32px #0008; color: var(--fg); }
+#lost-here, #updnote, #topnote, #getstarted, #banner, #gh-code { border-radius: var(--r); background: var(--raised); padding: 14px 16px; font-size: 14px; line-height: 20px; box-shadow: 0 12px 32px #0008; color: var(--fg); }
 @media (min-width: 721px) { #updnote, #topnote, #getstarted { width: min(560px, calc(100% - 40px)); max-width: none; } } /* the page's own column */
 :is(#updnote, #topnote) > span { flex: 1 1 100%; } .un-h, #getstarted > b { flex: 1 1 100%; font-size: 16px; line-height: 20px; font-weight: 600; color: var(--fg); }
 #updnote.n-warn, #topnote.n-warn, .m-warn, .art-note, .s-warn { background: var(--warn-bg); color: var(--fg); box-shadow: var(--warn-edge); } #updnote.n-bad, #topnote.n-bad, #banner.n-bad, .art-note.art-bad, #rules-fail, #upd-why, .m-out.err, .m-err, #copy-msg.err { background: var(--bad-bg); color: var(--fg); box-shadow: var(--bad-edge); } :is(#updnote, #topnote).n-warn { box-shadow: var(--warn-edge), 0 12px 32px #0008; } :is(#updnote, #topnote, #banner).n-bad { box-shadow: var(--bad-edge), 0 12px 32px #0008; }
@@ -940,9 +932,61 @@ dialog#menu, dialog#work, dialog#artview { padding: 0; } dialog#work, dialog#art
 #upd-say b { font-size: 16px; line-height: 20px; } #upd-say span, .news-date { color: var(--dim); } #update-sec .news > section { margin-top: 24px; padding-top: 0; } #update-sec .news > .news-next { background: var(--raised); border-radius: var(--r); padding: 16px; }
 #menu #update-sec .news summary { border-radius: var(--r-s); margin: 0 -10px; padding-inline: 10px; } #menu #update-sec .news summary:hover { background: var(--hover); } #menu #update-sec .news h4 { font-size: 16px; margin: 0; } #menu #update-sec .news h5 { font-size: 14px; margin-top: 16px; } #update-sec .news, #update-sec .news p, #menu #update-sec .news .plain li { font-size: 14px; line-height: 20px; } .news-sum { font-size: 13px; } #upd-undo { margin-top: 20px; } #menu #updf-msg { font-size: 14px; line-height: 20px; }
 /* cards inside pages; a state is a word, only a count has a ground */
-#menu :is(.rep-card, .rep-pv) { background: var(--raised); border-radius: var(--r); padding: 16px; } #menu :is(.rep-first, .rep-pv .rep-pv-was, .rep-pv .rep-pv-to.private) { padding-left: 0; } #rep-consent, #menu .rep-pv .rep-pv-to, .rep-t, .notes-n, #art-list .art-t { font-size: 14px; line-height: 20px; } #rep-consent dt { color: var(--fg2); }
-@media (max-width: 720px) { #menu .rep-pv > .row.end { background: var(--raised); margin: 0 -16px -16px; padding: 8px 16px 16px; border-radius: 0 0 var(--r) var(--r); } }
-.tag, .rep-st, #art-list .art-badge { padding: 0; background: none; color: var(--dim); } .rep-st, #art-list .art-badge { font-size: 13px; line-height: 18px; color: var(--fg2); } .rep-st.warn, #art-list .art-badge:not(.local) { color: var(--warn); font-weight: 600; }
+:is(#menu, #rq) :is(.rep-card, .rep-form, .rep-pv, .rep-after) { background: var(--raised); border-radius: var(--r); padding: 16px; } #menu .rep-first { padding-left: 0; } .rep-consent, .rep-t, .notes-n, #art-list .art-t { font-size: 14px; line-height: 20px; } .rep-consent dt { color: var(--fg2); }
+#menu #rep-form-h { margin-top: 0; } :is(#menu, #rq) .rep-warn, #menu .rep-form p.rep-warn { color: var(--warn); } #rep-list-say { margin: 0 0 4px; font-size: 13px; line-height: 18px; } :is(.rep-note-copy, .rep-msg-update) { min-height: 32px; padding: 6px 12px; }
+:is(#menu, #rq) ul.rep-what { margin: 4px 0 10px; padding: 0 0 0 18px; list-style: disc; } :is(#menu, #rq) dd > ul.rep-what:first-child { margin-top: 0; } :is(#menu, #rq) ul.rep-what li { display: list-item; margin: 0 0 4px; padding: 0; border: 0; background: none; font-size: 14px; line-height: 20px; color: var(--fg); }
+#menu #rep-changed h4 { margin-top: 0; } :is(#menu, #rq) .rep-pv-new { margin: 0 0 16px; } #menu #rep-changed p { margin: 0 0 10px; font-size: 14px; line-height: 20px; color: var(--fg); } #rep-changed .rep-consent { margin-top: 10px; }
+/* ---- Problem reports: the entries and an opened report ---- */
+/* one entry: the row itself opens its report; title and state, then one line of where and when, the same height in every state */
+#menu .rep-line { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; align-content: center; width: calc(100% + 24px); margin-inline: -12px; padding: 9px 40px 9px 12px; min-height: 58px; text-align: left; background: none; color: var(--fg); border-radius: var(--r-m); font-weight: 400; }
+#menu .rep-line:hover { background: var(--hover); } #menu .rep-line:active { transform: none; } #menu .rep-line:focus-visible { outline-offset: -2px; }
+#menu .rep-line::after { --sign: var(--s-go); content: ""; position: absolute; right: 10px; top: calc(50% - 10px); width: 20px; height: 20px; background: currentColor; mask: var(--sign) center / contain no-repeat; color: var(--field); } #menu .rep-line[aria-expanded=true]::after { --sign: var(--s-down); }
+.rep-line .rep-t { grid-column: 1; } .rep-line .rep-st { grid-column: 2; text-align: right; } .rep-line .rep-d { grid-column: 1 / -1; font-size: 13px; line-height: 18px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 720px) { #menu .rep-line { grid-template-columns: minmax(0, 1fr); min-height: 78px; } .rep-line .rep-t { grid-column: 1 / -1; } .rep-line .rep-st { grid-column: 1 / -1; grid-row: 3; text-align: left; } .rep-line .rep-d { grid-row: 2; } .rep-line .rep-st:empty { display: none; } }
+/* entries of one name: their message gives way, how often and when never does; a phone has two lines for it */
+.rep-line .rep-d:has(.rep-says) { display: flex; } .rep-says { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .rep-dot { white-space: pre; } .rep-seen { flex: none; }
+@media (max-width: 720px) { .rep-line .rep-d:has(.rep-says) { display: block; white-space: normal; } .rep-says { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; } .rep-dot { display: none; } .rep-seen { display: block; } .rep-seen::first-letter { text-transform: uppercase; } }
+#menu #rep-rest { margin-top: 8px; } #menu #rep-rest > summary { color: var(--fg2); font-size: 14px; line-height: 20px; font-weight: 600; }
+:is(#menu, #rq) .rep-pv { position: relative; margin: 6px 0 12px; } :is(#menu, #rq) .rep-pv:focus-visible { outline: 2px solid var(--track); outline-offset: -2px; } /* it has the focus so that Enter does nothing: a quiet ring, not the colour of a yes */
+:is(#menu, #rq) .rep-pv p { margin: 0 0 10px; font-size: 13.5px; line-height: 20px; color: var(--fg); } :is(#menu, #rq) .rep-pv h5 { margin: 18px 0 4px; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--fg); }
+:is(#menu, #rq) .rep-pv .rep-pv-l { margin: 12px 0 2px; font-size: 13px; line-height: 18px; color: var(--dim); }
+:is(#menu, #rq) .rep-pv pre { margin: 0; color: var(--fg); background: var(--bg); max-height: none; overflow: visible; overflow-wrap: anywhere; }
+:is(#menu, #rq) .rep-pv .rep-pv-cannot, :is(#menu, #rq) .rep-pv .rep-pv-msg.top { color: var(--warn); } :is(#menu, #rq) .rep-pv .rep-pv-msg:empty { display: none; } :is(#menu, #rq) .rep-pv .rep-pv-msg.err { color: var(--bad); } :is(#menu, #rq) .rep-pv .rep-pv-msg:not(.top) { margin: 14px 0 0; }
+:is(#menu, #rq) .rep-pv :is(p, dl) a { color: var(--fg); }
+/* what came of the last press, in the report's own place */
+:is(#menu, #rq) .rep-after { margin: 6px 0 16px; } #menu .rep-after .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; } #menu .rep-after a.rep-open { background: var(--btn); color: var(--fg); } #menu .rep-after a.rep-open:hover { background: var(--btn2); } #rq .rep-after { padding: 0; margin: 12px 0 0; background: none; } #rq .rep-after a.rep-open { background: var(--btn2); color: var(--fg); }
+:is(#menu, #rq) .rep-pv h6 { margin: 14px 0 2px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--fg); } :is(#menu, #rq) .rep-pv h6.quiet { font-weight: 400; color: var(--dim); }
+/* the report in plain words: a name and its value on one line each */
+:is(#menu, #rq) .rep-read { margin: 0; font-size: 13.5px; line-height: 20px; } :is(#menu, #rq) .rep-read > div { display: grid; grid-template-columns: 200px 1fr; gap: 0 14px; padding: 3px 0; } .rep-read dt { color: var(--dim); } .rep-read dd > span { display: block; } .rep-read dd { margin: 0; color: var(--fg); min-width: 0; overflow-wrap: anywhere; } .rep-read .rep-raw { font-family: ui-monospace, monospace; font-size: 12.5px; }
+:is(#menu, #rq) .rep-read.marks { font-size: 13px; line-height: 18px; } .rep-read.marks dd { color: var(--fg2); }
+/* the report is no longer what was shown: what is another now, with its old value */
+:is(#menu, #rq) .rep-read > div.rep-other, .rep-facts dd.rep-other { box-shadow: -3px 0 0 var(--page), -5px 0 0 var(--warn); } :is(.rep-read, .rep-facts) .rep-other small { display: block; color: var(--fg2); font-size: 13px; line-height: 18px; }
+:is(#menu, #rq) .rep-pv details { margin-top: 12px; } :is(#menu, #rq) .rep-pv details > summary { color: var(--fg); }
+/* the one button that leads, in a row of its own; the ones after it are quiet text. One gap, one height for what is filled */
+:is(#menu, #rq) .rep-pv-lead { margin-top: 16px; } :is(#menu, #rq) .rep-pv button.primary, #rq .rq-end button { min-height: 44px; padding: 10px 20px; border-radius: var(--r-m); font-size: 14px; line-height: 20px; } :is(#menu, #rq) .rep-pv-lead > * { display: inline-block; max-width: 100%; min-height: 44px; padding: 12px 20px; border-radius: var(--r-m); background: var(--accent); color: var(--on-accent); font-size: 14px; line-height: 20px; font-weight: 600; text-decoration: none; text-align: center; overflow-wrap: anywhere; } :is(#menu, #rq) .rep-pv-lead > *:hover { background: var(--accent2); }
+:is(#menu, #rq) .rep-pv-quiet { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; margin-top: 16px; } :is(#menu, #rq) :is(.rep-pv-quiet button, .rep-pv-copy) { background: none; padding: 6px 0; min-height: 32px; color: var(--fg2); font-size: 14px; line-height: 20px; font-weight: 500; text-align: left; text-decoration: underline; text-underline-offset: 3px; } :is(#menu, #rq) :is(.rep-pv-quiet button, .rep-pv-copy):hover { color: var(--fg); } :is(#menu, #rq) .rep-pv :is(.rep-pv-quiet button, .rep-pv-copy):disabled { background: none !important; }
+:is(#menu, #rq) .rep-pv .rep-pv-ask { padding: 6px 14px; background: var(--btn2); color: var(--fg); text-decoration: none; font-weight: 600; }
+@media (max-width: 720px), (pointer: coarse) { :is(#menu, #rq) :is(.rep-pv-quiet button, .rep-pv-copy, .rep-pv summary, #rep-rest-h, .rep-note-copy, .rep-msg-update) { min-height: 44px; box-sizing: border-box; } :is(#menu, #rq) .rep-pv .rep-pv-ask { padding: 6px 16px; } }
+@media (max-width: 720px) { :is(#menu, #rq) .rep-pv-lead > * { display: block; width: 100%; } :is(#menu, #rq) .rep-pv-quiet { flex-direction: column; align-items: stretch; } :is(#menu, #rq) .rep-read > div { grid-template-columns: 42% 1fr; gap: 0 10px; } :is(#menu, #rq) .rep-pv .rep-pv-ask { text-align: center; } }
+/* a report asked for in a session (D123 n): beside the terminal where both fit, which then is that much narrower; a narrower
+   screen has a line above the terminal, and the report over it once the line was pressed */
+#rq { grid-area: main; position: relative; z-index: 5; min-width: 0; min-height: 0; background: var(--raised); color: var(--fg); --btn: #1f2a3b; --btn2: #2c3a50; --off: #1a2535; } #rq:focus { outline: none; } #rq:focus-visible { outline: 2px solid var(--track); outline-offset: -2px; }
+body.rq-line #rq { align-self: start; } body.rq-line #main { margin-top: var(--rq-h, 0px); }
+#rq-line { display: flex; align-items: center; gap: 8px 12px; padding: 8px 8px 8px 20px; } #rq-say { flex: 1; min-width: 0; margin: 0; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; } #rq-line .banner-act { flex: none; } #rq-away { flex: none; min-width: 32px; min-height: 32px; padding: 6px; }
+#rq-open { height: 100%; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px 24px; } .rq-top { display: flex; align-items: center; gap: 12px; } #rq-h { flex: 1; margin: 0; font-size: 18px; line-height: 24px; font-weight: 700; padding: 4px 0; } #rq-hide { flex: none; }
+#rq-sub { margin: 4px 0 20px; font-size: 13px; line-height: 18px; color: var(--fg2); } #rq .rep-t { margin: 0; font-size: 16px; line-height: 22px; font-weight: 600; } #rq .rq-d { margin: 2px 0 0; font-size: 13px; line-height: 18px; color: var(--dim); }
+#rq .rep-pv { padding: 0; margin: 14px 0 0; background: none; } #rq .rep-pv:focus-visible { outline: none; } #rq:has(.rep-pv:focus-visible) { outline: 2px solid var(--track); outline-offset: -2px; } #rq .rep-facts { grid-template-columns: 1fr; gap: 0; } #rq .rep-facts dd { margin-bottom: 8px; } #rq .rep-read > div { grid-template-columns: 42% 1fr; gap: 0 10px; } #rq .rep-pv-lead > * { display: block; width: 100%; box-sizing: border-box; }
+#rq .rq-end { margin-top: 20px; }
+#rq .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; } #rq :is(.row button, summary) { font-size: 14px; line-height: 20px; } #rq .row button:not(.primary) { background: var(--btn2); } #rq .row button { min-height: 32px; padding: 6px 14px; border-radius: var(--r-s); font-weight: 600; } #rq summary { cursor: pointer; }
+:is(#menu, #rq) .rep-pv-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 12px; max-width: 460px; } :is(#menu, #rq) .rep-pv-two button { min-height: 44px; padding: 10px 12px; border-radius: var(--r-m); background: var(--btn2); color: var(--fg); font-size: 14px; line-height: 20px; font-weight: 600; } @media (max-width: 720px) { :is(#menu, #rq) .rep-pv-two { grid-template-columns: 1fr; } } .rep-pv-yet { font-size: 13px; line-height: 18px; color: var(--dim); }
+:is(#menu, #rq) .rep-pv-rq { margin: 0 0 16px; } :is(#menu, #rq) .rep-pv .rep-pv-rq p { margin: 0 0 8px; } :is(#menu, #rq) .rep-pv-none { min-height: 32px; padding: 6px 14px; border-radius: var(--r-s); background: var(--btn2); color: var(--fg); font-size: 14px; line-height: 20px; font-weight: 600; }
+@media (min-width: 1180px) { body.rq-open #rq { justify-self: end; width: 412px; margin: 8px 8px 8px 0; border-radius: var(--r); } body.rq-open #main { margin-right: 428px; } #rq-open { border-radius: inherit; } }
+@media (min-width: 721px) { body.rq-line #rq { margin: 0 8px 0 0; padding: 4px 12px 4px 12px; background: var(--page); } #rq-line { padding: 6px 6px 6px 12px; border-radius: var(--r-m); background: var(--raised); } }
+@media (min-width: 721px) and (max-width: 1179.9px) { body.rq-open #rq { margin: 0 8px 8px 0; border-radius: 0 0 var(--r) var(--r); } }
+@media (max-width: 720px), (pointer: coarse) { #rq :is(.banner-act, .row button, #rq-away, .rep-pv-none), #menu .rep-pv-none { min-height: 44px; min-width: 44px; } }
+@media (max-width: 1179.9px) { body.rq-open #rq { grid-row: main-start / keys-end; } body.rq-open #keys { visibility: hidden; } } /* over the session, its keys too: their room stays, so the terminal is not fitted anew for them */
+@media (max-width: 720px) { #rq-line { padding: 6px 4px 6px 16px; gap: 4px 8px; } #rq-say { font-size: 13px; line-height: 18px; } }
+.tag, .rep-st, #art-list .art-badge { padding: 0; background: none; color: var(--dim); } .rep-st, #art-list .art-badge { font-size: 13px; line-height: 18px; color: var(--fg2); } .rep-st:is(.warn, .todo), #art-list .art-badge:not(.local) { color: var(--warn); font-weight: 600; }
 #menu .notes-row, #art-list .art-row { border-radius: var(--r-s); } #art-list .art-row { position: relative; width: calc(100% + 24px); margin-inline: -12px; padding: 9px 40px 9px 12px; border-radius: var(--r-m); } #art-list .art-row::after { --sign: var(--s-go); position: absolute; right: 10px; top: calc(50% - 10px); color: var(--field); } .notes-left details { padding: 0; }
 #rules .ri { background: var(--raised); border-radius: var(--r-m); padding: 12px 14px; } #rules .ri-opt { background: var(--float); border-radius: var(--r-s); padding: 10px 12px; font-size: 14px; line-height: 20px; } #rules .ri-opt:has(input:checked) { background: var(--picked); } #rules .ri-opt small { color: var(--fg2); } #rules .ri-opt:has(input:checked) small { color: var(--picked-fg2); } #rules .ri-why { opacity: 1; } #rules :is(.rg-path, .rr-path) { padding-left: 0; }
 #rules #rules-btns { background: var(--panel); bottom: -20px; padding: 12px 0 4px; box-shadow: 0 -14px 12px -2px var(--panel); } @media (max-width: 720px) { #rules #rules-btns button { padding: 6px 8px; white-space: nowrap; } }
@@ -955,7 +999,7 @@ dialog#menu, dialog#work, dialog#artview { padding: 0; } dialog#work, dialog#art
 #work-scroll { background: var(--page); } #work-page { font-size: 14px; padding: 20px 14px 32px; } #work-body { padding: 0; }
 @media (min-width: 721px) { #work-scroll { margin: 0 8px 8px; border-radius: var(--r); } } @media (max-width: 720px) { #work { --out: 12px; } #work-page { padding: 12px 8px 28px; } #work-body { margin: 0 -8px; padding: 0 8px; } }
 #work .work-line { color: var(--fg); } #work h4 { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dim); margin: 24px 0 8px; } #work .work-wait h4 { color: var(--warn); } .work-cols h4 { padding-bottom: 0; } #work small { font-size: 13px; line-height: 18px; color: var(--fg2); }
-#work #work-body > :not(.work-wait, .work-cols, .work-plans, .work-parts, .work-map, .work-say.chosen, .work-lost), #work :is(.work-wait, .work-cols, .work-parts, .work-plans) > h4, #work .work-cols h4, .work-rows > .work-all, #work-loading { margin-inline: var(--out); }
+#work #work-body > :not(.work-wait, .work-cols, .work-plans, .work-parts, .work-map, .work-say.chosen, .work-lost, .work-pair), #work :is(.work-wait, .work-cols, .work-parts, .work-plans) > h4, #work .work-cols h4, .work-rows > .work-all, #work-loading { margin-inline: var(--out); }
 #work .work-cols h4 { margin-bottom: 0; } .work-rows { gap: 0; } .work-wait .work-rows { gap: 8px 16px; } .work-parts .work-ask { margin-block: 4px; } .work-rows > .work-all { margin-top: 8px; }
 .work-card { background: none; border-radius: var(--r-m); padding: 12px var(--out); line-height: 20px; } body:not(.offline) :is(button.work-card, .work-in):hover { background: var(--hover); }
 .work-in { border-radius: inherit; padding: 12px var(--out); line-height: 20px; } .work-in:hover { background: none; } .work-task { padding: 0; } .work-task > .work-open { margin-right: var(--out); }
@@ -996,17 +1040,22 @@ body.offline #work .work-in[data-live], body.offline #work .work-in[data-live]:h
 @media (max-width: 720px) { #menu .m-go { padding-block: 9px; } }
 /* Rules for Claude: the projects under their state, each with what the last update did */
 #menu .pbm-rules { display: block; margin: 16px 0 12px; } #menu .pbm-rules > li { display: block; padding: 0; margin: 0 0 16px; } #menu .pbm-rules .pr-n { font-size: 13px; line-height: 18px; color: var(--dim); }
-#menu .pbm-rules li.pr-choice .pr-n { color: var(--warn); } #menu .pbm-rules li.pr-error .pr-n { color: var(--bad); }
+#menu .pbm-rules li.pr-choice > .pr-n { color: var(--warn); }
 #menu .pr-list { list-style: none; margin: 4px 0 0; padding: 0; } #menu .pbm-rules .pr-p { display: flex; gap: 4px 12px; align-items: center; padding: 0; min-height: 44px; }
 .pr-see { flex: 1 1 0; min-width: 0; padding: 7px 0; overflow-wrap: anywhere; } #menu button.pr-see { text-align: left; background: none; box-shadow: none; border-radius: var(--r-s); font-weight: 400; margin-inline: -8px; padding-inline: 8px; } #menu button.pr-see:hover { background: var(--hover); } button.pr-see .pr-name { padding-right: 20px; } /* the arrow's room, which it takes back: it never wraps alone */ button.pr-see .pr-name::after { content: ""; display: inline-block; width: 16px; height: 16px; margin: 0 -20px 0 4px; vertical-align: -3px; background: var(--field); mask: var(--s-go) center / contain no-repeat; } /* its words open what changed */
 .pr-see > span { display: block; font-size: 13px; line-height: 18px; color: var(--fg2); } #menu .pr-see > .pr-name { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--fg); }
 .pr-acts { display: flex; flex-wrap: wrap; flex: none; max-width: 100%; gap: 8px; align-items: center; } .pr-acts .rd-word:empty { display: none; } #menu .pbm-rules .pr-p:has(button ~ button ~ button) { flex-wrap: wrap; padding-bottom: 8px; } .pr-p:has(button ~ button ~ button) > .pr-see { flex-basis: 100%; } /* three buttons take a line of their own */ .pr-acts .rd-word { font-size: 13px; color: var(--fg2); } #menu .pbm-rules .pr-who { display: block; margin: 4px 0 0; }
 #pbm-notices { display: grid; gap: 8px; margin: 4px 0 16px; } #pbm-notices[hidden] { display: none; } #pbm-notices > * { margin: 0; } #pbm-notices .row { margin-bottom: 0; } #pbm-notices .pb-item p { margin: 0; } #pbm-notices .pb-item .banner-act { margin-top: 8px; }
-#pbm-undone { margin: 12px 0 0; } #pbm-undone ul { margin: 6px 0 0; padding: 0; list-style: none; } #menu #pbm-undone li { display: block; min-height: 0; padding: 0; margin: 4px 0; overflow-wrap: anywhere; } #pbm-undone:focus { outline: none; } #pbm-undone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ins-line { margin: 12px 0; } .ins-line .rx { margin: 0 0 8px; } .ins-line .rx small { display: block; font-size: 13px; line-height: 18px; margin-bottom: 4px; } .ins-line pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; } .ins-line pre b { color: var(--fg); font-weight: 700; } #pbm-notices p { overflow-wrap: anywhere; } @media (max-width: 720px), (pointer: coarse) { :is(.ins, .ins-done, .ins-gone) button { min-height: 44px; } }
+#pbm-notices > :has(.banner-act, .primary) ~ * .primary, #playbook-sec:has(#pbm-rules .primary) #pbm-notices .primary { background: var(--btn); color: var(--fg); }
+#pbm-undone { margin: 12px 0 0; } #pbm-undone ul { margin: 6px 0 0; padding: 0; list-style: none; } #menu #pbm-undone li { display: block; min-height: 0; padding: 0; margin: 4px 0; overflow-wrap: anywhere; } #pbm-undone:focus { outline: none; } #menu #pbm-undone .undone-rows > li { display: flex; gap: 4px 12px; align-items: center; justify-content: space-between; min-height: 44px; } #pbm-undone .undone-rows > li > b { min-width: 0; overflow-wrap: anywhere; } .undone-says { margin-top: 8px; } #pbm-undone:not(:has(.fix-new)) .undone-says { display: none; } #menu .undone-says .dim { font-size: 13px; line-height: 18px; color: var(--fg2); }
+#menu .pbm-rules .pr-p.pr-prob { display: block; margin: 8px 0 12px; } .pr-prob > .prob { margin: 0; } .pr-prob .prob-act .row { align-items: center; } #menu .pr-prob .pr-see { display: block; width: calc(100% + 16px); padding-block: 4px; } #menu .pr-see > .pr-last.pr-name { font-size: 13px; line-height: 18px; font-weight: 400; color: var(--fg2); } .pr-prob .rd-word:empty { display: none; }
 @media (max-width: 720px) { #menu .pbm-rules .pr-p:has(.pr-acts) { flex-wrap: wrap; padding-bottom: 4px; } .pr-p:has(.pr-acts) > .pr-see { flex-basis: 100%; } } /* on a phone the buttons always stand below the words */
 @media (max-width: 720px) { .pr-p:has(> .pr-acts > .plain:only-child) { row-gap: 0 !important; } .pr-p:has(> .pr-acts > .plain:only-child) > .pr-see { padding-bottom: 0; } }
-#pbm-rules .pr-need ~ .pr-need .primary, #pbm-rules .pr-p ~ .pr-p .primary, #playbook-sec:has(#pbm-rules .primary) #pbm-notices .banner-act { background: var(--btn); color: var(--fg); } /* one leading button: the first that waits */
-@media (max-width: 720px), (pointer: coarse) { #menu .pr-acts button, #pbm-check, #pbm-undo { min-height: 44px; } }
+#pbm-maint-fold[open] #pbm-maint-left { display: none; } /* the block below says it */ #playbook-sec:has(#pbm-rules .primary, #pbm-undone .primary, #pbm-notices .banner-act) #pbm-problem .primary { background: var(--btn); color: var(--fg); }
+#pbm-rules .pr-need ~ .pr-need .primary, #pbm-rules .pr-p ~ .pr-p .primary, #pbm-rules > li:has(.primary) ~ li .primary, #playbook-sec:has(#pbm-rules .primary) #pbm-notices .banner-act { background: var(--btn); color: var(--fg); } /* one leading button: the first that waits */
+#pbm-undone li:has(.fix-part .primary) ~ li .primary, #pbm-undone .undone-rows:has(.primary) ~ .undone-rows .primary, #pbm-undone:has(.fix-part .primary) ~ #pbm-rules .primary { background: var(--btn); color: var(--fg); }
+@media (max-width: 720px), (pointer: coarse) { #menu .pr-acts button, .pr-prob button, #pbm-check, #pbm-undo { min-height: 44px; } }
 /* Usage: each limit in words, whole */
 dialog#usage-box { width: min(480px, calc(100vw - 24px)); } #usage-box ul { list-style: none; margin: 0; padding: 0; } #usage-box [hidden] { display: none !important; }
 #usage-box :is(li, #usage-session) > p { display: flex; gap: 12px; justify-content: space-between; margin: 0; font-size: 14px; line-height: 20px; } #usage-box .ul { margin: 0 0 16px; } #usage-box .ul b, #usage-session b { min-width: 0; overflow-wrap: anywhere; } .ul-n { flex: none; max-width: 60%; font-variant-numeric: tabular-nums; }
@@ -1022,3 +1071,16 @@ dialog#usage-box { width: min(480px, calc(100vw - 24px)); } #usage-box ul { list
 /* a published page that cannot be opened: the card stands where the Work page's stands */
 dialog#artview .av-msg { box-sizing: border-box; flex: 1; margin: 0 8px 8px; width: auto; max-width: none; padding: 20px 26px; background: var(--page); border-radius: var(--r); }
 @media (max-width: 720px) { dialog#artview .av-msg { margin: 0; padding: 12px 8px; border-radius: 0; } }
+/* a problem that a press solves has one look everywhere (probHead, fixSpot in app.js): the amber box, its title, one sentence, the exact words folded, the button with what it does */
+.ln-more { display: block; margin-top: 8px; } .prob { font-size: 14px; line-height: 20px; margin: 12px 0; } #menu .prob p, #launch .prob p, #rules .prob p, .prob p { margin: 0; color: var(--fg); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; } .prob > * + * { margin-top: 4px; } .prob-t { display: block; font-size: 14px; line-height: 20px; font-weight: 700; color: var(--fg); overflow-wrap: anywhere; } .prob ul { margin: 6px 0; } #work .prob :is(li, p:not(.prob-err)) { font-size: 14px; line-height: 20px; } #launch .prob ul { background: none; padding: 0; }
+.prob .prob-act { margin-top: 12px; } .prob-act > * + * { margin-top: 8px; } .prob-act .row { display: flex; flex-wrap: wrap; gap: 8px; } .prob-act :is(.notes-act, .row) { margin: 0; } #menu .prob-act > .notes-act { margin: 0; } #menu .prob-act > .prob-err + .notes-act { margin-top: 8px; } .prob-act .notes-act > button { display: block; } .gs-solved { flex: 1 1 100%; padding-right: 40px; } .gs-solved > * + * { margin-top: 8px; } .gs-solved > .notes-calm { margin: 0; outline: none; } .gs-solved .prob-more p { margin: 0; overflow-wrap: anywhere; } .prob-act .notes-act > span:empty { display: none; } #launch .prob-act .notes-act > span, .prob-act .notes-act > span { margin: 8px 0 0; font-size: 13px; line-height: 18px; color: var(--fg2); } #launch .prob-act .notes-act > .fix-asks, .prob-act .notes-act > .fix-asks { margin-top: 4px; }
+/* how the session of a problem stands: below the title, in the text's own size. At work it is no alarm any more: a quiet edge, a quiet button */
+:is(.prob, #menu .prob, #launch .prob, #rules .prob, #work .prob) p.is-asks { color: var(--warn); font-weight: 600; } .prob.prob-works, #topnote:has(> .prob-works) { background: var(--raised); box-shadow: inset 0 0 0 1px var(--btn2); } #topnote:has(> .prob-works) { box-shadow: inset 0 0 0 1px var(--btn2), 0 12px 32px #0008; } #topnote > .prob.prob-works { background: none; box-shadow: none; }
+.prob p.prob-files { color: var(--fg2); }
+:is(.prob, #launch .prob, #menu .prob, #rules .prob) :is(p.prob-err, p.notes-calm) { margin: 0 0 8px; } :is(.prob, #launch .prob, #menu .prob, #rules .prob) p.prob-err { color: var(--bad); } .fix-part > .notes-calm:only-child { margin: 8px 0; } .fix-part > .notes-calm:focus { outline: none; }
+.prob-more > summary { display: inline-flex; align-items: center; min-height: 28px; cursor: pointer; font-size: 13px; line-height: 18px; color: var(--fg2); text-decoration: underline; text-underline-offset: 3px; list-style: none; } .prob-more > summary::-webkit-details-marker { display: none; } #menu #notes-sec .prob-more > summary { padding: 0; text-indent: 0; } #launch .prob-more > summary { min-height: 28px; padding: 0; color: var(--fg2); font-size: 13px; } #menu .prob-more p, #launch .prob-more p, #rules .prob-more p, .prob-more p { font-size: 13px; line-height: 18px; color: var(--fg2); white-space: pre-line; }
+@media (max-width: 720px), (pointer: coarse) { .prob-more > summary, #launch .prob-more > summary { min-height: 44px; } }
+:is(#topnote, #health li, #getstarted li) > .fix-part { flex: 1 1 100%; } #topnote:has(> .prob) { background: var(--warn-bg); box-shadow: var(--warn-edge), 0 12px 32px #0008; --btn: #2c3a50; --btn2: #34465f; } #topnote > .prob { flex: 1 1 100%; background: none; box-shadow: none; padding: 0; margin: 0; } #getstarted.gs-stop { background: var(--warn-bg); box-shadow: var(--warn-edge), 0 12px 32px #0008; --btn: #2c3a50; --btn2: #34465f; } #getstarted > .fix-part { padding-right: 40px; } #getstarted > .prob { background: none; box-shadow: none; padding: 0 40px 0 0; margin: 0; } #getstarted > .fix-part .primary { background: var(--accent); color: var(--on-accent); } #health li:has(> .prob) { display: block; } #health li > .prob { margin: 0; } #hud-fix { margin: 8px 0; } #hud-fix:empty { display: none; } #hud-text[hidden] { display: none; }
+.prob .fix-row .prob-act { margin-top: 0; } .prob .undone-rows { margin-bottom: 0; } .fix-row .prob-act .notes-act { display: flex; flex-direction: column; align-items: flex-end; } .fix-row .prob-act .row { justify-content: flex-end; } .fix-row .notes-act > span { max-width: 32ch; text-align: right; } @media (max-width: 720px) { .fix-row .prob-act .notes-act { align-items: flex-start; } .fix-row .prob-act .row { justify-content: flex-start; } .fix-row .notes-act > span { text-align: left; } }
+/* Project settings: what is wrong on top, all else in groups */
+.launch-sec { margin-top: 20px; } #launch .launch-sec > h3 { margin: 0 0 4px; } #launch #launch-brain-text { margin: 0 0 8px; color: var(--fg2); } #launch-integrate-wrap { margin-top: 16px; } #launch-integrate-wrap[hidden] { display: none; } .launch-sec:not(:has(> :not(h3, [hidden]))) { display: none; } .launch-sec > details.adv:first-of-type { margin-top: 4px; }

@@ -48,10 +48,10 @@ const verbose = process.argv.includes("-v");
 /** `--only a,b`: run only these phases (ids = the names `-v` prints, lower case, spaces as hyphens; `--list` prints
  *  them); a partial run never writes the green record. `--failed` (D126): the phases that failed in the newest whole run
  *  on exactly these files, once; when they pass, that run is complete and the record green. Any other argument is refused, never ignored. */
-const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "git-nested", "git-settings", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "update-finish", "update-done", "update-after", "update-table-1", "update-table-2", "update-states", "release", "notes-sync", "notes-guards", "notes-both", "notes-ended", "notes-portal", "notes-stops", "notes-itself", "notes-work", "notes-ends", "notes-record", "notes-starts", "notes-quick", "notes-waits", "notes-memory", "artifacts", "cutoff", "turns", "backup", "project-gate", "safety", "penpot", "work", "project-look", "faults", "reports", "sending", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "orphans", "port-filter", "agents", "python", "hud", "screen-wait", "nudge", "native", "integrate", "sweep"];
+const PHASE_IDS = ["phase-1", "r12", "phase-m2m3", "configchecks", "session-start", "git-check", "parallel", "git-safety", "git-nested", "git-settings", "m4m5", "qc", "qd", "m6", "r10", "tok", "qe", "paths", "claude", "leak", "personal", "migration", "update", "update-finish", "update-done", "update-after", "update-table-1", "update-table-2", "update-states", "release", "notes-sync", "notes-guards", "notes-both", "notes-ended", "notes-portal", "notes-stops", "notes-itself", "notes-work", "notes-ends", "notes-record", "notes-starts", "notes-quick", "notes-waits", "notes-memory", "fix", "artifacts", "cutoff", "turns", "backup", "project-gate", "safety", "penpot", "work", "project-look", "faults", "reports", "sending", "report-guard", "report-ask", "post-guard", "post-guard-real", "flows", "reports-dev", "receive", "suggest", "workflows", "rules", "gate", "guards", "project-update", "ci-tools", "orphans", "port-filter", "agents", "python", "hud", "screen-wait", "nudge", "native", "integrate", "sweep"];
 /** How long a phase takes, roughly: the longest start first. `--shard k/n` (hosted checks: n computers at once): every phase
  *  is in exactly one shard. The heaviest first, each to the lightest shard so far. The weights only balance; a phase without one counts as 40, and a wrong one costs time, never a check. integrate, python and sweep run after the others (Windows), so they weigh more than their time. */
-const WEIGHT: Record<string, number> = { update: 110, "update-finish": 90, "update-done": 90, "update-after": 70, "update-table-1": 250, "update-table-2": 200, "update-states": 700, "project-update": 435, m6: 410, "git-safety": 150, "git-nested": 110, "git-settings": 170, "port-filter": 80, penpot: 600, sending: 230, guards: 100, faults: 100, orphans: 100, "git-check": 347, gate: 347, artifacts: 313, leak: 299, personal: 263, migration: 248, release: 241, "notes-sync": 260, "notes-guards": 330, "notes-both": 430, "notes-ended": 320, "notes-portal": 270, "notes-stops": 320, "notes-itself": 420, "notes-work": 490, "notes-ends": 480, "notes-record": 200, "notes-starts": 100, "notes-quick": 400, "notes-waits": 150, "notes-memory": 150, native: 195, qc: 190, parallel: 189, configchecks: 185, m4m5: 179, qe: 172, r10: 169, tok: 156, hud: 147, backup: 150, "project-gate": 150, safety: 300, r12: 145, qd: 139, suggest: 132, paths: 130, python: 390, integrate: 400, sweep: 160 };
+const WEIGHT: Record<string, number> = { update: 110, "update-finish": 90, "update-done": 90, "update-after": 70, "update-table-1": 250, "update-table-2": 200, "update-states": 700, "project-update": 435, m6: 410, "git-safety": 150, "git-nested": 110, "git-settings": 170, "port-filter": 80, penpot: 600, sending: 230, guards: 100, faults: 100, orphans: 100, "git-check": 347, gate: 347, artifacts: 313, leak: 299, personal: 263, migration: 248, release: 241, "notes-sync": 260, "notes-guards": 330, "notes-both": 430, "notes-ended": 320, "notes-portal": 270, "notes-stops": 320, "notes-itself": 420, "notes-work": 490, "notes-ends": 480, "notes-record": 200, "notes-starts": 100, "notes-quick": 400, "notes-waits": 150, "notes-memory": 150, native: 195, qc: 190, parallel: 189, configchecks: 185, m4m5: 179, qe: 172, r10: 169, tok: 156, hud: 147, backup: 150, "project-gate": 150, safety: 300, "post-guard-real": 100, r12: 145, qd: 139, suggest: 132, paths: 130, python: 390, integrate: 400, sweep: 160 };
 function shardOf(ids: string[], k: number, n: number): string[] {
   const w = (x: string) => WEIGHT[x] ?? 40, bins = Array.from({ length: n }, () => ({ sum: 0, ids: [] as string[] }));
   for (const id of [...ids].sort((x, y) => w(y) - w(x) || (x < y ? -1 : 1))) { const b = bins.reduce((p, q) => (q.sum < p.sum ? q : p)); b.sum += w(id); b.ids.push(id); }
@@ -121,8 +121,9 @@ if (AGAIN) { ONLY = new Set(AGAIN.first.phases!.failed); log(`only the phases th
 const ARGV_DIR = join(tmpdir(), `apad-selftest-argv-${process.pid}`);
 const ARGV_JS = (expr: string) => `{ const fs = require("node:fs"); fs.mkdirSync(${JSON.stringify(ARGV_DIR)}, { recursive: true }); const f = require("node:path").join(${JSON.stringify(ARGV_DIR)}, process.pid + ".json"); fs.writeFileSync(f, JSON.stringify(${expr})); console.log("ARGVFILE:" + f); console.log("ARGV:" + JSON.stringify(${expr})); }`;
 /** Screen text as one line: escape sequences and line breaks taken out. Windows' console layer wraps a line longer than
- *  the terminal is wide, at any column, so a stand-in's line that holds a path may come back split inside a word. */
-const flat = (text: string) => text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/[\r\n]/g, "");
+ *  the terminal is wide, at any column, so a stand-in's line that holds a path may come back split inside a word; once the
+ *  screen scrolls it puts a backspace before that line break. */
+const flat = (text: string) => text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\x08(?=\r)|[\r\n]/g, "");
 /** Whether the screen shows `re`, as printed or wrapped. */
 const shows = (text: string, re: RegExp | string) => typeof re === "string" ? text.includes(re) || flat(text).includes(re) : re.test(text) || re.test(flat(text));
 function argvFromText(text: string): string[] {
@@ -141,14 +142,15 @@ const userArgv = (argv: string[]) => { const i = guardAt(argv); return i < 0 ? a
  *  `appendCount` counts those options, `appendText` reads the file one names, `wantAppend` is the text a session
  *  whose own instructions are `own` (a helper's prompt file) must get: its own, then APAD's, joined by a blank line. */
 const ART_PROMPT = join(APAD_DIR, "prompts", "artifact-copy.md");
+const { askInstructions } = await import("./report-ask"); // D123 (n): the lines about a problem of APAD itself, last
 const appendCount = (argv: string[]) => argv.filter((x) => /^--append-system-prompt(-file)?(=|$)/.test(x)).length;
 const appendText = (argv: string[]) => { const i = argv.indexOf("--append-system-prompt-file"); try { return i < 0 ? null : readFileSync(argv[i + 1], "utf8"); } catch { return null; } };
-const wantAppend = (own: string | null) => [own ? readFileSync(own, "utf8") : null, existsSync(ART_PROMPT) ? readFileSync(ART_PROMPT, "utf8") : null].filter((t) => t !== null).join("\n\n") || null;
+const wantAppend = (own: string | null) => [own ? readFileSync(own, "utf8") : null, existsSync(ART_PROMPT) ? readFileSync(ART_PROMPT, "utf8") : null, askInstructions() || null].filter((t) => t !== null).join("\n\n") || null;
 /** D121: the injected settings carry the cutoff hook for both events, for this session's id, after the artifact hook
  *  (PostToolUse: its own group for every tool); "" = all there, else what is missing. */
 function cutoffHooksMissing(settings: any, id: string): string {
   const post = settings?.hooks?.PostToolUse ?? [], prompt = settings?.hooks?.UserPromptSubmit ?? [];
-  const cmd = (g: any) => String(g?.hooks?.[0]?.command ?? ""), ours = (c: string, ev: string) => /cutoffhook\.ts'? /.test(c) && c.endsWith(` ${id} ${ev}`);
+  const cmd = (g: any) => String(g?.hooks?.[0]?.command ?? ""), ours = (c: string, ev: string) => /cutoffhook\.ts'? /.test(c) && new RegExp(` ${id} ${ev}( [\\w-]+)?$`).test(c);
   const p = post.find((g: any) => ours(cmd(g), "PostToolUse")), u = prompt.find((g: any) => ours(cmd(g), "UserPromptSubmit"));
   return [!p ? "PostToolUse hook" : p.matcher !== "*" ? "PostToolUse matcher *" : "", !u ? "UserPromptSubmit hook" : "",
     post[0]?.matcher === TOOL_MATCHER_WANT ? "" : "the artifact hook first"].filter(Boolean).join(", ");
@@ -219,9 +221,9 @@ writeFileSync(script, [
   'done',
 ].join("\n"));
 let cfgN = 0;
-const cfgFile = (name: string, command: string, extra = "") => {
+const cfgFile = (name: string, command: string, extra = "", scrollback = 4096) => {
   const f = join(tmp, name.replace(/\.md$/, `-${++cfgN}.md`)); // unique: parallel phases must never share a file being rewritten
-  writeFileSync(f, `# test config\n## Portal\n- bind: 127.0.0.1\n- port: 0\n- access_token:\n## Projects\n- root: ${root}\n> note line ignored\n- scrollback_bytes: 4096\n## Claude\n- command: ${command}\n${extra}`);
+  writeFileSync(f, `# test config\n## Portal\n- bind: 127.0.0.1\n- port: 0\n- access_token:\n## Projects\n- root: ${root}\n> note line ignored\n- scrollback_bytes: ${scrollback}\n## Claude\n- command: ${command}\n${extra}`);
   return f;
 };
 
@@ -495,8 +497,8 @@ async function run() {
       ...parts("update", "update", "update-states-test.ts", ["table-1", "table-2"]), ["update states", () => suitePhase("update", "update-states-test.ts", "rest")],
       ...parts("notes", "notes", undefined, ["sync", "guards", "both", "ended"]),
       ["notes portal", () => suitePhase("notes-portal", undefined, "answers")], ...parts("notes", "notes-portal", undefined, ["stops", "itself", "work", "ends", "record", "starts", "quick", "waits", "memory"]),
-      ...["release", "artifacts", "cutoff", "turns", "backup", "project-gate", "safety", "penpot", "work", "project-look", "faults", "reports-dev", "suggest", "ci-tools", "orphans", "port-filter", "agents", "hud"].map((x) => suite(x)),
-      suite("reports", "report-test.ts"), suite("sending", "reports-send-test.ts"), suite("receive", "report-receive-test.ts"), suite("workflows", "workflow-test.ts"),
+      ...["release", "fix", "artifacts", "cutoff", "turns", "backup", "project-gate", "safety", "penpot", "work", "project-look", "faults", "reports-dev", "suggest", "ci-tools", "orphans", "port-filter", "agents", "hud"].map((x) => suite(x)),
+      suite("reports", "report-test.ts"), suite("sending", "reports-send-test.ts"), suite("report-guard", "report-guard-test.ts"), suite("report-ask", "report-ask-test.ts"), suite("post-guard", "post-guard-test.ts"), suite("post-guard-real", "post-guard-real-test.ts"), suite("flows", "flow-test.ts"), suite("receive", "report-receive-test.ts"), suite("workflows", "workflow-test.ts"),
       ...(existsSync(join(APAD_DIR, "agent")) ? [suite("rules"), suite("gate"), suite("guards"), ["project update", projectUpdatePhase] as Row] : []),
       ...(WINS ? [] : [suite("python"), suite("integrate")]),
     ];
@@ -661,7 +663,7 @@ for await (const line of console) {
     console.log("HOOKED" + n);
   } else if (line === "quit") process.exit(3);
 }`);
-  const cfg3 = cfgFile("cfg3.md", `${process.execPath} ${fake}`, `- config_dir: ${ccfg}\n`);
+  const cfg3 = cfgFile("cfg3.md", `${process.execPath} ${fake}`, `- config_dir: ${ccfg}\n`, 65536); // (the stand-in prints its whole command line after its first words, which a restart must still show)
   let s3 = await startServer(cfg3, state3);
   let tok = s3.token;
   const H = () => ({ authorization: `Bearer ${tok}`, "content-type": "application/json" });
@@ -702,8 +704,8 @@ for await (const line of console) {
     av[0] === "--settings" && ri > 0 && av[ri + 1] === `${hostname()} · proj1 · first label` && mi > 0 && av.slice(mi, mi + 5).join("|") === "--model|haiku|; touch PWNED|$(touch PWNED2)|`id`"
     && si > mi && av[si + 1] === a.s.claudeSessionId && !existsSync(join(proj, "PWNED")) && !existsSync(join(proj, "PWNED2")), JSON.stringify(av.slice(2)));
   const fa = fullArgvOf(va), fai = fa.indexOf("--append-system-prompt-file");
-  check("argv: APAD's own instructions (prompts/artifact-copy.md) appended as one option when the file is there, none when it is not (Q4)",
-    existsSync(ART_PROMPT) ? appendCount(fa) === 1 && fa[fai + 1] === ART_PROMPT : appendCount(fa) === 0, JSON.stringify(fa.filter((x) => /^--append/.test(x) || x.endsWith(".md"))));
+  check("argv: APAD's own instructions (prompts/artifact-copy.md, prompts/report-ask.md) appended as one option (Q4)",
+    appendCount(fa) === 1 && /report-ask\.ts/.test(wantAppend(null) ?? "") && appendText(fa) === wantAppend(null), JSON.stringify(fa.filter((x) => /^--append/.test(x) || x.endsWith(".md"))));
   check("label: control + bidi chars stripped on create", a.s.label === "first label", JSON.stringify(a.s.label));
   const transcript = join(tmp, "t.jsonl"); writeFileSync(transcript, "{}\n");
   const resetsAt = Math.floor(Date.now() / 1000) + 3600;
@@ -1029,8 +1031,8 @@ async function configChecks() {
     check("config: warnings name the line (missing/empty projects folder) and reach the portal", /line 5: projects folder not found: .*nope /.test(w)
       && /line 6: an empty projects folder line is ignored/.test(w), w);
     const bc = await fetch(`${sw.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj }) });
-    const be = (await bc.json() as any).error ?? "";
-    check("bad command: clean error without internal paths", bc.status === 500 && /command not found/.test(be) && !be.includes(tmp) && !/ENOENT|posix_spawn/.test(be), be);
+    const bj = await bc.json() as any, be = bj.error ?? "";
+    check("bad command: clean error without internal paths, and in plain words for a place that has a button to Check APAD", bj.check === true && bj.why === "Claude Code could not start: its program was not found. Check APAD shows what to do." && bc.status === 500 && /command not found.*Check APAD can install Claude Code/.test(be) && !be.includes(tmp) && !/ENOENT|posix_spawn/.test(be), be);
   } finally { await stopServer(sw); }
   // QB-03: corrupt sessions.json kept aside + warned; QB-04: unwritable state warned, clears when fixed
   const sb = join(tmp, "state-bad"); mkdirSync(join(sb, "screens"), { recursive: true });
@@ -1044,6 +1046,7 @@ async function configChecks() {
   require("node:fs").chmodSync(sb, 0o500);
   const us = (await (await fetch(`${sv.base}/api/sessions`, { method: "POST", headers: HV, body: JSON.stringify({ path: proj }) })).json() as any).session;
   if (us?.pid) spawnedPids.add(us.pid);
+  if (!WINS) check("unwritable state: a session starts all the same", !!us?.running, JSON.stringify(us ?? null));
   const iw = await (await fetch(`${sv.base}/api/info`, { headers: HV })).json() as any;
   require("node:fs").chmodSync(sb, 0o700);
   let ix: any = {}; // QC-18: clears by itself within a few seconds (periodic probe), no user action
@@ -1358,7 +1361,7 @@ async function m6() {
   await Bun.sleep(50);
   let info: any = {};
   await until(async () => !(!(info = await get("/api/playbook")).at)); // the first scan: up to 15 s (a slow Windows start needed over 1 s)
-  check("server: playbook scan cached (state, stale pointers, changed projects)", info.state?.state === "clean" && info.stale?.length === 1 && info.stale[0].project === "pB" && info.changed?.length === 3 && info.global?.length === 1, JSON.stringify({ st: info.state?.state, stale: info.stale?.length, ch: info.changed?.length, dirty: info.state?.dirty, now: g(pb, "status", "--porcelain") }));
+  check("server: playbook scan cached (state, stale pointers, changed projects)", info.state?.state === "clean" && info.stale?.length === 1 && info.stale[0].project === "pB" && info.changed?.length === 3 && info.global?.length === 1 && info.sync === false, JSON.stringify({ st: info.state?.state, stale: info.stale?.length, ch: info.changed?.length, dirty: info.state?.dirty, now: g(pb, "status", "--porcelain") }));
   check("server: another APAD's playbook = info data (pO + global), not stale (QH-02)", info.other?.length === 2 && info.other.some((o: any) => o.project === "pO" && o.target === pb2) && !info.stale?.some((x: any) => x.project === "pO"), JSON.stringify(info.other));
   const sy = await post("/api/playbook/sync", { cols: 100, rows: 30 });
   const sa = await argvOf(sy.j.session.id);
@@ -2664,7 +2667,7 @@ console.log("stand-in installer: claude placed");`);
     check("probe: a command that reaches nothing is missing, also when a Claude Code at a usual place does not answer in time, which is not offered; the same program as the configured command is slow", there.state === "missing" && there.path === null && !there.candidates.includes(at)
       && (there.candidates.length > 0 || (there.detail.startsWith("APAD is set to use `") && there.detail.includes(`which was not found. There is a Claude Code at ${at}, but it did not answer`))) && named.state === "hangs" && named.path === at, JSON.stringify([there.state, there.path, there.candidates, there.detail, named.state]));
   }
-  check("probe: broken Claude settings reported (never edited), missing login folder, Claude Code found off the server's PATH (R12)", /not valid JSON/.test(br.settingsIssue ?? "") && br.usable
+  check("probe: broken Claude settings reported (never edited), missing login folder, Claude Code found off the server's PATH (R12)", /^Claude Code cannot read its own settings file/.test(br.settingsIssue ?? "") && br.settingsFix?.fix === "apad:claude-settings" && br.usable
     && /does not exist/.test(nd.configDirIssue ?? "") && !nd.usable && off.state === "missing" && off.candidates[0] === join(homeBin, CN) && /was found at/.test(off.detail), JSON.stringify([br.usable, br.state, br.signIn, nd.usable, off.state, off.candidates, off.detail]));
   if (!WINS) { // E2E-20: ending a session ends its own processes only — a program it merely launched (the browser that
     // `claude setup-token` opens via xdg-open; the launcher exits, so it is no longer a descendant) keeps running
@@ -3160,10 +3163,13 @@ console.log(JSON.stringify(r));`;
       // D77 "Share APAD without my data" from a folder that holds settings with secrets: no PERSONAL in the copy (old
       // options of the API are ignored), the runtime goes with it, and the leak check passes on the whole copy
       const SH = join(base, "api share", "APAD"), hold = env.APAD_TEST_COPY_HOLD; writeFileSync(hold, "");
-      const making = cp({ target: SH, withPersonal: true, sessions: true, playbook: true, claude: true });
-      const half = await until(() => existsSync(join(SH, "program-manifest.json"))), other = half && await Promise.race([fetch(`${U}/api/alive`).then((r) => r.ok), Bun.sleep(HANG_MS).then(() => false)]); // the copy waits half-made until the server has answered another
+      let over = false; const making = cp({ target: SH, withPersonal: true, sessions: true, playbook: true, claude: true }).finally(() => { over = true; });
+      // as long as the copy grows it is no hang, however slow this computer is; a copy that ends without the hold is the answer too
+      const grown = () => [SH, join(X, "runtime")].reduce((n, d) => { try { return n + (fs.readdirSync(d, { recursive: true }) as string[]).reduce((k, f) => { try { return k + 1 + fs.statSync(join(d, f)).size; } catch { return k; } }, 0); } catch { return n; } }, 0);
+      const there = () => existsSync(join(SH, "program-manifest.json")); for (let was = -1, now = grown(); !(await until(() => there() || over)) && now !== was; was = now, now = grown());
+      const half = there() && !over, other = half && await Promise.race([fetch(`${U}/api/alive`).then((r) => r.ok), Bun.sleep(HANG_MS).then(() => false)]); // the copy waits half-made until the server has answered another
       rmSync(hold); const csh = await making;
-      check("the server goes on answering while a copy of APAD is made", half && other && csh.status === 201, JSON.stringify({ half, other, status: csh.status }));
+      check("the server goes on answering while a copy of APAD is made", half && other && csh.status === 201, JSON.stringify({ half, other, status: csh.status, j: csh.j }));
       const lk = Bun.spawnSync([process.execPath, join(APAD_DIR, "tools", "leak-check.ts"), "--tree", SH], { stdout: "pipe", stderr: "pipe" });
       const shTxt = existsSync(SH) ? fs.readdirSync(SH).join(",") : "";
       check("Share APAD without my data (D77): the copy holds the program, the manifest and the runtime, never PERSONAL, the playbook or Claude Code; the leak check passes on it; no secret of the source in any of its files",
@@ -3479,7 +3485,7 @@ async function sessionStartPhase() {
     const mgrOf = (rcOn: boolean) => {
       const st = join(aBase, `st-${rcOn}`); mkdirSync(st, { recursive: true });
       const m = new SessionManager(cfgOf(`## Projects\n- root: ${aBase}\n## Claude\n- command: claude\n- remote_control: ${rcOn ? "yes" : "no"}\n`), st, new UsageStore(st, () => "subscription"), join(aBase, "work"));
-      Object.assign(m, { rcKnown: true, signIn: { state: "machine", method: "claude.ai" }, apadPrompt: apadP }); return m;
+      Object.assign(m, { rcKnown: true, signIn: { state: "machine", method: "claude.ai" }, apadPrompt: apadP, askText: "" }); return m;
     };
     const metaA = (o: any) => meta({ id: crypto.randomUUID(), path: aProj, claudeSessionId: crypto.randomUUID(), ...o });
     const kinds: [string, any][] = [["new", {}], ["continue", { mode: "continue" }], ["resume", { mode: "resume", resumeId: crypto.randomUUID() }], ["pick", { mode: "pick" }],
@@ -3566,10 +3572,10 @@ async function gitCheckPhase() {
   const s5 = await gc.check(a, { fetch: true });
   writeFileSync(join(b, "h.txt"), "y\n"); G(b, "add", "-A"); G(b, "commit", "-qm", "theirs"); G(b, "pull", "-q", "--rebase"); G(b, "push", "-q");
   const s6 = await gc.check(a, { fetch: true });
-  check("git check: up to date / behind 2 (with the newest commit, Get newer code offered) / changes here → not offered, fast-forward refused / clean → fast-forwarded / ahead 1 / diverged (D96)",
-    s1.state === "up-to-date" && s1.short === "✓ git" && s2.state === "behind" && s2.behind === 2 && s2.latest?.subject === "three: the newest" && s2.canUpdate && /2 newer commits/.test(s2.text)
+  check("git check: up to date / behind 2 (with the newest commit, Get the newer version offered) / changes here → not offered, fast-forward refused / clean → fast-forwarded / ahead 1 / diverged (D96)",
+    s1.state === "up-to-date" && s1.short === "✓ git" && s2.state === "behind" && s2.behind === 2 && s2.latest?.subject === "three: the newest" && s2.canUpdate && /2 newer saved changes/.test(s2.text)
     && s3.dirty === 1 && !s3.canUpdate && !!refused && /never risks them/.test(refused) && s3.state === "behind" && kept
-    && done === null && s4.state === "up-to-date" && readFileSync(join(a, "f.txt"), "utf8") === "three: the newest\n" && s5.state === "ahead" && s5.ahead === 1 && s6.state === "diverged" && /need to be combined/.test(s6.text),
+    && done === null && s4.state === "up-to-date" && readFileSync(join(a, "f.txt"), "utf8") === "three: the newest\n" && s5.state === "ahead" && s5.ahead === 1 && s6.state === "diverged" && /have to be put together/.test(s6.text),
     JSON.stringify([s1.state, s1.short, s1.reach, s2.state, s2.behind, s2.canUpdate, s2.text, s3.dirty, refused, done, s4.state, s5.state, s5.ahead, s6.state, s6.text]));
   // R10-03: the server's branch deleted → said, not "up to date"
   const gb = join(d, "gone"); G(d, "clone", "-q", up, gb); G(gb, "config", "core.autocrlf", "false"); G(gb, "checkout", "-q", "-b", "feat"); G(gb, "push", "-q", "-u", "origin", "feat");
@@ -3588,7 +3594,7 @@ async function gitCheckPhase() {
   const [sp, sl, sd, sn, sb] = [await gc.check(plain), await gc.check(loc), await gc.check(det), await gc.check(b), await gc.check(a)];
   rmSync(join(busyGd, "MERGE_HEAD"));
   check("git check: not a git folder / history only here / not on a branch / a branch not linked to the server / a merge in progress — each said in plain words, only the last three with a chip (D96)",
-    sp.state === "not-git" && sp.short === "" && sl.state === "no-remote" && sl.short === "" && sd.state === "detached" && sn.state === "no-upstream" && /not linked/.test(sn.text) && sb.state === "busy" && /A merge is in progress/.test(sb.text),
+    sp.state === "not-git" && sp.short === "" && sl.state === "no-remote" && sl.short === "" && sd.state === "detached" && sn.state === "no-upstream" && /not linked/.test(sn.text) && sb.state === "busy" && /^Putting two versions together was started and not finished\./.test(sb.text) && !/alone/.test(sb.text),
     JSON.stringify([sp.state, sl.state, sd.state, sn.state, sb.state, sb.text]));
   // a server that cannot be reached: said, the counts as of the last fetch, never a prompt, back within the time limit
   G(b, "checkout", "-q", "main");
@@ -3614,7 +3620,7 @@ async function gitCheckPhase() {
   const subGit = join(sup, "sub"); writeFileSync(join(subGit, "z"), "1"); G(subGit, "add", "-A"); G(subGit, "commit", "-qm", "moved on");
   const ss = await gc.check(sup);
   check("git check: a submodule not at the version the project records is named, and left as it is (D96)", ss.submodules.join() === "sub" && /sub \(a submodule\) is not at the version/.test(ss.text), JSON.stringify([ss.submodules, ss.text]));
-  // Get newer code takes along a submodule that was at the recorded version, on its own branch, fetching the new commit
+  // Get the newer version takes along a submodule that was at the recorded version, on its own branch, fetching the new commit
   const subUp = join(d, "subup.git"), supUp = join(d, "supup.git"), seed = join(d, "seed"), here = join(d, "here"), there = join(d, "there");
   G(d, "init", "-q", "--bare", subUp); G(d, "init", "-q", "--bare", supUp); G(d, "clone", "-q", subUp, seed);
   writeFileSync(join(seed, "s"), "1\n"); G(seed, "add", "-A"); G(seed, "commit", "-qm", "s1"); G(seed, "push", "-q", "origin", "HEAD:main");
@@ -3624,7 +3630,7 @@ async function gitCheckPhase() {
   G(there, "add", "pb"); G(there, "commit", "-qm", "pointer to s2"); G(there, "push", "-q");
   await gc.check(here, { fetch: true });
   const subFf = await gc.fastForward(here), sAfter = gc.get(here)!, pbHere = join(here, "pb");
-  check("git check: Get newer code takes a submodule that was at the recorded version to the new one, on its branch, fetching it first",
+  check("git check: Get the newer version takes a submodule that was at the recorded version to the new one, on its branch, fetching it first",
     subFf === null && sAfter.state === "up-to-date" && sAfter.submodules.length === 0 && readFileSync(join(pbHere, "s"), "utf8") === "2\n" && G(pbHere, "symbolic-ref", "--short", "HEAD") === "main",
     JSON.stringify([subFf, sAfter.state, sAfter.submodules, G(pbHere, "log", "--oneline", "-1"), readFileSync(join(pbHere, "s"), "utf8"), G(pbHere, "symbolic-ref", "--short", "HEAD")]));
   // a submodule with changes of its own is left as it is, and said
@@ -3632,7 +3638,7 @@ async function gitCheckPhase() {
   writeFileSync(join(pbHere, "s"), "mine\n");
   await gc.check(here, { fetch: true });
   const subKeep = await gc.fastForward(here), sKept = gc.get(here)!;
-  check("git check: Get newer code leaves a submodule with changes of its own as it is, and names it",
+  check("git check: Get the newer version leaves a submodule with changes of its own as it is, and names it",
     subKeep === null && sKept.state === "up-to-date" && sKept.submodules.join() === "pb" && readFileSync(join(pbHere, "s"), "utf8") === "mine\n", JSON.stringify([subKeep, sKept.state, sKept.submodules]));
 }
 
@@ -3677,7 +3683,7 @@ async function parallelPhase() {
   G(a, "merge", "-q", "--ff-only", "@{u}"); writeFileSync(join(a, "g"), "x"); G(a, "add", "-A"); G(a, "commit", "-qm", "mine"); G(a, "push", "-q");
   const s2pre = await gc.check(a, { fetch: true }), s2 = await gc.markMoved(s2pre, s1.tip!);
   check("parallel: the server's branch moved while a session was open and not by a push from this computer → said, with who and how many (D98); this computer's own push → nothing",
-    !!s1.movedElsewhere && s1.movedElsewhere.count === 1 && s1.movedElsewhere.subject === "from another device" && /not pushed from this computer — another device or person/.test(s1.text) && !s2.movedElsewhere && s2.state === "up-to-date",
+    !!s1.movedElsewhere && s1.movedElsewhere.count === 1 && s1.movedElsewhere.subject === "from another device" && /not sent from this computer — another device or person/.test(s1.text) && !s2.movedElsewhere && s2.state === "up-to-date",
     JSON.stringify([s1.movedElsewhere, s1.text, s2.movedElsewhere, s2.state]));
 }
 
@@ -3748,7 +3754,7 @@ console.log(JSON.stringify({ offline: st.offline, why: st.fetchError, branch: st
   const gc = new GitChecker(() => "");
   const st = await gc.check(q, { fetch: true }), ff = await gc.fastForward(q);
   const st2 = await gc.check(q2, { fetch: true }), ff2 = await gc.fastForward(q2);
-  check("git in a project folder never runs a program its own git settings name — fsmonitor, clean/smudge filter, hooks (the folder and config-based ones), pager, external diff — set in its config, its config.worktree or a file either includes (also under a condition false now), in the project list's status, the git check or Get newer code (R10-11)",
+  check("git in a project folder never runs a program its own git settings name — fsmonitor, clean/smudge filter, hooks (the folder and config-based ones), pager, external diff — set in its config, its config.worktree or a file either includes (also under a condition false now), in the project list's status, the git check or Get the newer version (R10-11)",
     !existsSync(marker) && st.state === "behind" && ff === null && readFileSync(join(q, "a.txt"), "utf8").trim() === "2" && st2.state === "behind" && ff2 === null && readFileSync(join(q2, "a.txt"), "utf8").trim() === "2",
     JSON.stringify({ ran: existsSync(marker) ? readFileSync(marker, "utf8") : "", st: st.state, ff, st2: st2.state, ff2 }));
   await hostileGitConfig(d);

@@ -279,6 +279,10 @@ try {
   await until(() => opened().length >= 1, 20000);
   const port2 = Number((opened()[0] ?? "").match(/:(\d+)\//)?.[1]);
   check("port taken: started on a free port, user told why", !!port2 && port2 !== PORT && /different one this time/.test(read(guiLog)), `${opened()} ${read(guiLog)} ${read(join(stateOf(C), "server.log")).slice(-600)}`);
+  cli(C, "stop"); await until(() => !alive(pidOf()), 8000);
+  // the same in a folder that was copied while the first one runs: it sets the first one's state aside, and still says why it could not start
+  { const mark = join(stateOf(C), "install.json"), was = JSON.parse(read(mark)); writeFileSync(mark, JSON.stringify({ ...was, path: APAD_DIR })); writeFileSync(guiLog, ""); writeFileSync(openLog, ""); const r = launch(); await until(() => opened().length >= 1 || guiLines().some((l) => /could not start/.test(l)), 20000); const p = Number((opened()[0] ?? "").match(/:(\d+)\//)?.[1]);
+    check("a copied folder, double-clicked while the first one runs on the port: it starts on a free one at the first try", r.code === 0 && !!p && p !== PORT && readdirSync(stateOf(C)).some((n) => n.startsWith("foreign-")) && /different one this time/.test(read(guiLog)), `${r.code} ${opened()} ${read(guiLog)}`); }
   blocker.stop(true);
   cli(C, "stop"); await until(() => !alive(pidOf()), 8000);
 

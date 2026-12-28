@@ -17,6 +17,7 @@ import { addNote, passOn } from "./penpotnote";
 import { changes, shapes } from "./penpotread";
 import { holdsKey, redact } from "./redact";
 import { inTestRun, limit, testSwitch } from "./testswitch";
+import { flow, waiting, type Flow } from "./recorder";
 
 export const PENPOT_URL = "https://design.penpot.app", MOCKUPS = "agent/review/runs/mockups";
 /** Penpot's own library, one file (MPL-2.0): fetched on first use from the npm registry, never part of APAD. */
@@ -41,8 +42,8 @@ class Api {
   constructor(private base: string, private token: string, private live: () => boolean) {}
   private async send(cmd: string, body: any): Promise<Response> {
     if (!this.live()) throw new Stop(); const form = body instanceof FormData; let r: Response;
-    try { r = await fetch(`${this.base}/api/main/methods/${cmd}`, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(limit(120_000)), body: form ? body : JSON.stringify(body), headers: { authorization: `Token ${this.token}`, accept: "application/json", ...(form ? {} : { "content-type": "application/json" }) } }); }
-    catch (e) { console.error(`apad: Penpot (${cmd}): ${redact((e as Error).message, [this.token])}`); throw new Wait(`Penpot could not be reached. ${AGAIN}`); }
+    const over = waiting("penpot-answer", { limit: limit(120_000) }); try { r = await fetch(`${this.base}/api/main/methods/${cmd}`, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(limit(120_000)), body: form ? body : JSON.stringify(body), headers: { authorization: `Token ${this.token}`, accept: "application/json", ...(form ? {} : { "content-type": "application/json" }) } }); }
+    catch (e) { console.error(`apad: Penpot (${cmd}): ${redact((e as Error).message, [this.token])}`); throw new Wait(`Penpot could not be reached. ${AGAIN}`); } finally { over(); }
     if (r.ok) return r; const said = redact((await r.text().catch(() => "")).slice(0, 600), [this.token]); console.error(`apad: Penpot answered ${cmd} with ${r.status}: ${said}`);
     throw new Wait(r.status === 401 || r.status === 403 ? "Penpot does not accept the token. Enter a new one in APAD menu → Sign-in & secrets." : r.status >= 500 ? `Penpot has a problem of its own just now. ${AGAIN}` : r.status >= 300 && r.status < 400 ? "The Penpot address in APAD menu → Settings leads elsewhere." : `Penpot did not take it (APAD menu → Show log has the reason). ${AGAIN}`);
   }
@@ -110,17 +111,18 @@ export class Penpot {
   }
   private async pump() {
     if (this.pumping) return; this.pumping = true;
-    try { for (const [k, j] of this.todo) { this.todo.delete(k); if (!this.on()) continue; await this.one(k, j).catch((e) => { console.error("apad: mockups in Penpot:", (e as Error).message); this.why.set(k, `Something went wrong (APAD menu → Show log has the reason). ${AGAIN}`); }); this.busy = ""; this.d.say(j.path, this.view(j.path)); } }
+    try { for (const [k, j] of this.todo) { this.todo.delete(k); if (!this.on()) continue; this.penpotFlow = flow("penpot"); await this.one(k, j).finally(() => this.penpotFlow?.end()).catch((e) => { console.error("apad: mockups in Penpot:", (e as Error).message); this.why.set(k, `Something went wrong (APAD menu → Show log has the reason). ${AGAIN}`); }); this.busy = ""; this.d.say(j.path, this.view(j.path)); } }
     finally { this.pumping = false; }
   }
 
+  private penpotFlow?: Flow;
   private async one(k: string, { path, session, start }: { path: string; session?: string; start?: boolean }) {
     let s = this.load(path); const found = mockups(path), keys = this.d.secrets().filter((x) => x?.length >= 8), all = found.filter((m) => { const t = m.html.toString("utf8"); return redact(t, keys) === t && !holdsKey(t, "mockup.md"); }); if (s.url !== this.d.url()) s = { path, url: this.d.url(), who: "", team: "", project: "", files: {} };
     if (session && start) passOn(this.d.state, session, path, this.d.running);
     const fresh = () => all.filter((m) => s.files[m.rel]?.hash !== m.hash && s.files[m.rel]?.tried !== m.hash), known = Object.values(s.files).some((f) => f.id);
     const rest = () => { const some = (l: { rel: string }[]) => l.length > 0 && l.slice(0, 3).map((m) => m.rel).join(", ") + (l.length > 3 ? ` and ${l.length - 3} more` : ""), held = some(found.filter((m) => !all.includes(m))), no = some(all.filter((m) => s.files[m.rel]?.tried === m.hash)), t = [held && `Held back, because what looks like a key is in it: ${held}.`, no && `Could not be put there, the session is told why: ${no}.`].filter(Boolean).join(" "); if (t) this.why.set(k, t); else this.why.delete(k); }; // what waits for a new version
     if (!fresh().length && !(start && known)) { rest(); return this.tell(s, session); }
-    this.busy = k; this.d.say(path, this.view(path));
+    this.busy = k; this.d.say(path, this.view(path)); this.penpotFlow?.step("ask");
     const token = this.d.token(); try {
       const api = new Api(s.url, token, () => this.on() && this.d.token() === token && this.d.url() === s.url), me = await api.call("get-profile"); if (!me?.id || !me.defaultTeamId) throw new Wait("Penpot does not accept the token. Enter a new one in APAD menu → Sign-in & secrets.");
       if (s.who && s.who !== me.id) s.files = {}; if (s.who !== me.id) { s.project = ""; s.who = me.id; s.team = me.defaultTeamId; } // another account knows none of them
@@ -128,7 +130,7 @@ export class Penpot {
       const list = async () => new Map<string, any>(s.project ? (await api.call("get-project-files", { projectId: s.project }) ?? []).map((f: any) => [f.id, f]) : []); let there = await list();
       /** Did the user change it there? The comparison only words the note: it does not see every kind of change. */
       const back = async (f: Made, due: string[], now = there.get(f.id)) => {
-        if (!now || now.revn === f.revn) return; const file = await api.pull(f.id); let said: string[] = []; try { said = changes(shapes(file), JSON.parse(readFileSync(this.map(path, f.id), "utf8")).shapes); } catch (e) { console.error("apad: a mockup in Penpot could not be compared:", (e as Error).message); }
+        if (!now || now.revn === f.revn) return; this.penpotFlow?.step("read"); const file = await api.pull(f.id); let said: string[] = []; try { said = changes(shapes(file), JSON.parse(readFileSync(this.map(path, f.id), "utf8")).shapes); } catch (e) { console.error("apad: a mockup in Penpot could not be compared:", (e as Error).message); }
         const more = said.filter((l) => !f.told.includes(l) && !due.includes(l)); due.push(...(more.length || f.revn < 0 ? more : [`changed: something in the design ${JSON.stringify(now.name)} that APAD cannot name; the user can say what`])); f.told = f.told.filter((l) => said.includes(l)); f.revn = now.revn; this.save(s);
       };
       /** The version before: deleted only when this very moment Penpot says exactly the same of it as after the import and nobody commented on it, else kept, under a name of its own or the one the user gave it. One no longer in the project is left alone. */
@@ -145,7 +147,7 @@ export class Penpot {
         const made = await this.make(m.html, title); if (!this.on()) return;
         if ("error" in made) { s.files[m.rel] = { ...(had ?? { id: "", name: title, hash: "", revn: 0, told: [], due: [] }), tried: m.hash }; this.save(s); this.note(s, session, `The mockup ${m.rel} could not be put into Penpot: ${made.error}. The HTML file itself is unchanged.`); continue; }
         if (!s.project) { s.project = (await api.call("create-project", { teamId: s.team, name }))?.id ?? ""; if (!s.project) throw new Wait(`Penpot did not make the project. ${AGAIN}`); this.save(s); }
-        const id = await api.push(made.bytes, title, s.project); this.write(this.map(path, id), made.map);
+        this.penpotFlow?.step("send"); const id = await api.push(made.bytes, title, s.project); this.write(this.map(path, id), made.map);
         const f: Entry = s.files[m.rel] = { id, name: title, hash: m.hash, revn: -1, told: [], due: had?.due ?? [], ...(had?.id ? { old: { id: had.id, name: had.name, made: had.made, revn: had.revn, told: had.told } } : {}) }; this.save(s);
         const first = (await list()).get(id); if (first) { f.made = listed(first); f.revn = first.revn; this.save(s); } await settle(m.rel, f);
         if (made.lost.length) this.note(s, session, `In the user's Penpot the mockup ${m.rel} differs from the HTML file in this:\n${made.lost.slice(0, 15).map((l) => `- ${l.replace(/\s+/g, " ").slice(0, 200)}`).join("\n")}`);

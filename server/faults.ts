@@ -19,10 +19,11 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { APAD_DIR, checkWrite, covered, kind as folderKind, programList, where as whereOf } from "./layout";
-import { readSmallFile, writeAtomic } from "./os";
+import { bornMark, dirKey, readSmallFile, sameProcess, writeAtomic } from "./os";
 import { framesOf } from "./fault-frames";
 export { framesOf };
-import { DEFECTS, ERRNOS, errorClassOf, loadVocab, mapFrame, parseVocab, headSources, mapWhere, placesAt, relTo, signature, template, usable, VOCAB_FILE, vocabText, type Places, type Vocab } from "./report-schema";
+import { readAsk, type Ask } from "./report-ask";
+import { DEFECTS, ERRNOS, errorClassOf, loadVocab, mapFrame, parseVocab, headSources, isSeen, mapWhere, ownFrame, placesAt, relTo, seenOf, signature, template, usable, VOCAB_FILE, vocabText, type Places, type Seen, type Vocab } from "./report-schema";
 
 export const RECORD_MAX = 8192;
 export const WINDOW_MS = 7 * 86400_000;
@@ -30,21 +31,23 @@ export const STORM_MAX = 10, STORM_WINDOW_MS = 3600_000, STORM_PAUSE_MS = 24 * 3
 const MAX_ENTRIES = 500, MAX_OCC = 100;
 
 export const SOURCES = ["server", "hook", "client", "playbook", "agent"] as const;
-/** Report kinds (SPEC D123 section 7) plus the local-only ones: a session that ended on its own (G6) and a playbook
+/** Report kinds (SPEC D123 section 7), one the user asks for (D123 m: it names only a part of APAD and what went wrong there), what the recorder saw without an error (D123 p), plus the local-only ones: a session that ended on its own (G6) and a playbook
  *  tool's usage error (G12). */
-export const KINDS = ["exception", "crash", "hook", "session-start", "client", "tool-crash", "update", "agent-report", "session-end", "tool-usage"] as const;
+export const KINDS = ["exception", "crash", "hook", "session-start", "client", "tool-crash", "update", "agent-report", "user-report", "stall", "repeat", "wait", "session-end", "tool-usage"] as const;
 /** errno values that mean this computer, not APAD (EACCES/EPERM only outside the APAD folder); HTTP401/HTTP403 = a
  *  sign-in GitHub refused. */
 export const ENV_ERRNOS = [...ERRNOS, "HTTP401", "HTTP403"] as const;
-const CRASH_KINDS = new Set(["crash", "hook", "tool-crash"]);
+const CRASH_KINDS = new Set(["crash", "hook", "tool-crash", "stall"]);
 /** The reports part's own files: a fault there is never reported (SPEC D123 section 11.3). */
-export const OWN_FILES = ["server/faults.ts", "server/report-schema.ts", "server/reports.ts"];
+export const OWN_FILES = ["server/faults.ts", "server/report-schema.ts", "server/reports.ts", "server/reports-api.ts"];
 
 export type Source = typeof SOURCES[number];
 export type Kind = typeof KINDS[number];
 export interface FaultRecord {
   v: 1; source: Source; kind: Kind; errorClass: string; errno: string; message: string; frames: string[]; where: string; time: number;
   component?: "apad" | "playbook" | "host"; defect?: typeof DEFECTS[number]; inApad?: boolean; input?: boolean; evidence?: boolean;
+  /** a report without an error only: names of server/flows.ts and numbers, checked where the journal takes it (report-schema.ts seenOf) */
+  seen?: Seen;
 }
 
 /** One record as it enters (a file's text or the server's own object): null = malformed (the caller counts it). */
@@ -66,6 +69,10 @@ export function parseRecord(input: string | unknown): FaultRecord | null {
     if (source !== "agent" || !["apad", "playbook", "host"].includes(j.component) || !DEFECTS.includes(j.defect) || !where) return null;
     r.component = j.component; r.defect = j.defect;
   } else if (j.component !== undefined || j.defect !== undefined) return null;
+  if (isSeen(kind)) { // made by the server alone: from the user's own choice, or by its recorder
+    const x = j.seen; if (source !== "server" || !x || typeof x !== "object" || (kind === "user-report" && (s(x.part, 40) === null || s(x.what, 40) === null || (x.flow !== undefined && s(x.flow, 40) === null)))) return null;
+    r.seen = kind === "user-report" ? { part: x.part, what: x.what, ...(x.flow !== undefined ? { flow: x.flow } : {}) } : x;
+  } else if (j.seen !== undefined) return null;
   return r;
 }
 
@@ -141,12 +148,20 @@ export function reportVocab(apadDir = APAD_DIR, state = whereOf(apadDir).state, 
 }
 
 export type Who = "apad" | "playbook" | "claude-code" | "environment" | "misuse" | "uncertain";
-interface Facts { source: Source; kind: Kind; errno: string; errorClass?: string; inApad?: boolean; input?: boolean; evidence?: boolean; noVocab?: boolean; topFrame: string; component: "apad" | "playbook" | "host"; sessions: number }
+interface Facts { source: Source; kind: Kind; errno: string; errorClass?: string; inApad?: boolean; input?: boolean; evidence?: boolean; noVocab?: boolean; topFrame: string; component: "apad" | "playbook" | "host"; sessions: number; seen?: Seen }
 /** SPEC D123 section 5, in its order; `why` is shown on the fault's row. */
 export function attribute(f: Facts): { who: Who; why: string } {
   if (f.kind === "agent-report") {
     if (f.component === "host") return { who: "claude-code", why: "an agent named the program that runs it, not APAD" };
     return f.sessions >= 2 ? { who: f.component, why: `an agent reported it in ${f.sessions} sessions` } : { who: "uncertain", why: "an agent reported it in one session so far" };
+  }
+  if (f.kind === "user-report") return { who: f.component === "playbook" ? "playbook" : "apad", why: "you asked for this report" };
+  if (isSeen(f.kind)) {
+    const { sign = "", ended, lasted = 0 } = f.seen ?? {};
+    if (sign === "busy" && f.topFrame === "-") return { who: "uncertain", why: "APAD was busy for minutes without a reason it knows, and none of its own functions was seen at work" };
+    if (["blocked", "memory", "frozen"].includes(sign)) return { who: "uncertain", why: sign === "memory" ? "APAD used very much memory; it cannot tell what for" : "APAD stood still; it cannot tell whether this computer did, or a drive that gave no answer" };
+    if (sign.startsWith("loop-") && ended === "by-itself" && lasted < 120_000) return { who: "uncertain", why: "APAD gave no answer for a while and went on by itself: on a slow computer honest work can do that" };
+    return { who: "apad", why: sign === "repeat" ? "APAD did the same again and again and nothing came of it" : sign === "waiting" ? "APAD waited far longer than it ever should" : sign === "busy" ? "APAD was busy for minutes with nothing to do" : "APAD was in a loop and gave no answer" };
   }
   if (f.kind === "session-end") return { who: "claude-code", why: "Claude Code ended on its own (not closed by you or by APAD)" };
   if (f.noVocab) return { who: "uncertain", why: "kept while this APAD had no report vocabulary, so it cannot be told apart" };
@@ -186,7 +201,7 @@ export interface JournalEntry {
   sig: string; source: Source; kind: Kind; component: "apad" | "playbook" | "host"; errorClass: string; errno: string; inApad?: boolean; input?: boolean; evidence?: boolean;
   /** kept while there was no vocabulary: never ready to send; dropped once a vocabulary is here */
   noVocab?: boolean;
-  topFrame: string; frames: string[]; message: string; where: string; defect: string;
+  topFrame: string; frames: string[]; message: string; where: string; defect: string; seen?: Seen;
   occ: Occ[]; count: number; firstSeen: number; lastSeen: number;
 }
 interface JournalFile { v: 1; entries: Record<string, JournalEntry>; bad: number; storm: { firsts: number[]; pausedUntil: number }; marks: string[] }
@@ -196,8 +211,8 @@ export const STATE_TEXT: Record<RowState, string> = {
   environment: "not APAD's: this computer", misuse: "not APAD's: a playbook tool used the wrong way",
 };
 export interface Row {
-  sig: string; component: string; kind: Kind; errorClass: string; topFrame: string; message: string; where: string; defect: string;
-  count: number; sessions: number; firstSeen: number; lastSeen: number; who: Who; why: string; state: RowState; stateText: string;
+  sig: string; component: string; kind: Kind; errorClass: string; topFrame: string; message: string; where: string; defect: string; seen?: Seen;
+  count: number; sessions: number; firstSeen: number; lastSeen: number; who: Who; why: string; state: RowState; stateText: string; /** state waiting: what for */ awaits?: string;
 }
 
 const open = new Set<FaultJournal>();
@@ -280,22 +295,24 @@ export class FaultJournal {
     if (rec.kind === "agent-report") { const w = noVocab ? null : whereFor(rec.component!, rec.where, this.v, this.pl); if (w === null) { this.dropped(); return ""; } where = w; }
     const errno = !rec.errno ? "" : ENV_ERRNOS.includes(rec.errno as any) ? rec.errno : "other";
     const frames = rec.frames.slice(0, 8).map((f) => mapFrame(f, this.v, this.pl));
-    const topFrame = rec.kind === "agent-report" ? "-" : frames[0] ?? "-";
+    const got = isSeen(rec.kind) ? (noVocab ? null : seenOf(rec.kind, rec.seen ?? {}, this.v, frames)) : undefined; if (got === null) { this.dropped(); return ""; }
+    const asked = rec.kind === "user-report", topFrame = rec.kind === "agent-report" ? "-" : got ? ownFrame(frames) : frames[0] ?? "-";
     const errorClass = rec.kind === "agent-report" ? "" : errorClassOf(rec.errorClass, errno === "other" ? "" : errno, this.v);
-    const component = componentOf(rec), message = rec.kind === "agent-report" ? "" : template(rec.message, this.v);
-    const sig = rec.kind === "agent-report" ? signature([component, "agent-report", rec.defect!, where]) : signature([component, rec.kind, errorClass, topFrame, message]);
+    const component = got?.component ?? componentOf(rec), message = rec.kind === "agent-report" ? "" : template(rec.message, this.v);
+    const sig = got ? got.sig : rec.kind === "agent-report" ? signature([component, "agent-report", rec.defect!, where]) : signature([component, rec.kind, errorClass, topFrame, message]);
     let e = this.j.entries[sig], fresh = false;
     if (!e) {
       e = this.j.entries[sig] = { sig, source: rec.source, kind: rec.kind, component, errorClass, errno, ...(rec.inApad !== undefined ? { inApad: rec.inApad } : {}),
         ...(rec.input ? { input: true } : {}), ...(rec.evidence ? { evidence: true } : {}), ...(noVocab ? { noVocab: true } : {}),
-        topFrame, frames, message, where, defect: rec.defect ?? "", occ: [], count: 0, firstSeen: now, lastSeen: now };
+        topFrame, frames, message, where, defect: rec.defect ?? "", ...(got ? { seen: got.seen } : {}), occ: [], count: 0, firstSeen: now, lastSeen: now };
       fresh = true;
       const who = this.judge(e, now).who;
-      if (who === "apad" || who === "playbook") { // storm breaker: many new reportable faults in an hour pause sending for a day
+      if ((who === "apad" || who === "playbook") && !asked) { // storm breaker: many new reportable faults in an hour pause sending for a day
         const st = this.j.storm; st.firsts = [...st.firsts.filter((t) => now - t < STORM_WINDOW_MS), now];
         if (st.firsts.length > STORM_MAX) st.pausedUntil = now + STORM_PAUSE_MS;
       }
     }
+    if (got && !fresh && (got.seen.lasted ?? 0) >= (e.seen?.lasted ?? 0)) { e.seen = got.seen; e.frames = frames; } // the case that says the most
     e.occ = [...e.occ, { t: now, run }].slice(-MAX_OCC); e.count++; e.lastSeen = Math.max(e.lastSeen, now);
     const keys = Object.keys(this.j.entries);
     if (keys.length > MAX_ENTRIES) for (const k of keys.sort((a, b) => this.j.entries[a].lastSeen - this.j.entries[b].lastSeen).slice(0, keys.length - MAX_ENTRIES)) delete this.j.entries[k];
@@ -304,22 +321,30 @@ export class FaultJournal {
   }
   private recent(e: JournalEntry, now: number) { const occ = e.occ.filter((o) => now - o.t <= WINDOW_MS); return { occ: occ.length, runs: new Set(occ.map((o) => o.run)).size }; }
   private judge(e: JournalEntry, now: number) {
-    return attribute({ source: e.source, kind: e.kind, errno: e.errno, errorClass: e.errorClass, inApad: e.inApad, input: e.input, evidence: e.evidence, noVocab: e.noVocab, topFrame: e.topFrame, component: e.component, sessions: this.recent(e, now).runs });
+    return attribute({ source: e.source, kind: e.kind, errno: e.errno, errorClass: e.errorClass, inApad: e.inApad, input: e.input, evidence: e.evidence, noVocab: e.noVocab, topFrame: e.topFrame, component: e.component, sessions: this.recent(e, now).runs, seen: e.seen });
   }
   /** Repeated enough to be sent (SPEC D123 section 6). */
   repeated(e: JournalEntry, now = Date.now()): boolean {
+    if (e.kind === "user-report") return false; // it goes because the user asked, never by itself (reports.ts ask)
     const r = this.recent(e, now);
     if (e.kind === "agent-report") return r.runs >= 2;
     if (CRASH_KINDS.has(e.kind)) return r.occ >= 2;
     return r.occ >= 3 && r.runs >= 2;
+  }
+  /** What a problem that is not reported yet waits for, in a person's words. */
+  private awaits(e: JournalEntry, now: number): string {
+    const r = this.recent(e, now);
+    if (e.kind === "agent-report") return "waits until another session finds it too";
+    if (CRASH_KINDS.has(e.kind) || r.occ < 3) return "waits until it happens again";
+    return e.source === "server" || e.source === "client" ? "waits until it also happens after a restart" : "waits until it happens in another session too";
   }
   entry(sig: string): JournalEntry | null { return this.j.entries[sig] ?? null; }
   rows(now = Date.now()): Row[] {
     return Object.values(this.j.entries).sort((a, b) => b.lastSeen - a.lastSeen).map((e) => {
       const { who, why } = this.judge(e, now);
       const state: RowState = who === "apad" || who === "playbook" ? (this.repeated(e, now) ? "ready" : "waiting") : who === "uncertain" ? "held" : who;
-      return { sig: e.sig, component: e.component, kind: e.kind, errorClass: e.errorClass, topFrame: e.topFrame, message: e.message, where: e.where, defect: e.defect,
-        count: e.count, sessions: new Set(e.occ.map((o) => o.run)).size, firstSeen: e.firstSeen, lastSeen: e.lastSeen, who, why, state, stateText: STATE_TEXT[state] };
+      return { sig: e.sig, component: e.component, kind: e.kind, errorClass: e.errorClass, topFrame: e.topFrame, message: e.message, where: e.where, defect: e.defect, ...(e.seen ? { seen: e.seen } : {}),
+        count: e.count, sessions: new Set(e.occ.map((o) => o.run)).size, firstSeen: e.firstSeen, lastSeen: e.lastSeen, who, why, state, stateText: STATE_TEXT[state], ...(state === "waiting" && e.kind !== "user-report" ? { awaits: this.awaits(e, now) } : {}) };
     });
   }
 }
@@ -329,9 +354,11 @@ export class FaultJournal {
 export class RunMark {
   readonly file: string; readonly run: string;
   constructor(state: string, pid = process.pid, now = Date.now()) { this.file = join(state, "faults", "run.json"); this.run = `run-${pid}-${now}`; }
+  /** (which program of which folder it is, for a launcher that gets no answer: marked) */
+  private readonly me = { mark: bornMark(process.pid), dir: dirKey(APAD_DIR) };
   private write(o: object) {
     mkdirSync(join(this.file, ".."), { recursive: true, mode: 0o700 });
-    writeAtomic(this.file, JSON.stringify(o) + "\n");
+    writeAtomic(this.file, JSON.stringify({ ...o, ...this.me }) + "\n");
   }
   /** At start: the previous run if it ended unexpectedly (its run id), then this run is marked as running. */
   start(): string | null {
@@ -343,6 +370,18 @@ export class RunMark {
   crashed() { try { this.write({ run: this.run, clean: false, crashed: true }); } catch {} }
   /** A restart that fell back to this server: running again. */
   running() { try { this.write({ run: this.run, clean: false, crashed: false }); } catch {} }
+}
+
+const markIn = (state: string): { j: any; pid: number } => { try { const j = JSON.parse(readFileSync(join(state, "faults", "run.json"), "utf8")); return { j, pid: Number(/^run-(\d+)-/.exec(String(j?.run))?.[1] ?? 0) }; } catch { return { j: null, pid: 0 }; } };
+/** The number of the server that marked this state folder, run from the APAD folder `dir`, while its program lives; else 0. By its
+ *  number and start and the folder's key, so a copied folder's mark, or a number that is another program's by now, does not count.
+ *  A server of before this mark is not known by it. */
+export function marked(state: string, dir: string): number {
+  const { j, pid } = markIn(state); return pid && j.clean === false && typeof j.mark === "string" && sameProcess(pid, j.mark) && j.dir === dirKey(dir) ? pid : 0;
+}
+/** The user had the server `pid` ended, which did not do it by itself: that is no unexpected end. */
+export function endedByUser(state: string, pid: number): void {
+  const m = markIn(state); if (m.pid === pid && m.j.clean === false) try { writeAtomic(join(state, "faults", "run.json"), JSON.stringify({ ...m.j, clean: true }) + "\n"); } catch {}
 }
 
 // The capture points (SPEC D123 G1-G11) hand their records here; the server installs the sink that keeps them. In a
@@ -371,9 +410,10 @@ export function fromOutput(text: string, kind: Kind): FaultRecord | null {
  *  The folder must be a real folder directly in the usage folder (a link, or a folder elsewhere, is not read); an entry
  *  is read only when it is a regular file of at most RECORD_MAX bytes (os.ts readSmallFile: no link followed, no FIFO
  *  or device waited on); only an accepted record or a regular file is deleted, anything else is left and counted once.
+ *  A request to report a problem (report-ask.ts) lies there too and goes to `asked`: it is no fault.
  *  A file that cannot be deleted yet (Windows: still held) is read again only after it is gone from `seen`. */
 const SESSION_SOURCES = new Set<Source>(["hook", "playbook", "agent"]);
-export function collectFaultDir(dir: string, keep: (rec: FaultRecord) => void, bad: () => void, seen = new Set<string>(), now = Date.now()): number {
+export function collectFaultDir(dir: string, keep: (rec: FaultRecord) => void, bad: () => void, seen = new Set<string>(), now = Date.now(), asked?: (a: Ask) => void): number {
   try {
     if (!lstatSync(dir).isDirectory()) return 0; // lstat: a link to a folder is not a directory here
     if (realpathSync.native(dir) !== join(realpathSync.native(dirname(dir)), basename(dir))) return 0;
@@ -392,6 +432,7 @@ export function collectFaultDir(dir: string, keep: (rec: FaultRecord) => void, b
     const r = readSmallFile(f, RECORD_MAX, st);
     if ("not" in r && (r.not === "gone" || r.not === "changed")) continue; // R6: swapped since the lstat: not read, looked at again next time
     try { rmSync(f, { force: true }); } catch { seen.add(f); }
+    const ask = asked && "text" in r ? readAsk(r.text) : null; if (ask) { asked!(ask); continue; }
     const rec = "text" in r ? parseRecord(r.text) : null;
     if (rec && SESSION_SOURCES.has(rec.source)) { keep(rec); n++; } else bad();
   }

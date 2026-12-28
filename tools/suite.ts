@@ -15,6 +15,13 @@ export const checker = (label: string, results: boolean[]) => (name: string, ok:
 /** The first line of a stand-in Claude Code that otherwise runs for ever: the server asks it for this computer's sessions
  *  (`agents --json`) a moment after a session starts; one that does not answer outlives the server that asked. */
 export const NO_AGENTS = `if (process.argv.includes("agents")) { console.log("[]"); process.exit(0); }\n`;
+/** The program and words by which Claude Code starts a hook of the settings: with `args` the program itself, else its shell with the line
+ *  (Windows without Git Bash). Every stand-in that runs a hook starts it so: APAD's hooks have `args` on Windows (server/hookcommand.ts). */
+export function hookArgv(h: { command: string; args?: string[] }): string[] {
+  return h.args ? [h.command, ...h.args] : process.platform === "win32" ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", h.command] : ["sh", "-c", h.command];
+}
+/** The same for a stand-in that is a script of its own. */
+export const HOOK_ARGV = `const hookArgv = ${hookArgv};\n`;
 
 /** The programs that name `mark` in their command line (this one left out); throws when the system gives no list. */
 export function programsNaming(mark: string): { pid: number; line: string }[] {
@@ -35,12 +42,14 @@ export async function endLeftPrograms(mark: string, wait = (f: () => boolean) =>
   return left.map((p) => `${p.pid}: ${p.line.slice(0, 300)}`);
 }
 
-/** Runs a tool of tests to its end. One still running when `limit` is over hangs (by default a time no healthy one needs): it
- *  is ended with all it started. */
-export async function suiteRun(file: string, args: string[], env: Record<string, string | undefined>, limit: Promise<unknown> = Bun.sleep(3 * CAP_MS)) {
+/** Runs a tool of tests to its end. One that says nothing for a time in which every healthy one has another check done hangs, or when
+ *  `limit` is over: it is ended with all it started. How long it takes as a whole says nothing: a loaded computer makes that long. */
+export async function suiteRun(file: string, args: string[], env: Record<string, string | undefined>, limit?: Promise<unknown>, silent = 3 * CAP_MS) {
   const p = Bun.spawn([process.execPath, file, ...args], { stdout: "pipe", stderr: "pipe", env, windowsHide: true } as any) as any;
-  let hung = "", over = false; const t0 = Date.now(); void limit.then(() => { if (over) return; hung = `it hung: ended by the selftest after ${Math.round((Date.now() - t0) / 1000)} s\n`; void killTreeAsync(p.pid); });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); over = true;
+  let hung = "", over = false, quiet = 0, tick = performance.now(); const t0 = Date.now(), end = (why: string) => { if (over || hung) return; hung = `it hung: ended by the selftest after ${Math.round((Date.now() - t0) / 1000)} s${why}\n`; void killTreeAsync(p.pid); };
+  void limit?.then(() => end("")); const t = setInterval(() => { const n = performance.now(); quiet += Math.min(n - tick, 1000); tick = n; if (quiet >= silent) end(`, ${Math.round(quiet / 1000)} s of them without a word`); }, Math.min(500, silent / 4));
+  const heard = async (s: ReadableStream<Uint8Array>) => { const dec = new TextDecoder(); let text = ""; for await (const c of s as any) { quiet = 0; text += dec.decode(c, { stream: true }); } return text + dec.decode(); };
+  const [out, err] = await Promise.all([heard(p.stdout), heard(p.stderr), p.exited]); over = true; clearInterval(t);
   return { out, err, code: p.exitCode as number | null, hung };
 }
 

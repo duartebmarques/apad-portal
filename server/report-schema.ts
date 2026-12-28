@@ -1,9 +1,8 @@
 // D123 Problem reports: the report format, the one owner of what a report may hold (SPEC D123 section 7). A report is
 // built ONLY from the enumerated fields below, each value checked against its grammar; no field is copied from free
 // text. The validator parses a body back and refuses anything else, so the same file checks a report before it leaves
-// an install and again in the receiving workflow of APAD's and the playbook's repositories (a byte-identical copy at
-// the playbook's tools/report-schema.ts; APAD's selftest compares them). Node built-ins and server/redact.ts only (no
-// imports of its own; the workflow's copy carries it beside this file).
+// an install and again in the receiving workflow of APAD's and the playbook's repositories (the playbook's runs this file
+// from APAD's). Node built-ins, server/redact.ts and server/flows.ts only.
 //  vocabulary  generated, never tracked (vocabText): the words of APAD's own program code and of the playbook's bin/
 //              tools, a fixed list of JavaScript engine and Python error words, the files a frame may name, the
 //              playbook's files and rule ids. A release carries it as server/report-vocab.txt (made by ./apad release,
@@ -12,14 +11,25 @@
 //              the much smaller list of APAD's own error texts (template() has the rules); frames use the identifiers.
 //  signature   v1- + 12 hex of sha256 over component|kind|errorClass|topFrame|message (agent reports:
 //              component|agent-report|defect|where): every install and the workflow compute the same one.
+//  formats     v1: the kinds with an error (KINDS), byte for byte as ever. v2 (SPEC D123 m): the kinds without one
+//              (SEEN_KINDS), which name flows, steps and waits of server/flows.ts and sizes in steps; their signature
+//              keeps the prefix `v1-`, which installed versions read.
 // Same code on Linux and Windows (paths of either form are mapped; the vocabulary file is read with either line end).
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { noFlows, parseFlows, tableIn, type Flows } from "./flows";
 import { SECRET_SHAPES } from "./redact";
 
 export const COMPONENTS = ["apad", "playbook"] as const;
 export const KINDS = ["exception", "crash", "hook", "session-start", "client", "tool-crash", "update", "agent-report"] as const;
+/** The kinds of format v2: seen without an error, or asked for by the user. */
+export const SEEN_KINDS = ["stall", "repeat", "wait", "user-report"] as const;
+/** What each of them may say it was noticed by. */
+const SIGNS: Record<typeof SEEN_KINDS[number], readonly string[]> = { stall: ["loop-in-step", "loop-over-steps", "busy", "blocked", "memory", "frozen"], repeat: ["repeat"], wait: ["waiting"], "user-report": ["-"] };
+export const WAIT_STATES = ["within", "over", "far-over"] as const, CHILDREN = ["git", "github-cli", "claude", "python", "shell", "bun", "other"] as const, CHILD_STATES = ["busy", "idle", "gone"] as const;
+export const PROCESSOR = ["0-10", "10-50", "50-90", "90+"] as const, MEMORY = ["<0.5", "0.5-1", "1-3", "3+"] as const, LASTED = ["<2m", "2-10m", "10-60m", "1h+"] as const, ENDED = ["by-itself", "restarted", "not-known"] as const;
+export const MAX_STEPS = 12, MAX_OPEN = 4;
 export const DEFECTS = ["wrong-rule", "contradiction", "missing-route", "tool-bug", "host-bug"] as const;
 /** errno values a report may name (SPEC D123 section 5); the attribution keeps faults with most of them local. */
 export const ERRNOS = ["ENOSPC", "EDQUOT", "EACCES", "EPERM", "ENOENT", "EBUSY", "ENOTEMPTY", "EIO", "EROFS", "EEXIST", "ENOMEM", "EPIPE", "EMFILE",
@@ -56,6 +66,7 @@ export const SECURITY_SITES: { file: string; fns?: string[] }[] = [
   { file: "server/main.ts", fns: ["tokenOk", "originOk", "hostOk", "serveView", "loadToken", "headerToken"] },
   { file: "server/artifacts.ts", fns: ["make", "check"] }, // ViewKeys
   { file: "tools/leak-check.ts" }, { file: "server/redact.ts" }, { file: "server/github.ts" },
+  { file: "server/os.ts", fns: ["peerOf", "linuxPeer", "windowsPeer"] }, // which program asks for a post (D123 l)
   { file: "server/release.ts", fns: ["auth", "get"] }, { file: "server/config.ts", fns: ["setConfigValues"] },
 ];
 /** Words of JavaScript engine (JavaScriptCore, V8) and Python error messages; written into the vocabulary's [engine]
@@ -81,7 +92,7 @@ export const ENGINE_WORDS = `a able about access accessed after already an and a
 /** words: identifiers and words of APAD's code (frame functions, error classes); messages: the much smaller list a
  *  message may keep (the words of APAD's own error texts and the playbook tools' ERROR lines, the engine words, the
  *  error codes); files, places, rules: what a frame or an agent's `where` may name. */
-export interface Vocab { words: Set<string>; messages: Set<string>; files: Set<string>; places: Set<string>; rules: Set<string>; sections: Map<string, string[]> }
+export interface Vocab { words: Set<string>; messages: Set<string>; files: Set<string>; places: Set<string>; rules: Set<string>; /** the flows, waits, parts and kinds of trouble a v2 report may name */ flows: Flows; sections: Map<string, string[]> }
 export const VOCAB_FILE = join(import.meta.dir, "report-vocab.txt");
 /** The vocabulary file: `[section]` lines, then one entry per line (`#` lines are comments). */
 export function parseVocab(text: string): Vocab {
@@ -94,7 +105,7 @@ export function parseVocab(text: string): Vocab {
   }
   const of = (...n: string[]) => new Set(n.flatMap((x) => sections.get(x) ?? []));
   const messages = of("messages", "playbook-messages", "engine"); for (const e of ERRNOS) messages.add(e);
-  return { words: of("words", "engine", "playbook-words"), messages, files: of("files", "playbook-files"), places: of("files", "playbook-places"), rules: of("rules"), sections };
+  return { words: of("words", "engine", "playbook-words"), messages, files: of("files", "playbook-files"), places: of("files", "playbook-places"), rules: of("rules"), flows: parseFlows(sections.get("flows") ?? []), sections };
 }
 let cached: Vocab | null = null;
 export function loadVocab(file = VOCAB_FILE): Vocab { if (file !== VOCAB_FILE) return parseVocab(readFileSync(file, "utf8")); return (cached ??= parseVocab(readFileSync(file, "utf8"))); }
@@ -143,6 +154,7 @@ export function vocabText(src: VocabSources): string {
   }
   const out = ["# APAD problem report vocabulary (SPEC D123): generated from APAD's program and its playbook, never edited or tracked.",
     "[words]", ...sorted(words), "[engine]", ...sorted(ENGINE_WORDS), "[files]", ...sorted(files), "[messages]", ...sorted(messages)];
+  const table = tableIn(src.apad.files.includes("server/flows.ts") ? src.apad.read("server/flows.ts") ?? "" : ""); if (table.length) out.push("[flows]", ...table);
   if (src.playbook) {
     const pw = new Set<string>(), bin = src.playbook.files.filter((f) => /^bin\/[A-Za-z0-9_.-]+$/.test(f)), rules = new Set<string>();
     const pm = new Set<string>();
@@ -311,22 +323,40 @@ export function securitySite(frames: string[], where = ""): boolean {
 
 // ---------------- building ----------------
 export type Component = typeof COMPONENTS[number];
-export type Kind = typeof KINDS[number];
+export type SeenKind = typeof SEEN_KINDS[number];
+export type Kind = typeof KINDS[number] | SeenKind;
+export const isSeen = (kind: string): kind is SeenKind => (SEEN_KINDS as readonly string[]).includes(kind);
+/** What was seen of a fault without an error: names of server/flows.ts and plain numbers; absent = not known. */
+export interface Seen {
+  sign?: string; part?: string; what?: string; flow?: string;
+  /** the last steps, oldest first, and how often each came in a row */
+  steps?: { flow: string; step: string; times: number }[];
+  wait?: { name: string; state: string }; /** other flows that were open */ open?: string[]; child?: { name: string; state: string };
+  /** percent of one core; GB; ms */
+  processor?: number; memory?: number; lasted?: number; ended?: string; /** the computer slept in the hour before */ slept?: boolean;
+}
 /** The fields of one report, each already allow-listed. */
 export interface Fields {
   component: Component; kind: Kind; version: string; prerelease: "yes" | "no"; os: string; arch: string; bun: string; claudeCode: string;
   errorClass?: string; frames?: string[]; message?: string; defect?: string; where?: string;
+  sign?: string; part?: string; what?: string; flow?: string; steps?: string[]; wait?: string; open?: string[]; child?: string; processor?: string; memory?: string; lasted?: string; ended?: string; slept?: string;
   count: string; sessions: string; firstSeen: string;
 }
 /** What a report is built from: a fault as the journal keeps it plus this install's facts. */
 export interface Input {
   component: string; kind: string; version: string; prerelease: boolean; os: string; arch: string; bun: string; claudeCode: string;
-  errorClass?: string; errno?: string; frames?: string[]; message?: string; defect?: string; where?: string;
+  errorClass?: string; errno?: string; frames?: string[]; message?: string; defect?: string; where?: string; seen?: Seen;
   count: number; sessions: number; firstSeenDays: number;
 }
 const ORDER_FAULT = ["component", "kind", "version", "prerelease", "os", "arch", "bun", "claudeCode", "errorClass", "frames", "message", "count", "sessions", "firstSeen"] as const;
 const ORDER_AGENT = ["component", "kind", "version", "prerelease", "os", "arch", "bun", "claudeCode", "defect", "where", "count", "sessions", "firstSeen"] as const;
+const ORDER_SEEN = ["component", "kind", "version", "prerelease", "os", "arch", "bun", "claudeCode", "sign", "part", "what", "flow", "steps", "wait", "open", "child", "processor", "memory", "lasted", "ended", "slept", "frames", "count", "sessions", "firstSeen"] as const;
 const ORDER_PLUS = ["version", "prerelease", "os", "arch", "count"] as const;
+/** A later reporter's comment of a v2 kind says what was seen there too: each case adds evidence. */
+const ORDER_PLUS_SEEN = ["version", "prerelease", "os", "arch", "steps", "wait", "processor", "lasted", "count"] as const;
+const orderOf = (kind: string | undefined) => (kind === "agent-report" ? ORDER_AGENT : isSeen(kind ?? "") ? ORDER_SEEN : ORDER_FAULT);
+/** The first line of a report of each format. */
+export const MARKS = ["<!-- apad-report v1 -->", "<!-- apad-report v2 -->"] as const;
 export const HEAD = ["<!-- apad-report v1 -->", "**APAD problem report** (sent by APAD with the user's consent)", "| field | value |", "|---|---|"];
 const one = <T extends string>(what: string, v: string, list: readonly T[]): T => { if (!list.includes(v as T)) throw new Error(`report field ${what}: ${JSON.stringify(String(v).slice(0, 40))} is not one of ${list.join(", ")}`); return v as T; };
 /** The `where` of an agent's report: a program or playbook file, or a rule id the playbook has; else refused. */
@@ -336,7 +366,7 @@ export function mapWhere(where: string, v: Vocab, pl: Places): string | null {
 }
 /** Every field allow-listed from `inp`; throws (naming the field) when a value that cannot be replaced is wrong. */
 export function fieldsOf(inp: Input, v: Vocab, pl: Places): Fields {
-  const kind = one("kind", inp.kind, KINDS);
+  const kind = one("kind", inp.kind, [...KINDS, ...SEEN_KINDS]);
   const version = inp.version === "dev" || VERSION_RE.test(inp.version) ? inp.version : (() => { throw new Error("report field version: not a release tag or dev"); })();
   const f: Fields = { component: one("component", inp.component, COMPONENTS), kind, version, prerelease: inp.prerelease ? "yes" : "no", os: one("os", inp.os, OSES), arch: one("arch", inp.arch, ARCHES),
     bun: TOOL_VERSION_RE.test(inp.bun) ? inp.bun : "unknown", claudeCode: TOOL_VERSION_RE.test(inp.claudeCode) ? inp.claudeCode : "unknown",
@@ -345,6 +375,11 @@ export function fieldsOf(inp: Input, v: Vocab, pl: Places): Fields {
     f.defect = one("defect", inp.defect ?? "", DEFECTS);
     const w = mapWhere(inp.where ?? "", v, pl); if (w === null) throw new Error("report field where: not a file of APAD or the playbook, nor a rule id the playbook has");
     f.where = w;
+  } else if (isSeen(kind)) {
+    Object.assign(f, seenCells(inp.seen ?? {})); f.frames = (inp.frames ?? []).slice(0, MAX_FRAMES).map((x) => mapFrame(x, v, pl));
+    if (kind !== "user-report" && !f.part) f.part = v.flows.flows.get(f.flow!)?.part ?? "-";
+    for (const k of ORDER_SEEN) if (value(k, cell(k, f), v) === null) throw new Error(`report field ${k}: not one of the names and steps a report may hold`);
+    const wrong = together(f, v); if (wrong) throw new Error(`report: ${wrong}`);
   } else {
     f.errorClass = errorClassOf(inp.errorClass ?? "", inp.errno ?? "", v);
     f.frames = (inp.frames ?? []).slice(0, MAX_FRAMES).map((x) => mapFrame(x, v, pl));
@@ -352,11 +387,62 @@ export function fieldsOf(inp: Input, v: Vocab, pl: Places): Fields {
   }
   return f;
 }
+const sizes = <T extends string>(n: number | undefined, at: number[], names: readonly T[]): string => (n === undefined || !Number.isFinite(n) || n < 0 ? "-" : names[at.filter((x) => n >= x).length]);
+/** What was seen, as the cells of a report; a name is taken as it is and judged afterwards (value, together). */
+function seenCells(s: Seen) {
+  return { sign: s.sign ?? "-", part: s.part ?? "", what: s.what ?? "-", flow: s.flow ?? "-", steps: (s.steps ?? []).slice(-MAX_STEPS).map((x) => `${x.flow}:${x.step} x${countBucket(x.times)}`), wait: s.wait ? `${s.wait.name} ${s.wait.state}` : "-",
+    open: (s.open ?? []).slice(0, MAX_OPEN), child: s.child ? `${s.child.name} ${s.child.state}` : "-", processor: sizes(s.processor, [10, 50, 90], PROCESSOR), memory: sizes(s.memory, [0.5, 1, 3], MEMORY),
+    lasted: sizes(s.lasted, [120_000, 600_000, 3600_000], LASTED), ended: s.ended ?? "-", slept: s.slept === undefined ? "-" : s.slept ? "yes" : "no" };
+}
+/** What the fields of a v2 report must say together; null = nothing is wrong. */
+function together(f: Fields, v: Vocab): string | null {
+  const flow = v.flows.flows.get(f.flow!), last = f.steps![f.steps!.length - 1], [wait, state] = f.wait!.split(" "), user = f.kind === "user-report";
+  if (!SIGNS[f.kind as SeenKind].includes(f.sign!)) return `the sign ${f.sign} does not belong to the kind ${f.kind}`;
+  if (user !== (f.what !== "-") || (user && f.part === "-")) return "part and what are said by the user's report, and what by no other";
+  if ((f.component === "playbook") !== (user && f.part === "playbook")) return "only the user's report about the playbook goes to the playbook";
+  if (flow ? f.part !== flow.part : !user && f.part !== "-") return "the part is not the flow's";
+  if (!flow && f.sign === "repeat") return `the sign ${f.sign} needs its flow`; // (a loop after a wait may be nobody's that is known)
+  if (flow && f.sign === "loop-in-step" && !last?.startsWith(`${f.flow}:`)) return "the last step is not the flow's";
+  if (f.sign === "waiting" && (f.wait === "-" || state === "within")) return "a wait that is reported is over its limit";
+  if (f.wait !== "-" && state !== "within" && !v.flows.waits.get(wait)?.limit) return "this wait has no limit";
+  if (f.frames!.length && f.sign !== "busy") return "only a busy server has frames";
+  if (f.open!.includes(f.flow!)) return "the flow is not one of the others that were open";
+  return null;
+}
+/** Of the frames of a busy server the innermost one in APAD's own program: what tells one such fault from another. */
+export const ownFrame = (frames: readonly string[] = []): string => frames.find((x) => /^(server|web|tools)\//.test(x) && !x.startsWith("web/vendor/")) ?? "-";
+/** The part of the signature that names what it is: never how long, how busy or in which order, which would make many
+ *  faults of one. */
+const seenPlace = (f: Fields) => (f.sign === "loop-in-step" ? (f.flow === "-" ? "-" : f.steps!.at(-1)!.split(" ")[0]) : f.sign === "waiting" ? f.wait!.split(" ")[0] : f.sign === "busy" ? ownFrame(f.frames) : "-");
+const seenSig = (f: Fields) => (f.kind === "user-report" ? [f.component, f.kind, f.part!, f.what!, f.flow!] : [f.component, f.kind, f.flow!, f.sign!, seenPlace(f)]);
+const seenName = (f: Fields) => {
+  const at = f.flow === "-" ? "" : ` in ${f.flow}`, place = seenPlace(f); if (f.kind === "user-report") return `${f.what} in ${f.part}${f.flow === "-" ? "" : `, ${f.flow}`}`;
+  return f.sign === "waiting" ? `waiting for ${place}${at}` : f.sign === "loop-in-step" && place !== "-" ? `loop-in-step in ${place}` : `${f.sign}${at}${f.sign === "busy" && place !== "-" ? ` at ${place}` : ""}`;
+};
+/** May this report only go privately: a place that guards secrets, or something private that showed? */
+export const privateOnly = (f: Pick<Fields, "frames" | "where" | "what">) => securitySite(f.frames ?? [], f.where ?? "") || f.what === "showed-private";
+/** What was seen, checked, with its signature; null = a name that is not in the table, or what does not fit together. Made
+ *  anew from the fields a report has, each a number or a name: nothing else of what was handed in is kept. `frames`: mapped ones. */
+export function seenOf(kind: SeenKind, s: Seen, v: Vocab, frames: string[] = []): { component: Component; seen: Seen; sig: string } | null {
+  const user = kind === "user-report", n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : undefined), t = (x: unknown) => (x === undefined ? undefined : typeof x === "string" ? x : "?");
+  try {
+    const steps = s.steps?.slice(-MAX_STEPS).map((x) => ({ flow: t(x.flow)!, step: t(x.step)!, times: n(x.times) ?? 1 })), pair = (x?: { name: string; state: string }) => x && { name: t(x.name)!, state: t(x.state)! };
+    const all: Seen = user ? { part: t(s.part), what: t(s.what), flow: t(s.flow) } : { sign: t(s.sign), part: v.flows.flows.get(t(s.flow) ?? "")?.part, flow: t(s.flow), steps, wait: pair(s.wait), open: s.open?.map((x) => t(x)!).slice(0, MAX_OPEN), child: pair(s.child),
+      processor: n(s.processor), memory: n(s.memory), lasted: n(s.lasted), ended: t(s.ended), slept: typeof s.slept === "boolean" ? s.slept : undefined };
+    const seen = Object.fromEntries(Object.entries(all).filter(([, x]) => x !== undefined)) as Seen, f = { component: user && seen.part === "playbook" ? "playbook" : "apad", kind, frames, ...seenCells(seen) } as unknown as Fields;
+    if (!user) f.part ||= "-";
+    if (SEEN_ROWS.some((k) => value(k, cell(k, f), v) === null) || together(f, v)) return null;
+    return { component: f.component, seen, sig: sigOf(f) };
+  } catch { return null; }
+}
+const SEEN_ROWS = ["sign", "part", "what", "flow", "steps", "wait", "open", "child", "processor", "memory", "lasted", "ended", "slept"] as const;
 export const topFrame = (f: Pick<Fields, "frames">) => f.frames?.[0] ?? "-";
-export const sigOf = (f: Fields) => (f.kind === "agent-report" ? signature([f.component, "agent-report", f.defect!, f.where!]) : signature([f.component, f.kind, f.errorClass!, topFrame(f), f.message!]));
-export const titleOf = (f: Fields, sig = sigOf(f)) => (f.kind === "agent-report" ? `[report] ${f.component} agent-report: ${f.defect} in ${f.where} (${sig})` : `[report] ${f.component} ${f.kind}: ${f.errorClass} in ${topFrame(f)} (${sig})`);
+export const sigOf = (f: Fields) => (f.kind === "agent-report" ? signature([f.component, "agent-report", f.defect!, f.where!]) : isSeen(f.kind) ? signature(seenSig(f)) : signature([f.component, f.kind, f.errorClass!, topFrame(f), f.message!]));
+export const titleOf = (f: Fields, sig = sigOf(f)) => (f.kind === "agent-report" ? `[report] ${f.component} agent-report: ${f.defect} in ${f.where} (${sig})` : isSeen(f.kind) ? `[report] ${f.component} ${f.kind}: ${seenName(f)} (${sig})` : `[report] ${f.component} ${f.kind}: ${f.errorClass} in ${topFrame(f)} (${sig})`);
 const cell = (k: string, f: Fields): string => {
   if (k === "frames") return f.frames!.length ? f.frames!.map((x) => `\`${x}\``).join(" ") : "-";
+  if (k === "steps") return f.steps!.join(", ") || "-";
+  if (k === "open") return f.open!.join(" ") || "-";
   if (k === "message") return f.message ? `\`${f.message}\`` : "-";
   return String((f as any)[k]);
 };
@@ -364,15 +450,18 @@ const cell = (k: string, f: Fields): string => {
 export function build(inp: Input, v: Vocab, pl: Places): { title: string; body: string; sig: string; fields: Fields } {
   if (!usable(v)) throw new Error("report: there is no report vocabulary here, so no report is built");
   const f = fieldsOf(inp, v, pl), sig = sigOf(f);
-  const body = [HEAD[0], `<!-- apad-sig: ${sig} -->`, ...HEAD.slice(1), ...(f.kind === "agent-report" ? ORDER_AGENT : ORDER_FAULT).map((k) => `| ${k} | ${cell(k, f)} |`)].join("\n") + "\n";
+  const body = [isSeen(f.kind) ? MARKS[1] : HEAD[0], `<!-- apad-sig: ${sig} -->`, ...HEAD.slice(1), ...orderOf(f.kind).map((k) => `| ${k} | ${cell(k, f)} |`)].join("\n") + "\n";
   return { title: titleOf(f, sig), body, sig, fields: f };
 }
-/** A later reporter's comment (one per install and signature); `regression` = seen again after the fix. */
-export function buildComment(sig: string, inp: Pick<Input, "version" | "prerelease" | "os" | "arch" | "count">, regression = false): string {
+/** A later reporter's comment (one per install and signature); `regression` = seen again after the fix; `seen` (with the
+ *  vocabulary): for a report of a v2 kind. */
+export function buildComment(sig: string, inp: Pick<Input, "version" | "prerelease" | "os" | "arch" | "count">, regression = false, seen?: { seen: Seen; v: Vocab }): string {
   if (!SIG_RE.test(sig)) throw new Error("report comment: not a report signature");
   const version = inp.version === "dev" || VERSION_RE.test(inp.version) ? inp.version : (() => { throw new Error("report field version: not a release tag or dev"); })();
   const f: Record<string, string> = { version, prerelease: inp.prerelease ? "yes" : "no", os: one("os", inp.os, OSES), arch: one("arch", inp.arch, ARCHES), count: countBucket(inp.count) };
-  return [`<!-- apad-report-plus v1 sig=${sig} -->`, HEAD[2], HEAD[3], ...ORDER_PLUS.map((k) => `| ${k} | ${f[k]} |`), ...(regression ? ["seen again after the fix"] : [])].join("\n") + "\n";
+  const order = seen ? ORDER_PLUS_SEEN : ORDER_PLUS;
+  if (seen) { const c = seenCells(seen.seen) as unknown as Fields; for (const k of ["steps", "wait", "processor", "lasted"] as const) { f[k] = cell(k, c); if (value(k, f[k], seen.v) === null) throw new Error(`report field ${k}: not one of the names and steps a report may hold`); } }
+  return [`<!-- apad-report-plus ${seen ? "v2" : "v1"} sig=${sig} -->`, HEAD[2], HEAD[3], ...order.map((k) => `| ${k} | ${f[k]} |`), ...(regression ? ["seen again after the fix"] : [])].join("\n") + "\n";
 }
 
 // ---------------- validating ----------------
@@ -392,7 +481,7 @@ function rows(ls: string[], order: readonly string[]): Record<string, string> | 
 function value(k: string, c: string, v: Vocab): string | string[] | null {
   const inList = (list: readonly string[]) => (list.includes(c) ? c : null);
   switch (k) {
-    case "component": return inList(COMPONENTS); case "kind": return inList(KINDS); case "prerelease": return inList(["yes", "no"]);
+    case "component": return inList(COMPONENTS); case "kind": return inList([...KINDS, ...SEEN_KINDS]); case "prerelease": return inList(["yes", "no"]);
     case "os": return inList(OSES); case "arch": return inList(ARCHES); case "defect": return inList(DEFECTS);
     case "count": case "sessions": return inList(COUNT_BUCKETS); case "firstSeen": return inList(DAY_BUCKETS);
     case "version": return c === "dev" || VERSION_RE.test(c) ? c : null;
@@ -403,6 +492,15 @@ function value(k: string, c: string, v: Vocab): string | string[] | null {
       if (c === "-") return "";
       const m = c.match(/^`([^`]+)`$/);
       return m && m[1].length <= MAX_MESSAGE && template(m[1], v) === m[1] ? m[1] : null;
+    }
+    case "sign": return inList(["-", ...Object.values(SIGNS).flat()]); case "part": return c === "-" || v.flows.parts.has(c) ? c : null; case "what": return c === "-" || v.flows.whats.has(c) ? c : null; case "flow": return c === "-" || v.flows.flows.has(c) ? c : null;
+    case "processor": return inList(["-", ...PROCESSOR]); case "memory": return inList(["-", ...MEMORY]); case "lasted": return inList(["-", ...LASTED]); case "ended": return inList(["-", ...ENDED]); case "slept": return inList(["-", "yes", "no"]);
+    case "wait": { const [n, st, more] = c.split(" "); return c === "-" || (v.flows.waits.has(n) && (WAIT_STATES as readonly string[]).includes(st) && more === undefined) ? c : null; }
+    case "child": { const [n, st, more] = c.split(" "); return c === "-" || ((CHILDREN as readonly string[]).includes(n) && (CHILD_STATES as readonly string[]).includes(st) && more === undefined) ? c : null; }
+    case "open": { const l = c === "-" ? [] : c.split(" "); return l.length <= MAX_OPEN && l.every((x) => v.flows.flows.has(x)) && new Set(l).size === l.length ? l : null; }
+    case "steps": {
+      const l = c === "-" ? [] : c.split(", ");
+      return l.length <= MAX_STEPS && l.every((x) => { const m = x.match(/^([a-z-]+):([a-z-]+) x(.+)$/); return !!m && !!v.flows.flows.get(m[1])?.steps.includes(m[2]) && (COUNT_BUCKETS as readonly string[]).includes(m[3]); }) ? l : null;
     }
     case "frames": {
       if (c === "-") return [];
@@ -425,33 +523,37 @@ function value(k: string, c: string, v: Vocab): string | string[] | null {
 export function validate(body: string, v: Vocab): Checked<Fields> {
   if (!usable(v)) return { ok: false, error: "there is no report vocabulary to check it against" };
   const ls = lines(body);
-  if (ls[0] !== HEAD[0]) return { ok: false, error: "no report marker on the first line" };
+  const format = MARKS.indexOf(ls[0] as typeof MARKS[number]); if (format < 0) return { ok: false, error: "no report marker on the first line" };
   const s = (ls[1] ?? "").match(/^<!-- apad-sig: (v1-[0-9a-f]{12}) -->$/); if (!s) return { ok: false, error: "no signature line" };
   for (let i = 1; i < HEAD.length; i++) if (ls[i + 1] !== HEAD[i]) return { ok: false, error: `line ${i + 2} is not the report's own` };
   const kind = (ls[HEAD.length + 2] ?? "").match(/^\| kind \| (.+) \|$/)?.[1];
-  const r = rows(ls.slice(HEAD.length + 1), kind === "agent-report" ? ORDER_AGENT : ORDER_FAULT);
+  if (isSeen(kind ?? "") !== (format === 1)) return { ok: false, error: "the kind does not belong to this format" };
+  const r = rows(ls.slice(HEAD.length + 1), orderOf(kind));
   if (typeof r === "string") return { ok: false, error: r };
   const f: any = {};
   for (const [k, c] of Object.entries(r)) { const x = value(k, c, v); if (x === null) return { ok: false, error: `the ${k} value is outside its grammar` }; f[k] = x; }
+  if (format === 1) { const wrong = together(f as Fields, v); if (wrong) return { ok: false, error: wrong }; }
   const sig = sigOf(f as Fields);
   if (sig !== s[1]) return { ok: false, error: "the signature does not match the fields" };
   return { ok: true, fields: f as Fields, sig };
 }
 /** A title back against its body's fields. */
 export const validTitle = (title: string, f: Fields) => title === titleOf(f);
-/** A later reporter's comment back into its fields (and whether it says seen again after the fix). */
-export function validateComment(body: string): Checked<Record<string, string> & { regression: boolean }> {
+/** A later reporter's comment back into its fields (and whether it says seen again after the fix); `format` = the
+ *  report's it is about. One of a v2 report names flows, so it needs the vocabulary. */
+export function validateComment(body: string, v?: Vocab): Checked<Record<string, string> & { regression: boolean }> & { format?: 1 | 2 } {
   const ls = lines(body);
-  const s = (ls[0] ?? "").match(/^<!-- apad-report-plus v1 sig=(v1-[0-9a-f]{12}) -->$/); if (!s) return { ok: false, error: "no report comment marker" };
+  const s = (ls[0] ?? "").match(/^<!-- apad-report-plus v([12]) sig=(v1-[0-9a-f]{12}) -->$/); if (!s) return { ok: false, error: "no report comment marker" };
+  const order: readonly string[] = s[1] === "2" ? ORDER_PLUS_SEEN : ORDER_PLUS;
   if (ls[1] !== HEAD[2] || ls[2] !== HEAD[3]) return { ok: false, error: "no table head" };
-  const n = 3 + ORDER_PLUS.length, regression = ls.length === n + 1;
+  const n = 3 + order.length, regression = ls.length === n + 1;
   if (ls.length !== n && !regression) return { ok: false, error: `${ls.length} lines where ${n} (or ${n + 1} with the regression line) belong` };
   if (regression && ls[n] !== "seen again after the fix") return { ok: false, error: "a line after the table that is not the regression line" };
-  const r = rows(ls.slice(3, n), ORDER_PLUS);
+  const r = rows(ls.slice(3, n), order);
   if (typeof r === "string") return { ok: false, error: r };
-  const empty: Vocab = { words: new Set(), messages: new Set(), files: new Set(), places: new Set(), rules: new Set(), sections: new Map() };
+  const empty: Vocab = { words: new Set(), messages: new Set(), files: new Set(), places: new Set(), rules: new Set(), flows: v?.flows ?? noFlows(), sections: new Map() };
   for (const [k, c] of Object.entries(r)) if (value(k, c, empty) === null) return { ok: false, error: `the ${k} value is outside its grammar` };
-  return { ok: true, fields: { ...r, regression }, sig: s[1] };
+  return { ok: true, fields: { ...r, regression }, sig: s[2], format: s[1] === "2" ? 2 : 1 };
 }
 
 // ---------------- generating the vocabulary (APAD's checkout and the release tool only) ----------------

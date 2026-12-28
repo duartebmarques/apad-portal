@@ -78,3 +78,36 @@ export function docNameProblems(f: string, text: string): string[] {
   if (f !== "CHANGELOG.md") return nameProblems(f, lines, true);
   let next = false; return nameProblems(f, lines.map((l) => { if (/^## /.test(l)) next = /^## APAD next\s*$/.test(l); return next && !l.startsWith("- **Simpler names:**") ? l : ""; }));
 }
+
+// No text may send the person to a session to describe there what APAD knows already: the button "Fix it" stands there, and its session
+// is told the facts (server/fixes.ts). A problem worded without any of these words is not found: that is for the reviewer.
+const SESSION = String.raw`(?:(?:new|open|running|playbook|Claude|Claude Code) )*session\b`;
+const SENDS: RegExp[] = [
+  new RegExp(String.raw`(?<!\b(?:not|never|\w+n['’]t) )\b(?:ask|tell|let|have|get) (?:(?:a|an|the|your|another|any|that|this) (?:${SESSION}|AI\b|assistant\b)|Claude\b(?! (?:Code )?(?:HUD|app)\b)|APAD\b|AI\b)`, "i"),
+  new RegExp(String.raw`\b(?:a|an|the|another|any|your|one) ${SESSION}(?! (?:that|you)\b)[^.;:"\`]{0,60}?\b(?:can|could|will|does (?:it|that|this)|(?:solves|repairs|mends|saves) (?:it|them|that|this|\$\{))`, "i"),
+  /\bopen the playbook and (?:ask|tell|say)\b/i,
+  new RegExp(String.raw`\b(?:open|start|use|begin) (?:a|an|another|one) ${SESSION} (?:and|in|there|here|to|for)\b`, "i"),
+];
+/** Does this text send the person to a session? Tags inside a sentence do not hide it. */
+export const sends = (text: string) => { const t = text.replace(/<\/?[a-z][^<>]*>/gi, ""); return SENDS.some((re) => re.test(t)); };
+/** One place that stays: its file, its words as they stand in the source, and why. */
+export type Sent = { file: string; text: string; why: string };
+/** Every text that may send the person to a session. An entry covers one place and must match; a new text gets the button instead (server/fixes.ts). */
+export const SENT: Sent[] = [
+  { file: "web/app.js", text: "To begin, start a session and say what you would like to have.", why: "no problem: a project without any work yet, and the button that starts the session stands beside it" },
+  { file: "web/index.html", text: "Open a session in the APAD folder", why: "a button's own words, in a development folder only" },
+  { file: "server/reportguard.ts", text: "may ask APAD to show or send a problem report", why: "what the guard answers to a session, which no person is sent anywhere by" },
+];
+/** A file's lines without the listed places, and the entries for it that match nothing. */
+export function withoutSent(f: string, lines: string[], sent: Sent[] = SENT): { lines: string[]; stale: Sent[] } {
+  const out = [...lines], stale: Sent[] = [];
+  for (const e of sent) { if (e.file !== f) continue; const i = out.findIndex((l) => l.includes(e.text)); if (i < 0) stale.push(e); else out[i] = out[i].replace(e.text, () => ""); }
+  return { lines: out, stale };
+}
+/** One line per text that sends the person to a session and is not listed, and per entry of the list that has no place (any more) or needs none. */
+export function sendProblems(files: { f: string; lines: string[] }[], sent: Sent[] = SENT): string[] {
+  const idle = (e: Sent, why: string) => `tools/text-rules.ts: SENT has an entry ${why}: ${e.file}: ${e.text}`;
+  return [...sent.filter((e) => !files.some((x) => x.f === e.file)).map((e) => idle(e, "for a file that is not read")), ...sent.filter((e) => !sends(e.text)).map((e) => idle(e, "that sends nobody to a session")),
+    ...files.flatMap(({ f, lines }) => { const r = withoutSent(f, lines, sent); return [...r.stale.map((e) => idle(e, "that matches nothing, take it off")),
+      ...r.lines.flatMap((l, i) => (sends(l) ? [`${f}:${i + 1}: sends the person to a session: give it the button Fix it (server/fixes.ts): ${lines[i].trim().slice(0, 140)}`] : []))]; })];
+}

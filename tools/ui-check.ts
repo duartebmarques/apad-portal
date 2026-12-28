@@ -517,29 +517,29 @@ try {
     rmSync(join(cfgDir, "sessions", "424242.json"), { force: true });
   }
 
-  // ---- D96: the project against its git server — the launch dialog's line, the bar, Get newer code ----
+  // ---- D96: the project against its git server — the launch dialog's line, the bar, Get the newer version ----
   {
     await p1.waitFor(projectKnown("gitproj"), 15000);
     await p1.ev(`${openProjectSettings("gitproj")}; 0`);
-    const line = await p1.waitFor(`${projectDialogOpen} && /1 newer commit/.test(document.getElementById('launch-gitstate').textContent) && /written on the other device/.test(document.getElementById('launch-gitstate').textContent) && !!document.querySelector('#launch-gitstate button')`, 15000);
+    const line = await p1.waitFor(`${projectDialogOpen} && /A newer version is on the project's server/.test(document.getElementById('launch-problems').innerText) && /written on the other device/.test(document.getElementById('launch-problems').textContent) && !!document.querySelector('#launch-problems button')`, 15000);
     await shot(p1, "launch-git-behind");
-    await p1.ev(`document.querySelector('#launch-gitstate button').click(); 0`);
+    await p1.ev(`document.querySelector('#launch-problems button').click(); 0`);
     const updated = await p1.waitFor(`document.getElementById('launch-gitstate').textContent.includes('Up to date with origin/main')`, 15000);
-    check("launch dialog: says the project is 1 commit behind its server (with the newest commit) and Get newer code fast-forwards it (D96)", line && updated && readFileSync(join(gitProj, "notes.txt"), "utf8") === "written on the other device\n",
+    check("launch dialog: says the project is 1 commit behind its server (with the newest commit) and Get the newer version fast-forwards it (D96)", line && updated && readFileSync(join(gitProj, "notes.txt"), "utf8") === "written on the other device\n",
       JSON.stringify({ line, updated, t: await p1.ev(`document.getElementById('launch-gitstate').textContent`) }));
     await p1.ev(`${closeProject}; 0`);
     pushOther("second from the other device");
     const gs = (await (await fetch(`${srv.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: gitProj, label: "git" }) })).json() as any).session;
     await p1.waitFor(`window.apad.attachId(${JSON.stringify(gs.id)})`, 5000);
-    const chipBehind = await p1.waitFor(`${pageSays("Git")}==='Newer code is on its server'`, 15000);
+    const chipBehind = await p1.waitFor(`${pageSays("Git")}==='A newer version is on its server'`, 15000);
     await shot(p1, "session-git-behind");
     await p1.ev(`${pressPage("Git")}; 0`);
-    const note = await p1.waitFor(`/1 newer commit/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Get newer code')`, 5000);
-    await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='Get newer code').click(); 0`);
-    const asks = await p1.waitFor(`/APAD is working in this folder/.test(document.getElementById('topnote').textContent)`, 8000);
-    await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/anyway/.test(b.textContent)).click(); 0`);
+    const note = await p1.waitFor(`/A newer version is on the project's server/.test(document.getElementById('topnote').innerText) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Get the newer version')`, 5000);
+    await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='Get the newer version').click(); 0`);
+    const asks = await p1.waitFor(`document.getElementById('ask').open&&/A session is working in this folder\\. New files arrive while it works/.test(document.getElementById('ask-text').textContent)`, 8000);
+    await p1.ev(`document.getElementById('ask-yes').click(); 0`);
     const chipOk = await p1.waitFor(`${pageSays("Git")}==='Up to date with its server'&&!/server/.test(${barSays})`, 15000); await p1.ev(`${closeSmallMenu}; 1`);
-    check("git: the menu of a session in a project behind its server says so; a press tells more, with Get newer code, which asks first while Claude works there, then fast-forwards (D96)",
+    check("git: the menu of a session in a project behind its server says so; a press tells more, with Get the newer version, which asks first while Claude works there, then fast-forwards (D96)",
       chipBehind && note && asks && chipOk && readFileSync(join(gitProj, "notes.txt"), "utf8") === "second from the other device\n", JSON.stringify({ chipBehind, note, asks, chipOk, bar: await p1.ev(barSays), menu: await p1.ev(`${closeSmallMenu};${openPageMenu};document.getElementById('p-menu').innerText`), t: await p1.ev(`document.getElementById('topnote').textContent`) }));
     await p1.ev(`document.querySelector('#topnote button')?.click(); 0`);
     await fetch(`${srv.base}/api/sessions/${gs.id}`, { method: "DELETE", headers: { authorization: `Bearer ${srv.token}` } });
@@ -1132,6 +1132,8 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   // D123 S5 + S10: the Problem reports page and the page's own errors (a server of their own, a stand-in GitHub)
   if (!process.argv.includes("--own")) { // `--own`: only the checks of this file; each part runs alone too
   await (await import("./ui-check-reports")).reportsPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot });
+  await (await import("./ui-check-asked")).askedPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot }); // D123 (n): a report asked for in a session
+  await (await import("./ui-check-alive")).alivePageChecks({ b, tmp, apadDir: APAD_DIR, check, shot }); // D123 (p): an APAD that does not answer
   await (await import("./ui-check-rules")).rulesPageChecks({ b, tmp, apadDir: APAD_DIR, check, shot }); // D124
   await (await import("./ui-check-backup")).backupPageChecks({ b, tmp, check, shot }); // D132
   await (await import("./ui-check-gate")).gatePageChecks({ b, tmp, check, shot }); // D134
@@ -1141,6 +1143,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   await (await import("./ui-check-panel")).panelPageChecks({ b, tmp, check, shot }); // D141
   await (await import("./ui-check-work")).workPageChecks({ b, tmp, check, shot }); // D139
   { const n = await import("./ui-check-notes"); await n.notesPageChecks({ b, tmp, check, shot }); await n.notesDevicesChecks({ b, tmp, check, shot }); } // D101
+  { const F = await import("./ui-check-fix"); await F.fixPageChecks({ b, tmp, check, shot }); await F.fixChoiceChecks({ b, tmp, check, shot }); await F.fixGitChecks({ b, tmp, check, shot }); await F.fixOwnChecks({ b, tmp, check, shot }); await F.fixLineChecks({ b, tmp, check, shot }); await F.fixBringChecks({ b, tmp, check, shot }); } // "Fix it", the one button
 
   await (await import("./ui-check-jobs")).jobsPageChecks({ b, tmp, check, shot }); // work that outlasts a request
 

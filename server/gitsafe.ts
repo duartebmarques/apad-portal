@@ -445,6 +445,11 @@ export async function repoGuardBasis(dir: string): Promise<{ args: string[]; all
   const env = process.env as any, basis: Basis = { dir, place: placeOf(dir), files: new Map() }, lists: Lists = new Map(), r = await ask(guard(dir, env, "git", basis, "outside", true), env);
   return { args: r.args, all: async () => { const why = refusal(r.args) ? "" : unheld(r) || await ask(innerWhy(r, r.args, env, "git", "status", lists), env); return give(why ? refused(why) : [...r.args], "status"); }, basis };
 }
+/** Does git refuse this folder because it belongs to another user? Then no setting of it was read, and the guard can only say that it could not
+ *  read them. Asked as `walk` asks: a call that starts no program, whatever the folder's settings name. */
+export async function ofAnother(dir: string, env: Record<string, string> = process.env as any): Promise<boolean> {
+  const r = await run(["git", ...SAFE_BASE, "-C", dir, "rev-parse", "--git-dir"], { env: { ...env, LC_ALL: "C" }, timeout: limit(8000) }); return r.code !== 0 && /dubious ownership/.test(r.err);
+}
 /** The same overrides as an environment (`GIT_CONFIG_COUNT`, which ranks as `-c` does), for a program that runs git
  *  itself in the folder. Null when the guard refuses: that program is then not started there. */
 export function guardEnv(args: string[]): Record<string, string> | null {

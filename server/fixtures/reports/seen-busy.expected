@@ -1,0 +1,31 @@
+[report] apad stall: busy at server/main.ts:api (v1-12b080ac8003)
+<!-- apad-report v2 -->
+<!-- apad-sig: v1-12b080ac8003 -->
+**APAD problem report** (sent by APAD with the user's consent)
+| field | value |
+|---|---|
+| component | apad |
+| kind | stall |
+| version | v2026.12.07-f07f3d5 |
+| prerelease | no |
+| os | windows |
+| arch | x64 |
+| bun | 1.4.5 |
+| claudeCode | 2.1.325 |
+| sign | busy |
+| part | - |
+| what | - |
+| flow | - |
+| steps | - |
+| wait | - |
+| open | - |
+| child | - |
+| processor | 50-90 |
+| memory | 1-3 |
+| lasted | 10-60m |
+| ended | restarted |
+| slept | yes |
+| frames | `server/main.ts:api` `<other>` |
+| count | 2-5 |
+| sessions | 2-5 |
+| firstSeen | 1-7 |

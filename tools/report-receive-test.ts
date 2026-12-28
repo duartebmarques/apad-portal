@@ -102,6 +102,18 @@ try {
     const w = writes.length; await run(1);
     check("a second run on the same state changes nothing (each run reconciles from the current state)", writes.length === w, writes.slice(w).join(" ; "));
   }
+  { // format v2: a report without an error
+    const s = { sign: "waiting", flow: "notes-round", steps: [{ flow: "notes-round", step: "open", times: 2 }], wait: { name: "git", state: "over" }, processor: 3, lasted: 1e6 }, W = R.build(input({ kind: "wait", frames: [], seen: s }), V, PL), more = (o: Partial<R.Input> = {}) => R.buildComment(W.sig, { ...input(), ...o } as R.Input, false, { seen: s, v: V });
+    reset(); open(1, W.title, W.body); say(1, more({ os: "windows" }), person("carol")); say(1, R.buildComment(W.sig, input({ os: "macos" })), person("dave")); say(1, more({ os: "macos" }).replace("| wait | git over |", "| wait | jane over |"), person("eve"));
+    await run(1); const sum = botSaid(1).join("\n");
+    check("a report without an error (format v2) is labelled like any other; a later reporter's comment of its own format counts, one of the old format and one with a planted name do not", labelsOf(1) === "apad-report kind:wait needs-triage os:linux os:windows version:v2026.12.07-f07f3d5" && /\| 2 \| /.test(sum) && !/jane/.test(writes.join("\n")), `${labelsOf(1)} | ${sum}`);
+    reset(); const planted: [string, string][] = [["an unknown flow", W.body.replace("| flow | notes-round |", "| flow | jane-secret |")], ["an extra row", W.body.replace("| count |", "| note | jane |\n| count |")], ["an exact time", W.body.replace("| lasted | 10-60m |", "| lasted | 999 |")], ["the old first line", W.body.replace("report v2", "report v1")]];
+    planted.forEach(([, b], i) => open(i + 1, W.title, b)); for (let i = 1; i <= planted.length; i++) await run(i);
+    const wrong = planted.filter(([, b], i) => b === W.body || labelsOf(i + 1) !== "invalid-report" || issues.get(i + 1)!.state !== "closed").map(([n]) => n);
+    check(`format v2 with ${planted.map(([n]) => n).join(", ")}: invalid, closed, nothing of it posted`, !wrong.length && !/jane/.test(writes.join("\n")), wrong.join(", "));
+    const before = X.vocabsFrom(R.parseVocab(FRESH.text.replace(/\[flows\]\n(?:.* \| .*\n)+/, "")), () => V); // the default branch without that name, the release with it
+    check("format v2: a report is checked against the names of the release it comes from", X.judge(W.title, W.body, before).ok && !X.judge(W.title, W.body, X.vocabsFrom(R.parseVocab(FRESH.text.replace(/\[flows\]\n(?:.* \| .*\n)+/, "")), null)).ok);
+  }
   { // a body with one extra line
     reset(); open(2, REPORT.title, REPORT.body + "my home is /home/jane and my project is secret-plan\n");
     await run(2); await run(2);

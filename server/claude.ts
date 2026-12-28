@@ -9,6 +9,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Config } from "./config";
 import { resolvePath } from "./config";
+import { byApad, claudeTrouble, troubleFix, troubleText } from "./claudefiles";
+import { flow, owns, program, type Flow } from "./recorder";
 
 export type Cap = "settings" | "sessionId" | "resume" | "continue" | "appendSystemPromptFile" | "appendSystemPrompt" | "allowedTools" | "disallowedTools" | "setupToken" | "authStatus" | "settingSources" | "strictMcpConfig" | "remoteControl" | "agentsJson";
 // QG-03: whole option names only (`(?![\w-])`): --append-system-prompt never counts as --append-system-prompt-file
@@ -51,7 +53,7 @@ export interface Probe {
   /** D113: with a portable token, this computer's own login (null = not asked: no token, an API key, or no `auth status`) */
   machineSignIn?: { state: "machine" | "none" | "expired" | "unknown"; method?: string; expiresAt?: string | null } | null;
   onboardingPending: boolean; claudeJson: string;
-  settingsIssue: string | null; statusLineBlocked: string | null; configDirIssue: string | null;
+  settingsIssue: string | null; /** the press that solves it (server/fixes.ts) */ settingsFix?: ReturnType<typeof troubleFix>; statusLineBlocked: string | null; configDirIssue: string | null;
   usable: boolean; reduced: string[]; at: number;
   /** QH-05: APAD options the configured command (a wrapper) rejects although its help lists them */
   rejected: string[];
@@ -93,9 +95,9 @@ async function run(argv: string[], env: Record<string, string>, ms = limit(6000)
   let timer: Timer | undefined;
   const done = Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]).then(([out, err, code]) => ({ code, out, err, hung: false }));
   const late = new Promise<{ code: null; out: string; err: string; hung: true }>((res) => { timer = setTimeout(() => { if (!hasEnded(p)) killAll(p.pid); /* QG-09: the whole tree */ res({ code: null, out: "", err: "", hung: true }); }, ms); });
-  live.add(p);
+  live.add(p); const over = program(["claude"], { limit: ms, pid: p.pid, env });
   const r = await Promise.race([done, late]);
-  clearTimeout(timer); live.delete(p);
+  clearTimeout(timer); live.delete(p); over();
   return r;
 }
 
@@ -121,6 +123,9 @@ export function managedSettingsPath() {
 }
 
 export async function probeClaude(cfg: Config, env: Record<string, string>, opts: { timeoutMs?: number } = {}): Promise<Probe> {
+  const probeFlow = flow("claude-probe"); try { const p = await probed(cfg, owns(probeFlow, { ...env }), opts, probeFlow); probeFlow.end(p.version ? "done" : "failed"); return p; } finally { probeFlow.end("failed"); }
+}
+async function probed(cfg: Config, env: Record<string, string>, opts: { timeoutMs?: number }, probeFlow: Flow): Promise<Probe> {
   const T = opts.timeoutMs ?? limit(6000);
   const configured = cfg.command[0] ?? "claude";
   const caps = Object.fromEntries(Object.keys(CAP_FLAGS).map((k) => [k, false])) as Record<Cap, boolean>;
@@ -143,7 +148,7 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
     else if (v.hung) { r.state = "hangs"; r.detail = NO_ANSWER; }
     else if (v.code !== 0 || !/\d+\.\d+/.test(v.out)) { r.state = "error"; r.detail = `Claude Code does not work properly (${(v.err || v.out).trim().split("\n")[0] || `exit ${v.code}`})`; }
     else {
-      r.version = v.out.trim().split(/\s+/)[0];
+      r.version = v.out.trim().split(/\s+/)[0]; probeFlow.step("abilities");
       const h = await run([r.path, ...cfg.command.slice(1), "--help"], env, T);
       let late = h.hung; // no answer to one of these questions says nothing about what this Claude Code can do
       const help = h.out + "\n" + h.err;
@@ -164,6 +169,7 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
       else if (bad.includes("settings")) { r.state = "rejects-flags"; r.detail = `the Claude command (\`${cfg.command.join(" ")}\`) does not accept APAD's options (${r.rejected.join(", ")}) — sessions start without them`; }
       else { r.state = "ok"; r.detail = `Claude Code ${r.version}`; }
       // sign-in (no model request): config credentials first, then `claude auth status`
+      probeFlow.step("sign-in");
       if (late) {} // the sign-in stays unknown: asking on would only take longer
       else if (cfg.apiKey) r.signIn = { state: "api_key", note: "an API key from APAD's settings (pay per token); whether it is accepted is only known after a first request" };
       else if (cfg.oauthToken) r.signIn = { state: "token", note: "a portable sign-in token from APAD's settings; whether it is still valid is only known after a first request" };
@@ -179,7 +185,7 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
         else r.signIn = { state: "none" };
       } else r.signIn = { state: "unknown", note: "this Claude Code cannot report its sign-in without starting a session" };
       if (!late && !cfg.apiKey && cfg.oauthToken && caps.authStatus) { // D113: Remote Control can use this computer's own claude.ai login instead
-        const { CLAUDE_CODE_OAUTH_TOKEN: _t, ...own } = env;
+        const { CLAUDE_CODE_OAUTH_TOKEN: _t, ...own } = env; owns(probeFlow, own);
         let a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], own);
         if (a.hung) a = await run([r.path, ...cfg.command.slice(1), "auth", "status"], own, Math.max(T, limit(6000)) + 2000);
         let st: any = null; try { st = JSON.parse(a.out); } catch {}
@@ -192,7 +198,7 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
   try { const j = JSON.parse(readFileSync(r.claudeJson, "utf8")); r.onboardingPending = !j.hasCompletedOnboarding; } catch { r.onboardingPending = true; }
   // Claude Code's own settings file and managed settings (never edited by APAD)
   const sdir = cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(HOME(), ".claude");
-  try { JSON.parse(readFileSync(join(sdir, "settings.json"), "utf8")); } catch (e) { if (existsSync(join(sdir, "settings.json"))) r.settingsIssue = "Claude Code's own settings file is not valid JSON, so Claude Code may ignore your settings (including your status line). APAD does not edit it; a session can repair it if you ask."; }
+  const bad = claudeTrouble(sdir, r.claudeJson); if (bad) { r.settingsIssue = troubleText(bad); if (r.state === "ok" || r.state === "rejects-flags") r.settingsFix = troubleFix(byApad(bad, caps, r.state === "rejects-flags")); }
   try { const m = JSON.parse(readFileSync(managedSettingsPath(), "utf8")); if (m.statusLine) r.statusLineBlocked = "this computer's managed Claude Code settings set their own status line, so APAD cannot read usage"; } catch {}
   if (cfg.configDir) {
     if (!existsSync(cfg.configDir)) r.configDirIssue = `the folder where Claude keeps its sign-in (${cfg.configDir}) does not exist`;

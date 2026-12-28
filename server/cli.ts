@@ -1,11 +1,11 @@
 // APAD command line, one code base for Linux and Windows (R11). `apad` (bash) and `apad.cmd` only find Bun
 // and run this file; everything else happens here. Run without arguments for the list of commands.
-import { limit } from "./testswitch";
+import { limit, testSwitch } from "./testswitch";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
-import { alive, bornMark, BUN_NAME, bunAsset, gui, killTree, lockWord, noexecAt, notify, notifyAside, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, stillRuns, tryLock, WIN } from "./os";
+import { alive, askWindow, bornMark, BUN_NAME, bunAsset, gui, killTree, lockWord, noexecAt, notify, notifyAside, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, stillRuns, tryLock, WIN } from "./os";
 import { APAD_DIR, ensurePersonal, kind, PERSONAL_NAME, where } from "./layout";
 import { migrateLegacy } from "./migrate";
 import { shownTail, startReason } from "./redact";
@@ -25,22 +25,43 @@ const PSEP = WIN ? ";" : ":";
 const userBin = join(process.env.USERPROFILE ?? process.env.HOME ?? "", ".local", "bin");
 if (existsSync(userBin) && !(process.env.PATH ?? "").split(PSEP).includes(userBin)) process.env.PATH = `${process.env.PATH}${PSEP}${userBin}`;
 
-/** Windows: ask the server who it is (no /proc there); it answers with its own folder. */
-async function whoami(state: string): Promise<{ pid: number; dirKey: string } | null> {
+/** Windows: ask the server who it is (no /proc there); it answers with its own folder. "no": it answers, but not that (it is stopping). */
+async function whoami(state: string): Promise<{ pid: number; dirKey: string } | "no" | null> {
   const u = read(join(state, "url")).replace(/\?.*$/, "").replace(/\/$/, "");
   if (!u) return null;
-  try { const r = await fetch(`${u}/api/alive`, { signal: AbortSignal.timeout(limit(2500)) }); return r.ok ? await r.json() as any : null; } catch { return null; }
+  try { const r = await fetch(`${u}/api/alive`, { signal: AbortSignal.timeout(limit(2500)) }); return r.ok ? await r.json() as any : "no"; } catch { return null; }
 }
-/** pid of the server running from THIS folder with `state` as its state folder, or 0. A copied apad.pid that
+/** Does the server at `state`'s address say anything at all within `ms`? Whatever it says counts. `silent`: it takes the
+ *  connection (the system does that for it) and says nothing; `none`: nobody takes it. That is no sign that no server runs: Windows
+ *  refuses, and Linux does not answer, once the queue of one that stands still is full. Asked over a plain connection: a proxy
+ *  of the user's settings must not answer for it. Time in which this computer slept does not count. `o.left`: what is left of
+ *  `ms` afterwards; `o.over`: it is not needed any more. */
+export async function answers(state: string, ms: number, o: { left?: number; over?: () => boolean } = {}): Promise<"yes" | "silent" | "none"> {
+  let left = ms; const spent = (t: number) => { left -= Math.min(performance.now() - t, 1000); o.left = left; }; o.left = left;
+  let u: URL; try { u = new URL(read(join(state, "url"))); } catch { return "none"; }
+  let said: "yes" | "none" | "" = "", taken = false, s: { end(): void } | null = null;
+  void Bun.connect({ hostname: u.hostname.replace(/^\[|\]$/g, ""), port: Number(u.port) || 80, socket: {
+    open(c) { taken = true; s = c; c.write(`GET /api/alive HTTP/1.1\r\nHost: ${u.host}\r\nConnection: close\r\n\r\n`); }, data() { said = "yes"; }, close() { said ||= "none"; }, error() { said ||= "none"; }, connectError() { said ||= "none"; } } }).catch(() => { said ||= "none"; });
+  while (!said && left > 0 && !o.over?.()) { const t = performance.now(); await Bun.sleep(20); spent(t); }
+  const heard = said || (taken ? "silent" : "none"); try { (s as { end(): void } | null)?.end(); } catch {} // (its end is told here too)
+  return heard;
+}
+/** How long a server that runs may say nothing before the user is asked. */
+const silence = () => Number(testSwitch("APAD_TEST_SILENCE_MS")) || limit(10_000);
+/** pid of the server running from THIS folder with `state` as its state folder, or 0. One that marked the
+ *  folder and lives is it, whatever its port says: a second one is never started beside it (D123 p); while it hands over to a new
+ *  one, that start is waited for (D130). A copied apad.pid that
  *  names another folder's server — or any other process — is stale (QC-08). A folder renamed while running is
  *  still this one (QF-05). */
 async function serverIn(state: string): Promise<number> {
+  const own = (require("./faults") as typeof import("./faults")).marked(state, APAD_DIR);
+  if (own && procIsServerIn(own, APAD_DIR) !== false && startUnderWay(W().launch, APAD_DIR)?.pid !== own) return own;
   const pid = Number(read(join(state, "apad.pid")).split(/\s/)[0]);
   if (!pid || !alive(pid)) return 0;
   const linux = procIsServerIn(pid, APAD_DIR);
   if (linux !== null) return linux ? pid : 0;
   const w = await whoami(state);
-  if (!w || w.pid !== pid) return 0;
+  if (!w || w === "no" || w.pid !== pid) return 0;
   const { dirKey } = await import("./os");
   return w.dirKey === dirKey(APAD_DIR) ? pid : 0;
 }
@@ -187,6 +208,23 @@ async function cmdStart(a: string[]): Promise<number> {
   return await p.exited;
 }
 
+/** Asks the server to end (its sessions can be resumed then), and ends it where it does not within 7 s; true = it did by itself.
+ *  One that comes round in these seconds gets the time its own end takes. */
+async function endServer(r: { pid: number; state: string }): Promise<boolean> {
+  const { pid } = r, mark = bornMark(pid); // its number may be another program's once it has ended
+  let left = 7000, took = false;
+  if (WIN) void (async () => { // no SIGTERM on Windows: ask the server to stop itself (it ends its sessions cleanly)
+    const u = read(join(r.state, "url")), tok = (u.match(/[?&]token=([^&]+)/) ?? [])[1];
+    while (!took && left > 0 && stillRuns(pid, mark)) try { took = (await fetch(`${u.replace(/\?.*$/, "").replace(/\/$/, "")}/api/stop`, { method: "POST", headers: { "x-apad-token": decodeURIComponent(tok ?? "") }, signal: AbortSignal.timeout(limit(7000)) })).ok; } catch { await Bun.sleep(200); }
+  })(); else try { process.kill(pid, "SIGTERM"); } catch {}
+  for (let more = true; left > 0;) {
+    if (!stillRuns(pid, mark)) return true;
+    const t = performance.now(); await Bun.sleep(100); left -= Math.min(performance.now() - t, 1000);
+    if (left <= 0 && more) { more = false; if (WIN ? took : (await answers(r.state, 500)) !== "silent") left = limit(10_000); } // (its address is closed first)
+  }
+  killTree(pid, true, mark || undefined); for (let i = 0; i < 100 && stillRuns(pid, mark); i++) await Bun.sleep(100);
+  return false;
+}
 async function cmdStop(): Promise<number> {
   // a start or a restart under way is waited for, then stopped as any other (its sessions end cleanly)
   const late = startUnderWay(W().launch, APAD_DIR);
@@ -194,18 +232,13 @@ async function cmdStop(): Promise<number> {
   if (late && (await started(late, () => console.error("apad: still starting; it is stopped as soon as it has started"))) === "slow") { say(`apad: FAIL — APAD is still starting (pid ${late.pid}); stop it when it has started`); return 1; }
   const r = await running();
   if (!r) { say("apad: not running"); return 0; }
-  const pid = r.pid, mark = bornMark(pid); // its number may be another program's once it has ended
-  if (WIN) { // no SIGTERM on Windows: ask the server to stop itself (it ends its sessions cleanly)
-    const u = read(join(r.state, "url")), tok = (u.match(/[?&]token=([^&]+)/) ?? [])[1];
-    try { await fetch(`${u.replace(/\?.*$/, "").replace(/\/$/, "")}/api/stop`, { method: "POST", headers: { "x-apad-token": decodeURIComponent(tok ?? "") }, signal: AbortSignal.timeout(limit(3000)) }); } catch {}
-  } else try { process.kill(pid, "SIGTERM"); } catch {}
-  for (let i = 0; i < 70; i++) { if (!stillRuns(pid, mark)) { say(`apad: stopped (pid ${pid})`); return 0; } await Bun.sleep(100); }
-  killTree(pid, true, mark || undefined); say(`apad: killed (pid ${pid} did not stop in 7s)`); return 1;
+  if (await endServer(r)) { say(`apad: stopped (pid ${r.pid})`); return 0; }
+  say(`apad: killed (pid ${r.pid} did not stop by itself)`); return 1;
 }
 
 async function cmdStatus(): Promise<number> {
   const r = await running();
-  if (r) { say(`apad: running (pid ${r.pid}) at ${read(join(r.state, "url")).replace(/\?.*$/, "")}`); return 0; }
+  if (r) { say(`apad: running (pid ${r.pid}) at ${read(join(r.state, "url")).replace(/\?.*$/, "")}${(await answers(r.state, silence())) !== "yes" ? ", but it gives no answer" : ""}`); return 0; }
   say("apad: not running"); return 3;
 }
 
@@ -213,11 +246,53 @@ async function cmdStatus(): Promise<number> {
 /** Every box of a double-click. This launcher has done what it can by then: its lock goes first, so the next double-click
  *  is served at once, and a file of its own, `told-<process number>`, is there as long as its box is open: the Windows
  *  starter takes a launcher without one for a start under way. */
-let unlock = () => {};
-async function box(kind: "info" | "error", title: string, text: string): Promise<void> {
+let unlock = () => {}, release = () => {};
+async function box(kind: "info" | "error", title: string, text: string): Promise<void> { await shown(() => gui(kind, title, text, W().launch)); }
+async function shown<T>(show: () => Promise<T>): Promise<T> {
   const mark = join(W().launch, `told-${process.pid}`); unlock();
   try { writeFileSync(mark, "", { mode: 0o600 }); } catch {}
-  try { await gui(kind, title, text, W().launch); } finally { try { rmSync(mark, { force: true }); } catch {} }
+  try { return await show(); } finally { try { rmSync(mark, { force: true }); } catch {} }
+}
+/** Until it answers, its program has ended, or it was silent for `ms`. Being refused is silence too (answers): one that is ending
+ *  closes its address first, and its program ends soon. */
+async function hears(r: { state: string }, gone: () => boolean, ms: number, over?: () => boolean): Promise<"answers" | "gone" | "silent"> {
+  for (const o = { left: ms, over }; o.left > 0 && !over?.();) {
+    if (gone()) return "gone";
+    const a = await answers(r.state, o.left, o); if (a === "yes") return "answers";
+    if (a === "none") { await Bun.sleep(200); o.left -= 200; }
+  }
+  return gone() ? "gone" : "silent";
+}
+/** The server of this folder runs and gives no answer: the user is told soon that APAD waits for it, then decides. `ended`: a new one
+ *  may start. What is asked again after "Wait" is asked only while it stays silent. When it answers, the browser opens, and a
+ *  question that stands there closes. */
+async function standsStill(r: { pid: number; state: string }): Promise<"answers" | "ended" | "left"> {
+  const mark = bornMark(r.pid), gone = () => !stillRuns(r.pid, mark), soon = silence() / 5;
+  for (let ms = silence(), first = true; ; ms = 6 * silence(), first = false) {
+    let h = await hears(r, gone, first ? soon : ms);
+    if (h === "silent" && first) { notifyAside("APAD has not answered yet", "APAD is running and may only need more time. Your browser opens when it answers. If it does not, APAD asks you in a few seconds what to do.", join(W().launch, "open.lock")); h = await hears(r, gone, ms - soon); }
+    if (h === "silent") {
+      const title = "APAD does not answer", text = "APAD is running but has not answered for a while. On a slow computer it may only need more time: choose Wait, and your browser opens when it answers. Restart APAD ends its sessions; they can be resumed.";
+      const said = await shown(async () => {
+        let over = false; const w = process.env.APAD_GUI_LOG ? { answer: gui("question", title, text, W().launch).then((y) => (y ? "yes" as const : "no" as const)), close: () => {} } : askWindow(title, text, "Restart APAD", "Wait", true);
+        const back = (async () => { let b: "answers" | "gone" | "silent" = "silent"; while (b === "silent" && !over) b = await hears(r, gone, 600_000, () => over); return b; })();
+        const q = await Promise.race([w.answer, back]); over = true; if (q === "answers" || q === "gone") w.close();
+        if (q === "none") await gui("info", title, "APAD is running but has not answered for a while. On a slow computer it may only need more time. If it stays so, restart the computer and double-click APAD again.", W().launch); // no way to ask here
+        return q;
+      });
+      if (said === "none" || said === "closed") return "left";
+      if (said === "answers") return "answers";
+      const back = await takeLock(); if (!back) return "left"; // another double-click is at it
+      unlock = release = back;
+      if (said === "no") continue;
+      h = gone() ? "gone" : (await answers(r.state, 1000)) === "yes" ? "answers" : "silent"; // meanwhile
+    }
+    if (h === "answers") return "answers";
+    if (h === "gone") return "ended";
+    const S = require("./stalls") as typeof import("./stalls"); if (!S.stallOf(r.state, r.pid)) S.noteFrozen(r.state, r.pid);
+    if (!(await endServer(r)) && gone()) (require("./faults") as typeof import("./faults")).endedByUser(r.state, r.pid);
+    return gone() ? "ended" : "left";
+  }
 }
 /** Marks of launchers that were ended with their box open */
 function clearTold(): void { try { for (const n of readdirSync(W().launch)) { const m = /^told-(\d+)$/.exec(n); if (m && (Number(m[1]) === process.pid || !alive(Number(m[1])))) rmSync(join(W().launch, n), { force: true }); } } catch {} }
@@ -235,22 +310,25 @@ async function cmdOpen(): Promise<number> {
   const bad = ensurePersonal(APAD_DIR);
   if (bad) { await box("error", "APAD cannot start", bad); return 1; }
   const lock = join(W().launch, "open.lock");
-  let release = tryLock(lock); const t0 = Date.now();
-  for (let word: string | null; !release; release = tryLock(lock)) {
+  let got1 = tryLock(lock); const t0 = Date.now();
+  for (let word: string | null; !got1; got1 = tryLock(lock)) {
     if (Date.now() - t0 > limit(30000)) return 0; // a lock that can be neither read nor taken
     if ((word = lockWord(lock)) === null) { await Bun.sleep(20); continue; } // being written, or just gone
     if (word === "") { // QE-15: another double-click is already starting APAD — that one opens the tab (same text: the Windows starter)
       (WIN ? notify : notifyAside)("APAD is starting", "APAD is already starting. Your browser opens by itself when APAD is ready; there is no need to click again.", startFile(W().launch)); return 0;
     }
     told = true; tellStarting(); // a start that opens no browser (at sign-in): waited for, then opened here
-    if (!(release = await takeLock(startGuard() + limit(30000)))) return stillStarting();
+    if (!(got1 = await takeLock(startGuard() + limit(30000)))) return stillStarting();
     break;
   }
-  unlock = release; clearTold();
+  unlock = release = got1; clearTold();
   try {
     if (stoppedSince()) return 0; // stopped while this one waited for its turn
     const r = await running(); // a server of the old program (root state/) or of this one: opened, nothing moves
-    if (r) return (await openBrowser(r.state)) ? 0 : 1;
+    if (r) {
+      const now = await standsStill(r); if (now === "left") return 1;
+      if (now === "answers") return (await openBrowser(r.state)) ? 0 : 1;
+    }
     const late = startUnderWay(W().launch, APAD_DIR); // an earlier start, or a restart, that is not up yet: waited for, never a second one (D130)
     if (!late) endStart(W().launch); // of a start that was cut off
     else {
@@ -338,7 +416,7 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   config show | set <key> <value…>               redacted view / set one non-secret key (the Settings helper uses these)
   playbook status | repoint [--dry-run] | mark <run> | bump [--unchecked <commit>] | fetch
   notes init [--id ID] [--address o/n]... | sync [--local] | status   the private notes of a development checkout (agent/private/)
-  reports list | show <ref> | label <ref> <state> | close <ref> --commit <sha>   problem reports on GitHub (developer command)
+  reports list | show <ref> | label <ref> <state> | close <ref> --commit <sha> | comment <ref> --text-file <file> [--yes]   problem reports on GitHub (developer command)
   agents [--project DIR] [--check]               the playbook's role profiles as agent types in .claude/agents/ (developer command)
   ci-ledger [-n N] [--workflow F] [--branch B] [--json] [--top K] [--clean]   failed checks per system over the last N hosted runs (developer command)
   ci-ledger --rerun <run id>                     save a failed hosted run's output, then rerun its failed jobs (developer command)

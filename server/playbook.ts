@@ -16,7 +16,9 @@ import { gitEnv, parseRepoLink } from "./integrate";
 import { pythonArgv, writeAtomic, run } from "./os";
 import { gateCall, inFolder, literalPaths, refusal, repoGuard, type For } from "./gitsafe";
 import { gateScript } from "./projectgate";
-import { setUpHint } from "./projectupdate";
+import { hashOf } from "./instructions";
+import { gitOperation, setUpHint } from "./projectupdate";
+import { halfDone } from "./problem";
 import { movedTo } from "./release";
 
 export const playbookDir = () => process.env.APAD_PLAYBOOK_DIR || join(APAD_DIR, "agentic-pipeline-playbook");
@@ -130,16 +132,17 @@ export async function scanPointers(cfg: Config, pb = playbookDir()): Promise<Pro
   return out;
 }
 
-/** Stale pointers in the user's global Claude config — reported, never edited. */
+/** Stale pointers in the user's global Claude config, one entry a line: reported here; a press changes them (server/instructions.ts). `hash`: of the file these were found in. */
 export function globalPointers(cfg: Config, pb = playbookDir()) {
   const f = join(cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(HOME(), ".claude"), "CLAUDE.md");
-  let text = "";
   type G = { line: number; text: string; fix: string; target: string };
-  try { text = readFileSync(f, "utf8"); } catch { return { file: f, stale: [] as G[], other: [] as G[] }; }
-  const lines = text.split("\n"), found = scanText(text, dirname(f), pb);
-  const of = (st: PtrState): G[] => found.filter((p) => p.state === st)
-    .map((p) => ({ line: p.line, text: lines[p.line - 1], fix: lines[p.line - 1].split(p.text).join(preferredPath(pb)), target: p.resolved }));
-  return { file: f, stale: of("stale"), other: of("other") };
+  let bytes: Buffer; try { bytes = readFileSync(f); } catch { return { file: f, hash: "", stale: [] as G[], other: [] as G[] }; }
+  const text = bytes.toString("utf8"), lines = text.split("\n"), found = scanText(text, dirname(f), pb), to = preferredPath(pb);
+  // only the whole path: one that is the beginning or the end of a longer one there is another path
+  const whole = (tok: string) => new RegExp(String.raw`(?<![^\s\`'"(<\[{=:])${tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_.-])`, "g");
+  const of = (st: PtrState): G[] => [...new Set(found.filter((p) => p.state === st).map((p) => p.line))].map((n) => { const ps = found.filter((p) => p.state === st && p.line === n), l = lines[n - 1];
+    return { line: n, text: l, fix: ps.reduce((t, p) => t.replace(whole(p.text), () => to), l), target: ps[0].resolved }; });
+  return { file: f, hash: hashOf(bytes), stale: of("stale"), other: of("other") };
 }
 
 // ---------------- repoint ----------------
@@ -330,28 +333,42 @@ async function autoUpdateNow(st: PlaybookState, busy: boolean): Promise<{ update
   return { updated: (await git(st.path, "log", "-1", "--format=%h %s")).out.trim() || "the newest version" };
 }
 
+/** `sync`: the Playbook sync puts it right: it is told of the unfinished step, the clash and the work set aside (playbookLeft) */
+type Combined = { ok: true; to: string } | { ok: false; why: string; sync?: true };
+const ASIDE = "APAD: before bringing in newer versions", MID = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"];
+/** What an earlier step left in the playbook: git in the middle of something, or uncommitted work that APAD set aside and could not bring back. */
+export async function playbookLeft(pb = playbookDir()): Promise<{ mid: boolean; aside: boolean }> {
+  const G = async (...a: string[]) => (await sh(["git", "-C", pb, ...a], { timeout: limit(10000), env: { LC_ALL: "C" } })).out.trim(), gd = await G("rev-parse", "--absolute-git-dir"); // APAD's own repository, as in combine
+  return { mid: !!gd && MID.some((f) => existsSync(join(gd, f))), aside: (await G("stash", "list")).includes(ASIDE) };
+}
+/** The same for the Playbook sync's first message. */
+export const leftWords = (l: { mid: boolean; aside: boolean }) => (l.mid ? " Git is in the middle of an unfinished step in the playbook (a rebase, merge or cherry-pick): look at it with git status first, tell the user what it is, and finish or end it with them before anything else." : "")
+  + (l.aside ? ` Uncommitted work from before is still set aside in git's stash ("${ASIDE}"), as it clashed: bring it back with the user, and drop nothing.` : "");
+/** Does the playbook hold what the Playbook sync has to put right with the user: lessons not saved, not shared or to be combined, or something left over? */
+export const needsSync = async (st: PlaybookState) => st.present && st.state !== "no-git" && (!!st.dirty || !!st.ahead || Object.values(await playbookLeft(st.path)).some(Boolean));
+
 /** D108 (a): the newer versions from GitHub, with the playbook's own local changes put back on top of them (rebase, never a
  *  merge commit). Before anything moves, the current commit (and, with `uncommitted`, the uncommitted work as a stash
  *  commit) is kept under refs/apad/backup/; a clash leaves everything exactly as it was. Commits whose changes GitHub
  *  already has are dropped (git drops a commit that becomes empty; a branch whose whole difference is gone goes back to
  *  GitHub's). No model, no network (it uses the last fetch). */
-export function combine(st: PlaybookState, uncommitted: boolean): Promise<{ ok: true; to: string } | { ok: false; why: string }> { return serial(() => combineNow(st, uncommitted)); }
-async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<{ ok: true; to: string } | { ok: false; why: string }> {
+export function combine(st: PlaybookState, uncommitted: boolean): Promise<Combined> { return serial(() => combineNow(st, uncommitted)); }
+async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<Combined> {
   const pb = st.path, G = (...a: string[]) => sh(["git", "-C", pb, ...a], { timeout: limit(180000), env: { GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true", LC_ALL: "C" } });
   if (!st.present || st.state === "no-git" || st.behind === null) return { ok: false, why: "the playbook has no GitHub version to combine with" };
   if (st.dirty && !uncommitted) return { ok: false, why: `the playbook has ${st.dirty} uncommitted change${st.dirty === 1 ? "" : "s"}` };
   if (st.identity === false) return { ok: false, why: "combining needs a name and e-mail for git (APAD menu → Check APAD → Set name + e-mail)" };
   const gd = (await G("rev-parse", "--absolute-git-dir")).out.trim();
-  if (!gd || ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"].some((f) => existsSync(join(gd, f)))) return { ok: false, why: "git is in the middle of another step in the playbook (a playbook session can finish it)" };
+  if (!gd || MID.some((f) => existsSync(join(gd, f)))) { const op = gitOperation(pb); return { ok: false, why: op ? halfDone(op) : "a step in its history was started and not finished", sync: true }; }
   const head = (await G("rev-parse", "HEAD")).out.trim(), bk = backupName();
   if (!head || (await G("update-ref", bk, head, "")).code !== 0) return { ok: false, why: "git could not keep a copy of the current state, so nothing was changed" };
   let stashed = false;
   if (st.dirty) {
-    const s = await G("stash", "push", "--include-untracked", "--quiet", "-m", "APAD: before bringing in newer versions");
+    const s = await G("stash", "push", "--include-untracked", "--quiet", "-m", ASIDE);
     if (s.code !== 0) return { ok: false, why: `git could not set the uncommitted changes aside (${firstLine(s)}); nothing was changed` };
     stashed = true; const w = (await G("rev-parse", "stash@{0}")).out.trim(); if (w) await G("update-ref", `${bk}-work`, w);
   }
-  const KEPT = `your uncommitted work is kept in git's stash and in ${bk.replace("refs/", "")}-work; a playbook session can bring it back`;
+  const KEPT = `your uncommitted work is kept in git's stash and in ${bk.replace("refs/", "")}-work`;
   // the uncommitted work back: applied, and dropped from the stash only once it is fully back. A failed apply may have
   // written the stash's untracked files already; back to the commit from before, those copies removed (the stash still
   // holds them), and applied again there, where it fits as it did.
@@ -374,12 +391,12 @@ async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<{ ok
   if (rb.code !== 0) {
     await G("rebase", "--abort");
     if ((await G("rev-parse", "HEAD")).out.trim() !== head) await G("reset", "--hard", "--quiet", head); // an abort that could not finish
-    if (stashed && !(await restore()) && (await G("stash", "list")).out.includes("APAD: before bringing in newer versions")) return { ok: false, why: `your local changes clash with the newer versions; ${KEPT}` };
-    return { ok: false, why: "your local changes clash with the newer versions (everything kept as it was; a playbook session can combine them with you)" };
+    if (stashed && !(await restore()) && (await G("stash", "list")).out.includes(ASIDE)) return { ok: false, why: `your local changes clash with the newer versions; ${KEPT}`, sync: true };
+    return { ok: false, why: "your local changes clash with the newer versions (everything kept as it was)", sync: true };
   }
   if (stashed && !(await restore())) {
-    const left = (await G("stash", "list")).out.includes("APAD: before bringing in newer versions");
-    return { ok: false, why: left ? `your uncommitted changes clash with the newer versions; ${KEPT}` : "your uncommitted changes clash with the newer versions (everything kept as it was; a playbook session can combine them with you)" };
+    const left = (await G("stash", "list")).out.includes(ASIDE);
+    return { ok: false, why: left ? `your uncommitted changes clash with the newer versions; ${KEPT}` : "your uncommitted changes clash with the newer versions (everything kept as it was)", sync: true };
   }
   if (!contained && !stashed && (await G("diff", "--quiet", "@{u}", "HEAD")).code === 0) await G("reset", "--keep", "--quiet", "@{u}");
   if (base) await G("update-ref", "-d", MOVED_BASE);
@@ -465,10 +482,25 @@ export async function writeDigest(_state: string, runId: string, changed: Awaite
 }
 
 // ---------------- stamp (R11: TypeScript, no bash — the templates/README.md contract, byte for byte) ----------------
+const templateFiles = (tpl: string) => (readdirSync(tpl, { recursive: true }) as string[]).map(String).filter((f) => statSync(join(tpl, f)).isFile()).map((f) => f.split(sep).join("/"));
+export interface WrongKind { path: string; want: "folder" | "file" }
+/** Where the project has a file and the playbook needs a folder, or a folder named CLAUDE.md. `kind`: what lies there, as it is now unless told otherwise. */
+function wrongKinds(files: string[], dir: string, kind = (rel: string) => { try { return statSync(join(dir, ...rel.split("/"))).isDirectory() ? "dir" : "file"; } catch { return null; } }): WrongKind[] {
+  const dirs = new Set<string>(["agent", ...["tasks", "experiments", "ideas", "review"].map((d) => `agent/${d}`)]);
+  for (const f of files) { const parts = f.split("/"); for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/")); }
+  return [...[...dirs].sort().filter((rel) => kind(rel) === "file").map((path) => ({ path, want: "folder" as const })), ...(files.includes("CLAUDE.md") && kind("CLAUDE.md") === "dir" ? [{ path: "CLAUDE.md", want: "file" as const }] : [])];
+}
+/** The same for a project that is to be brought in: in the folder, and in its last commit, as with other changes waiting it is the commit that is set up. */
+export async function stampBlocked(pb: string, dir: string): Promise<WrongKind[]> {
+  let files: string[]; try { files = templateFiles(join(pb, "templates", "project")); } catch { return []; } const here = wrongKinds(files, dir);
+  const saved = existsSync(join(dir, ".git")) ? await git(dir, "ls-tree", "-r", "-t", "-z", "HEAD") : null, was = new Map((saved?.code === 0 ? saved.out.split("\0") : []).filter(Boolean).map((l) => { const [head, path] = l.split("\t"); return [path, head.includes(" tree ") ? "dir" : "file"] as const; }));
+  return [...here, ...wrongKinds(files, dir, (rel) => was.get(rel) ?? null).filter((x) => !here.some((h) => h.path === x.path))];
+}
+
 /** What the playbook's bin/new-project does, on every system: agent/{tasks,experiments,ideas,review}; every file
  *  of templates/project/ written where nothing exists yet, {{PLAYBOOK}} → the playbook's path, {{TODAY}} → the
  *  date; `git init` unless asked not to (with the guardrails unless `guard` says no: D134), already a repo, or git is not installed (then a plain folder). */
-export function stamp(pb: string, dir: string, withGit: boolean, adopt = false, guard = true): { ok: boolean; out: string; gitMissing?: boolean; linkOut?: string; wrongKind?: { path: string; want: "folder" | "file" }; failAt?: { path: string; code: string } } {
+export function stamp(pb: string, dir: string, withGit: boolean, adopt = false, guard = true): { ok: boolean; out: string; gitMissing?: boolean; linkOut?: string; wrongKind?: WrongKind; failAt?: { path: string; code: string } } {
   const tpl = join(pb, "templates", "project");
   if (!existsSync(tpl)) return { ok: false, out: `new-project: templates missing at ${tpl}` };
   if (adopt && !existsSync(dir)) return { ok: false, out: `new-project: --adopt needs an existing folder: ${dir}` };
@@ -476,8 +508,7 @@ export function stamp(pb: string, dir: string, withGit: boolean, adopt = false, 
   const fs = require("node:fs");
   const out: string[] = [];
   try {
-    const files = (fs.readdirSync(tpl, { recursive: true }) as string[]).map(String).filter((f) => fs.statSync(join(tpl, f)).isFile())
-      .map((f) => f.split(sep).join("/")).sort((a, b) => (Buffer.compare(Buffer.from(join(tpl, a)), Buffer.from(join(tpl, b))))); // = sort -z of full paths
+    const files = templateFiles(tpl).sort((a, b) => (Buffer.compare(Buffer.from(join(tpl, a)), Buffer.from(join(tpl, b))))); // = sort -z of full paths
     // contract step 10, before anything is written
     for (const rel of [...["tasks", "experiments", "ideas", "review"].map((d) => `agent/${d}`), ...files]) {
       const via = leavesFolder(dir, rel);
@@ -485,11 +516,8 @@ export function stamp(pb: string, dir: string, withGit: boolean, adopt = false, 
     }
     // QJ-08: a file where the stamp needs a folder (`agent`, `agent/tasks`, …), or a folder named CLAUDE.md: refused before
     // anything is written, with the path (the caller says it in plain words)
-    const kind = (rel: string) => { try { return fs.statSync(join(dir, ...rel.split("/"))).isDirectory() ? "dir" : "file"; } catch { return null; } };
-    const dirs = new Set<string>(["agent", ...["tasks", "experiments", "ideas", "review"].map((d) => `agent/${d}`)]);
-    for (const f of files) { const parts = f.split("/"); for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/")); }
-    for (const rel of [...dirs].sort()) if (kind(rel) === "file") return { ok: false, out: `new-project: ${rel} is a file where a folder is needed; nothing written`, wrongKind: { path: rel, want: "folder" } };
-    if (adopt && files.includes("CLAUDE.md") && kind("CLAUDE.md") === "dir") return { ok: false, out: "new-project: CLAUDE.md is a folder where a file is needed; nothing written", wrongKind: { path: "CLAUDE.md", want: "file" } };
+    const [wk] = wrongKinds(files, dir).filter((x) => adopt || x.want === "folder");
+    if (wk) return { ok: false, out: `new-project: ${wk.path} is a ${wk.want === "folder" ? "file where a folder" : "folder where a file"} is needed; nothing written`, wrongKind: wk };
     // contract step 7 (adopt; after APAD's own refusals above, which name the path in plain words): a project already set up goes to the playbook's bin/update-project, the one owner of the
     // block merge for it (it takes no choice: a line the user edited stays theirs); its output and exit code are the run's
     const upd = join(pb, "bin", "update-project");

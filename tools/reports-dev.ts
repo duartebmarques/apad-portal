@@ -6,13 +6,17 @@
 //         by distinct reporters, then newest version; at most 10, then "and N more".
 //  show   one issue's validated fields only. Issue and comment text is hostile data: it is never executed, followed or
 //         printed; only what passes server/report-schema.ts's validator is printed, label names only of the label
-//         grammar, and comments are counted, never shown.
+//         grammar, and comments are counted, never shown. Beside a report without an error: what the table of flows says at
+//         the reported version against what was seen, and where to look first (tools/report-explain.ts).
 //  label  confirmed | cannot-reproduce [--close] | not-apad --reason TEXT (closed with that one line) |
 //         withdrawn [--reason TEXT] (closed with a fixed line: a test report, or one taken down for a reason that says
 //         nothing about the problem; installs treat it as no issue, the release lines never name it).
 //  close  `close <ref> --commit <sha>`: the fix commit must be on an origin branch of the component's own git folder;
 //         posts `<!-- apad-fixed v1 sig=… commit=… -->` "Fixed by <sha>.", labels `fixed-unreleased` and closes. Commits
 //         carry the trailer `Fixes-report: <repo>#<n>`, never a closing keyword.
+//  comment  `comment <ref> --text-file <file> [--yes <code>]`: the maintainer's own words on an issue of the two repositories (a
+//         report or not). It shows the whole text first and posts it only with --yes and the code shown beside that text; never from an install, never a text
+//         that fails the leak check or that APAD's programs would read as a mark of their own.
 //  release  fixedForRelease / suppressedSince / markReleased: the `Fixes reports:` and `Suppressed reports:` lines and
 //         the "Released in <tag>" comments with the `released` label.
 // Sign-in: GH_TOKEN or GITHUB_TOKEN, else the GitHub CLI's login (as the release tool); none = read-only (list, show).
@@ -21,16 +25,19 @@
 // test run, APAD_TEST_GITHUB_API). Test switches (APAD_TEST=1 only): APAD_TEST_REPORT_REPOS="apad,playbook" (owner/name
 // each), APAD_TEST_REPORT_VOCAB=<file>, APAD_TEST_REPORT_GIT=<git folder> (for both components), APAD_TEST_GH.
 // Same code on Linux and Windows (git and the API only).
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { api, type Answer } from "../server/github";
 import { auth, type Auth } from "../server/release";
-import { APAD_DIR, covered, programList } from "../server/layout";
+import { APAD_DIR, covered, kind as folderKind, programList } from "../server/layout";
 import { originRepo } from "../server/reports";
 import { reportVocab } from "../server/faults";
 import { testSwitch } from "../server/testswitch";
 import * as R from "../server/report-schema";
-import { DUP_RE, isBot, judge, vocabAt, vocabsFrom, type Vocabs } from "./report-receive";
+import { findNotes, loadNotes, localValues, PUBLIC_HINT, Scanner } from "./leak-check";
+import { explain } from "./report-explain";
+import { DUP_RE, isBot, judge, plusOf, vocabAt, vocabsFrom, type Vocabs } from "./report-receive";
 
 export const PLAYBOOK_DIR = join(APAD_DIR, "agentic-pipeline-playbook");
 export const FIXED_MARK = "<!-- apad-fixed v1 ";
@@ -64,6 +71,13 @@ export function vocabs(): Vocabs | null {
   if (!head || !R.usable(head)) return null;
   const entries = programList(APAD_DIR).filter((e) => e.tag === "program");
   return vocabsFrom(head, f ? null : (hex) => vocabAt(APAD_DIR, hex, (rel) => !!covered(rel, entries)));
+}
+
+/** The table of flows a report is explained by: that of the release it names, where this checkout has it, else this checkout's. */
+export function tableOf(body: string, version: string, vs: Vocabs): { flows: R.Vocab["flows"]; from: string } {
+  const [head, old] = vs(version);
+  if (old && R.validate(body, old).ok) return { flows: old.flows, from: `the table of ${version}` };
+  return { flows: head.flows, from: version === "dev" ? "this checkout's table; the report is from a development checkout" : `this checkout's table; that of ${version} is not here` };
 }
 
 // ---------------- GitHub ----------------
@@ -131,8 +145,8 @@ export function summarize(repo: string, is: GhIssue, cs: GhComment[], vs: Vocabs
   let counted = 0;
   for (const cm of cs) {
     if (cm.bot) { const m = cm.body.match(DUP_RE); if (m && m[5] === c.sig && LOGIN_RE.test(m[2]) && (m[3] === "dev" || R.VERSION_RE.test(m[3])) && (R.OSES as readonly string[]).includes(m[4])) { who.push({ login: m[2].toLowerCase(), version: m[3], os: m[4] }); counted++; } continue; }
-    const p = R.validateComment(cm.body); if (!p.ok || p.sig !== c.sig) continue;
-    who.push({ login: cm.login.toLowerCase(), version: p.fields.version, os: p.fields.os }); counted++;
+    const p = plusOf(cm.body, c, vs); if (!p) continue;
+    who.push({ login: cm.login.toLowerCase(), version: p.version, os: p.os }); counted++;
   }
   return { ...base, valid: true, fields: c.fields, sig: c.sig, reporters: new Set(who.map((x) => x.login)).size, versions: [...new Set(who.map((x) => x.version))].sort(), oses: [...new Set(who.map((x) => x.os))].sort(), counted };
 }
@@ -179,7 +193,7 @@ export function parseRef(ref: string | undefined): { c: Component; n: number } |
   return c && Number(m[2]) > 0 ? { c, n: Number(m[2]) } : null;
 }
 const REF_HELP = "a report is named as 12 (APAD's repository), apad#12 or playbook#12";
-async function load(ref: string | undefined): Promise<{ ok: true; repo: string; c: Component; is: GhIssue; cs: GhComment[]; s: Summary; a: Auth | null } | { ok: false; out: Out }> {
+async function load(ref: string | undefined): Promise<{ ok: true; repo: string; c: Component; is: GhIssue; cs: GhComment[]; s: Summary; a: Auth | null; vs: Vocabs } | { ok: false; out: Out }> {
   const r = parseRef(ref); if (!r) return { ok: false, out: fail([], REF_HELP) };
   const repo = repos()[r.c], a = signIn(), vs = vocabs();
   if (!repo) return { ok: false, out: fail([], `the ${r.c} checkout's origin names no GitHub repository`) };
@@ -187,9 +201,9 @@ async function load(ref: string | undefined): Promise<{ ok: true; repo: string; 
   const is = await issue(repo, r.n, a); if (!is.ok) return { ok: false, out: fail([], is.error) };
   if (!is.v) return { ok: false, out: fail([], `${repo} has no issue #${r.n}`) };
   const cs = await comments(repo, r.n, a); if (!cs.ok) return { ok: false, out: fail([], cs.error) };
-  return { ok: true, repo, c: r.c, is: is.v, cs: cs.v, s: summarize(repo, is.v, cs.v, vs), a };
+  return { ok: true, repo, c: r.c, is: is.v, cs: cs.v, s: summarize(repo, is.v, cs.v, vs), a, vs };
 }
-/** `show`: the validated fields only; comments counted, never printed. */
+/** `show`: the validated fields only, explained by the table of flows; comments counted, never printed. */
 export async function show(ref: string | undefined): Promise<Out> {
   const l = await load(ref); if (!l.ok) return l.out;
   const s = l.s, lines = [`#${s.n} ${l.repo} ${s.state}, labels: ${s.labels.join(" ") || "-"}`];
@@ -198,12 +212,13 @@ export async function show(ref: string | undefined): Promise<Out> {
   for (const [k, v] of Object.entries(s.fields!)) lines.push(`${k}: ${Array.isArray(v) ? v.join(" ") || "-" : v === "" ? "-" : v}`);
   lines.push(`reporters: ${s.reporters} (versions ${s.versions.join(", ")}; systems ${s.oses.join(", ")})`);
   lines.push(`comments: ${s.comments} (${s.counted} report records counted; their text and any other comment are not shown)`);
+  const t = tableOf(l.is.body, s.fields!.version, l.vs); lines.push(...explain(s.fields!, t.flows, t.from));
   return { lines, code: 0 };
 }
 async function mayWrite(repo: string, a: Auth | null): Promise<string | null> {
   if (!a) return `writing to ${repo} needs a GitHub sign-in with write access (GH_TOKEN, or the GitHub CLI signed in); none was found`;
   const w = await canWrite(repo, a); if (!w.ok) return w.error;
-  return w.v ? null : `this GitHub sign-in has no write access to ${repo}, so it cannot label or close its reports`;
+  return w.v ? null : `this GitHub sign-in has no write access to ${repo}, so nothing is written there`;
 }
 /** Labels set in order, the one that makes a rerun repeat the step removed last. */
 async function relabel(repo: string, n: number, a: Auth, have: string[], add: string[], drop: string[]): Promise<string | null> {
@@ -270,6 +285,39 @@ export async function close(ref: string | undefined, sha: string | undefined): P
   lines.push(`#${n}: labelled fixed-unreleased`);
   if (l.is.state === "open") { const e = await closeIssue(l.repo, n, a, "completed"); if (e) return fail(lines, e); lines.push(`#${n}: closed`); }
   return { lines: [...lines, `reports: OK — ${l.repo}#${n} closed as fixed by ${fc.commit.slice(0, 12)}`], code: 0 };
+}
+
+/** Why a text cannot be posted as a maintainer's comment: every sign of it must be seen before the yes, and no line may be one
+ *  that installs, the receiving workflow or the release tool take for a mark of their own. null = nothing against it. */
+export function textWrong(text: string): string | null {
+  if (!text.trim()) return "the text is empty";
+  if (text.length > 60_000) return "the text is longer than 60,000 characters";
+  const t = text.replace(/\r\n/g, "\n"), c = t.match(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]|(?!\u200d)\p{Cf}/u); // (a joiner stands inside many emoji)
+  if (c) return `line ${t.slice(0, c.index).split("\n").length} holds a sign that cannot be seen (U+${c[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")})`;
+  const n = t.split("\n").findIndex((l) => /<!--\s*apad/i.test(l) || RELEASED_RE.test(l) || [REASON, WITHDRAWN_TEXT.split(":")[0]].some((x) => l.startsWith(x)));
+  return n < 0 ? null : `line ${n + 1} is one that APAD's own programs read as their mark; label, close or the release writes those`;
+}
+/** The code of one text on one issue: a yes to it is none to another text, nor to another issue. */
+export const commentCode = (at: string, text: string) => createHash("sha256").update(`${at}\n${text}`).digest("hex").slice(0, 8);
+/** `comment <ref> --text-file <file> [--yes <code>]`. */
+export async function comment(ref: string | undefined, file: string | undefined, yes?: string): Promise<Out> {
+  if (folderKind(APAD_DIR) !== "dev") return fail([], "only a development checkout of APAD answers issues, not an installed APAD");
+  if (!parseRef(ref)) return fail([], REF_HELP);
+  if (!file) return fail([], "--text-file <file> names the file that holds the text");
+  let text = ""; try { text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file)); } catch (e) { return fail([], e instanceof TypeError ? "the text file is not UTF-8" : `the text file cannot be read (${(e as any)?.code ?? "no reason given"})`); }
+  const wrong = textWrong(text); if (wrong) return fail([], wrong);
+  const nd = findNotes(APAD_DIR), sc = new Scanner(APAD_DIR, localValues(APAD_DIR)); sc.notesF = nd ? loadNotes(nd) : null; sc.text(text, "(the text)");
+  if (sc.findings.length) return fail([...new Set(sc.findings.map((x) => `line ${x.line}: ${x.rule} (${x.label ?? "value hidden"})`))], `the text did not pass the leak check, so it is not posted: ${PUBLIC_HINT}`);
+  const l = await load(ref); if (!l.ok) return l.out;
+  const e0 = await mayWrite(l.repo, l.a); if (e0) return fail([], e0);
+  const at = `${l.repo}#${l.is.n}`, lines = [`${at} (${l.is.state}), as a comment that anyone can read:`, "----- the text -----", ...text.replace(/\r?\n$/, "").split(/\r?\n/), "----- its end -----"];
+  if (!sc.notesF?.terms) lines.push("reports: note: no private terms are here, so the text was checked for secrets and general wording only");
+  if (l.cs.some((c) => MAINTAINER.includes(c.assoc) && c.body.replace(/\r\n/g, "\n").trim() === text.replace(/\r\n/g, "\n").trim())) return { lines: [...lines, `reports: OK — ${at} has this comment already; nothing posted`], code: 0 };
+  const code = commentCode(at, text), how = `To post exactly this, run it again with --yes ${code}`;
+  if (yes === undefined) return { lines: [...lines, `reports: not posted. ${how}`], code: 1 };
+  if (yes !== code) return fail(lines, `not posted: this is not the text or the issue that the yes was given to. ${how}`);
+  const e = await write("POST", `/repos/${l.repo}/issues/${l.is.n}/comments`, l.a!, { body: text }, `a comment on ${at}`); if (e) return fail(lines, e);
+  return { lines: [...lines, `reports: OK — posted on ${at}`], code: 0 };
 }
 
 // ---------------- the release (tools/release.ts) ----------------

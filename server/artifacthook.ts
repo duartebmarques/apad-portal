@@ -12,6 +12,7 @@ import { readHook } from "./artifacts";
 import { limit, testSwitch } from "./testswitch";
 import { writeAtomic } from "./atomic";
 import { hookFault, hookTestFault } from "./hookfault";
+import { hookFlow } from "./hookmark";
 
 const WAIT_MS = Number(testSwitch("APAD_TEST_ARTIFACT_WAIT_MS")) || limit(20_000);
 const STILL = "APAD is still making its copy of this artifact. Once made it is listed in the APAD portal (APAD menu → Published pages), with its link to your private GitHub repository.";
@@ -29,22 +30,23 @@ const drop = (base: string) => { for (const x of ["ans", "ack"]) try { rmSync(`$
 const root = resolve(import.meta.dir, ".."), ps = join(root, "PERSONAL", "state");
 const usageDir = process.env.APAD_USAGE_DIR || join(!existsSync(ps) && existsSync(join(root, "state")) ? join(root, "state") : ps, "usage");
 const id = process.argv[2] ?? "";
+const handFlow = hookFlow("hook-artifact", usageDir, id);
 try {
   let raw = ""; try { raw = await new Response(Bun.stdin.stream()).text(); } catch {}
   if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) say("");
   hookTestFault();
   let h: unknown = null; try { h = JSON.parse(raw); } catch {}
   if (!readHook(h)) say("");
-  const dir = join(usageDir, `${id}.artifacts`);
+  handFlow.step("hand-over"); const dir = join(usageDir, `${id}.artifacts`);
   const base = join(dir, `${Date.now()}-${process.pid}`);
   try { mkdirSync(dir, { recursive: true, mode: 0o700 }); writeAtomic(`${base}.req.json`, raw); } catch (e) { hookFault(usageDir, id, e); say(LOST); }
-  const end = Date.now() + WAIT_MS;
+  handFlow.step("wait"); const end = Date.now() + WAIT_MS;
   while (Date.now() < end) {
     const t = textOf(`${base}.ans.json`);
     if (t !== null) { drop(base); say(t); }
     await Bun.sleep(200);
   }
-  const ack = textOf(`${base}.ack.json`); // the server picked it up and recorded it here; GitHub is slow
+  handFlow.step("answer"); const ack = textOf(`${base}.ack.json`); // the server picked it up and recorded it here; GitHub is slow
   drop(base);
   say(ack || STILL);
 } catch (e) { hookFault(usageDir, id, e); say(""); } // D123 G3: recorded, and the tool call never fails

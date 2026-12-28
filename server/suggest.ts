@@ -79,12 +79,12 @@ export function loadSent(state: string): { url: string; at: number } | null { tr
 function saveSent(state: string, v: { url: string; at: number }) { mkdirSync(state, { recursive: true }); writeAtomic(sentFile(state), JSON.stringify(v)); }
 
 /** Fork (once), push the local commits to the fork's suggestion branch, open the pull request or update the open one. */
-export async function send(pb: string, a: Auth | null, state: string, text: { title: string; body: string; head?: string }): Promise<{ ok: true; url: string; updated: boolean } | { ok: false; why: string }> {
+export async function send(pb: string, a: Auth | null, state: string, text: { title: string; body: string; head?: string }): Promise<{ ok: true; url: string; updated: boolean } | { ok: false; why: string; /** the Playbook sync saves them with the user */ sync?: true }> {
   if (!a) return { ok: false, why: "Sending a suggestion needs a GitHub sign-in: enter a GitHub token in APAD menu → Sign-in & secrets." };
   const up = await upstreamOf(pb); if (!up) return { ok: false, why: "The playbook's own version is not on GitHub, so there is nowhere to send a suggestion." };
   const title = String(text.title ?? "").trim().slice(0, 200), body = String(text.body ?? "").trim().slice(0, 20000);
   if (!title) return { ok: false, why: "Give the suggestion a title." };
-  if ((await g(pb, ["status", "--porcelain"])).out.trim()) return { ok: false, why: "The playbook has unsaved changes. Save them first (a playbook session does it), then send." };
+  if ((await g(pb, ["status", "--porcelain"])).out.trim()) return { ok: false, why: "The playbook has unsaved changes. They have to be saved first, then they can be sent.", sync: true };
   if (!Number((await g(pb, ["rev-list", "--count", "@{u}..HEAD"])).out.trim())) return { ok: false, why: "There are no changes saved here but not shared yet to suggest." };
   const head = (await g(pb, ["rev-parse", "HEAD"])).out.trim();
   if (text.head !== undefined && text.head !== head) return { ok: false, why: "The playbook's changes changed since this list was shown. Close and open the dialog again to see what would go." }; // only what the user saw

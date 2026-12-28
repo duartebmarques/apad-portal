@@ -1,0 +1,31 @@
+[report] playbook user-report: wrong-result in playbook (v1-a0ee4123e99e)
+<!-- apad-report v2 -->
+<!-- apad-sig: v1-a0ee4123e99e -->
+**APAD problem report** (sent by APAD with the user's consent)
+| field | value |
+|---|---|
+| component | playbook |
+| kind | user-report |
+| version | v2026.12.07-f07f3d5 |
+| prerelease | no |
+| os | linux |
+| arch | x64 |
+| bun | 1.4.5 |
+| claudeCode | 2.1.325 |
+| sign | - |
+| part | playbook |
+| what | wrong-result |
+| flow | - |
+| steps | - |
+| wait | - |
+| open | - |
+| child | - |
+| processor | - |
+| memory | - |
+| lasted | - |
+| ended | - |
+| slept | - |
+| frames | - |
+| count | 1 |
+| sessions | 1 |
+| firstSeen | 0 |

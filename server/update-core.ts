@@ -21,6 +21,7 @@ import { inFolder, repoGuardSync } from "./gitsafe";
 import { fromError, noteFault, plainFault } from "./faults";
 import type { Journal } from "../tools/swap";
 import { limit, testSwitch } from "./testswitch";
+import { flow } from "./recorder";
 // the swapper's journal helpers, loaded on use: a server copied without tools/ still starts
 const SW = () => require("../tools/swap") as typeof import("../tools/swap");
 const upd = (dir: string) => join(dir, "PERSONAL", "update");
@@ -195,7 +196,7 @@ export function apply(argv: string[], pid: number, dir = APAD_DIR, id?: string):
   if (!s.staged) return "There is no new version ready. Choose Update from a folder… first.";
   if (s.staged.id !== id) return id ? OTHER_STAGED : OLD_PAGE;
   const v = verify(dir); if (v) return v;
-  launch(dir, { ...base(argv, pid, dir), state: "swapping", kind: "update", version: s.staged.version, fromVersion: s.version ?? "unknown", stagedId: s.staged.id }, join(upd(dir), "staging", "tools", "swap.ts"));
+  const updateFlow = flow("update"); updateFlow.step("swap"); try { launch(dir, { ...base(argv, pid, dir), state: "swapping", kind: "update", version: s.staged.version, fromVersion: s.version ?? "unknown", stagedId: s.staged.id }, join(upd(dir), "staging", "tools", "swap.ts")); } finally { updateFlow.end(); }
   return null;
 }
 /** Undo last update: the previous files go back after this server stops. `id` = the update the user was asked about (its journal's time). */

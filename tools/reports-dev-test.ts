@@ -1,9 +1,10 @@
 // bun tools/reports-dev-test.ts [-v] — SPEC D123 (g, h): the development side of problem reports and the fix reaching
 // the reporter, headless, against the local stand-in GitHub only (tools/github-standin.ts; APAD_NO_FETCH is set).
 // Selftest phase `reports-dev`, both systems. One line per check.
-//  cli:      `./apad reports` (tools/reports-cli.ts) list / show / label / close, run as the developer runs it: unknown
+//  cli:      `./apad reports` (tools/reports-cli.ts) list / show / label / close / comment, run as the developer runs it: unknown
 //            arguments refused before any request; hostile issue text never printed; writes refused without a sign-in
 //            or without write access; close only with a commit on origin; the token only in the Authorization header.
+//  explain:  what show says beside a report without an error, by the table of flows (tools/report-explain.ts).
 //  release:  the release tool's lines (tools/reports-dev.ts): fixed reports whose fix is in the release, suppressed
 //            ones since the last release, "Released in <tag>" and the released label, the pre-release path (Q9).
 //  install:  the update check reads the machine lines of the newest release's notes (server/release.ts); What is new
@@ -12,14 +13,17 @@ import "./help";
 import { numbered } from "../server/report-schema";
 import { checker, testGit } from "./suite";
 import { CAP_MS, until } from "./wait";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tagAfter, githubStandIn } from "./github-standin";
 import { freshVocab } from "./report-fixture";
-import { build, parseVocab, type Input } from "../server/report-schema";
+import { build, parseVocab, type Input, type Seen } from "../server/report-schema";
 import { places } from "../server/faults";
-import { APAD_DIR, MANIFEST_NAME } from "../server/layout";
+import { FLOWS } from "../server/flows";
+import { NOT_YET } from "./flow-names";
+import { explain, markedBy } from "./report-explain";
+import { APAD_DIR, MANIFEST_NAME, programFiles } from "../server/layout";
 import { check as releaseCheck, plain, reportLines } from "../server/release";
 import { compose } from "./release-notes";
 import { quietNetSelf } from "../server/os";
@@ -98,6 +102,30 @@ try {
         && bad.code === 1 && /not a valid report/.test(bad.out) && !bad.out.includes("PWNED") && !bad.out.includes("touch") && none.code === 1 && /has no issue #999/.test(none.out) && pb.code === 0 && pb.out.includes(`signature: ${r4.sig}`) && pb.out.includes("os: windows"),
       JSON.stringify({ sh: sh.out, bad: bad.out, none: none.out, pb: pb.code }));
   }
+  { // show explains a report without an error by the table of flows
+    const seen = (kind: string, x: Seen, o: Partial<Input> = {}) => report(0, { kind, errorClass: undefined, frames: [], message: undefined, version: "dev", seen: x, ...o }), g = (step: string, times = 1, flow = "git-check") => ({ flow, step, times });
+    const round = Array.from({ length: 12 }, (_, k) => g(k % 2 ? "look" : "tell")), told = async (kind: string, x: Seen) => { const r = seen(kind, x), i = gh.issue(PBREPO, r.title, r.body, { labels: [] }), s = await cli(["show", `playbook#${i.number}`]), at = s.out.indexOf("what the table says"); return at > 0 && s.code === 0 ? s.out.slice(at) : `none: ${s.out}`; };
+    const loop = await told("stall", { sign: "loop-in-step", flow: "git-check", steps: [g("look"), g("compare")], lasted: 700_000, processor: 99, slept: true });
+    check("show, an endless loop: the flow with its purpose and file, the steps it should take and those it took, and to look first at the code of the step it stood in; that the computer slept before",
+      loop.includes("git-check: Sees whether a project is up to date with its git server (server/gitcheck.ts)") && loop.includes("expected: look > fetch > compare > tell, begun at most 200 times") && loop.includes("seen: look > compare; not among the last steps: fetch, tell") && /endless loop inside the step compare, for 10 to 60 minutes/.test(loop) && loop.includes('look first: server/gitcheck.ts, what runs from step("compare") to step("tell")') && /slept in the hour before/.test(loop), loop);
+    const rep = await told("repeat", { sign: "repeat", flow: "git-check", steps: round, lasted: 300_000 });
+    check("show, a flow that repeats: how often it may begin, the round it goes, who may begin it, and the steps it leaves out", rep.includes("seen: look > tell, again and again; not among the last steps: fetch, compare") && /more than 200 times in 10 minutes, nothing came of any/.test(rep) && /look first: who begins it: .*its own end that begins it again\)\. Then why nothing comes of it: it goes from look to tell without fetch and compare, so what look meets stops it/.test(rep), rep);
+    const wait = await told("wait", { sign: "waiting", flow: "git-check", steps: [g("look"), g("fetch"), g("received", 3, "request")], wait: { name: "git", state: "far-over" }, child: { name: "git", state: "gone" }, lasted: 4e6 });
+    check("show, a wait without end: what was waited for, its limit against the time seen, what became of the program, the step it stood at though other flows went on, and who marks such a wait",
+      /wait: git: limit 120 s .*more than 1200 s, for more than an hour, so the limit itself did not work/.test(wait) && /its program: git had ended already: APAD missed its end/.test(wait) && wait.includes("stood at the step fetch") && wait.includes('what runs from step("fetch") to step("compare")') && /look first: the one who marks this wait: run\(\) of server\/os\.ts.* Then server\/gitcheck\.ts/.test(wait), wait);
+    const lone = await told("wait", { sign: "waiting", steps: [g("look")], open: ["git-check"], wait: { name: "git", state: "over" }, child: { name: "git", state: "idle" } }), lost = await told("stall", { sign: "loop-in-step", steps: [g("look")], open: ["notes-round"] });
+    check("show, a wait or a loop that no flow is named with: the flows that were open or seen last, with their places", lone.includes('git-check at look (server/gitcheck.ts, what runs from flow("git-check") to step("fetch"))') && /still ran and did nothing/.test(lone) && lost.includes("git-check at look (server/gitcheck.ts), notes-round (server/notes-portal.ts)"), lone + lost);
+    const user = await told("user-report", { part: "notes", what: "stuck" }), err = await cli(["show", String(i1.number)]), first = (t: string) => /look first: \S/.test(t);
+    const rest: [string, Seen, Partial<Input>?][] = [["stall", { sign: "loop-over-steps", flow: "notes-round", steps: [g("open", 9, "notes-round"), g("sync", 9, "notes-round")] }], ["stall", { sign: "loop-over-steps" }], ["stall", { sign: "loop-in-step" }], ["stall", { sign: "busy" }, { frames: [`${join(APAD_DIR, "server", "main.ts")}:api`] }], ["wait", { sign: "waiting", wait: { name: "file-lock", state: "over" } }], ["repeat", { sign: "repeat", flow: "git-check" }], ["user-report", { part: "notes", what: "stuck", flow: "notes-round" }], ["user-report", { part: "other", what: "slow" }]];
+    const lines = rest.map(([k, x, o]) => explain(seen(k, x, o).fields, FLOWS, "x").join("\n"));
+    check("every other sign says where to look first, also with nothing but the sign known; a report with an error says nothing of flows", first(user) && user.includes("It hangs: nothing happens any more; part: Private notes") && lines.every(first) && lines.every((t) => !/undefined|null|NaN/.test(t)) && lines[0].includes('the loop around step("open") and step("sync")') && lines[3].includes("look first: server/main.ts:api") && !err.out.includes("what the table says"), lines.join("\n"));
+    const code = readdirSync(join(APAD_DIR, "server")).filter((n) => n.endsWith(".ts")).map((n) => readFileSync(join(APAD_DIR, "server", n), "utf8")).join("\n"), lost2 = [...FLOWS.waits.values()].filter((w) => w.limit && !NOT_YET.waits.includes(w.name)).filter((w) => { const m = markedBy(w.name), file = m.match(/server\/[a-z-]+\.ts/)?.[0]; return m.startsWith("a call of") || (file && !existsSync(join(APAD_DIR, file))) || !code.includes(`"${w.name}"`); });
+    check("each wait that is marked and has a limit names the place that marks it", !lost2.length, JSON.stringify(lost2));
+    // the table of the release a report comes from, not today's
+    const older = parseVocab(fresh.text.replace("look fetch compare tell | 200 |", "look compare tell | 60 |")), r = seen("repeat", { sign: "repeat", flow: "git-check", steps: [g("look", 9)] }, { version: "v2026.12.01-aaaaaaa" }), vs = (old: boolean) => (v: string | null) => (old && v === "v2026.12.01-aaaaaaa" ? [V, older] : [V]);
+    const D = await import("./reports-dev"), t = D.tableOf(r.body, r.fields.version, vs(true)), today = D.tableOf(r.body, r.fields.version, vs(false));
+    check("a report is explained by the table of the release it comes from; where that is not here, it says that it is today's", explain(r.fields, t.flows, t.from).join().includes("the table of v2026.12.01-aaaaaaa") && t.flows.flows.get("git-check")!.most === 60 && today.flows.flows.get("git-check")!.most === 200 && /that of v2026\.12\.01-aaaaaaa is not here/.test(today.from), JSON.stringify([t.from, today.from]));
+  }
   { // close: refusals, then the real thing
     const at = gh.seen.length;
     const noSign = await cli(["close", String(i2.number), "--commit", FIX]);
@@ -145,6 +173,26 @@ try {
     i7.labels.push("not-apad", "fixed-unreleased"); i7.comments.push({ body: `<!-- apad-fixed v1 sig=${r7.sig} commit=${FIX} -->\nFixed by ${FIX}.\n`, author_association: "OWNER", html_url: "w" } as any);
   }
   const D = await import("./reports-dev");
+  { // the maintainer's own words on an issue
+    const human = gh.issue(REPO, `It hangs ${HOSTILE}`, `HUMAN-BODY ${HOSTILE}`, { user: "ivy" }), n = String(human.number), file = join(base, "answer.md"), put = (t: string | Uint8Array) => { writeFileSync(file, t); return file; }, said = "# Thank you\n\nIt is fixed in the next release.\n";
+    const at = gh.seen.length, u = [await cli(["comment", n, "--text-file"], W), await cli(["comment", n, "--text", "x"], W), await cli(["comment", n, "--text-file", put(said), "--yess"], W), await cli(["comment", n, "--text-file", file, "--yes"], W), await cli(["comment"], W)], asked = gh.seen.length - at;
+    const looked = await cli(["comment", n, "--text-file", put(said)], W), none = writes(at).length;
+    check("comment: without --yes the whole text, where it would go and that anyone can read it are shown, and nothing is posted; nothing of the issue's own words; an unknown or incomplete argument asks GitHub nothing",
+      u.every((x) => x.code === 2) && asked === 0 && looked.code === 1 && none === 0 && looked.out.includes(said) && looked.out.includes(`${REPO}#${n} (open), as a comment that anyone can read`) && /not posted\. To post exactly this, run it again with --yes [0-9a-f]{8}$/m.test(looked.out) && !/PWNED|HUMAN-BODY|It hangs/.test(looked.out), looked.out);
+    const wrong: [string, string | Uint8Array, RegExp][] = [["empty", " \n", /is empty/], ["long", "a".repeat(60_001), /longer than/], ["not text", new Uint8Array([0xff, 0xfe, 65, 0]), /not UTF-8/], ["a hidden sign", "fine\nseen\u200bhidden", /line 2 holds a sign that cannot be seen \(U\+200B\)/], ["a screen's own signs", "a\u001b[2Kb", /U\+001B/], ["a line written over", "bad\rgood", /U\+000D/],
+      ["a secret", `see ghp_${"a1B2".repeat(9)}`, /leak check/], ["a session's address", `https://claude.ai/code/session_${"0aB1".repeat(6)}`, /leak check/], ["the mark of a fix", `ok\n<!-- apad-fixed v1 sig=${r1.sig} commit=${FIX} -->`, /line 2 is one that APAD's own programs read/], ["the release's line", "Released in v2026.12.20-1234567", /own programs read/], ["the line of a taken down report", "Withdrawn by the maintainers: x", /own programs read/]];
+    const at2 = gh.seen.length, w: string[] = []; for (const [what, t, re] of wrong) { const r = await cli(["comment", n, "--text-file", put(t), "--yes", "00000000"], W); if (r.code !== 1 || !re.test(r.out) || r.out.includes("a1B2")) w.push(`${what}: ${r.out}`); }
+    const gone = await cli(["comment", n, "--text-file", join(base, "nosuch.md"), "--yes", "00000000"], W);
+    check("comment: refused with --yes too, before GitHub is asked: a text that is empty, too long, not UTF-8 or not there, one with a sign that cannot be seen, one that fails the leak check, and one with a line that APAD's programs read as their own mark", !w.length && gone.code === 1 && /cannot be read \(ENOENT\)/.test(gone.out) && gh.seen.length === at2, w.join("\n") + gone.out);
+    put(said); const code = looked.out.match(/--yes ([0-9a-f]{8})/)?.[1] ?? ""; const no = [await cli(["comment", n, "--text-file", file, "--yes", code])]; gh.repo("test-owner", "apad-test", { private: false, permissions: { push: false } }); no.push(await cli(["comment", n, "--text-file", file, "--yes", code], W)); gh.repo("test-owner", "apad-test", { private: false, permissions: { push: true } });
+    const inst = join(base, "not-a-checkout"); for (const f of programFiles(APAD_DIR, "install")) { mkdirSync(dirname(join(inst, f)), { recursive: true }); cpSync(join(APAD_DIR, f), join(inst, f)); }
+    const from = Bun.spawn([process.execPath, join(inst, "tools", "reports-cli.ts"), "comment", n, "--text-file", file, "--yes", code], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...W } as any, windowsHide: true } as any), fromOut = await new Response(from.stdout).text(); await from.exited; rmSync(inst, { recursive: true, force: true });
+    check("comment: refused without a sign-in, without write access to the repository, and by an installed APAD, whoever is signed in", /needs a GitHub sign-in/.test(no[0].out) && /no write access/.test(no[1].out) && no.every((x) => x.code === 1) && from.exitCode === 1 && /only a development checkout of APAD answers issues/.test(fromOut) && !human.comments.length, JSON.stringify([no, fromOut]));
+    gh.setCommenter("test-owner", "OWNER"); const other = String(gh.issue(REPO, "Another", "x", { user: "ivy" }).number), at3 = gh.seen.length, stale = [await cli(["comment", n, "--text-file", put(said + "More.\n"), "--yes", code], W), await cli(["comment", other, "--text-file", put(said), "--yes", code], W)], kept = writes(at3).length;
+    check("comment: a yes to one text posts no changed text, and nothing on another issue; the text is shown again with its own code", stale.every((x) => x.code === 1 && /not the text or the issue that the yes was given to\. To post exactly this, run it again with --yes [0-9a-f]{8}/.test(x.out) && !x.out.includes(`--yes ${code}`)) && kept === 0 && !human.comments.length, JSON.stringify(stale));
+    const did = await cli(["comment", `apad#${n}`, "--text-file", file, "--yes", code], W), twice = await cli(["comment", n, "--text-file", file, "--yes", code], W);
+    check("comment --yes: exactly the text that was shown is posted, once; run again it says that it is there already", did.code === 0 && did.out.includes(said) && twice.code === 0 && /has this comment already; nothing posted/.test(twice.out) && human.comments.length === 1 && human.comments[0].body === said && human.state === "open" && !tokenElsewhere(), JSON.stringify([did, twice, human.comments]));
+  }
   { // the release's lines
     const a = { token: TOKEN, from: "settings" as const };
     // a report whose fixed comment is not a maintainer's, and one whose fix is not in the release

@@ -11,6 +11,8 @@
 //  - golden: the fixture faults of server/fixtures/reports/ give byte-exact titles and bodies;
 //  - the leak check's content rules (tools/leak-check.ts, with this computer's secret values and home folder) over every
 //    generated body;
+//  - the table of flows and waits (server/flows.ts) against the code (tools/flow-names.ts), and the reports without an error
+//    (format v2): only its names, sizes in steps, the same on the way out and back; planted names, values and rows refused;
 //  - the validator refuses a body with anything added or changed; a journal entry and its report share one signature.
 // One line per check; selftest phase `reports` reads them.
 import "./help";
@@ -21,6 +23,9 @@ import { join } from "node:path";
 import * as R from "../server/report-schema";
 import { FaultJournal, reportVocab, vocabCache } from "../server/faults";
 import { freshVocab } from "./report-fixture";
+import { FLOWS, parseFlows, TABLE, tableIn } from "../server/flows";
+import { LINK_BODY_MAX } from "../server/reports";
+import { drift, NOT_YET } from "./flow-names";
 import { homeForms, localValues, Scanner } from "./leak-check";
 import { APAD_DIR } from "../server/layout";
 import { quietNetSelf } from "../server/os";
@@ -38,6 +43,8 @@ const rnd = (n: number) => Math.floor(Math.random() * n);
 const letters = (n: number, set = "abcdefghijklmnopqrstuvwxyz") => Array.from({ length: n }, () => set[rnd(set.length)]).join("");
 function canary(): string { for (;;) { const c = "q" + letters(11); if (!lowWords.some((w) => w.includes(c))) return c; } }
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+/** what every made-up report without an error has */
+const SEEN: R.Input = { component: "apad", kind: "stall", version: "v2026.12.07-f07f3d5", prerelease: false, os: "linux", arch: "x64", bun: "1.4.5", claudeCode: "2.1.325", count: 3, sessions: 2, firstSeenDays: 1 };
 const alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 try {
@@ -119,7 +126,7 @@ try {
       const agent = round % 5 === 0;
       const where = agent ? [`${J("server", "main.ts")}`, "TE4", `${J("agentic-pipeline-playbook", "patterns", "testing-and-evidence.md")}`, projectPath, c[5], `CO${rnd(30)}`][rnd(6)] : undefined;
       const inp: R.Input = {
-        component: agent && rnd(2) ? "playbook" : "apad", kind: agent ? "agent-report" : R.KINDS.filter((k) => k !== "agent-report")[rnd(7)], defect: agent ? R.DEFECTS[rnd(5)] : undefined, where,
+        component: agent && rnd(2) ? "playbook" : "apad", kind: agent ? "agent-report" : R.KINDS.filter((k) => k !== "agent-report")[rnd(R.KINDS.length - 1)], defect: agent ? R.DEFECTS[rnd(5)] : undefined, where,
         version: rnd(10) ? "v2026.12.07-f07f3d5" : `v2026.12.07-${c[3].slice(0, 7)}`, prerelease: !!rnd(2), os: win ? "windows" : "linux", arch: rnd(2) ? "x64" : "arm64",
         bun: rnd(3) ? "1.4.5" : `1.4.5-${c[4]}`, claudeCode: rnd(3) ? "2.1.325" : `${c[5]} 2.1`, errorClass: [`${cap(c[6])}Error`, "TypeError", c[6], "ENOENT"][rnd(4)], errno: ["", "EACCES", c[7], "ENOSPC"][rnd(4)],
         frames, message, count: rnd(40), sessions: rnd(10), firstSeenDays: rnd(60),
@@ -206,9 +213,10 @@ try {
     const sigBad: string[] = [];
     for (const n of names) {
       const inp = JSON.parse(readFileSync(join(dir, n), "utf8")), pl: R.Places = { apadDir: inp.apadDir, playbookDir: inp.playbookDir, text: REAL.text }, i = inp.input;
+      if (R.isSeen(i.kind) && i.kind !== "user-report") continue; // (nothing records those yet)
       const agent = i.kind === "agent-report", jd = join(base, `sig-${n}`);
       const jr = new FaultJournal(jd, pl, FRESH.golden), sig = jr.add({ v: 1, source: agent ? "agent" : "server", kind: i.kind, errorClass: i.errorClass ?? "", errno: i.errno ?? "", message: i.message ?? "", frames: i.frames ?? [], where: i.where ?? "", time: Date.now(),
-        ...(agent ? { component: i.component, defect: i.defect } : {}) }, "r1");
+        ...(agent ? { component: i.component, defect: i.defect } : {}), ...(i.kind === "user-report" ? { seen: i.seen } : {}) }, "r1");
       const want = R.build(i, FRESH.golden, pl).sig;
       if (sig !== want) sigBad.push(`${n}: journal ${sig}, report ${want}`);
     }
@@ -248,6 +256,62 @@ try {
     const sig = j.add({ v: 1, source: "server", kind: "exception", errorClass: "TypeError", errno: "", message: `undefined is not an object (evaluating '${word}.x')`, frames: [`${join(APAD_DIR, "server", "main.ts")}:api`], where: "", time: Date.now() }, "run-1");
     const e = j.entry(sig)!, rep = R.build({ ...inp, errorClass: e.errorClass, frames: e.frames, message: e.message }, V, REAL);
     check("a journal entry and the report built from it carry one signature; the journal keeps only the allow-listed message", rep.sig === sig && !e.message.includes(word), `${sig} ${rep.sig} ${e.message}`);
+  }
+  { // the table of flows, and the code
+    const src = FRESH.src.apad, code = Object.fromEntries(src.files.filter((f) => /^server\/.*\.ts$/.test(f) && f !== "server/selftest.ts").map((f) => [f, src.read(f) ?? ""])), now = drift(FLOWS, code);
+    check(`the names of flows and waits in the code and in their table (server/flows.ts) are the same: ${FLOWS.flows.size} flows, ${FLOWS.waits.size} waits, ${NOT_YET.flows.length + NOT_YET.waits.length} not marked yet`, !now.length && FLOWS.flows.size > 30, now.slice(0, 5).join(" | "));
+    const late = { flows: ["gates"], waits: [] }, bare = { ...code, "server/projectgate.ts": "" } /* as if that flow had no marks */, use = (t: string) => ({ ...bare, "server/x.ts": t }), timer = (t: string) => ({ ...code, "server/main.ts": `${code["server/main.ts"]}\n${t}` }), whole = `const f = flow("gates"); f.step("look"); f.step("install"); f.end("done");`;
+    const got = [drift(FLOWS, use(whole)), drift(FLOWS, use(whole), late), drift(FLOWS, use(`every("nosuch", 5, x);`), late), drift(FLOWS, use(`${whole} f.step("elsewhere");`)), drift(FLOWS, use(`const f = flow("gates"); f.step("look");`)), drift(FLOWS, use(`await waiting("nosuch");`), late), drift(FLOWS, bare), drift(FLOWS, use(`x.flow("nosuch"); say('flow("nosuch")');`), late),
+      drift(FLOWS, use(`every("gates", a || 5, async (g) => { g.step("look"); g?.step("install"); });`)), drift(FLOWS, timer(`setInterval(() => x(), 5);`)), drift(FLOWS, timer(`setInterval(/* flow: nosuch */ () => x(), 5);`)), drift(FLOWS, timer(`setInterval(/* flow: gates */ () => x(), 5);`))].map((x) => x.join(" | "));
+    check("a name used that the table does not have, a step its flow does not have, a name or a step nothing uses, one still listed as not marked, and a timer of the server that names none are each named; a flow marked whole is not",
+      got[0] === "" && /NOT_YET still lists the flow gates/.test(got[1]) && /server\/x\.ts:1: the flow nosuch is not/.test(got[2]) && /no step elsewhere/.test(got[3]) && /step gates:install .* nothing uses/.test(got[4]) && /wait nosuch is not/.test(got[5]) && /flow gates is in the table and nothing uses it/.test(got[6]) && got[7] === "" && got[8] === "" && /this timer has no name/.test(got[9]) && /flow nosuch is not in the table/.test(got[10]) && got[11] === "", JSON.stringify(got));
+    const past = [`import { spawnSync } from "bun";`, `import { file, sleepSync as nap } from 'bun';`, `import { spawnSync } from "node:child_process";`, `const { sleepSync } = Bun;`, `Atomics.wait(a, 0, 0, 5);`].map((t) => drift(FLOWS, { ...code, "server/x.ts": t }).join()), fine = drift(FLOWS, { ...code, "server/x.ts": `import { spawn } from "bun"; Bun.spawnSync(["git"]); Bun.sleepSync(5);` });
+    check("a standing still that would pass the recorder by is refused: an import or a copy of spawnSync or sleepSync, an Atomics.wait of its own", past.every((x) => /server\/x\.ts:1: use /.test(x)) && !fine.length, JSON.stringify([past, fine]));
+    const named = [...["part", "what", "flow", "wait"].flatMap((k) => [...FLOWS[`${k}s` as "parts" | "whats" | "flows" | "waits"].keys()].map((n) => `${k} ${n}`))], lines = tableIn(`export const TABLE = \`${TABLE}\`;\n`);
+    check("every part, kind of trouble, flow and wait has short words for the page, and none of them is in the vocabulary, whose lines are the table's without them", named.every((n) => FLOWS.short.get(n)) && FLOWS.short.size === named.length && parseFlows(lines, true).short.size === 0 && lines.every((l) => l.split("|").length === ({ part: 3, what: 3, flow: 7, wait: 4 } as Record<string, number>)[l.split(" ")[0]] && TABLE.includes(l)) && V.flows.short.size === 0, named.filter((n) => !FLOWS.short.get(n)).join());
+    const broken = ["flow | x | nopart | a | 1 | p | f", "flow | x | page | a a | 1 | p | f", "flow | X | page | a | 1 | p | f", "flow | x | page | a | many | p | f", "wait | git | 5", "part | page | again", "thing | x | y"].filter((l) => { try { parseFlows(["part | page | p", l], true); return true; } catch { return false; } });
+    check("a line of the table that is not whole or names something twice is refused here, and left out of another release's table", !broken.length && parseFlows(["part | page | p", "flow | X | page | a | 1 | p | f", "wait | git | 5 | git"]).waits.size === 1, broken.join(" | "));
+    const old = R.parseVocab(FRESH.text.replace(/\[flows\]\n(?:.* \| .*\n)+/, ""));
+    check("the vocabulary carries the table as its section [flows], read from the release's own file; the vocabulary of a release before it has none and takes no report of the new format",
+      JSON.stringify(V.sections.get("flows")) === JSON.stringify(tableIn(`export const TABLE = \`${TABLE}\`;\n`)) && V.flows.flows.size === FLOWS.flows.size && tableIn("no table").length === 0 && old.flows.flows.size === 0 && old.files.size === V.files.size
+      && !R.validate(R.build({ ...SEEN, kind: "user-report", seen: { part: "notes", what: "stuck", flow: "notes-round" } }, V, REAL).body, old).ok);
+  }
+  { // format v2
+    const steps = (n: number) => Array.from({ length: n }, () => ({ flow: "notes-round", step: "sync", times: 9 })), loop: R.Input = { ...SEEN, kind: "stall", seen: { sign: "loop-in-step", flow: "notes-round", steps: [{ flow: "usage", step: "look", times: 1 }, { flow: "notes-round", step: "sync", times: 300 }], open: ["usage"], wait: { name: "git", state: "over" }, child: { name: "git", state: "idle" }, processor: 97, memory: 0.2, lasted: 1000, ended: "by-itself", slept: true } };
+    const ok = R.build(loop, V, REAL), f = R.validate(ok.body, V), tamper = (a: string, b: string) => { const t = ok.body.replace(a, b); if (t === ok.body) throw new Error(`nothing changed: ${a}`); return t; }, w = canary();
+    const variants: [string, string][] = [["an unknown flow", tamper("| flow | notes-round |", "| flow | notes-secret |")], ["an unknown step", tamper("notes-round:sync x20+", "notes-round:walk x20+")], ["a step of another flow", tamper("notes-round:sync x20+", "notes-round:tell x20+")], ["an unknown step before the last", tamper("usage:look x1", `usage:${w} x1`)], ["an exact count of a step", tamper("usage:look x1", "usage:look x7")], ["a planted word as a flow", tamper("| open | usage |", `| open | ${w} |`)],
+      ["an extra row", tamper("| count |", `| note | ${w} |\n| count |`)], ["a row left out", tamper("| slept | yes |\n", "")], ["two rows swapped", tamper("| ended | by-itself |\n| slept | yes |", "| slept | yes |\n| ended | by-itself |")], ["an exact number", tamper("| processor | 90+ |", "| processor | 97 |")], ["an exact time", tamper("| lasted | <2m |", "| lasted | 1000 |")], ["a memory outside the steps", tamper("| memory | <0.5 |", "| memory | 0.2 |")],
+      ["a program that is not in the list", tamper("| child | git idle |", `| child | ${w} idle |`)], ["a third word at the wait", tamper("| wait | git over |", `| wait | git over ${w} |`)], ["a sign of another kind", tamper("| sign | loop-in-step |", "| sign | waiting |")], ["the first line of v1", tamper("report v2", "report v1")], ["the part of another flow", tamper("| part | notes |", "| part | usage |")], ["frames where nothing was busy", tamper("| frames | - |", "| frames | `server/main.ts:api` |")],
+      ["the kind of trouble only a user names", tamper("| what | - |", "| what | stuck |")], ["the flow among the other open ones", tamper("| open | usage |", "| open | notes-round |")], ["thirteen steps", tamper("| steps | usage:look x1, notes-round:sync x20+ |", `| steps | ${Array(13).fill("notes-round:sync x6-20").join(", ")} |`)], ["another signature", tamper(ok.sig, "v1-000000000000")], ["the playbook's", tamper("| component | apad |", "| component | playbook |")]];
+    const taken = variants.filter(([, b]) => R.validate(b, V).ok).map(([n]) => n), v1 = R.build({ ...SEEN, kind: "exception", errorClass: "TypeError", frames: [], message: "" }, V, REAL);
+    check(`format v2: a body as built is taken, also with CRLF; one changed in any of ${variants.length} ways is refused (a name, a step, a value or a row that is not the table's), and so is an old kind under the new first line`, f.ok && R.validate(ok.body.replace(/\n/g, "\r\n"), V).ok && R.validTitle(ok.title, f.ok ? f.fields : {} as any) && !taken.length && R.validate(v1.body, V).ok && !R.validate(v1.body.replace("report v1", "report v2"), V).ok, taken.join(", ") || JSON.stringify(f));
+    const T = (o: Partial<R.Input>, seen: R.Seen) => { try { R.build({ ...SEEN, ...o, seen }, V, REAL); return true; } catch { return false; } };
+    const no = { "a repeat without its flow": T({ kind: "repeat" }, { sign: "repeat" }), "a loop whose last step is another's": T({ kind: "stall" }, { sign: "loop-in-step", flow: "usage", steps: steps(2) }), "a wait within its limit": T({ kind: "wait" }, { sign: "waiting", wait: { name: "git", state: "within" } }), "a wait without a limit, over it": T({ kind: "wait" }, { sign: "waiting", wait: { name: "user", state: "over" } }),
+      "a user's report without a part": T({ kind: "user-report" }, { what: "stuck" }), "with a flow of another part": T({ kind: "user-report" }, { part: "usage", what: "stuck", flow: "notes-round" }), "about the playbook as APAD's": T({ kind: "user-report" }, { part: "playbook", what: "stuck" }), "with a word": T({ kind: "user-report" }, { part: "notes", what: w }), "a stall without a sign": T({ kind: "stall" }, {}) };
+    check("format v2: what does not fit together is not built", Object.values(no).every((x) => !x) && T({ kind: "stall" }, { sign: "loop-in-step", steps: steps(2) }) && T({ kind: "wait" }, { sign: "waiting", wait: { name: "git", state: "over" } }) && T({ kind: "user-report", component: "playbook" }, { part: "playbook", what: "stuck" }), JSON.stringify(no));
+    const sig = (what: R.Seen, o: Partial<R.Input> = {}) => R.build({ ...SEEN, kind: "stall", ...o, seen: { ...loop.seen, ...what } }, V, REAL).sig;
+    check("format v2: the signature is the same however long, busy or large it was and whatever ran before; another step, sign or flow is another one", [sig({ lasted: 9e9, processor: 55, memory: 9, slept: false, ended: "restarted" }), sig({ steps: steps(12), open: [], child: undefined, wait: undefined }), sig({}, { count: 99, os: "windows" })].every((x) => x === ok.sig) && sig({ steps: [{ flow: "notes-round", step: "look", times: 1 }] }) !== ok.sig && sig({ sign: "loop-over-steps" }) !== ok.sig, ok.sig);
+    const at = (...fns: string[]) => sig({ sign: "busy", flow: undefined }, { frames: fns.map((x) => (x.includes("/") ? x : `server/main.ts:${x}`)) });
+    check("format v2: a busy server is told from another by the innermost function of APAD's own program; the system's, a library's and the callers' do not count", at("api", "serveView") === at("/usr/lib/x.js:y", "web/vendor/xterm.js:write", "api") && at("api") !== at("serveView") && at("api") !== at() && at() === at("/usr/lib/x.js:y") && R.ownFrame(["web/vendor/xterm.js:write"]) === "-");
+    // the longest one: every row as long as its grammar allows
+    const longest = [...V.flows.flows.values()].flatMap((x) => x.steps.map((s) => ({ flow: x.name, step: s, times: 9 }))).sort((a, b) => `${b.flow}${b.step}`.length - `${a.flow}${a.step}`.length)[0], file = V.sections.get("files")!.reduce((a, b) => (b.length > a.length ? b : a)), word = [...V.words].filter((x) => R.IDENT_RE.test(x)).reduce((a, b) => (b.length > a.length ? b : a));
+    const most = R.build({ ...SEEN, kind: "stall", seen: { ...loop.seen, sign: "busy", flow: longest.flow, steps: Array(20).fill(longest), open: ["parallel-scan", "session-output", "artifact-retry", "session-start"].filter((x) => x !== longest.flow), wait: { name: "github-answer", state: "far-over" }, child: { name: "github-cli", state: "busy" } }, frames: Array(9).fill("server/main.ts:api") }, V, REAL), long = most.body.replaceAll("`server/main.ts:api`", `\`${file}:${word}\``).replace(most.sig, R.sigOf({ ...most.fields, frames: Array(8).fill(`${file}:${word}`) })); // (its own frame is part of the signature)
+    check(`format v2: the longest body (${long.length} characters) fits GitHub's form`, R.validate(long, V).ok && long.length < LINK_BODY_MAX && (long.match(/ x6-20/g) ?? []).length === R.MAX_STEPS, String(long.length));
+    // planted words in every field
+    let bad: string[] = [], built = 0, refused = 0;
+    for (let i = 0; i < ROUNDS; i++) {
+      const c = Array.from({ length: 12 }, canary), good = rnd(3) > 0, x = <T,>(a: T, b: T): T => (good || rnd(4) ? a : b), kind = R.SEEN_KINDS[rnd(4)], secret = `ghp_${c[10]}${letters(30, alnum)}`;
+      const seen: any = { sign: x({ stall: "busy", repeat: "repeat", wait: "waiting", "user-report": undefined }[kind], c[0]), part: kind === "user-report" ? x("notes", `/home/${c[1]}/x`) : undefined, what: kind === "user-report" ? x("stuck", `${c[2]}@x.example`) : undefined, flow: x("notes-round", c[3]), steps: [{ flow: x("notes-round", c[4]), step: x("sync", secret), times: rnd(50) }],
+        wait: x<any>(kind === "wait" ? { name: "git", state: "over" } : undefined, { name: c[5], state: c[6] }), open: x([], [c[7]]), child: x<any>(undefined, { name: "git", state: `C:\\Users\\${c[8]}` }), processor: x<any>(rnd(100), c[9]), memory: x<any>(1, secret), lasted: rnd(1e7), ended: x<any>(undefined, c[11]), slept: !!rnd(2), note: secret };
+      let o: ReturnType<typeof R.build>; try { o = R.build({ ...SEEN, kind, seen, message: `failed for ${c[0]} ${secret}`, where: c[1], frames: kind === "stall" ? [`/home/${c[2]}/APAD/server/main.ts:${c[3]}`, `${join(APAD_DIR, "server", "main.ts")}:${c[4]}`] : [], bun: rnd(2) ? c[5] : "1.4.5" }, V, REAL); } catch { refused++; continue; }
+      built++; const all = (o.title + "\n" + o.body).toLowerCase(), hit = [...c, secret.toLowerCase()].filter((k) => all.includes(k)), back = R.validate(o.body, V); leakCheck(o.title + "\n" + o.body, [secret, ...c], `v2 fuzz ${i}`);
+      if ((hit.length || !back.ok || back.sig !== o.sig || !R.validTitle(o.title, back.fields)) && bad.length < 4) bad.push(`${hit.join()} ${back.ok || back.error} ${o.body}`);
+    }
+    check(`format v2, ${ROUNDS} rounds of planted names, paths, addresses and secrets in every field: refused, or none of them in a title or body, and every body built is taken back`, !bad.length && built > ROUNDS / 4 && refused > ROUNDS / 8, `${built} built, ${refused} refused ${bad.join(" | ")}`);
+    const cm = R.buildComment(ok.sig, loop, false, { seen: loop.seen!, v: V }), rg = R.buildComment(ok.sig, loop, true, { seen: {}, v: V }), c1 = R.validateComment(cm, V), c2 = R.validateComment(rg, V);
+    check("format v2: a later reporter's comment carries steps, wait, processor and duration, is taken back with the vocabulary and not without, and refuses a planted name or row",
+      c1.ok && c1.format === 2 && c1.sig === ok.sig && cm.includes("| wait | git over |") && c2.ok && c2.fields.regression && !R.validateComment(cm).ok && !R.validateComment(cm.replace("| wait | git over |", `| wait | ${w} over |`), V).ok && !R.validateComment(cm.replace("| count |", `| note | ${w} |\n| count |`), V).ok && !R.validateComment(cm.replace("plus v2", "plus v1"), V).ok, cm);
+    check("a user's report that something private showed goes only privately; about another trouble it is public", R.privateOnly({ what: "showed-private" }) && !R.privateOnly({ what: "stuck", frames: [] }) && R.privateOnly({ frames: ["server/os.ts:peerOf"] }));
   }
 } finally {
   rmSync(base, { recursive: true, force: true });

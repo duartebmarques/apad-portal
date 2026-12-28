@@ -60,11 +60,16 @@
   <div id="gh-code" role="region" aria-label="Sign in to GitHub" hidden><p>Your code for GitHub</p><output id="gh-code-is"></output><button id="gh-code-go" type="button" class="primary">Copy the code and open GitHub</button><p id="gh-code-say" role="status"></p><button id="gh-code-stop" type="button">Cancel</button></div>
   <div id="banner" hidden></div>
   <div id="updnote" role="status" hidden></div>
+  <div id="lost-here" hidden></div>
   <div id="topnote" hidden></div>
   <p id="gone-say" role="status"></p>
   <div id="getstarted" hidden></div>
   <div id="size-hint" hidden><span id="size-text"></span> <button id="size-fit" type="button" data-cov-except="only while another device holds the session at another terminal size">fit to this window</button></div>
 </main>
+<aside id="rq" aria-labelledby="rq-h" tabindex="-1" hidden>
+  <div id="rq-line" hidden><p id="rq-say" role="status"></p><button type="button" id="rq-go" class="banner-act quiet"></button><button type="button" id="rq-away" class="act"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div id="rq-open" hidden><div class="rq-top"><h2 id="rq-h">Report on a problem with APAD</h2><button type="button" id="rq-hide" class="banner-act quiet">Hide</button></div><p id="rq-sub"></p><div id="rq-body"></div></div>
+</aside>
 <div id="keys" role="toolbar" aria-label="Terminal keys">
   <button type="button" tabindex="-1" data-k="esc">Esc</button>
   <button type="button" tabindex="-1" data-k="tab">Tab</button>
@@ -82,27 +87,29 @@
 <dialog id="launch" aria-labelledby="launch-title">
   <h2 id="launch-title">Project settings</h2>
   <p id="launch-name"></p>
+  <div id="launch-problems"></div>
   <button id="launch-work" type="button"><b>Work</b> <small>what is planned, in progress and done here</small></button>
+  <section class="launch-sec"><h3>Folder</h3>
   <p id="launch-path" class="dim"></p>
   <p class="dim where-line"><span id="launch-folder"></span> <button id="launch-open-folder" type="button" title="Open this project's folder in your file manager">Open folder</button></p>
   <p id="launch-gitstate" class="dim" hidden></p>
-  <p id="launch-copy" class="dim" role="status" hidden></p>
-  <p id="launch-gate" class="dim" role="status" hidden></p>
-  <p id="launch-mockups" class="dim" role="status" hidden></p>
-  <div id="launch-rules" hidden></div>
-  <div id="launch-others" hidden></div>
+  <p id="launch-mockups" class="dim" role="status" hidden></p></section>
+  <section class="launch-sec"><h3>Private copy on GitHub</h3><p id="launch-copy" class="dim" role="status" hidden></p></section>
+  <section class="launch-sec"><h3>Checks</h3><p id="launch-gate" class="dim" role="status" hidden></p></section>
+  <section class="launch-sec"><h3>Set-up</h3><div id="launch-rules" hidden></div>
   <div id="launch-brain" hidden><p class="lb-text" id="launch-brain-text">This project is not set up yet: it has no place where sessions keep its status and lessons.</p>
     <p class="lb-opt"><label class="inline" id="launch-git-wrap"><input id="launch-git" type="checkbox"> also keep a history of its changes (git), so any change can be undone</label></p>
     <div id="launch-append-wrap" hidden><p class="dim">It already has its own instructions file (CLAUDE.md), which APAD never rewrites. To make sessions read the notes, this text can be <b>added at its end</b>:</p><pre id="launch-block"></pre><label class="inline"><input id="launch-append" type="checkbox" data-cov-except="only for a project that has its own CLAUDE.md but no notes folder yet"> add this text at the end</label></div>
     <div class="row"><button id="launch-addbrain" type="button">Set it up</button></div>
     <p id="launch-brain-msg" class="dim"></p></div>
-  <p class="dim" id="launch-integrate-wrap"><button id="launch-integrate" type="button">Set it up with the playbook…</button> a helper session sets this project up with the playbook (APAD's working rules for a project), step by step, with your approval.</p>
+  <div id="launch-integrate-wrap"><p class="dim">A helper session can set this project up with the playbook (APAD's working rules for a project), step by step, with your approval.</p><button id="launch-integrate" type="button">Set it up with the playbook…</button></div></section>
+  <section class="launch-sec"><h3>Sessions</h3><div id="launch-others" hidden></div>
   <details class="adv" id="launch-adv"><summary>Start a session with options</summary>
   <label>Name for the session <input id="launch-label" type="text" maxlength="80" placeholder="optional"></label>
   <label>Options for Claude Code <input id="launch-args" type="text" placeholder="for example --model sonnet" autocomplete="off" spellcheck="false"></label>
   <details><summary>Show details</summary><p class="dim cmd-label">How Claude Code is started in this project, with your options in it (a word without a leading <code>-</code> becomes the session's first message):</p>
   <pre id="launch-cmd"></pre></details>
-  <div class="row"><button id="launch-new" type="button">Start the session</button></div></details>
+  <div class="row"><button id="launch-new" type="button">Start the session</button></div></details></section>
   <p id="launch-err" class="err"></p>
   <div class="row end"><button id="launch-cancel" type="button">Close</button></div>
 </dialog>
@@ -113,7 +120,7 @@
   <div id="rules-body"></div>
   <div id="rules-result" hidden></div>
   <div id="rules-fail" hidden><p id="rules-err" class="err"></p></div>
-  <div class="row end" id="rules-btns"><button id="rules-close" type="button">Not now</button> <button id="rules-check" type="button" hidden>Check now</button> <button id="rules-go" type="button" class="primary">Update rules</button></div>
+  <div class="row end" id="rules-btns"><button id="rules-close" type="button">Not now</button> <button id="rules-check" type="button" hidden>Check again</button> <button id="rules-go" type="button" class="primary">Update rules</button></div>
 </dialog>
 <dialog id="usage-box" aria-labelledby="usage-title">
   <h2 id="usage-title">Usage</h2>
@@ -159,7 +166,7 @@
     <p id="integ-error" class="err"></p>
     <div class="row end"><button id="integ-cancel" type="button">Cancel</button> <button id="integ-go" type="submit" class="primary">Add project</button></div>
   </form>
-  <h3 id="integ-list-h" hidden>Projects set up this way</h3>
+  <h3 id="integ-list-h" hidden>Projects you added</h3>
   <ul id="integ-list" hidden></ul>
 </dialog>
 <dialog id="hud" aria-labelledby="hud-title">
@@ -167,6 +174,7 @@
   <p id="hud-text"></p>
   <div id="hud-changes-box" hidden><p class="dim">Nothing has been changed yet. If you choose the button below, APAD will:</p><ul id="hud-changes"></ul>
     <p class="dim">Sessions that are open keep their status line; new sessions show the change. Undo is offered afterwards.</p></div>
+  <div id="hud-fix"></div>
   <p id="hud-msg" class="dim"></p>
   <div class="row end"><button id="hud-close" type="button">Close</button> <button id="hud-undo" type="button" hidden data-cov-except="only after APAD changed Claude HUD; the stand-in Claude Code has none">Undo the last Claude HUD change</button> <button id="hud-leave" type="button" hidden data-cov-except="only after APAD changed Claude HUD; the stand-in Claude Code has none">Leave it</button> <button id="hud-go" type="button" class="primary" hidden>Adjust now</button></div>
 </dialog>
@@ -190,7 +198,7 @@
   <ul id="suggest-commits"></ul>
   <details id="suggest-more"><summary>Show details</summary><ul id="suggest-hashes"></ul><pre id="suggest-stat"></pre></details>
   <p id="suggest-public" class="s-public" hidden></p>
-  <div id="suggest-dirty" class="s-warn" hidden><p id="suggest-dirty-text"></p><button id="suggest-save" type="button">Save them in a playbook session…</button></div>
+  <div id="suggest-dirty" hidden></div>
   <label for="suggest-title-in">Title</label> <input id="suggest-title-in" type="text" maxlength="200" autocomplete="off">
   <label for="suggest-body">What it changes and why (the maintainers read this; leave out anything private, such as the names of your projects or customers)</label>
   <textarea id="suggest-body" rows="6" maxlength="20000"></textarea>
@@ -212,7 +220,7 @@
     <button type="button" class="m-go" data-page="artifacts"><span class="m-n">Published pages</span><small>copies of your claude.ai pages</small></button>
     <button type="button" class="m-go" data-page="notes" id="nav-notes-go" hidden><span class="m-n">Private notes</span><small id="nav-notes">off</small></button>
     <button type="button" class="m-go" data-page="safety" id="nav-safety-go" hidden><span class="m-n">Keep my work safe</span><small id="nav-safety">off</small></button>
-    <button type="button" class="m-go" data-page="reports"><span class="m-n">Problem reports</span><small>problems seen, reports sent</small></button>
+    <button type="button" class="m-go" data-page="reports"><span class="m-n">Problem reports</span><small id="nav-reports">problems seen, reports sent</small></button>
     <button type="button" class="m-go" data-page="signin"><span class="m-n">Sign-in &amp; secrets</span><small id="nav-signin">GitHub, Claude, password</small></button>
     <div class="m-power"><button type="button" id="menu-restart">Restart APAD</button><button type="button" id="menu-stop">Stop APAD</button></div>
   </nav>
@@ -278,14 +286,15 @@
     <details class="m-more"><summary>What a copy of this whole folder carries</summary><p id="personal-statement" class="dim"></p></details>
   </section>
   <section class="m-page" data-page="playbook" id="playbook-sec" hidden><h3>Rules</h3>
-    <div id="pbm-notices" hidden></div>
     <p class="m-lead">What every session in your projects follows. APAD keeps these rules current in each one.</p>
+    <div id="pbm-notices" hidden></div>
     <div id="pbm-undone" role="status" tabindex="-1" hidden></div>
     <ul id="pbm-rules" class="pbm-rules"><li class="empty">checking…</li></ul>
     <div class="row" id="pbm-all"><button type="button" id="pbm-check">Check all now</button> <button type="button" id="pbm-undo" hidden>Undo all…</button> <span id="pbm-check-msg" class="dim" role="status"></span></div>
     <label class="choice"><input id="pbm-auto" type="checkbox"> <span>Update rules files by themselves<br><small id="pbm-auto-text">On: APAD makes the changes that cannot touch your own text, saves them in the project's history and offers Undo. What needs your choice waits for you. Off: APAD only tells you.</small></span></label>
     <p id="pbm-auto-msg" class="dim" role="status"></p>
-    <details class="adv" id="pbm-maint-fold"><summary>For the playbook's maintainers</summary>
+    <details class="adv" id="pbm-maint-fold"><summary>For the playbook's maintainers<span id="pbm-maint-left" class="notes-warn"></span></summary>
+    <div id="pbm-problem"></div>
     <p id="pbm-state" class="m-state"></p>
     <div class="row"><button type="button" id="pbm-open">Open the playbook</button> <button type="button" id="pbm-sync">Collect new lessons now</button></div>
     <p class="dim" id="pbm-hint">Both open a session you can watch.</p>
@@ -318,26 +327,47 @@
     <div id="safety-rows"></div>
   </section>
   <section class="m-page" data-page="reports" id="reports-sec" hidden><h3>Problem reports</h3>
+    <div id="rep-changed" class="rep-card" role="group" aria-labelledby="rep-changed-h" hidden><h4 id="rep-changed-h">New: a report can hold more</h4>
+      <p>When you turned problem reports on, a report was always about an error. APAD now also notices when it hangs or waits for something that never comes, and you can report a problem yourself.</p>
+      <div id="rep-changed-what"><p><strong>New in a report</strong></p><ul class="rep-what"><li>For a problem without an error message: which parts of APAD ran last, what APAD was waiting for, roughly how long and how busy it was, how much memory it used, and whether the computer had slept.</li><li>For a problem you report yourself: your answers in the form.</li></ul></div>
+      <p id="rep-changed-never">As before, a report never holds the names of your files, folders, projects or computer, what is in your sessions, or secrets. It is public, posted under your GitHub name.</p>
+      <p><span id="rep-changed-how"></span> Until you agree, nothing of this kind is sent; reports of errors go on as before.</p>
+      <details id="rep-changed-all"><summary>Show all that a report holds</summary><dl id="rep-changed-text" class="rep-consent"></dl></details>
+      <div class="row rep-choices"><button type="button" id="rep-agree" class="primary">I agree</button> <button type="button" id="rep-not-new">Not now</button></div></div>
+    <div id="rep-later" class="rep-new" hidden><button type="button" id="rep-later-open">Read what is new…</button> <small>Problems without an error message are not reported: you chose Not now. Reports of errors go on as before.</small></div>
+    <div id="rep-wait" hidden><h4 class="rep-head">Reports you asked for</h4><ul id="rep-wait-list" class="rep-lists"></ul></div>
+    <div id="rep-new" class="rep-new"><button type="button" id="rep-new-go">Report a problem…</button> <small>You see the whole report first. Nothing is posted until you say so.</small></div>
+    <div id="rep-form" class="rep-form" role="group" aria-labelledby="rep-form-h" hidden>
+      <h4 id="rep-form-h">Report a problem</h4>
+      <p class="dim">Is it in the list below already? Open it there instead: APAD then knows more about it.</p>
+      <label for="rep-part">Which part of APAD is it?</label><select id="rep-part"></select>
+      <label for="rep-what">What goes wrong?</label><select id="rep-what"></select>
+      <p id="rep-what-private" class="rep-form-private" hidden>This one goes privately to APAD's developer. Nobody else sees it.</p>
+      <div id="rep-flow-row" hidden><label for="rep-flow">What was APAD doing, if you know?</label><select id="rep-flow"></select></div>
+      <p id="rep-form-msg" class="dim" role="status"></p>
+      <p id="rep-form-gh" hidden>On GitHub you write the report yourself, under the account your browser is signed in with.</p>
+      <div class="row end"><button type="button" id="rep-form-close">Cancel</button> <button type="button" id="rep-form-go" class="primary">Show me the report</button> <a id="rep-form-gh-a" class="notes-a primary" target="_blank" rel="noopener noreferrer" hidden>Open GitHub's empty form</a></div>
+    </div>
     <p id="rep-loading" class="dim" role="status" hidden>Loading…</p>
-    <div id="rep-err" class="art-note art-bad" role="alert" hidden><p id="rep-err-text"></p><div class="row"><button type="button" id="rep-retry">Try again</button></div></div>
+    <div id="rep-err" class="art-note art-bad" role="alert" hidden><p id="rep-err-text"></p><p id="rep-err-how" hidden></p><div class="row"><button type="button" id="rep-retry">Try again</button></div></div>
     <div id="rep-optin" class="rep-card" hidden>
-      <dl id="rep-consent">
+      <dl id="rep-consent" class="rep-consent" data-text="2">
         <dt>Public</dt><dd>When APAD or its playbook keeps failing in the same way, APAD can tell its developer by opening a <strong>public</strong> GitHub issue <strong>under your GitHub name</strong>.</dd>
-        <dt>What a report holds</dt><dd>A report holds only the versions of APAD, Bun (the program APAD runs on) and Claude Code, your kind of system, the kind of error with its message (cut down to APAD's own words), the place in APAD's program it came from, and roughly how often and since when it happened:
-          <dl class="rep-sub"><dt>Not included</dt> <dd>never your files, folder names, user or computer name, projects, sessions or secrets.</dd></dl></dd>
-        <dt>Who can see it</dt><dd>Anyone can read these issues and see who opened them. GitHub does not let you delete an issue you opened, but you can edit it. A problem that touches security goes to the developer privately instead, and only when you choose Send.</dd>
+        <dt>In a report</dt><dd>Only this:<ul class="rep-what"><li>a title and a number for the problem, the same for everyone who has it</li><li>the versions of APAD, Bun (the program APAD runs on) and Claude Code, and your kind of system</li><li>what went wrong, the place in APAD's program it came from, and roughly how often, in how many sessions and since when it was seen</li><li>for an error: the kind of error and its message, cut down to APAD's own words</li><li>without an error: what APAD was doing, its last steps, what it waited for, how long, how much of the processor and memory it used, and whether the computer had slept</li><li>a fault a session found in APAD or its playbook</li><li>your answers, when you report a problem yourself</li></ul></dd>
+        <dt>Never in a report</dt><dd><ul class="rep-what"><li>the names of your files, folders, projects or computer, or your user name on it</li><li>what is in your files and sessions</li><li>secrets, such as passwords and keys</li></ul></dd>
+        <dt>Who can see it</dt><dd>Anyone can read these issues and see who opened them. GitHub does not let you delete an issue you opened, but you can edit it. A problem that touches security goes to the developer privately instead, and only when you say so.</dd>
         <dt>Your control</dt><dd>You see each report before it is sent unless you choose to send automatically, and you can stop at any time here.</dd>
       </dl>
       <div class="row rep-choices"><button type="button" id="rep-ask" class="primary">Ask me each time</button> <button type="button" id="rep-auto">Send automatically</button> <button type="button" id="rep-notnow">Not now</button></div>
     </div>
-    <div id="rep-off" hidden><p class="m-state">Problem reports are off: nothing is sent.</p><div class="row"><button type="button" id="rep-turnon">Turn on problem reports…</button></div></div>
+    <div id="rep-off" hidden><p class="m-state">Problem reports are off: APAD posts nothing by itself.</p><div class="row"><button type="button" id="rep-turnon">Turn on problem reports…</button></div></div>
     <div id="rep-on" hidden>
       <div class="rep-top"><p id="rep-state" class="m-state"></p><button type="button" id="rep-stop">Stop reporting</button></div>
       <fieldset class="rep-mode"><legend>How reports are sent</legend>
-        <label class="choice"><input type="radio" name="rep-mode" id="rep-mode-ask" value="ask"> <span>Ask me each time<br><small>You see each report and it is sent only when you choose Send.</small></span></label>
-        <label class="choice"><input type="radio" name="rep-mode" id="rep-mode-auto" value="auto"> <span>Send automatically<br><small>Public. Sent without asking, except the very first report and private (security) ones.</small></span></label>
+        <label class="choice"><input type="radio" name="rep-mode" id="rep-mode-ask" value="ask"> <span>Ask me each time<br><small>You see each report, and it is posted only when you say so.</small></span></label>
+        <label class="choice"><input type="radio" name="rep-mode" id="rep-mode-auto" value="auto"> <span>Send automatically<br><small>Public. Sent without asking, except the very first report, private (security) ones and those you ask for yourself.</small></span></label>
       </fieldset>
-      <p id="rep-first" class="rep-first" hidden>The first report is always shown to you before it is sent: choose Send on it once, and later ones go by themselves.</p>
+      <p id="rep-first" class="rep-first" hidden>The first report is always shown to you before it is sent: post it once, and later ones go by themselves.</p>
       <p id="rep-signin" class="dim"></p>
       <p id="rep-elig" class="dim" hidden></p>
       <div id="rep-noteligible" class="m-warn" hidden><p id="rep-ne-text"></p><div class="row"><button type="button" id="rep-ne-update">Open the Update page</button></div></div>
@@ -347,7 +377,9 @@
     <h4 id="rep-sent-h" class="rep-head">Sent from this computer</h4>
     <ul id="rep-sent" class="rep-lists"></ul>
     <h4 class="rep-head">Problems seen on this computer</h4>
+    <p id="rep-list-say" class="dim" hidden>APAD sends none of these by itself.</p>
     <ul id="rep-list" class="rep-lists"></ul>
+    <details id="rep-rest" hidden><summary id="rep-rest-h">Nothing to do</summary><ul id="rep-rest-list" class="rep-lists"></ul></details>
   </section>
   <section class="m-page" data-page="settings" id="settings-sec" hidden><h3>Settings</h3>
     <p class="m-lead">What you switch or choose is saved at once; a text when you press Save.</p>
@@ -419,6 +451,7 @@
 <script src="vendor/addon-webgl/addon-webgl.js"></script>
 <script src="orbit.js"></script>
 <script src="panel.js"></script>
+<script src="alive.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

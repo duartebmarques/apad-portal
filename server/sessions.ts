@@ -16,6 +16,7 @@ import { apadPython } from "./python";
 import type { Config } from "./config";
 import { APAD_DIR, splitCommand } from "./config";
 import { checkWrite, ensureWork, isApadFolder } from "./layout";
+import { OWN_TASK, type Others } from "./say";
 import { inside, key, permPath, plainText, real, samePath } from "./paths";
 
 export const HELPER_OPENING = "Hi! Please help me set up APAD (the setup helper flow).";
@@ -59,6 +60,7 @@ export function personalDeny(dirs: string[]): string[] {
   return [...new Set(out)];
 }
 /** The one text when the guard cannot be passed to Claude Code. */
+const ASKS_REFUSED = "This session was not started: the Claude command in your settings lets Claude Code work without asking, and this session has to ask before each step. Take --dangerously-skip-permissions out of the command (APAD menu → Settings), then press again.";
 export const DENY_REFUSED = "This session was not started: this Claude Code cannot take the rule that keeps your PERSONAL folder out of its reach. APAD menu → Check APAD shows what to do.";
 /** The owner's own `--append-system-prompt[-file] <value>` (or `=value`) options in the extra options, taken out to be
  *  merged with APAD's into one (Claude Code's Remote Control refuses two append options); `args` = as given. */
@@ -85,15 +87,19 @@ function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
   }
   return { rest, own };
 }
+import { maskedRules, type Masked } from "./masked";
 import { DISALLOWED, optionsOnly, SESSION_FLAGS, type Words } from "./options";
 import { isEarlierSession, titleIn, TITLE_TAIL, transcriptPath } from "./projects";
 import { shownTitle } from "./hide";
-import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, statusLineSettings, TOOL_MATCHER, turnHookCommand, limitReset, notesStartCommand, type UsageStore } from "./usage";
+import { direct } from "./hookcommand";
+import { artifactHookCommand, claudeDir, cutoffHookCommand, doneHookCommand, GUARD_MATCHER, statusLineSettings, TOOL_MATCHER, turnHookCommand, limitReset, notesStartCommand, reportGuardCommand, type UsageStore } from "./usage";
 import { HOOK_S, START_EVENTS } from "./notes-start";
+import { act, flow, waiting, type Flow } from "./recorder";
+import { askInstructions } from "./report-ask";
 import type { NotesAt } from "./notes-portal";
 import { cut, endOf, HOOKS_MS, limitOf, mayBeLimit, noSummaries, TURN_EVENTS, turnText, type Limit, type Turn } from "./turnmark";
 
-export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean; /** events: the project whose work the page shows */ work?: string }
+export interface ViewerData { kind: "term" | "events"; sessionId: string; nudgePending: boolean; /** what this connection is to the recorder (D123 p) */ flow?: Flow; /** events: the project whose work the page shows */ work?: string }
 type Viewer = ServerWebSocket<ViewerData>;
 
 const MAX_VIEWER_BUFFER = 8 * 1024 * 1024; // drop a viewer that stops reading
@@ -163,8 +169,15 @@ const NUDGE_MS = 1000; // how long a reattach nudge keeps the terminal one colum
  *  A test names a file with the time instead, so that which end is quick depends on the test and not on the computer. */
 const quickMs = () => { const f = testSwitch("APAD_TEST_QUICK_FILE"); if (f) try { return Number(readFileSync(f, "utf8")); } catch {} return WIN ? 8000 : 4000; };
 export const SECRET_TASKS = new Set(["setup-token", "claude-login"]);
-export type Mode = "new" | "continue" | "resume" | "pick" | "helper" | "playbook" | "sync" | "task" | "apaddir" | "integrate";
+export type Mode = "new" | "continue" | "resume" | "pick" | "helper" | "playbook" | "sync" | "task" | "apaddir" | "integrate" | "fix";
 export type State = "live" | "ended" | "interrupted";
+/** D143: what a session of Fix it has beside its message, also when it is started once more */
+export interface Given {
+  /** a file it may not open, whatever is wrong with it: its settings refuse the file and its copies */ closed?: string;
+  /** the masked twin of a settings file (server/masked.ts) */ twin?: Masked;
+  /** APAD's folder for the safety copy (server/safecopy.ts) */ safety?: string;
+  /** Claude Code asks before each step, also where the user's command says it shall not */ asks?: true;
+}
 export interface Meta {
   id: string; path: string; name?: string; label: string; argvOverride?: string[]; rawArgv?: string[]; taskId?: string;
   reduced?: boolean; quickExit?: boolean; dropped?: string[];
@@ -190,6 +203,8 @@ export interface Meta {
   say?: string;
   /** D139: the task of the Work page it was opened for, by its id there */
   workTask?: string;
+  /** D143: what a session of Fix it has beside its message */
+  given?: Given;
   /** D131: the newest result or error the user has seen of it, by its own time (epoch ms) */
   seenAt?: number;
 }
@@ -274,22 +289,26 @@ export class Session {
     this.meta = meta; this.cols = cols; this.rows = rows;
   }
 
+  /** What passes its terminal's text on (D123 p) */ private readonly outputFlow = flow("session-output", { quiet: true });
   spawn(argv: string[], cfg: Config) {
+    const startFlow = this.mgr.starting(); try { this.begin(argv, cfg, startFlow); startFlow.end(); } finally { startFlow.end("failed"); }
+  }
+  private begin(argv: string[], cfg: Config, startFlow: Flow) {
     this.argv = argv; this.turns = argv.some((a) => a.includes("turnhook.ts")); // D131
     this.spare = ResizeSpare.for(argv);
     const env = this.envFor(cfg), at = cfg.command.length, drop = (f: string) => { try { rmSync(f, { force: true }); } catch {} };
     let file = ""; // the settings as a file, where the command is a script on Windows: gone again when the start is refused
     const st = this.meta.rawArgv ? startable(argv, env) : startable(argv, env, { words: at, drop, put: (json) => { writeAtomic(file = this.mgr.settingsFile(this.id), json); return file; } });
     if (st.unsaid) this.meta.unsaid = true;
-    try { this.proc = Bun.spawn(st.argv, {
+    startFlow.step("program"); try { this.proc = Bun.spawn(st.argv, {
       cwd: workDir(this.meta.path), // Windows: a project folder too long to start a program in gets its short form
       env: this.envFor(cfg),
       terminal: {
         cols: this.cols, rows: this.rows, name: "xterm-256color",
-        data: (_t, data) => { try { this.output(data, cfg.scrollbackBytes); } catch (e) { const rec = fromError(e, "exception"); noteFault(rec, this.id); logFault("terminal output handler failed", rec); } }, // D123 G7
+        data: (_t, data) => { act(); try { this.output(data, cfg.scrollbackBytes); } catch (e) { const rec = fromError(e, "exception"); noteFault(rec, this.id); logFault("terminal output handler failed", rec); } }, // D123 G7
       },
       onExit: (_p, code, signal) => this.ended(code ?? (signal ? 128 : -1), signal == null ? null : typeof signal === "number" ? (Object.entries(osConstants.signals).find(([, n]) => n === signal)?.[0] ?? `signal ${signal}`) : String(signal)),
-    }); } catch (e) { if (file) drop(file); throw e; }
+    }); } catch (e) { if (file) drop(file); throw Object.assign(e as Error, this.meta.rawArgv ? {} : { noStart: true }); /* Claude Code itself did not start: only then is installing it the answer (startError in main.ts) */ }
     queueMicrotask(() => { try { this.mgr.onStarted(this); } catch {} }); // D96/D97: what to check when a session starts (never awaited)
     // D123 G5: the retry without APAD's options (offered after a quick exit) runs past the quick-exit time → APAD's options broke the start
     if (this.meta.reduced) setTimeout(() => { if (this.running && !this.killed) { const ev = !!this.meta.reducedEvidence; noteFault({ ...plainFault("session-start", ev ? "Claude Code named an option APAD adds when it stopped right away, and runs without them" : "Claude Code stopped right away with the options APAD adds and runs without them, naming none of them"), evidence: ev }, this.id); } }, quickMs() + 500).unref?.();
@@ -308,7 +327,7 @@ export class Session {
     if (this.meta.mode === "helper") env.APAD_SESSION_KIND = "helper"; // config-cli then refuses --config
     // R15: no GitHub token reaches the integration helper, not even one inherited from the server's environment
     if (this.meta.integrate) for (const k of Object.keys(env)) if (/^(GH|GITHUB)(_ENTERPRISE)?_TOKEN$|^GIT_ASKPASS$|^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/i.test(k)) delete env[k];
-    if ((this.meta.mode === "helper" || this.meta.mode === "sync" || this.meta.integrate) && cfg.oauthToken && !cfg.apiKey) {
+    if ((["helper", "sync", "fix"].includes(this.meta.mode) || this.meta.integrate) && cfg.oauthToken && !cfg.apiKey) {
       const dir = cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(require("node:os").homedir(), ".claude");
       if (existsSync(join(dir, ".credentials.json"))) delete env.CLAUDE_CODE_OAUTH_TOKEN;
     }
@@ -333,7 +352,7 @@ export class Session {
   /** D124: when the session last printed, and when the user last pressed Enter in it (a turn starts) */
   lastOutAt = 0; lastEnterAt = 0;
   private output(data: Uint8Array, cap: number) {
-    const copy = data.slice(); // callback buffer may be reused
+    const outputFlow = this.outputFlow; outputFlow.step("read"); const copy = data.slice(); // callback buffer may be reused
     this.lastOutAt = Date.now();
     if (this.meta.taskId === "setup-token" && !this.meta.tokenShown) { // E2E-21: only "a token was printed", never the token
       this.tokTail = (this.tokTail + new TextDecoder().decode(copy).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")).slice(-64);
@@ -343,13 +362,13 @@ export class Session {
     // the modes agreeing, and a viewer that missed these bytes is closed so it reattaches with a whole replay
     let failed: unknown = null;
     try { this.trackModes(copy); } catch (e) { failed = e; }
-    this.ring.push(copy);
+    outputFlow.step("keep"); this.ring.push(copy);
     this.ringBytes += copy.byteLength;
     while (this.ringBytes > cap && this.ring.length > 1) {
       this.ringBytes -= this.ring.shift()!.byteLength;
       this.truncated = true;
     }
-    this.snapDirty = true;
+    this.snapDirty = true; outputFlow.step("show");
     for (const v of [...this.viewers]) {
       try {
         if (testSwitch("APAD_TEST_FAULT") === "viewer" && this.viewerFaults === 1) { this.viewerFaults = 2; throw new TypeError("test fault switch: sending to a viewer failed"); }
@@ -385,7 +404,7 @@ export class Session {
   }
 
   private ended(code: number, signal: string | null = null) {
-    if (this.meta.endedAt) return;
+    if (this.meta.endedAt) return; const endFlow = flow("session-end");
     this.meta.endedAt = new Date().toISOString();
     this.meta.exitCode = code;
     this.meta.exitSignal = signal;
@@ -397,9 +416,9 @@ export class Session {
     // reports a kill as 1); a quick exit is R12's (above), a task's end its own result. Claude Code's, never sent.
     if (!this.mgr.stopping && !this.meta.closedByUser && !this.killed && !this.meta.quickExit && this.meta.mode !== "task" && (code !== 0 || signal))
       noteFault(plainFault("session-end", signal ? "Claude Code was stopped by a signal" : "Claude Code ended with an error code"), this.id);
-    queueMicrotask(() => { try { this.mgr.onEnded(this); } catch {} }); // D123 S8: its fault folder collected
+    queueMicrotask(() => { endFlow.step("collect"); try { this.mgr.onEnded(this); } catch {} }); // D123 S8: its fault folder collected
     // let the last PTY output drain to viewers before closing it and announcing the exit
-    setTimeout(() => {
+    setTimeout(() => { endFlow.step("tidy"); try {
       try { this.proc?.terminal?.close(); } catch {}
       if (this.meta.quickExit) this.meta.reached = this.reached();
       if (!this.mgr.stopping) this.mgr.saveScreen(this); // on shutdown the pre-kill screen was saved
@@ -410,7 +429,7 @@ export class Session {
       // R10-01: stopped right away with Remote Control asked for → once more without it, by itself (a
       // Claude Code that lists the option may still refuse it); the setting must never keep a session from starting
       if (this.meta.quickExit && !this.typed && code !== 0 && this.meta.rc?.on && !this.meta.rc.own && !this.meta.noRc && !this.meta.reduced) { try { this.mgr.retryWithoutRc(this.id); } catch {} }
-    }, 150);
+    } finally { endFlow.end(); this.outputFlow.end(); } }, 150);
   }
 
   /** Replay bytes: tracked modes (+ alt screen if the ring lost the switch) + the ring. */
@@ -507,16 +526,16 @@ export class Session {
   kill(): Promise<void> {
     if (!this.running || !this.proc) return Promise.resolve();
     this.killed = true;
-    const pid = this.proc.pid;
+    const pid = this.proc.pid, over = waiting("session-close", { child: "claude", pid });
     if (WIN) { // no process groups or signals: end the whole tree (claude.exe and what it started)
       void killTreeAsync(pid);
       const hardW = setTimeout(() => { try { this.proc?.terminal?.close(); } catch {} }, 3000); // pre-24H2 ConPTY: close() may be needed
-      return this.proc.exited.then(async () => { clearTimeout(hardW); await Bun.sleep(200); });
+      return this.proc.exited.then(async () => { clearTimeout(hardW); await Bun.sleep(200); }).finally(over);
     }
     const sig = (s: NodeJS.Signals) => { try { process.kill(-pid, s); } catch { try { process.kill(pid, s); } catch {} } };
     sig("SIGHUP"); sig("SIGTERM");
     const hard = setTimeout(() => sig("SIGKILL"), 3000);
-    return this.proc.exited.then(async () => { clearTimeout(hard); sig("SIGKILL"); /* stragglers */ await Bun.sleep(200); });
+    return this.proc.exited.then(async () => { clearTimeout(hard); sig("SIGKILL"); /* stragglers */ await Bun.sleep(200); }).finally(over);
   }
 
   /** How it ended, in words (QC-13): closed by you / stopped (SIGTERM) / finished / exit N. */
@@ -535,13 +554,13 @@ export class Session {
   resumeWhy(): string | null {
     if (this.running || this.canResume()) return null;
     if (this.meta.mode === "task") return null; // QE-14: tasks are not conversations
-    if (this.meta.mode === "helper" || this.meta.mode === "sync") return "helper sessions are not resumed — start a new one instead";
+    if (["helper", "sync", "fix"].includes(this.meta.mode)) return "helper sessions are not resumed — start a new one instead";
     if (!this.meta.claudeSessionId) return "This conversation's id was never seen (no status update) — nothing to resume here; the project's page lists its past sessions under History"; // QG-10: same promise as Check APAD
     return "no conversation was recorded (no reply yet) — nothing to resume";
   }
 
   canResume() {
-    if (this.running || !this.meta.claudeSessionId || this.meta.mode === "helper" || this.meta.mode === "sync" || this.meta.mode === "task") return false; // just open a new one
+    if (this.running || !this.meta.claudeSessionId || ["helper", "sync", "fix", "task"].includes(this.meta.mode)) return false; // just open a new one
     if (this.mgr.caps && Object.keys(this.mgr.caps).length && this.mgr.caps.resume === false) return false; // QG-10: this Claude Code has no --resume
     // the stored path first, else where the login folder is NOW (an old folder's state/claude moved into
     // PERSONAL/state/claude keeps its conversations resumable; sessions.json is not rewritten)
@@ -609,12 +628,12 @@ export class Session {
     return { id: m.id, name: this.name, path: m.path, label: m.label, title: m.label || this.title, workTask: m.workTask ?? null, mode: m.mode, extra: m.extra,
       claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
       startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
-      turn: this.turnInfo(), seenAt: m.seenAt ?? null, failed: this.failed(),
-      canResume: this.canResume(), resumeWhy: this.resumeWhy(), endRemoves: this.returns(listed), quickExit: !!m.quickExit, unsaid: !!m.unsaid, leftOut: m.leftOut ?? [], reached: !!m.reached, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
+      turn: this.turnInfo(), /** this Claude Code tells what the session does: without a `turn` yet, it has only begun; false = it never will */ turns: this.turns, seenAt: m.seenAt ?? null, failed: this.failed(),
+      canResume: this.canResume(), resumeWhy: this.resumeWhy(), endRemoves: this.returns(listed), quickExit: !!m.quickExit, unsaid: !!m.unsaid, ...(m.unsaid && m.say && m.workTask?.startsWith(OWN_TASK) ? { say: m.say } : {}) /* APAD's own words, without a key (server/fixes.ts): the page shows them to copy */, leftOut: m.leftOut ?? [], reached: !!m.reached, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
   }
 }
 
-export interface LaunchOpts { reduced?: boolean; path: string; name?: string; cols?: unknown; rows?: unknown; mode?: Mode; resumeId?: string | null; extra?: string[]; label?: string; say?: string; workTask?: string; leftOut?: string[] }
+export interface LaunchOpts { reduced?: boolean; path: string; name?: string; cols?: unknown; rows?: unknown; mode?: Mode; resumeId?: string | null; extra?: string[]; label?: string; say?: string; workTask?: string; given?: Given; leftOut?: string[] }
 
 const NO_NOTES: NotesAt = { told: false };
 export class SessionManager {
@@ -737,7 +756,7 @@ export class SessionManager {
     const out: string[] = [], dropped = new Set<string>();
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i];
-      if (a === "--settings" && no("settings")) { i++; dropped.add("usage capture"); continue; }
+      if (a === "--settings" && no("settings")) { i++; if (meta.given?.asks && argv.includes("--dangerously-skip-permissions")) throw Object.assign(new Error(ASKS_REFUSED), { status: 409 }); dropped.add("usage capture"); continue; }
       if (a === "--remote-control" && no("remoteControl")) { i++; if (meta.rc) meta.rc = { on: false, why: "it was left out to start Claude Code without APAD's extras" }; continue; }
       if (a === "--session-id" && no("sessionId")) { i++; meta.claudeSessionId = null; dropped.add("chosen conversation id"); continue; }
       if (a === "--disallowedTools" && no("disallowedTools") && this.guarded(meta)) throw Object.assign(new Error(DENY_REFUSED), { status: 409 }); // non-droppable
@@ -762,14 +781,21 @@ export class SessionManager {
   /** Must this session carry the PERSONAL guard (start refused without it)? The helper, sync, playbook and APAD-folder
    *  sessions, and any session whose folder is, contains or lies inside an APAD folder. */
   guarded(meta: Meta): boolean {
-    if (["helper", "sync", "playbook", "apaddir"].includes(meta.mode) || meta.integrate) return true;
+    if (["helper", "sync", "playbook", "apaddir", "fix"].includes(meta.mode) || meta.integrate) return true;
     const p = real(meta.path) ?? meta.path;
     return this.denyDirs(meta.path).some((d) => { const r = real(d) ?? d; return key(p) === key(r) || inside(p, r) || inside(r, p); });
   }
-  private deny(meta: Meta): string[] { return personalDeny(this.denyDirs(meta.path)); }
+  private deny(meta: Meta): string[] { return [...personalDeny(this.denyDirs(meta.path)), ...maskedRules(meta.given?.closed, meta.given?.twin, permPath).deny]; }
+  /** A session of Fix it starts once more: what its message names went with the first one (`give`), and goes again when it cannot start (`take`). `give` refuses with an error. */
+  give: (m: Meta) => void = () => {}; take: (m: Meta) => void = () => {};
+  private onceMore<T>(m: Meta, start: () => T): T { if (!m.given) return start(); try { this.give(m); return start(); } catch (e) { this.take(m); throw e; } }
   private appendDrops = new WeakMap<Meta, string[]>();
   /** APAD's own instructions for every session (used when the file is there; tests point it elsewhere). */
   apadPrompt = join(APAD_DIR, "prompts", "artifact-copy.md");
+  /** D123 (n): how the user's wish to report a problem of APAD is handed over; "" where its command cannot be written. */
+  askText = askInstructions();
+  /** D123 (o): what the guard before a tool has to know (reportend.ts packFacts), set by the server once it listens. */
+  guardFacts: () => string = () => "";
   /** D101 (i): where to keep working notes. Told only to a session the user starts in a project, only while private notes
    *  are on (`notesTold`: asked at each start), never to a helper, the playbook's or the APAD folder's session or a task. */
   notesPrompt = join(APAD_DIR, "prompts", "private-notes.md");
@@ -786,15 +812,15 @@ export class SessionManager {
   settingsFile(id: string) { const d = join(this.state, "prompts"); mkdirSync(d, { recursive: true, mode: 0o700 }); return join(d, `${id}.settings.json`); }
   /** Q4: exactly one append option per session, whatever adds instructions — in order the helper's own file (setup,
    *  integration, playbook sync), the user's own `--append-system-prompt[-file]` options, APAD's prompts/artifact-copy.md
-   *  and prompts/private-notes.md.
+   *  and prompts/private-notes.md, then prompts/report-ask.md with its command filled in.
    *  One source → that option (`--append-system-prompt-file <file>`; the user's own option as given); several → their
    *  texts joined by a blank line into the state folder's prompts/<session id>.md (0600), passed as one file option
    *  (never argv text: a .cmd wrapper on Windows mangles new lines and quotes). A user's file that cannot be read →
-   *  their options as given, the rest left out (named in `dropped`). Without the file option → the text option; reduced
+   *  their options as given, the rest left out (named in `dropped`). The joined file cannot be written → the user's options, else the first file alone. Without the file option → the text option; reduced
    *  mode → only the user's own. `write` false (the launch preview) names the file without writing it. */
   private appendArg(meta: Meta, helper: string | null, own: OwnAppend[], write = true): string[] {
-    const told = !helper && this.notesAt(meta).told;
-    const apad = [{ file: this.apadPrompt, label: "artifact copy instructions" }, ...(told ? [{ file: this.notesPrompt, label: "private notes instructions" }] : [])].filter((x) => existsSync(x.file)), asGiven = own.flatMap((o) => o.args);
+    const told = !helper && this.notesAt(meta).told && !(meta.workTask?.startsWith(OWN_TASK) && !existsSync(join(meta.path, "agent", "private"))); // a session of Fix it begins no notes in a project that has none
+    const apad: { file?: string; text?: string; label: string }[] = [...[{ file: this.apadPrompt, label: "artifact copy instructions" }, ...(told ? [{ file: this.notesPrompt, label: "private notes instructions" }] : [])].filter((x) => existsSync(x.file)), ...(this.askText ? [{ text: this.askText, label: "problem report instructions" }] : [])], asGiven = own.flatMap((o) => o.args);
     const lost = () => { this.appendDrops.set(meta, [...(helper ? ["helper instructions"] : []), ...apad.map((x) => x.label)]); return asGiven; };
     this.appendDrops.delete(meta);
     if (meta.reduced) return lost();
@@ -802,7 +828,7 @@ export class SessionManager {
       ...own.map((o) => (o.kind === "file" ? { file: o.value, own: true } : { text: o.value, own: true })), ...apad];
     if (!src.length) return [];
     const noFile = this.caps.appendSystemPromptFile === false;
-    if (src.length === 1 && !noFile) return src[0].own ? asGiven : ["--append-system-prompt-file", src[0].file!];
+    if (src.length === 1 && !noFile && (src[0].own || src[0].file)) return src[0].own ? asGiven : ["--append-system-prompt-file", src[0].file!];
     const texts: string[] = [], drops: string[] = [];
     for (const x of src) {
       if (x.text !== undefined) { texts.push(x.text); continue; }
@@ -813,7 +839,11 @@ export class SessionManager {
     const text = texts.join("\n\n");
     if (noFile) return this.caps.appendSystemPrompt !== false ? ["--append-system-prompt", text] : lost();
     const f = this.promptFile(meta.id);
-    if (write) { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeFileSync(f, text, { mode: 0o600 }); }
+    if (write) try { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeFileSync(f, text, { mode: 0o600 }); }
+    catch { // a full disk, no right to write: the session starts all the same, with what needs no new file
+      if (own.length) return lost();
+      const one = src.find((x) => x.file); this.appendDrops.set(meta, src.filter((x) => x !== one).map((x) => x.label!)); return one ? ["--append-system-prompt-file", one.file!] : [];
+    }
     return ["--append-system-prompt-file", f];
   }
   /** The injected settings: the status-line wrapper (usage strip) + the PERSONAL guard as permissions.deny. `start`: the session starts now (no preview). */
@@ -832,21 +862,25 @@ export class SessionManager {
     // D121: on every tool call and prompt a hook reads the account usage; near a limit Claude is told, once per threshold
     // per window, to record its resume point (its own matcher group: the artifact hook's stays as it is, and Claude Code
     // gives Claude the additionalContext of each hook that ran)
-    const cutPost = cutoffHookCommand(this.usage.file(meta.id), "PostToolUse"), cutPrompt = cutoffHookCommand(this.usage.file(meta.id), "UserPromptSubmit");
+    const cutPost = cutoffHookCommand(this.usage.file(meta.id), "PostToolUse"), facts = this.guardFacts(), cutPrompt = cutoffHookCommand(this.usage.file(meta.id), "UserPromptSubmit", facts);
     const post = [...(art ? [{ matcher: TOOL_MATCHER, hooks: [{ type: "command", command: art, timeout: 30 }] }] : []),
       ...(cutPost ? [{ matcher: "*", hooks: [{ type: "command", command: cutPost, timeout: 10 }] }] : [])];
     const h: Record<string, unknown> = { ...(done ? { Stop: [{ hooks: [{ type: "command", command: done, timeout: 10 }] }] } : {}),
       ...(post.length ? { PostToolUse: post } : {}), ...(cutPrompt ? { UserPromptSubmit: [{ hooks: [{ type: "command", command: cutPrompt, timeout: 10 }] }] } : {}) };
+    // D123 (n): before a command runs, the guard of the problem reports looks at it (a failing hook holds nothing up)
+    const guard = reportGuardCommand(this.usage.file(meta.id), facts);
+    if (guard) h.PreToolUse = [{ matcher: GUARD_MATCHER, hooks: [{ type: "command", command: guard, timeout: 10, ...(this.turnsKnown ? { onFailure: "continue" } : {}) }] }];
     // D131: waiting for an answer, stopped by the user or by an error (events an older Claude Code would warn about are left out)
     if (this.turnsKnown) for (const [ev, matcher] of TURN_EVENTS) { const c = turnHookCommand(this.usage.file(meta.id), ev); if (c) h[ev] = [{ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: c, timeout: 10 }] }]; }
     // D101 (k): the first prompt waits for the project's private notes, for a few seconds at most; in a worktree they lie in the main checkout, which Claude Code would ask about
     const notes = this.notesAt(meta), wait = notes.home && this.startKnown ? notesStartCommand(this.usage.file(meta.id)) : null;
     if (wait) h.SessionStart = [{ matcher: START_EVENTS, hooks: [{ type: "command", command: wait, timeout: HOOK_S }] }];
+    if (this.turnsKnown) for (const groups of Object.values(h) as { hooks: { command: string }[] }[][]) for (const g of groups) g.hooks = g.hooks.map((x) => direct(x)); // D123 (o): no shell between, on Windows
     const hooks = Object.keys(h).length ? { hooks: h } : {};
     // D101 (m): Claude's own memory lies in the project's private notes. Only at a real start that takes the settings: what the old folder holds is copied then
     const memory = start && this.memoryKnown && !meta.reduced && !this.rejectsFlags && this.caps.settings !== false ? notes.memory?.() : null;
     const dirs = notes.aside ?? (memory && !inside(memory, real(meta.path) ?? meta.path) ? dirname(memory) : null);
-    return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { allow: [`Read(${permPath(playbookDir())}/**)`], deny, ...(dirs ? { additionalDirectories: [dirs] } : {}) }, ...(memory ? { autoMemoryDirectory: memory } : {}) }); // the rules the project's CLAUDE.md leads to lie outside the project: read without a question. A denial, the user's own too, ranks above
+    return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { allow: [`Read(${permPath(playbookDir())}/**)`, ...maskedRules(undefined, meta.given?.twin, permPath).allow], deny, ...(meta.given?.asks ? { disableBypassPermissionsMode: "disable" } : {}), ...(dirs ? { additionalDirectories: [dirs] } : {}) }, ...(memory ? { autoMemoryDirectory: memory } : {}) }); // the rules the project's CLAUDE.md leads to lie outside the project: read without a question. A denial, the user's own too, ranks above
   }
 
   /** R12: the probe's sign-in answer (set with caps). */
@@ -900,8 +934,13 @@ export class SessionManager {
 
   buildArgv(meta: Meta, write = true): string[] {
     if (meta.rawArgv) return meta.rawArgv; // portal task: a fixed command, not claude
-    return this.adapt(this.fullArgv(meta, write), meta);
+    if (!write) return this.adapt(this.fullArgv(meta, write), meta);
+    const startFlow = this.starting(); startFlow.step("settings"); let argv: string[] = [];
+    try { argv = this.adapt(this.fullArgv(meta, write), meta); this.begun = startFlow; return argv; } finally { if (!argv.length) startFlow.end("failed"); }
   }
+  private begun: Flow | null = null;
+  /** The start of a session, from its command line on until its program runs (D123 p): one flow. */
+  starting(): Flow { const startFlow = this.begun ?? flow("session-start"); this.begun = null; return startFlow; }
   /** argv = command + injected settings + the user's extra arguments + mode flags + the PERSONAL guard (last:
    *  `--disallowedTools` takes every value up to the next option). Never passes through a shell. */
   private fullArgv(meta: Meta, write = true): string[] {
@@ -990,20 +1029,20 @@ export class SessionManager {
     // QG-14: one retry only, enforced here (not just in the portal)
     if (m.reduced) throw Object.assign(new Error("this session already is the retry without APAD's extras — the next step is in APAD menu → Check APAD"), { status: 409 });
     const evidence = old.tailText().split(/\r?\n/).some((l) => ERROR_LINE.test(l) && APAD_OPTION.test(l)); // D123 G5: an error line of the first exit named one of APAD's options
-    let s: Session;
-    if (m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || m.integrate) {
+    const s = this.onceMore(m, () => {
+    if (m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "fix" || m.mode === "apaddir" || m.integrate) {
       const meta: Meta = { ...m, id: crypto.randomUUID(), reduced: true, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false, claudeSessionId: crypto.randomUUID() };
       const argv = this.buildArgv(meta); // refused (409) before the old entry goes: these always need the PERSONAL guard
       void this.remove(id);
-      s = new Session(meta, this, CLAMP(cols, COLS[0], COLS[1], 120), CLAMP(rows, ROWS[0], ROWS[1], 32));
-      s.spawn(argv, this.cfg); this.sessions.set(meta.id, s); this.changed();
+      const s = new Session(meta, this, CLAMP(cols, COLS[0], COLS[1], 120), CLAMP(rows, ROWS[0], ROWS[1], 32));
+      s.spawn(argv, this.cfg); this.sessions.set(meta.id, s); this.changed(); return s;
     } else {
       // a first message that never arrived goes again; one that did stays out, and its conversation goes on where there is one
-      const o = { path: m.path, name: m.name, cols, rows, label: m.label, workTask: m.workTask, reduced: true };
-      s = this.create(!old.reached() ? { ...o, mode: m.mode, resumeId: m.resumeId, extra: m.extra, say: m.say }
+      const o = { path: m.path, name: m.name, cols, rows, label: m.label, workTask: m.workTask, given: m.given, reduced: true };
+      const s = this.create(!old.reached() ? { ...o, mode: m.mode, resumeId: m.resumeId, extra: m.extra, say: m.say }
         : { ...o, ...(old.canResume() ? { mode: "resume" as Mode, resumeId: m.claudeSessionId } : { mode: m.mode, resumeId: m.resumeId }), ...this.later(m.extra) });
-      void this.remove(id);
-    }
+      void this.remove(id); return s;
+    } });
     s.meta.reducedEvidence = evidence;
     return s;
   }
@@ -1012,15 +1051,12 @@ export class SessionManager {
   retryWithoutRc(id: string): Session | null {
     const old = this.sessions.get(id);
     if (!old || old.running) return null;
-    const m = old.meta, fresh = m.mode === "new" || m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || (m.integrate && !m.resumeId);
+    const m = old.meta, fresh = m.mode === "new" || m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "fix" || m.mode === "apaddir" || (m.integrate && !m.resumeId);
     const reached = old.reached();
     if (fresh && reached) return null; // Claude Code took the option and the message: its end has another cause, and Resume continues it
     const meta: Meta = { ...m, ...(reached ? this.later(m.extra) : {}), id: crypto.randomUUID(), noRc: true, retryOf: m.id, rc: undefined, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false,
       claudeSessionId: fresh ? crypto.randomUUID() : m.claudeSessionId, transcriptPath: fresh ? null : m.transcriptPath };
-    const argv = this.buildArgv(meta);
-    const s = new Session(meta, this, old.cols, old.rows);
-    void this.remove(id);
-    s.spawn(argv, this.cfg); this.sessions.set(meta.id, s); this.changed();
+    const s = this.onceMore(meta, () => { const argv = this.buildArgv(meta), s = new Session(meta, this, old.cols, old.rows); void this.remove(id); s.spawn(argv, this.cfg); this.sessions.set(meta.id, s); this.changed(); return s; });
     // it runs without the option → this Claude Code refuses it: later sessions of this run leave it out at once
     setTimeout(() => { if (s.running) this.rcRefused = true; }, (WIN ? 8000 : 4000) + 500);
     return s;
@@ -1033,16 +1069,17 @@ export class SessionManager {
 
   /** Special session kinds (helper / playbook / sync): fixed folder outside normal confinement, at most
    *  one live per kind (a second call returns the live one), old entries of that kind replaced.
-   *  `argv` (after the command; "@SETTINGS" = the status-line injection) overrides the default. */
-  special(kind: Mode, path: string, name: string, argv: string[] | null, cols?: unknown, rows?: unknown): [Session, boolean] {
-    const live = [...this.sessions.values()].find((s) => s.meta.mode === kind && s.running);
+   *  `argv` (after the command; "@SETTINGS" = the status-line injection) overrides the default.
+   *  `fix`: what it solves (server/fixes.ts, which has looked for a running one): always a new one, its message first in `argv`. */
+  special(kind: Mode, path: string, name: string, argv: string[] | null, cols?: unknown, rows?: unknown, fix?: string, given?: Given): [Session, boolean] {
+    const same = (s: Session) => s.meta.mode === kind && (!fix || (s.meta.workTask === fix && !s.running)), live = [...this.sessions.values()].find((s) => same(s) && s.running);
     if (live) return [live, false];
     const meta: Meta = { id: crypto.randomUUID(), path, name, label: "", mode: kind, resumeId: null, extra: [],
-      claudeSessionId: crypto.randomUUID(), transcriptPath: null, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live" };
+      claudeSessionId: crypto.randomUUID(), transcriptPath: null, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", ...(fix ? { workTask: fix, say: argv![0] } : {}), ...(given ? { given } : {}) };
     if (argv) meta.argvOverride = argv.map((a) => (a === "@SESSION_ID" ? meta.claudeSessionId! : a));
     else if (kind !== "helper") meta.argvOverride = ["@SETTINGS", "--session-id", meta.claudeSessionId!];
     const full = this.buildArgv(meta); // may refuse (409) — before the old entry of this kind goes
-    for (const s of [...this.sessions.values()]) if (s.meta.mode === kind) void this.remove(s.id);
+    for (const s of [...this.sessions.values()]) if (same(s)) void this.remove(s.id);
     const s = new Session(meta, this, CLAMP(cols, COLS[0], COLS[1], 120), CLAMP(rows, ROWS[0], ROWS[1], 32));
     s.spawn(full, this.cfg);
     this.sessions.set(meta.id, s);
@@ -1109,7 +1146,7 @@ export class SessionManager {
       // otherwise it is learnt from the first status-line capture.
       claudeSessionId: mode === "new" && !hasSessionFlag(extra) ? crypto.randomUUID() : mode === "resume" ? o.resumeId! : null,
       transcriptPath: null,
-      startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", reduced: !!o.reduced, ...(o.say ? { say: o.say } : {}), ...(o.workTask ? { workTask: o.workTask } : {}), ...(o.leftOut?.length ? { leftOut: o.leftOut } : {}),
+      startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", reduced: !!o.reduced, ...(o.say ? { say: o.say } : {}), ...(o.workTask ? { workTask: o.workTask } : {}), ...(o.given ? { given: o.given } : {}), ...(o.leftOut?.length ? { leftOut: o.leftOut } : {}),
     };
   }
 
@@ -1124,8 +1161,8 @@ export class SessionManager {
       if (s.id !== id) await this.remove(id);
       return s;
     }
-    const s = this.create({ path: old.meta.path, name: old.meta.name, cols, rows, mode: "resume", resumeId: old.meta.claudeSessionId,
-      ...this.later(old.meta.extra), label: old.meta.label, workTask: old.meta.workTask });
+    const s = this.onceMore(old.meta, () => this.create({ path: old.meta.path, name: old.meta.name, cols, rows, mode: "resume", resumeId: old.meta.claudeSessionId,
+      ...this.later(old.meta.extra), label: old.meta.label, workTask: old.meta.workTask, given: old.meta.given }));
     await this.remove(id);
     return s;
   }
@@ -1143,16 +1180,20 @@ export class SessionManager {
    *  (D131: also after an end that was held back, whose mark is there too), and it printed within the last
    *  2 minutes. Its name, or null. A turn waiting longer than that on a question counts as not running. */
   turnBusy(dir: string): string | null {
-    const d = real(dir) ?? dir, now = Date.now();
-    for (const s of this.sessions.values()) {
-      if (!s.running || s.meta.mode === "task") continue;
-      const p = real(s.meta.path) ?? s.meta.path;
-      if (!(samePath(p, d) || inside(p, d))) continue;
+    const now = Date.now();
+    for (const s of this.openIn(dir)) {
       let done = 0; try { done = Number(readFileSync(this.usage.doneFile(s.id), "utf8").trim()) || 0; } catch {}
       if ((s.lastEnterAt > done || s.turn?.s === "work" || s.turn?.s === "ask") && now - s.lastOutAt < 120_000) return s.name;
     }
     return null;
   }
+  /** The running Claude Code sessions of `dir` or a folder in it. */
+  private openIn(dir: string): Session[] {
+    const d = real(dir) ?? dir;
+    return [...this.sessions.values()].filter((s) => { if (!s.running || s.meta.mode === "task") return false; const p = real(s.meta.path) ?? s.meta.path; return samePath(p, d) || inside(p, d); });
+  }
+  /** What a session that is about to start in `dir` is told of the others there. */
+  others(dir: string): Others { return { open: this.openIn(dir).length, busy: !!this.turnBusy(dir) }; }
 
   /** D111: the running sessions whose Claude Code finished a turn since the last call, with when. `goesOn`: it is
    *  not finished, helpers work on or one of them asks, teammates left out (D131 g; the hook writes the turn's mark before this one), or a hook held
@@ -1179,7 +1220,7 @@ export class SessionManager {
   /** D131: one text of a session for a page: one line, what looks like a key hidden (set by the server, which knows the saved secrets). */
   hide: (t: string) => string = plainText;
   /** D131: takes over what the sessions' hooks said last; the pages are told only when something in it changed. */
-  pollTurns() {
+  pollTurns(): boolean {
     let any = false; const now = Date.now(), all = (x?: string[]) => x?.map((v) => this.hide(v));
     for (const s of this.sessions.values()) {
       if (!s.running || !s.turns) continue;
@@ -1193,7 +1234,7 @@ export class SessionManager {
       const was = s.limit; s.limit = limitOf(was, s.turn, limitReset(this.usage.account, this.usage.sessions.get(s.id)?.model ?? null, now, s.turn.plan, s.turn.at), now);
       any ||= was?.until !== s.limit?.until || was?.reset !== s.limit?.reset;
     }
-    if (any) this.told();
+    if (any) this.told(); return any;
   }
 
   /** D131: the user has seen what this session showed at `at` (one of the times it gave), on whichever page. false = no such session. */

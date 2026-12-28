@@ -9,6 +9,7 @@ import { alive, dirKey, readSmallFile, startable, stillRuns } from "./os";
 import { commonDir, findGitDir } from "./place";
 import { inside, real } from "./paths";
 import type { Alive } from "./workrecord";
+import { program } from "./recorder";
 
 export interface Foreign { pid: number; cwd: string; sessionId: string | null; startedAt: number | null; status: string | null; name: string | null; kind: string | null }
 
@@ -48,8 +49,8 @@ export async function machineSessions(argv: string[] | null, env: Record<string,
   if (argv) {
     try {
       const p = Bun.spawn(startable(argv, env).argv, { stdin: "ignore", stdout: "pipe", stderr: "ignore", env, windowsHide: true } as any);
-      const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, limit(8000));
-      const [out] = await Promise.all([new Response(p.stdout as any).text(), p.exited]); clearTimeout(t);
+      const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, limit(8000)), over = program(["claude"], { limit: limit(8000), pid: p.pid });
+      const [out] = await Promise.all([new Response(p.stdout as any).text(), p.exited]).finally(over); clearTimeout(t);
       const r = p.exitCode === 0 ? parseAgents(out) : null;
       if (r) return r.filter((f) => !helperByFile(loginDir, f));
     } catch {}
