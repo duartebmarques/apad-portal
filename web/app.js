@@ -591,36 +591,47 @@
   function setGit(g) { if (!g || !g.path) return; gitStates.set(pkey(g.path), g); renderParallel(); if (actionNote && actionNote.git === pkey(g.path)) gitNote(g); if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(g.path)) renderLaunchGit(g); }
   /** git's line as a note: with each news of that project it is said anew */
   function gitNote(g) { actionTopnote(esc(g.text), gitActions(g)); actionNote.git = pkey(g.path); }
-  function gitActions(g, after) {
-    const a = [], e = rulesOf(g.path); if (g.canUpdate) a.push({ label: "Get newer code", run: () => gitUpdate(g.path, false, after) });
+  function gitActions(g) {
+    const a = [], e = rulesOf(g.path); if (g.canUpdate) a.push({ label: "Get newer code", run: () => gitUpdate(g.path) });
     const fix = fixSpot("note", g.path, g.fix || (g.state === "unknown" && e && e.fix)); if (fix) a.push({ el: () => fixSpot("note", g.path, fix._fix.kind) }); // where git cannot read the folder at all, only the rules files' check says why
     a.push({ label: "Check again", quiet: true, run: () => gitRecheck(g.path) }); return a;
   }
   async function gitRecheck(path) { // the fresh answer arrives as a `git` event (the bar and its menu change)
     try { const r = await api("/api/git?force=1&path=" + encodeURIComponent(path)); if (r.git) setGit(r.git); if (r.git && !r.checking) gitNote(r.git); else actionTopnote(r.checking ? "Asking the project's server again… the session's menu (its dots) shows the answer." : "", []); }
     catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message)); } }
-  async function gitUpdate(path, confirm = false, after) {
+  let launchGitSaid = null; // {path, text, at}: why Get newer code did not go in Project settings, until there is newer word of that project's git
+  /** `there`: pressed in Project settings. While they are open on this project, the question and a refusal stand there: a note behind the dialog cannot be pressed */
+  async function gitUpdate(path, confirm = false, there = false) {
+    const here = () => there && $("launch").open && launchProject && pkey(launchProject.path) === pkey(path); launchGitSaid = null; if (here()) renderLaunchGit(launchGitView);
     try {
       const r = await api("/api/git/update", { method: "POST", body: JSON.stringify({ path, confirm }) });
-      if (r.git) setGit(r.git); lookAgain(); if (after) after(r.git); else actionTopnote("Newer code is here. " + esc(r.git ? r.git.text : ""), []);
+      if (r.git) setGit(r.git); lookAgain(); if (!here()) actionTopnote("Newer code is here. " + esc(r.git ? r.git.text : ""), []);
     } catch (e) {
       if (e.message === "unauthorized") return;
-      if (e.body && e.body.confirm) { actionTopnote(esc(e.body.confirm), [{ label: "Get newer code anyway", run: () => gitUpdate(path, true, after) }, { label: "Not now", quiet: true, run: () => {} }]); return; }
+      if (e.body && e.body.confirm && here()) { if (await ask(e.body.confirm, "Get newer code anyway")) await gitUpdate(path, true, there); return; }
+      if (e.body && e.body.confirm) { actionTopnote(esc(e.body.confirm), [{ label: "Get newer code anyway", run: () => gitUpdate(path, true) }, { label: "Not now", quiet: true, run: () => {} }]); return; }
       const g = e.body && e.body.git; if (g) setGit(g);
-      actionTopnote(esc(e.message), g && g.fix ? gitActions(g) : []);
+      if (here()) { launchGitSaid = { path, text: e.message, at: launchGitView && launchGitView.at }; renderLaunchGit(launchGitView); } else actionTopnote(esc(e.message), g && g.fix ? gitActions(g) : []);
     }
   }
   const ONLY_HERE = "This project's history is only on this computer (no git server is set up for it)."; let launchGitView = null, onlyHere = false;
   function renderLaunchGit(g) { keepFocus($("launch"), () => { drawLaunchGit(g); launchFixes(); }); }
   /** Project settings: the button of each line that names a problem (its `.fix-at`). Where several lines tell of the same one, the first has it, and the others say so */
   function launchFixes() {
-    const p = launchProject; let git = ""; // what stands above for the project's git: "fix" or "update"
+    const p = launchProject; launchOrder(); let git = ""; // what stands above for the project's git: "fix" or "update"
     if (!p) return; const of = { "launch-gitstate": launchGitView, "launch-copy": launchCopy, "launch-gate": launchGate, "launch-rules": rulesOf(p.path) };
     for (const [id, v] of Object.entries(of)) for (const at of $(id).querySelectorAll(".fix-at")) {
       at.replaceChildren(); if ($(id).hidden || !v || pkey(v.path) !== pkey(p.path)) continue;
       const kind = v[at.dataset.of], there = kind === GIT_FIX && (git === "fix" || (git && id === "launch-copy")), spot = there ? nEl("small", "", "The button above is for this too.") : fixSpot(at.dataset.of === "fix" ? id : FIX_CHECKS, p.path, kind);
       if (spot) at.append(spot); if (v.canUpdate) git = "update"; else if (kind === GIT_FIX) git = "fix"; // newer code brought here ends the copy's wait as well
     }
+  }
+  /** Project settings: the lines that name a problem or wait for the user stand first, the others after them, each group in its usual order; a button in use keeps the focus */
+  function launchOrder() {
+    const p = launchProject, mine = (v) => (p && v && pkey(v.path) === pkey(p.path) ? v : {}), g = mine(launchGitView), c = mine(launchCopy), v = mine(launchGate), e = p && rulesOf(p.path), cat = rulesCat(e);
+    const first = { "launch-gitstate": g.fix || g.canUpdate, "launch-copy": c.fix || c.needs || c.signin, "launch-gate": v.fix || v.fixChecks, "launch-rules": e && (e.fix || cat === "unsaved" || (CAT[cat] || {}).need) };
+    const usual = ["launch-gitstate", "launch-copy", "launch-gate", "launch-mockups", "launch-rules"], want = [...usual.filter((id) => first[id]), ...usual.filter((id) => !first[id])]; if ([...$("launch").children].map((x) => x.id).filter((id) => usual.includes(id)).join() === want.join()) return;
+    const had = document.activeElement; $("launch-others").before(...want.map((id) => $(id))); if (had !== document.activeElement && $("launch").contains(had)) had.focus({ preventScroll: true }); // moved, it has lost it
   }
   /** where the button of a line stands; `of`: the state's field with its kind. The line of the self-test has a second one, as another program's check can stand in the way as well */
   const FIX_CHECKS = "launch-gate-checks", fixAt = (of = "fix") => { const e = nEl("div", "fix-at"); e.dataset.of = of; return e; };
@@ -630,7 +641,8 @@
     // the line of the private copy below says already that the project is only here
     launchGitView = g; const text = onlyHere ? g.text.replace(ONLY_HERE, "").trim() : g.text; el.hidden = !text;
     el.replaceChildren(); const t = document.createElement("span"); t.textContent = "Git: " + text; el.append(t);
-    if (g.canUpdate) el.append(" ", btn("banner-act", "Get newer code", "Downloads the newer version of this project's code from its server into this folder. It is offered only when nothing here is unsaved in git, so nothing of yours is touched.", () => gitUpdate(g.path, false, (ng) => { if (ng) renderLaunchGit(ng); })));
+    if (g.canUpdate) el.append(" ", btn("banner-act", "Get newer code", "Downloads the newer version of this project's code from its server into this folder. It is offered only when nothing here is unsaved in git, so nothing of yours is touched.", () => gitUpdate(g.path, false, true)));
+    const no = launchGitSaid && launchGitSaid.path === g.path && launchGitSaid.at === g.at && launchGitSaid.text; if (no) { const p = nEl("span", "err ln-more", no); p.setAttribute("role", "alert"); el.append(p); }
     el.append(fixAt());
   }
   // D132: the project's private copy on GitHub, kept by APAD itself: one line, and a button only where the user decides.
@@ -1797,7 +1809,7 @@
   // ---- Project settings: where its files are, git, its copies and rules, and a session started with options ----
   let launchProject = null;
   async function openLaunch(p) {
-    launchProject = p; for (const id of ["launch-gitstate", "launch-copy", "launch-gate", FIX_CHECKS, "launch-rules"]) fixFresh(id, p.path);
+    launchProject = p; launchGitSaid = null; for (const id of ["launch-gitstate", "launch-copy", "launch-gate", FIX_CHECKS, "launch-rules"]) fixFresh(id, p.path);
     $("launch-name").textContent = p.name;
     const rootName = p.root ? String(p.root).replace(/[\\/]+$/, "").split(/[\\/]/).pop() : ""; // D76: no full path on screen (it is in the tooltip)
     $("launch-path").textContent = `${rootName ? `In ${rootName}` : "Project"}${p.git && p.git.branch ? ` · branch ${p.git.branch}` : ""}`; $("launch-path").title = p.path; $("launch-adv").open = false;
@@ -2719,12 +2731,12 @@
    *  refuses when it is another one by then, when the project is being updated or a session is in a turn. `out`: left out. */
   async function undoRun(es, out = []) {
     if (undoing) return;
-    const bad = out.map((e) => ({ name: e.name, text: "its folder is gone." })), ask = es.map((e) => ({ path: e.path, name: e.name, at: e.last.at })), stayed = []; let one = null, lost = false;
+    for (const e of es) fixFresh("undone", e.path); const bad = out.map((e) => ({ name: e.name, text: "its folder is gone." })), ask = es.map((e) => ({ path: e.path, name: e.name, at: e.last.at })), stayed = []; let one = null, lost = false;
     for (const [i, { path, name, at }] of ask.entries()) {
       if (lost) { bad.push({ name, text: "not asked, because APAD stopped answering." }); continue; }
       undoing = { path, i: i + 1, of: ask.length }; renderPbRules();
       try { const r = await api("/api/project-update/undo", { method: "POST", body: JSON.stringify({ path, at }) }), u = (r.entry.last || {}).undone || { restored: [] }; setRule(r.entry); one = { name, n: u.restored.length }; if ((u.left || []).length) stayed.push({ name, files: u.left.join(", ") }); }
-      catch (x) { if (x.message === "unauthorized") { undoing = null; return; } lost = !x.status; bad.push({ name, unknown: lost, part: x.status >= 500, text: lost ? "not known, because APAD stopped answering. Start APAD again; then this page shows whether it was undone." : plainFail(x) }); }
+      catch (x) { if (x.message === "unauthorized") { undoing = null; return; } lost = !x.status; bad.push({ name, path, fix: (x.body || {}).fix, unknown: lost, part: x.status >= 500, text: lost ? "not known, because APAD stopped answering. Start APAD again; then this page shows whether it was undone." : plainFail(x) }); }
     }
     undoing = null; undoSeen = false; undoSaid = { of: ask.length + out.length, one, bad, stayed };
     renderPbRules(); if (menuPage === "playbook" && $("menu").open && !document.querySelector("dialog#rules[open], dialog#ask[open]")) { $("pbm-undone").focus({ preventScroll: true }); $("pbm-undone").scrollIntoView({ block: "nearest" }); }
@@ -2739,15 +2751,16 @@
     all.hidden = undoWeek().filter(undoable).length < 2 && !many; all.disabled = !!undoing; all.textContent = many ? `Undoing ${undoing.i} of ${undoing.of}…` : "Undo all…";
     box.hidden = !!undoing || !x; if (box.hidden) { box.replaceChildren(); delete box.dataset.said; return; }
     if ($("menu").open && menuPage === "playbook") undoSeen = true;
-    const good = x.of - x.bad.length, unknown = x.bad.some((b) => b.unknown), list = (rows) => nEl("ul", "", ...rows.map(([name, text]) => nEl("li", "", nEl("b", "", name), `: ${text}`)));
+    const good = x.of - x.bad.length, unknown = x.bad.some((b) => b.unknown), list = (rows) => nEl("ul", "", ...rows.map(([name, text]) => nEl("li", "", nEl("b", "", name), `: ${text}`))), bads = x.bad.length ? list(x.bad.map((b) => [b.name, b.text])) : null;
     // only what is known is said: "nothing" only where APAD refused each one or never asked
     const head = !good ? (unknown ? (x.of === 1 ? "Not known whether it was undone." : "Not known whether anything was undone.") : x.bad.some((b) => b.part) ? "Not undone:" : "Nothing was undone.")
       : x.of === 1 ? (x.one.n ? `Undone: ${x.one.name}, ${filesN(x.one.n)} put back.` : `No file of ${x.one.name} was put back.`)
       : x.bad.length ? `Undone in ${good} of ${x.of} projects. ${unknown ? "Not undone, or not known" : "Not undone"}:` : `Undone in all ${x.of} projects.`;
-    const kids = [nEl("p", "", nEl("b", "", head)), ...(x.bad.length ? [list(x.bad.map((b) => [b.name, b.text]))] : []), // the others say it in their rows
+    const kids = [nEl("p", "", nEl("b", "", head)), ...(bads ? [bads] : []), // the others say it in their rows
       ...(x.stayed.length ? [nEl("p", "", "Not put back, because you changed them since the update:"), list(x.stayed.map((s) => [s.name, s.files]))] : [])];
     box.className = `art-note${!x.bad.length && !x.stayed.length ? " notes-good" : good ? "" : " art-bad"}`;
     const said = kids.map((k) => k.textContent).join("\n"); if (box.dataset.said === said) return; // a new node is read out again
+    x.bad.forEach((b, i) => { const fix = fixSpot("undone", b.path, b.fix, true, b.name); if (fix) bads.children[i].append(fix); }); // with its button, which draws itself anew and is not read out as news
     box.dataset.said = said; box.replaceChildren(...kids);
   }
   function ruleRow(e, c) {
@@ -3507,7 +3520,7 @@
       if (bad && bad.message !== "unauthorized") why = await refused(bad, text);
       ui.busy = null; if (r) { redraw(at); return show(r.session); }
       if (why && why.text) ui.err = { k, ...why }; redraw(why ? why.focus || at : undefined); });
-    if (!is) return [nErr(k, ui), nAct(press(choice || "Fix it", k, { main: !choice }), says)];
+    if (!is) return [nErr(k, ui), nAct(press(choice || "Fix it", k, { main: !choice }), says, "fix-new")];
     const open = nBtn("Open the session", { k, main: !choice, label: `Open the session: ${name}` }, () => show(is)), t = is.turn && is.turn.s;
     if (t === "work" || t === "ask" || (!t && (is.turns || is.unsaid))) return [nErr(k, ui), nAct(open, "A session for this is open already.")];
     return [nErr(k, ui), nAct(nRow(open, press("Start again", `${k}:again`, {}, is.id)), choice ? "A session has asked about this already. Open it first, as it may wait for your answer. Start again opens a new one that asks anew."
@@ -3526,16 +3539,16 @@
   const fixUis = new Map(), fixUi = (place, path) => { const k = `${place} ${pkey(path)}`; if (!fixUis.has(k)) fixUis.set(k, { busy: null, err: null }); return fixUis.get(k); };
   /** the place is opened: what an earlier press came to is not said again */
   const fixFresh = (place, path) => { fixUi(place, path).err = null; };
-  /** kind: `fix` of the state, without one only that the last press found the problem solved is said · once: with that said, the button goes too. null = nothing to show */
-  function fixSpot(place, path, kind, once = false) {
+  /** kind: `fix` of the state, without one only that the last press found the problem solved is said · once: with that said, the button goes too · of: the project, spoken with the button where several stand below each other. null = nothing to show */
+  function fixSpot(place, path, kind, once = false, of = "") {
     const ui = fixUi(place, path), calm = ui.err && ui.err.calm; if (kind && calm && ui.err.gone) ui.err = null; // the problem is back
     if (!kind && !calm) return null; if (!kind) ui.err.gone = true;
-    const e = nEl("div", "fix-part"); e._fix = { kind: kind || "", path, ui, once, work: /^work/.test(place) }; fillFix(e); return e;
+    const e = nEl("div", "fix-part"); e._fix = { kind: kind || "", path, ui, once, of, work: /^work/.test(place) }; fillFix(e); return e;
   }
   function fillFix(e) {
-    const { kind, path, ui, once } = e._fix, solved = ui.err && ui.err.calm && (once || !kind);
+    const { kind, path, ui, once, of } = e._fix, solved = ui.err && ui.err.calm && (once || !kind);
     if (solved) { const p = nKey(nEl("p", "notes-calm", ui.err.text), "fix:said"); p.tabIndex = -1; e.replaceChildren(p); return; }
-    e.replaceChildren(...fixPart({ kind, project: path, name: FIX_WHAT[kind] || "this problem", k: `fix:${kind}`, ui, redraw: drawFixes, says: FIX_SAYS,
+    e.replaceChildren(...fixPart({ kind, project: path, name: `${FIX_WHAT[kind] || "this problem"}${of && `, ${of}`}`, k: `fix:${kind}`, ui, redraw: drawFixes, says: FIX_SAYS,
       refused: async (x) => (x.body && x.body.solved ? { calm: true, text: "This is solved already." } : { text: x.message }) }).filter(Boolean));
     for (const b of e.querySelectorAll("button")) { b.classList.add("banner-act", ...(b.matches(".primary") ? [] : ["quiet"])); if (e._fix.work) { b.dataset.wk = b.dataset.k; if (!ui.busy) b.dataset.live = ""; } } // the Work page keeps the focus by the one, and by the other nothing is pressed there while APAD does not answer
     if (e._fix.work) workLive(e);
