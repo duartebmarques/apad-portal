@@ -58,12 +58,12 @@ export const safetyFor = (login: string, o: { off?: string[]; stopped?: { name: 
 };
 /** Page code: `/api/notes*` is answered from window.__notes: `state`, and per route `on[<route>]` = one
  *  answer or a list of them ({ status, body, state } — `state` replaces the state first); without one a call answers the
- *  state. With `safety` (`safetyFor()`) `/api/safety` is answered too, a yes from `on.safety` in the same way. `hold` keeps answers back until `release()`; `fail` = no connection. Every call is kept in `calls`. */
+ *  state. A press of Fix it (`/api/fix`) is the route `fix`. With `safety` (`safetyFor()`) `/api/safety` is answered too, a yes from `on.safety` in the same way. `hold` keeps answers back until `release()`; `fail` = no connection. Every call is kept in `calls`. */
 export const stage = (state: NotesState, o: { on?: Record<string, any>; fail?: boolean; safety?: ReturnType<typeof safetyFor> } = {}) => `(()=>{const f=window.__realFetch||window.fetch;window.__realFetch=f;
   const N=window.__notes={state:${JSON.stringify(state)},on:${JSON.stringify(o.on ?? {})},fail:${!!o.fail},safety:${JSON.stringify(o.safety ?? null)},calls:[],hold:false,waiting:[]};
   N.release=()=>{N.hold=false;for(const go of N.waiting.splice(0))go()};
-  window.fetch=async(u,q)=>{const [path,query]=String(u).split('?'),safe=path==='/api/safety'&&N.safety;if(!safe&&path!=='/api/notes'&&!path.startsWith('/api/notes/'))return f(u,q);
-    const route=safe?'safety':path.slice(11),post=!!(q&&q.method==='POST');N.calls.push({route,post,query:query||'',body:post?JSON.parse(q.body):null});
+  window.fetch=async(u,q)=>{const [path,query]=String(u).split('?'),safe=path==='/api/safety'&&N.safety,fix=path==='/api/fix';if(!safe&&!fix&&path!=='/api/notes'&&!path.startsWith('/api/notes/'))return f(u,q);
+    const route=safe?'safety':fix?'fix':path.slice(11),post=!!(q&&q.method==='POST');N.calls.push({route,post,query:query||'',body:post?JSON.parse(q.body):null});
     if(N.fail)throw new TypeError('Failed to fetch');if(N.hold)await new Promise((go)=>N.waiting.push(go));
     let a=safe&&!post?null:N.on[route];if(Array.isArray(a))a=a.shift();if(a&&a.state)N.state=a.state;if(a&&a.body&&a.body.safety)N.safety={...N.safety,safety:a.body.safety};
     const body=a&&a.body?a.body:safe?(post?{safety:N.safety.safety}:N.safety):N.state;

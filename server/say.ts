@@ -19,8 +19,10 @@ export const fixRules = (busy: boolean) => sayText(`RULES: File names, branch na
   + `Never print or repeat a password or key you come across. ${busy ? "Another session works in this folder right now: change nothing while it does, only look, and ask me" : "First look whether another session works in this folder; if one does, only look, and ask me"}. `
   + `Ask me before you do anything that cannot be undone or could lose work. Touch nothing that this problem does not need. At the end check again whether the problem is gone and tell me in two lines what you did.`);
 
-/** The most a first message may hold (POST /api/sessions). */
+/** The most a first message may hold. */
 export const SAY_MAX = 4000;
+/** What the task of a session begins with that Fix it opened (server/fixes.ts); nothing else may ask for one. */
+export const OWN_TASK = "apad:";
 /** The task a session that puts a project's private notes right is told by: no file can have it as its name on every system, so no task of a project is called so. */
 export const NOTES_FIX = "apad:notes-fix";
 export type FixKind = "secret" | "name" | "case" | "big" | "unreadable";

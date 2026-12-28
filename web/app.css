@@ -615,7 +615,7 @@ dialog#rules { width: min(680px, calc(100vw - 24px)); max-height: 90vh; overflow
 #menu .notes-row:hover { background: var(--hover); } #menu .notes-row:focus-visible { outline-offset: -2px; }
 .notes-l { min-width: 0; flex: 1; } .notes-l .notes-n, .notes-l .notes-meta { display: block; } .notes-chev { color: var(--dim); flex: none; }
 .notes-det { padding: 0 4px 10px; } .notes-det p.dim { margin: 0; } .notes-det > p { margin: 0 0 6px; } .notes-when { margin: 12px 0; } .notes-when:first-child { margin-top: 0; }
-.notes-act { margin: 10px 0 0; } .notes-act > span { display: block; margin-top: 6px; font-size: 13px; line-height: 18px; } .notes-act.notes-stop { margin-top: 28px; }
+.notes-act { margin: 10px 0 0; } .notes-act > span { display: block; margin-top: 6px; font-size: 13px; line-height: 18px; } .notes-act.notes-stop { margin-top: 28px; } #menu .notes-act > .row { margin: 0; }
 /* a folded line's further lines, and what it holds, begin where its first word does */
 #menu #notes-sec details > summary { padding-left: 16px; text-indent: -16px; } .notes-left :is(details > p, .notes-line) { padding-left: 16px; }
 .notes-left { margin: 6px 0; } .notes-left details { padding: 0 10px; margin: 6px 0; }
@@ -636,6 +636,7 @@ dialog#rules { width: min(680px, calc(100vw - 24px)); max-height: 90vh; overflow
 }
 /* D138: one yes for all that keeps the user's work safe: as a note over the page and as a dialog */
 .safe-why { color: var(--bad); } .safe-moved { color: var(--warn); } .safe-h { display: block; font-size: 14px; }
+#say-text { margin: 8px 0 0; max-height: min(30vh, 220px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; } #say-done { display: block; margin-top: 8px; } #say-done:empty { display: none; }
 #topnote .safe-n { white-space: normal; } #topnote:has(.safe-n) { font-size: 13px; padding: 10px 14px; } #topnote:has(.safe-n) .banner-act { min-height: 32px; padding: 4px 12px; }
 @media (max-width: 720px), (pointer: coarse) { #topnote:has(.safe-n) .banner-act { min-height: 44px; } }
 :is(.safe-n, #safe) p { margin: 6px 0; } #safe-err:empty { display: none; }
