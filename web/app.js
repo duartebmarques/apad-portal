@@ -3498,8 +3498,8 @@
   // ---- "Fix it": the one button for a problem that the server names (server/fixes.ts), in every place that shows one ----
   /** Its elements: a new session told by the server, the one that is at it already, or, once that has stopped, a new one for what is left.
    *  kind: `fix` of the state · name: the project's, spoken with each button · says: what a press does · ui: { busy, err, calm } of the place, as nUi · redraw(focus): draws the place anew ·
-   *  k: its name for the focus · refused(error, button): after the place has loaded its state anew, what to say of it beside the button, { text, calm }, or, with the button gone, where to go, { focus } */
-  function fixPart({ kind, project, name, says, ui, redraw, refused, k = `fix:${project}` }) {
+   *  k: its name for the focus · choice: the words of the first button where nothing is wrong and a press only asks what the user wants; it is a quiet one · refused(error, button): after the place has loaded its state anew, what to say of it beside the button, { text, calm }, or, with the button gone, where to go, { focus } */
+  function fixPart({ kind, project, name, says, ui, redraw, refused, k = `fix:${project}`, choice = "" }) {
     const is = sessionOf(project, kind), show = fixShow;
     const press = (text, at, o, again) => nBtn(text, { k: at, ui, post: true, wait: "One moment…", label: `${text}: ${name}`, ...o }, async () => {
       ui.busy = at; ui.err = ui.calm = null; redraw(); let r = null, bad = null, why = null;
@@ -3507,10 +3507,11 @@
       if (bad && bad.message !== "unauthorized") why = await refused(bad, text);
       ui.busy = null; if (r) { redraw(at); return show(r.session); }
       if (why && why.text) ui.err = { k, ...why }; redraw(why ? why.focus || at : undefined); });
-    if (!is) return [nErr(k, ui), nAct(press("Fix it", k, { main: true }), says)];
-    const open = nBtn("Open the session", { k, main: true, label: `Open the session: ${name}` }, () => show(is)), t = is.turn && is.turn.s;
+    if (!is) return [nErr(k, ui), nAct(press(choice || "Fix it", k, { main: !choice }), says)];
+    const open = nBtn("Open the session", { k, main: !choice, label: `Open the session: ${name}` }, () => show(is)), t = is.turn && is.turn.s;
     if (t === "work" || t === "ask" || (!t && (is.turns || is.unsaid))) return [nErr(k, ui), nAct(open, "A session for this is open already.")];
-    return [nErr(k, ui), nAct(nRow(open, press("Start again", `${k}:again`, {}, is.id)), t ? "The session has stopped, and something is still left. Open it first, as it may wait for your answer. Start again opens a new session for what is left." // without `t` and `turns`: an older Claude Code, which never says what it does
+    return [nErr(k, ui), nAct(nRow(open, press("Start again", `${k}:again`, {}, is.id)), choice ? "A session has asked about this already. Open it first, as it may wait for your answer. Start again opens a new one that asks anew."
+      : t ? "The session has stopped, and something is still left. Open it first, as it may wait for your answer. Start again opens a new session for what is left." // without `t` and `turns`: an older Claude Code, which never says what it does
       : "A session for this is open already. If it has finished and something is still left, Start again opens a new one for that.")];
   }
   /** its session comes on the screen: what stands before it goes */
@@ -3521,6 +3522,7 @@
   // Every place but private notes: the element with the button beside the line that names the problem. It draws itself anew when a session of Fix it
   // begins, stops or ends; the place only says which problem is there. Each place of a project has its own words on what the last press came to
   const GIT_FIX = "apad:git", TWO_FIX = "apad:two", FIX_WHAT = { [GIT_FIX]: "the project's git history", "apad:test": "the self-test that failed", "apad:history": "what keeps the private copy back", "apad:board": "what could not be shown", [TWO_FIX]: "what was changed on two devices", "apad:rules": "the rules files", "apad:checks": "the safety checks" }; // spoken with the button: several can stand on a page
+  const FIX_SAYS = "APAD solves it in a new session. It asks you before anything could be lost.";
   const fixUis = new Map(), fixUi = (place, path) => { const k = `${place} ${pkey(path)}`; if (!fixUis.has(k)) fixUis.set(k, { busy: null, err: null }); return fixUis.get(k); };
   /** the place is opened: what an earlier press came to is not said again */
   const fixFresh = (place, path) => { fixUi(place, path).err = null; };
@@ -3533,7 +3535,7 @@
   function fillFix(e) {
     const { kind, path, ui, once } = e._fix, solved = ui.err && ui.err.calm && (once || !kind);
     if (solved) { const p = nKey(nEl("p", "notes-calm", ui.err.text), "fix:said"); p.tabIndex = -1; e.replaceChildren(p); return; }
-    e.replaceChildren(...fixPart({ kind, project: path, name: FIX_WHAT[kind] || "this problem", k: `fix:${kind}`, ui, redraw: drawFixes, says: "APAD solves it in a new session. It asks you before anything could be lost.",
+    e.replaceChildren(...fixPart({ kind, project: path, name: FIX_WHAT[kind] || "this problem", k: `fix:${kind}`, ui, redraw: drawFixes, says: FIX_SAYS,
       refused: async (x) => (x.body && x.body.solved ? { calm: true, text: "This is solved already." } : { text: x.message }) }).filter(Boolean));
     for (const b of e.querySelectorAll("button")) { b.classList.add("banner-act", ...(b.matches(".primary") ? [] : ["quiet"])); if (e._fix.work) { b.dataset.wk = b.dataset.k; if (!ui.busy) b.dataset.live = ""; } } // the Work page keeps the focus by the one, and by the other nothing is pressed there while APAD does not answer
     if (e._fix.work) workLive(e);
@@ -3545,15 +3547,20 @@
     const l = [...el.querySelectorAll('[data-k^="fix:"]')], d = el.closest("dialog"); (l.find((x) => x.dataset.k === k) || l[0] || (d && d.querySelector(".row.end button")))?.focus({ preventScroll: true });
   }
   /** for all that keeps this project's notes from being sent */
-  const nFix = (p) => (!p.fix ? [nUi.calm && nUi.calm.k === p.project ? nEl("p", "notes-calm", nCalm(p)) : null] : fixPart({ kind: p.fix, project: p.project, name: p.name, ui: nUi, redraw: nDraw,
-    says: "A new session solves it. It may ask you something, and always asks before deleting the only copy of a file.", refused: async (e, button) => {
+  const nFix = (p) => (!p.fix ? [nUi.calm && nUi.calm.k === p.project && !nUi.calm.text ? nEl("p", "notes-calm", nCalm(p)) : null] : fixPart({ kind: p.fix, project: p.project, name: p.name, ui: nUi, redraw: nDraw,
+    says: p.state === "cannot" ? FIX_SAYS : "A new session solves it. It may ask you something, and always asks before deleting the only copy of a file.", refused: async (e, button) => {
       if (e.status === 409) await loadNotes(); // solved meanwhile, or something else is wrong now: the page shows how it is
       const now = e.body && e.body.solved && notes.projects.find((x) => x.project === p.project); let why = null;
       if (!now) why = { text: artWhy(e) }; else if (now.fix) why = { calm: true, text: `${nLeftOut(now) ? "The list of files has changed" : "The problem has changed"}. Check it, then press ${button}.` };
       else { nUi.calm = { k: p.project, sent: p.sent }; if (now.group === "in") nSay(nCalm(now)); return { focus: `row:${p.project}` }; }
       nSay(why.text); return why; } }));
+  /** What is left out by choice: a new session shows it and asks what of it shall sync again. The line may stay after that */
+  const N_CHOICE = ["listed", "link"], nChoose = (p) => (!p.choose ? [nUi.calm && nUi.calm.k === p.project && nUi.calm.text ? nEl("p", "notes-calm", nUi.calm.text) : null] : fixPart({ kind: p.choose, project: p.project, name: p.name, ui: nUi, redraw: nDraw, k: `choose:${p.project}`, choice: "Sync some of these…",
+    says: "A new session shows you what is left out and asks which of it shall sync again. Nothing changes before you answer.", refused: async (e) => {
+      if (e.status === 409) await loadNotes(); const now = e.body && e.body.solved && notes.projects.find((x) => x.project === p.project); if (!now || now.choose) { nSay(artWhy(e)); return { text: artWhy(e) }; }
+      nUi.calm = { k: p.project, text: "Nothing is left out here any more." }; nSay(nUi.calm.text); return { focus: `row:${p.project}` }; } }));
   /** Fix it found nothing to put right. "Sent" is only said once a sync has sent the project since: until then the mended files are still only here */
-  const nCalm = (p) => (p.stuck ? `Fix it cannot solve this. ${notes.trouble ? `${notes.trouble.text} ` : ""}What to do stands at the top of this page.`
+  const nCalm = (p) => (p.group === "out" ? "This is solved already." : p.stuck ? `Fix it cannot solve this. ${notes.trouble ? `${notes.trouble.text} ` : ""}What to do stands at the top of this page.`
     : p.state === "synced" && p.sent !== nUi.calm.sent ? `All files are sent${p.left.length ? ", except what is left out" : ""}.` : "Nothing is left to fix. The next sync sends what has changed.");
   /** A folded part that a redraw leaves as the user has it. */
   function nFold(k, title, cls, open, keep, ...kids) {
@@ -3566,7 +3573,7 @@
     const k = p.project, open = nUi.open === k, out = p.group === "out", l = nEl("li", "");
     const when = p.sent ? `sent ${artWhen(p.sent)}` : p.received ? `received ${artWhen(p.received)}` : "";
     const meta = nMeta(!p.notes && p.record ? "the record of its tasks" : `${nCount(p.notes, "note")}${out && p.record ? " and the record of its tasks" : ""}`, p.text ? nEl("span", p.state === "waiting" ? "notes-warn" : "", nWhy(p)) : out ? `stopped on ${nMe()}` : when, ...(out ? [] : nLeftLine(p)));
-    if (p.state === "cannot") { const n = nEl("div", "notes-n", p.name); l.append(n, meta); return l; } // only a reason: nothing to open
+    if (p.state === "cannot") { l.append(nTop(nEl("div", "notes-n", p.name), `row:${k}`), meta, ...nFix(p).filter(Boolean)); return l; } // only a reason, and the button where a session can end it: nothing to open
     const chev = nEl("span", "notes-chev"); chev.innerHTML = ic(open ? "down" : "go"); chev.setAttribute("aria-hidden", "true");
     const b = nBtn("", { k: `row:${k}`, cls: "notes-row" }, () => { nUi.open = open ? null : k; nUi.calm = null; nDraw(`row:${k}`); });
     b.append(nEl("span", "notes-l", nEl("span", "notes-n", p.name), meta), chev); b.setAttribute("aria-expanded", String(open)); l.append(b);
@@ -3574,7 +3581,7 @@
     const inRow = p.text ? "" : p.sent ? "sent" : p.received ? "received" : ""; // the time the row says already
     const act = (sync, at, said) => nPost("project", { project: k, sync }, at, () => { nUi.open = null; nSay(said); nDraw(`row:${k}`); });
     l.append(nEl("div", "notes-det", ...(out ? [nErr(`again:${k}`), nRow(nBtn("Sync again", { k: `again:${k}`, post: true, wait: "Starting…", label: `Sync again: ${p.name}` }, () => act(true, `again:${k}`, `${p.name} syncs again.`)))]
-      : [...nStuck(p), nLeft(p, p.left.filter((g) => g.fix)), ...nFix(p), nEl("div", "notes-when", inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`)), nLeft(p, p.left.filter((g) => !g.fix)), nErr(`stop:${k}`),
+      : [...nStuck(p), nLeft(p, p.left.filter((g) => g.fix)), ...nFix(p), nEl("div", "notes-when", inRow === "sent" ? null : nEl("p", "dim", `Sent: ${p.sent ? artWhen(p.sent) : "nothing yet"}`), inRow === "received" ? null : nEl("p", "dim", `Received: ${p.received ? artWhen(p.received) : "nothing yet"}`)), nLeft(p, p.left.filter((g) => !g.fix && !N_CHOICE.includes(g.kind))), nLeft(p, p.left.filter((g) => !g.fix && N_CHOICE.includes(g.kind))), ...nChoose(p), nErr(`stop:${k}`),
         nAct(nBtn("Stop syncing", { k: `stop:${k}`, post: true, wait: "Stopping…", label: `Stop syncing ${p.name}` }, () => act(false, `stop:${k}`, `${p.name} is stopped. Nothing more of it is sent or received.`)), `Stops sending and receiving this project's notes and the record of its tasks on ${nMe()}. Nothing here is deleted.`, "notes-stop")])));
     return l;
   }

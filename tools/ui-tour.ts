@@ -334,7 +334,7 @@ async function notesTour(p: Page) {
     ["left", "two files are not sent and folders are left out: the line says so, the list is folded", at(STATES.left)],
     ["left-open", "the project opened: one folded line per reason (2 files that can be put right, with the button that opens a session for them, 544 folders that are no notes); a project that cannot sync with its reason", at(STATES.left, ["list", `row:${W}`])],
     ["left-names", "both reasons opened: at most three names and how many more", at(STATES.left, ["list", `row:${W}`, `left:${W}:secret`, `left:${W}:repository`])],
-    ["leftout-open", "nothing to put right, but a folder the notes leave out and a link: the line on top says that files are left out, the closed row names both kinds, the opened one says what happened, that nothing is lost and what to do", at(STATES.leftout, ["list", `row:${W}`])],
+    ["leftout-open", "nothing to put right, but a folder the notes leave out and a link: the line on top says that files are left out, the closed row names both kinds, the opened one says what happened and that nothing is lost, with Sync some of these…", at(STATES.leftout, ["list", `row:${W}`])],
     ["held", "two projects that wait as a whole: another device's version of a file that is left out here, and a sync that failed; each says that nothing is lost", at(STATES.held, ["list"])],
     ["held-open", "the project that waits as a whole, opened: one button solves it in a new session of that project", at(STATES.held, ["list", `row:${W}`])],
     ["failed-open", "the project whose last sync failed, opened: the same button", at(STATES.held, ["list", "row:/sample/apad"])],
@@ -342,7 +342,7 @@ async function notesTour(p: Page) {
       await pg.ev(`window.__events.onmessage({data:${J(J({ type: "sessions", sessions: [session("website", null, works(1), { path: W, workTask: NOTES_FIX })] }))}}); 1`); await pg.waitFor(`/^Open the session/.test((${byKey(`fix:${W}`)}||{}).textContent||'')`); }],
     ["held-stopped", "the same project once that session has stopped and something is still left: the button opens it, and Start again opens a new one", async (pg) => { await at(STATES.held, ["list", `row:${W}`])(pg);
       await pg.ev(`window.__events.onmessage({data:${J(J({ type: "sessions", sessions: [session("website", null, { ...works(1), s: "done" }, { path: W, workTask: NOTES_FIX })] }))}}); 1`); await pg.waitFor(`/^Start again/.test((${byKey(`fix:${W}:again`)}||{}).textContent||'')`); }],
-    ["cannot", "projects that cannot sync (a notes folder that is no ordinary folder; notes that would become part of the project), each with its reason and nothing to press", at(STATES.cannot, ["list"])],
+    ["cannot", "projects that cannot sync (a notes folder that is no ordinary folder; notes that would become part of the project), each with its reason and Fix it in its row", at(STATES.cannot, ["list"])],
     ["many", "14 projects: how many are in sync, no project's name", at(STATES.many)],
     ["many-list", "the list of 14 projects opened, two with a very long name, with a search field", at(STATES.many, ["list"])],
     ["many-open", "a project with a very long name opened", at(STATES.many, ["list", `row:/sample/${LONG}`])],

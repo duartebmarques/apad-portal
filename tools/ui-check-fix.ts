@@ -1,16 +1,17 @@
-// "Fix it" for ./apad uicheck, also alone (`bun tools/ui-check-fix.ts [--git] [--shots DIR]`, ~60 s; --git: the second part only): the page's one button (`fixPart` in web/app.js)
+// "Fix it" for ./apad uicheck, also alone (`bun tools/ui-check-fix.ts [--git | --choice] [--shots DIR]`, ~90 s; --git, --choice: that part only): the page's one button (`fixPart` in web/app.js)
 // against a real server (server/fixes.ts) with the stand-in Claude Code, at 1280, 390 and 360 px, in the place that has it so far, a project's
 // private notes: a press, a second one, "Start again" once the session has stopped, and which of several is opened; then the message of a session
 // that could not be given it, with Copy. That one is staged: it takes a script of one's own as the command on Windows. No network.
+// Then what notes leave out by choice, and a notes folder that APAD leaves alone (`fixChoiceChecks`).
 // Then a project's git (`fixGitChecks`): one press in each place that tells of it, Project settings, the open session's menu, the dialog of the rules
 // files and the page Rules; one button where three lines tell of one problem; a refused step; the line that goes once it is solved.
 import "./help";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
 import { notesFixture } from "./notes-fixture";
 import { turnFile } from "../server/turnmark";
-import { GIT_FIX, NOTES_FIX } from "../server/say";
+import { GIT_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT } from "../server/say";
 import { pythonArgv } from "../server/os";
 import { NO_AGENTS } from "./suite";
 import { githubStandIn } from "./github-standin";
@@ -84,6 +85,40 @@ export async function fixPageChecks(o: { b: Awaited<ReturnType<typeof launchBrow
   } catch (e) { check("Fix it: ran to the end", false, (e as Error).stack ?? String(e)); }
   finally { try { await pg?.close(); } catch {} await F.close(); }
   check("Fix it: at 1280, 390 and 360 px nothing is wider than the screen or over another control, every control is named and 44 px high on a phone, contrast 4.5:1, and the words stand below the buttons", !bad.length, bad.join("\n").slice(0, 3000));
+}
+
+/** What a project's notes leave out by choice (website: a file on the list, a link) and a notes folder with a history of its own (garden), on a real server */
+export async function fixChoiceChecks(o: { b: Awaited<ReturnType<typeof launchBrowser>>; tmp: string; check: Check; shot: (p: Page, name: string) => Promise<void> }) {
+  const { b, check, shot } = o, base = join(o.tmp, "fix-choice"); mkdirSync(join(base, "elsewhere"), { recursive: true });
+  const F = notesFixture(base), bad: string[] = []; let pg: Page | null = null;
+  try {
+    const desk = F.device("Desk"), web = F.project(desk.root, "website", "https://github.com/ann/website.git"), garden = F.project(desk.root, "garden", "https://github.com/ann/garden.git"); F.put(F.notesOf(web), { "next.md": "x\n", "drafts.md": "y\n" }); F.put(F.notesOf(garden), { "beds.md": "x\n" }); F.G(F.notesOf(garden), "init", "-q"); writeFileSync(join(base, "Desk", "stay"), ""); // the stand-in stays without a start hook too, which garden has none of
+    await desk.start({ APAD_TEST_TURNS: "on" }); await desk.call("on", { on: true, name: "Desk", account: F.gh.login() }); await F.synced(desk); F.put(F.notesOf(web), { ".gitignore": "drafts.md\n" }); symlinkSync(join(base, "elsewhere"), join(F.notesOf(web), "archive"), "junction"); const st = await F.synced(desk), states = [F.row(st, "website")?.choose, F.row(st, "garden")?.state, F.row(st, "garden")?.fix];
+    const p = pg = await b.page(`${desk.s.base}/?token=${encodeURIComponent(desk.s.token)}`, EVENTS_INIT); await p.waitFor(`${menuButton} && !document.body.classList.contains('locked') && ${connected}`);
+    const head = { authorization: `Bearer ${desk.s.token}`, origin: desk.s.base }, list = async () => ((await (await fetch(`${desk.s.base}/api/sessions`, { headers: head })).json()) as any).sessions as any[], ours = async (kind: string) => (await list()).filter((s) => s.workTask === kind && s.running);
+    const at = (k: string) => `[...document.querySelectorAll('#notes-body [data-k]')].find((e)=>e.dataset.k===${J(k)})`, OUT = `choose:${web}`, FOLDER = `fix:${garden}`, go = async (k: string) => { await p.waitFor(at(k)); await p.ev(`(()=>{const e=${at(k)};e.focus();e.click();return 1})()`); };
+    const page = async () => { await p.ev(`(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();${openMenu};return 1})()`); await p.waitFor(`!document.getElementById('nav-notes-go').hidden`); await p.ev(`document.getElementById('nav-notes-go').click();1`); await p.waitFor(at("list")); if (!(await p.ev(`${at("list")}.parentElement.open`))) await go("list"); if ((await p.ev(`${at(`row:${web}`)}.getAttribute('aria-expanded')`)) !== "true") await go(`row:${web}`); await p.waitFor(at(`stop:${web}`)); };
+    const part = (k: string) => `(()=>{const e=${at(k)};const a=e&&e.closest('.notes-act');return a?[...a.querySelectorAll('button')].map((x)=>x.textContent+(x.matches('.primary')?'*':'')).join('+')+'|'+a.lastElementChild.textContent:'none'})()`, is = async (k: string, want: string) => { if (await p.waitFor(`${part(k)}===${J(want)}`, 15000)) return true; bad.push(`wanted ${want}, there is ${await p.ev(part(k))}`); return false; };
+    const says = (id: string, s: string) => writeFileSync(turnFile(join(desk.state, "usage"), id), J({ s, at: Date.now() })), ended = (id: string) => { says(id, "done"); writeFileSync(join(desk.state, "usage", `${id}.done`), `${Date.now()}\n`); }, shown = (id: string) => until(async () => (await p.ev(`!document.getElementById('menu').open`)) === true && (await list()).filter((s) => s.viewers > 0).map((s) => s.id).join() === id, 20000);
+    const looks = async (k: string, name: string) => { for (const [s, w, h, mobile] of SIZES) { await p.viewport(w, h, mobile ? 2 : 1, mobile); await p.waitFor(`innerWidth===${w}`); await p.ev(`${at(k)}.scrollIntoView({block:'center'});1`); const m = String(await p.ev(measure("notes-sec"))); if (m) bad.push(`${name}, ${s}: ${m}`); await shot(p, `notes-${name}-${s}`); } await p.viewport(1280, 800, 1, false); await p.waitFor(`innerWidth===1280`); };
+    // ---- left out by choice: a quiet button; the line may stay after the session, so its words never call it unsolved ----
+    await page(); const first = await is(OUT, "Sync some of these…|A new session shows you what is left out and asks which of it shall sync again. Nothing changes before you answer."); await looks(OUT, "out"); await go(OUT); await until(async () => (await ours(NOTES_OUT)).length === 1, 20000); const a = (await ours(NOTES_OUT))[0], up = !!a && await shown(a.id);
+    await page(); says(a.id, "ask"); const asks = await is(OUT, `Open the session|${OPEN}`); await go(OUT); const same = await shown(a.id) && (await ours(NOTES_OUT)).length === 1; await page(); ended(a.id); const over = await is(OUT, "Open the session+Start again|A session has asked about this already. Open it first, as it may wait for your answer. Start again opens a new one that asks anew."); await looks(OUT, "out-asked");
+    await p.ev(`${at(OUT)}.focus();1`); rmSync(join(F.notesOf(web), "archive"), { force: true }); writeFileSync(join(F.notesOf(web), ".gitignore"), "\n"); ended(a.id); const off = await p.waitFor(`!${at(OUT)}&&!/left out/.test(document.getElementById('notes-body').innerText)&&document.getElementById('notes-body').contains(document.activeElement)`, 30000);
+    // gone by the time of the press: said in the opened row, nothing starts
+    symlinkSync(join(base, "elsewhere"), join(F.notesOf(web), "archive"), "junction"); await F.synced(desk); const anew = await is(OUT, "Open the session+Start again|A session has asked about this already. Open it first, as it may wait for your answer. Start again opens a new one that asks anew.");
+    await p.ev(`(()=>{const f=window.fetch;window.fetch=async(u,q)=>{if(String(u)!=='/api/fix')return f(u,q);await new Promise((go)=>{window.__go1=go});window.fetch=f;return f(u,q)};return 1})()`); await go(`${OUT}:again`); await p.waitFor(`typeof window.__go1==='function'`); rmSync(join(F.notesOf(web), "archive"), { force: true }); await p.ev(`window.__go1();1`);
+    const calm = await p.waitFor(`!${at(OUT)}&&document.querySelector('.notes-det .notes-calm')?.textContent==='Nothing is left out here any more.'&&document.activeElement.dataset.k===${J(`row:${web}`)}`, 20000) && (await ours(NOTES_OUT)).length === 1;
+    check("private notes: Sync some of these… starts one session in that project; it is a quiet button, opens that session from then on, and says of one that has stopped that it has asked, not that something is unsolved; with nothing left out any more line and button go at the end of the turn, or, found at the press, the page says so and nothing starts", states[0] === NOTES_OUT && first && up && a.path === web && asks && same && over && off && anew && calm, J({ states, first, up, at: a?.path, asks, same, over, off, anew, calm, bad }));
+    // ---- a notes folder APAD leaves alone: the button stands in its row ----
+    const row = await is(FOLDER, `Fix it*|${CAPTION}`), closed = await p.ev(`!${at(FOLDER)}.closest('li').querySelector('[aria-expanded]')`); await looks(FOLDER, "folder"); await go(FOLDER); await until(async () => (await ours(NOTES_FOLDER)).length === 1, 20000); const c = (await ours(NOTES_FOLDER))[0], up2 = !!c && await shown(c.id); await page(); says(c.id, "work"); const works = await is(FOLDER, `Open the session*|${OPEN}`); await go(FOLDER); const same2 = await shown(c.id) && (await ours(NOTES_FOLDER)).length === 1;
+    await page(); ended(c.id); const left = await is(FOLDER, `Open the session*+Start again|${STOPPED}`); await looks(FOLDER, "folder-stopped");
+    // solved by the time of the press: said in the row, nothing starts
+    await p.ev(`(()=>{const f=window.fetch;window.fetch=async(u,q)=>{if(String(u)!=='/api/fix')return f(u,q);await new Promise((go)=>{window.__go=go});window.fetch=f;return f(u,q)};return 1})()`); await go(`${FOLDER}:again`); await p.waitFor(`typeof window.__go==='function'`); rmSync(join(F.notesOf(garden), ".git"), { recursive: true, force: true }); await p.ev(`window.__go();1`); const gone = await p.waitFor(`!${at(FOLDER)}&&document.activeElement.dataset.k===${J(`row:${garden}`)}`, 20000), syncs = await until(async () => F.row(await desk.call(""), "garden")?.group === "in", 30000);
+    check("private notes: Fix it, in the row of a notes folder that APAD leaves alone, starts one session in that project; the row itself does not open; a second press opens the session, Start again stands there once it has stopped; solved meanwhile, nothing starts, the button goes, the focus is on that row, and the notes sync", states[1] === "cannot" && states[2] === NOTES_FOLDER && row && closed === true && up2 && c.path === garden && works && same2 && left && gone && syncs && (await ours(NOTES_FOLDER)).length === 1, J({ states, row, closed, up2, at: c?.path, works, same2, left, gone, syncs, bad, row2: F.row(await desk.call(""), "garden") }));
+  } catch (e) { check("Fix it, notes by choice: ran to the end", false, `${(e as Error).stack ?? e}\n${bad.join("\n")}`); }
+  finally { try { await pg?.close(); } catch {} await F.close(); }
+  check("Fix it, notes by choice: at 1280, 390 and 360 px nothing is wider than the screen or over another control, every control is named and 44 px high on a phone, contrast 4.5:1", !bad.length, bad.join("\n").slice(0, 3000));
 }
 
 const CAPTION = "APAD solves it in a new session. It asks you before anything could be lost.", ABOVE = "The button above is for this too.", SOLVED = "This is solved already.";
@@ -175,7 +210,7 @@ export async function fixGitChecks(o: { b: Awaited<ReturnType<typeof launchBrows
   check("Fix it, git: at 1280, 390 and 360 px nothing is wider than the screen or over another control, every control is named and 44 px high on a phone, contrast 4.5:1, and one button is filled", !bad.length, bad.join("\n").slice(0, 3000));
 }
 
-// run on its own: bun tools/ui-check-fix.ts [--git] [--shots DIR]
+// run on its own: bun tools/ui-check-fix.ts [--git | --choice] [--shots DIR]
 if (import.meta.main) {
   const { launchBrowser } = await import("./ui-shot"), { quietNetSelf } = await import("../server/os"); await quietNetSelf();
   const { mkdtempSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
@@ -183,7 +218,7 @@ if (import.meta.main) {
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uifix-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null, b = await launchBrowser(join(tmp, "browser")); let bad = 0;
   try {
     const o = { b, tmp, check: (n: string, ok: boolean, d?: string) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p: Page, n: string) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } };
-    if (!process.argv.includes("--git")) await fixPageChecks(o); await fixGitChecks(o);
+    const only = ["--git", "--choice"].find((x) => process.argv.includes(x)); if (!only) await fixPageChecks(o); if (only !== "--git") await fixChoiceChecks(o); if (only !== "--choice") await fixGitChecks(o);
   } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
   process.exit(bad ? 1 : 0);
 }
