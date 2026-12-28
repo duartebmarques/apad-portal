@@ -351,6 +351,8 @@ dialog#task-confirm, dialog#ask { width: min(480px, calc(100vw - 24px)); }
 .ln-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 /* the button of a problem, beside the line that names it (fixSpot in app.js) */
 .fix-at:empty { display: none; } .fix-at:not(:empty) + .ln-more { display: block; margin-top: 12px; } .ln-more.err { display: block; margin-top: 8px; } .fix-at { margin-top: 8px; } .fix-at small { font-size: 13px; line-height: 18px; } .fix-part .row { display: flex; flex-wrap: wrap; gap: 8px; } .fix-part :is(.notes-act, .row) { margin: 0; } .fix-part .notes-act > button { display: block; } .fix-part .notes-problem { margin: 0 0 8px; } .fix-part .notes-calm { margin: 0 0 6px; } .fix-part .notes-calm:only-child { margin: 0; } :is(#topnote, #rules-fail, #health li, #getstarted li) > .fix-part { flex: 1 1 100%; } #hud-fix { margin: 8px 0; } #hud-fix:empty { display: none; }
+/* what a press does is said once in each dialog, below the first of its buttons */
+#launch > :not([hidden]):has(.fix-said) ~ * .fix-said > span, #launch .fix-at:has(.fix-said) ~ .fix-at .fix-said > span, #rules > :not([hidden]):has(.fix-said) ~ * .fix-said > span, #work-body > :not([hidden]):has(.fix-said) ~ * .fix-said > span, #notes-body :is(li, .notes-list, .notes-g):has(.fix-said) ~ * .fix-said > span, :is(#pbm-undone, #integ-list) li:has(.fix-said) ~ li .fix-said > span { display: none; }
 .set-lacks { grid-column: 1 / -1; margin-top: 6px; color: var(--warn); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .set-act { grid-column: 2 / -1; margin-top: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; } #menu .set-act small { margin: 0; } /* a row's own button, on a line of its own */
 .set-ok.wait { color: var(--warn); } .set-ok.wait.bad { color: var(--bad); } .set-ok.off { color: var(--dim); } .set-row.wait input { accent-color: var(--warn); }
@@ -1016,7 +1018,7 @@ body.offline #work .work-in[data-live], body.offline #work .work-in[data-live]:h
 @media (max-width: 720px) { #menu .pbm-rules .pr-p:has(.pr-acts) { flex-wrap: wrap; padding-bottom: 4px; } .pr-p:has(.pr-acts) > .pr-see { flex-basis: 100%; } } /* on a phone the buttons always stand below the words */
 @media (max-width: 720px) { .pr-p:has(> .pr-acts > .plain:only-child) { row-gap: 0 !important; } .pr-p:has(> .pr-acts > .plain:only-child) > .pr-see { padding-bottom: 0; } }
 #pbm-rules .pr-need ~ .pr-need .primary, #pbm-rules .pr-p ~ .pr-p .primary, #playbook-sec:has(#pbm-rules .primary) #pbm-notices .banner-act { background: var(--btn); color: var(--fg); } /* one leading button: the first that waits */
-#pbm-undone li:has(.fix-part .primary) ~ li .primary, #pbm-undone:has(.fix-part .primary) ~ #pbm-rules .primary { background: var(--btn); color: var(--fg); } #pbm-undone .fix-part { margin: 8px 0 12px; } #pbm-undone li:has(.fix-new) ~ li .fix-new > span { display: none; } /* what a press does is said once */
+#pbm-undone li:has(.fix-part .primary) ~ li .primary, #pbm-undone:has(.fix-part .primary) ~ #pbm-rules .primary { background: var(--btn); color: var(--fg); } #pbm-undone .fix-part { margin: 8px 0 12px; }
 @media (max-width: 720px), (pointer: coarse) { #menu .pr-acts button, #pbm-check, #pbm-undo { min-height: 44px; } }
 /* Usage: each limit in words, whole */
 dialog#usage-box { width: min(480px, calc(100vw - 24px)); } #usage-box ul { list-style: none; margin: 0; padding: 0; } #usage-box [hidden] { display: none !important; }

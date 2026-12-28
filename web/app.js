@@ -556,7 +556,7 @@
   // ---- the bar above the page (web/panel.js draws it): the open session, what needs a word about it, and its menu (D95-D97) ----
   const gitOdd = (g) => g.state === "behind" || g.state === "diverged" || !!g.reach || !!g.movedElsewhere;
   /** a project's git state in a few words; the menu's line leads to the whole sentence */
-  const gitWords = (g) => (g.state === "diverged" ? "New work here and on its server: to be combined" : g.state === "behind" ? "Newer code is on its server" : g.reach ? "Its server did not answer" : g.state === "up-to-date" ? "Up to date with its server" : g.state === "ahead" ? "Work here is not on its server yet" : g.state === "busy" ? "Something is in progress" : "Cannot be compared with a server");
+  const gitWords = (g) => (g.state === "diverged" ? "New work here and on its server: to be combined" : g.state === "behind" ? "Newer code is on its server" : g.reach ? "Its server did not answer" : g.state === "up-to-date" ? "Up to date with its server" : g.state === "ahead" ? "Saved here, not sent to its server yet" : g.state === "busy" ? "Something is in progress" : "Cannot be compared with a server");
   const pageGit = () => { const g = current && current.running ? gitStates.get(pkey(current.path)) : null; return g && g.short ? g : null; };
   const pageOthers = () => (current && current.running && current.mode !== "task" ? othersFor(current.path, current.id) : { here: [], machine: [], moved: null, n: 0 });
   const othersWords = (o) => { const n = o.here.length + o.machine.length; return n === 1 ? "Another session works here" : n ? `${n} other sessions work here` : "Someone else works on this"; };
@@ -3573,7 +3573,7 @@
       ui.busy = null; if (r && r.session) { redraw(at); return show(r.session); }
       if (r) why = { calm: true, done: true, text: r.done }; // APAD did it itself, without a session: the button is done with until the place is drawn anew
       if (why && why.text) ui.err = { k, ...why }; redraw(why ? why.focus || at : undefined); });
-    if (!is) return [nErr(k, ui), nAct(press(choice || "Fix it", k, { main: !choice }), says, "fix-new")];
+    if (!is) return [nErr(k, ui), nAct(press(choice || "Fix it", k, { main: !choice }), says, says === FIX_SAYS ? "fix-new fix-said" : "fix-new")];
     const open = nBtn("Open the session", { k, main: !choice, label: `Open the session: ${name}` }, () => show(is)), t = is.turn && is.turn.s;
     if (t === "work" || t === "ask" || (!t && (is.turns || is.unsaid))) return [nErr(k, ui), nAct(open, "A session for this is open already.")];
     return [nErr(k, ui), nAct(nRow(open, press("Start again", `${k}:again`, {}, is.id)), choice ? "A session has asked about this already. Open it first, as it may wait for your answer. Start again opens a new one that asks anew."
