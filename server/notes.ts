@@ -573,6 +573,18 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
   }
   out.goneBytes = Buffer.concat(gone); return out;
 }
+/** What a project's notes leave out by their own lists or as a link, for a session that asks which of it shall sync again. `again`: sent once, still here; `gone`: not here
+ *  any more, so off the list it is deleted everywhere; `stay`: seems to hold a password or key (`secret`), sent once or never, as the copy Fix it makes. */
+export interface OutOfSync { again: string[]; gone: string[]; stay: string[]; links: string[] }
+const NEVER_MAX = 500; // files that were never sent and are looked into: a list can cover thousands
+export function outOfSync(c: Ctx, left: Left[], secret: (text: string) => boolean): OutOfSync {
+  const M = mountOf(c), at = (f: string) => join(M, ...f.split("/").filter(Boolean)), of = (k: LeftKind) => left.filter((l) => l.kind === k).map((l) => l.path), listed = of("listed"), known = new Set(listed);
+  const never: string[] = [], r = isThere(join(M, ".git")) ? runGit(inMount(c), M, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]) : null, seen = new Set(r?.code === 0 ? r.out.split("\0") : []);
+  const walk = (d: string) => { let all; try { all = readdirSync(at(d), { withFileTypes: true }); } catch { return; } if (d && all.some((e) => e.name === ".git")) return; for (const e of all) { const f = d ? `${d}/${e.name}` : e.name; if (never.length >= NEVER_MAX) return; if (e.isDirectory()) { if (f !== ".git") walk(f); } else if (e.isFile() && !seen.has(f) && f !== ".here") never.push(f); } };
+  if (r?.code === 0) walk(""); // what is here and git does not name
+  const holds = (f: string) => { try { const st = lstatSync(at(f)); return st.isFile() && st.size <= MAX_NOTE && secret(readFileSync(at(f), "utf8")); } catch { return false; } }, held = new Set([...listed, ...never].filter(holds));
+  return { again: listed.filter((f) => !held.has(f) && isThere(at(f))), gone: listed.filter((f) => !held.has(f) && !isThere(at(f))), stay: [...held], links: of("link") };
+}
 const SENT_STAYS = "; the version sent before stays on GitHub", LISTED_WHY = `the notes' .gitignore lists it, or its folder${SENT_STAYS}`;
 const splitBytes = (b: Uint8Array) => { const out: Uint8Array[] = []; let from = 0; for (let i = b.indexOf(0); i >= 0; from = i + 1, i = b.indexOf(0, from)) out.push(b.subarray(from, i)); return [...out, b.subarray(from)]; };
 /** Of a file's folders the outermost that is a link here ("" = none): the file is then not in the notes folder. */

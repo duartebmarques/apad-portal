@@ -11,7 +11,7 @@
 // One rule for every step: what a step read before it waited (an await, another process) is read again, or claimed under
 // the records' lock, at the point where it acts. `may` (the switch, the project still listed), `claim`/`own` (the
 // pending record), commitPaths' `still` (the bytes it commits) and its look at the index and HEAD are those points.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -19,7 +19,7 @@ import { gitEnv as baseEnv } from "./integrate";
 import { bornMark, ENDED, pythonArgv, writeAtomic, run as runProgram, stillRuns, WIN } from "./os";
 import { inside, samePath } from "./paths";
 import { guardEnv, inFolder, literalPaths, NO_HOOKS, ofAnother, parseZ, REFUSE, refusal, repoGuardBasis, sameBasis } from "./gitsafe";
-import { GIT_FIX } from "./say";
+import { GIT_FIX, RULES_FIX, type RulesWrong } from "./say";
 import { limit, testSwitch } from "./testswitch";
 
 export type State = "up-to-date" | "can-update" | "needs-you" | "waiting" | "updating" | "error" | "not-set-up" | "other-playbook";
@@ -78,6 +78,8 @@ export interface Entry {
   unsaved: string[];
   /** a problem a press solves: its kind (server/fixes.ts) */
   fix?: string;
+  /** cause unreadable: what is wrong with which file */
+  wrong?: RulesWrong;
 }
 type Proj = { name: string; path: string };
 
@@ -118,6 +120,19 @@ function failWhy(raw: string, file = "its files"): string {
   if (/bytes changed since|became a link/.test(raw)) return `${file} changed while APAD was writing. Press Check now to try again.`;
   if (/timed out/.test(raw)) return "it took longer than two minutes, which a slow or unplugged disk can cause. Press Check now to try again.";
   return "the tool that updates the rules stopped with an error (the details are in APAD's log). Press Check now to try again; updating APAD brings a newer tool.";
+}
+
+const NO_RIGHT = /EACCES|EPERM|permission denied|access is denied|not permitted/i;
+/** Those of `files` that the user's rights keep APAD from writing, tried as the tool writes them: a new file beside each (it is gone again at once), on
+ *  Windows the file itself too, as nothing is put in the place of one that is read-only. A full disk or a drive that cannot be written is not among them. */
+export function notWritable(dir: string, files: string[]): string[] {
+  const no = (f: () => void) => { try { f(); return false; } catch (e) { return /^(EACCES|EPERM)$/.test((e as any)?.code ?? ""); } }, seen = new Map<string, boolean>();
+  return [...new Set(files)].filter((rel) => {
+    const file = join(dir, ...rel.split("/")); let at = dirname(file);
+    while (at !== dir && at !== dirname(at)) { try { lstatSync(at); break; } catch (e) { if ((e as any)?.code !== "ENOENT") break; at = dirname(at); } } // the first folder that is there
+    if (!seen.has(at)) seen.set(at, no(() => { const probe = join(at, `.apad-${randomBytes(6).toString("hex")}.tmp`); closeSync(openSync(probe, "wx")); rmSync(probe, { force: true }); }));
+    return seen.get(at)! || (WIN && no(() => { try { closeSync(openSync(file, "r+")); } catch (e) { if ((e as any)?.code !== "ENOENT") throw e; } }));
+  });
 }
 
 /** The same words where Undo, not Check now, tries again. */
@@ -415,14 +430,15 @@ function changeKey(pb: string, dir: string): string {
 const historyOf = (pb: string) => { const b = readB(join(pb, "templates", "history.txt")); return b ? sha(b) : ""; };
 /** The changes of a plan whatever the files look like otherwise (no line number, date or git state): what an Undo holds. */
 const changeKeys = (plan: Plan) => (plan.items ?? []).filter((i) => CHANGE.has(i.action)).map((i) => [i.path, i.kind, i.action, i.removed ?? (i.kind === "block-line" ? i.id : ""), i.new ?? ""].join("\0"));
-/** Why a check failed: the cause in plain words and what to do (D124 (d)). */
-function checkWhy(p: Proj, err: string): { cause: Cause; why: string } {
+/** Why a check failed: the cause in plain words, and what to do where no press solves it (D124 (d)). `hand`: what to do where there is no such button, as the project is not listed yet. */
+function checkWhy(p: Proj, err: string): { cause: Cause; why: string; wrong?: RulesWrong; hand?: string } {
   const file = err.match(/(\S+) is not (?:a readable text file|UTF-8 text)/)?.[1], again = "then press Check now.";
   if (file) {
     let s: ReturnType<typeof statSync> | null = null; try { s = statSync(join(p.path, ...file.split("/"))); } catch {}
-    return { cause: "unreadable", why: /UTF-8/.test(err) ? `its ${file} contains characters APAD cannot read. Open it in a text editor and save it again with the encoding UTF-8, or ask a session in ${p.name} to do that, ${again}`
-      : s?.isDirectory() ? `its ${file} is a folder, not a file. Rename or remove that folder, ${again}` : s && s.size > 2_000_000 ? `its ${file} is larger than 2 MB. Move most of its text into other files, ${again}`
-      : `APAD is not allowed to read its ${file}. Give your user the right to read that file, ${again}` };
+    const is = (what: RulesWrong["what"], why: string, hand: string) => ({ cause: "unreadable" as const, why, hand, wrong: { what, files: [file] } });
+    return /UTF-8/.test(err) ? is("encoding", `its ${file} contains characters APAD cannot read, because it is not saved as UTF-8.`, `Save it again with the encoding UTF-8, ${again}`)
+      : s?.isDirectory() ? is("folder", `its ${file} is a folder, not a file.`, `Rename or remove that folder, ${again}`) : s && s.size > 2_000_000 ? is("big", `its ${file} is larger than 2 MB.`, `Move most of its text into other files, ${again}`)
+      : is("read", `APAD is not allowed to read its ${file}.`, `Give your user the right to read that file, ${again}`);
   }
   if (err.startsWith(UNREAD)) return { cause: "git-read", why: `${err}.` };
   if (/git status fails/.test(err)) return { cause: "git-read", why: /dubious ownership/.test(err) ? `its folder belongs to another user of this computer, so git does not read it.` : "git could not read the project's state." };
@@ -509,7 +525,14 @@ export class ProjectUpdates {
    *  update cut off part-way once it is listed again). */
   forget(keep: Set<string>) { for (const k of new Set([...this.entries.keys(), ...this.cache.keys(), ...this.timers.keys()])) if (!keep.has(k)) this.drop(k); }
   private drop(k: string) { this.entries.delete(k); this.cache.delete(k); this.failed.delete(k); clearTimeout(this.timers.get(k)); this.timers.delete(k); }
-  private publish(e: Entry): Entry { if (!this.still(e.path)) { this.drop(e.path); return e; } const old = this.entries.get(e.path); this.entries.set(e.path, e); if (JSON.stringify(old) !== JSON.stringify(e)) this.o.onChange?.(e); return e; }
+  private publish(entry: Entry): Entry { const e = entry.state === "error" && entry.cause === "update" && this.denied.has(entry.path) ? { ...entry, fix: RULES_FIX } : entry; if (!this.still(e.path)) { this.drop(e.path); return e; } const old = this.entries.get(e.path); this.entries.set(e.path, e); if (JSON.stringify(old) !== JSON.stringify(e)) this.o.onChange?.(e); return e; }
+
+  /** Files that the last update or Undo of a project could not write for want of rights. */
+  private denied = new Map<string, string[]>();
+  private noRight(dir: string, raw: string, files: string[]) { const l = NO_RIGHT.test(raw) ? notWritable(dir, files) : []; if (l.length) this.denied.set(dir, l); }
+  private rightsFix(dir: string): { fix?: string } { return this.denied.has(dir) ? { fix: RULES_FIX } : {}; }
+  /** Those of them that are not writable now either. */
+  stillDenied(dir: string): string[] { const l = notWritable(dir, this.denied.get(dir) ?? []); if (!l.length) this.denied.delete(dir); return l; }
 
   /** The plan of `dir` (a new check when `force`, or when what it reads changed). */
   private async plan(dir: string, pb: string, force: boolean): Promise<Plan> {
@@ -661,7 +684,7 @@ export class ProjectUpdates {
       const u = await tool(pb, dir, ["--undo", q.backup], limit(120_000));
       if (u.noPython) return { state: "failed", sentence: noPython() };
       if (u.code === 3) return ran ? (clear(), { state: "wait", cause: "lock", sentence: LOCK_WAIT, hand: LOCK_HAND }) : stop("stopped", null);
-      if (u.code !== 0 && u.code !== 1) { const raw = `${u.out}\n${u.err}`; console.error(`rules update: undo in ${dir}: ${verdictOf(u.out) || u.err.trim().split("\n").pop()}`); if (u.code !== ENDED) clear(); return { state: "failed", sentence: `APAD could not undo the update of ${name}'s rules files: ${undoWhy(raw)}` }; }
+      if (u.code !== 0 && u.code !== 1) { const raw = `${u.out}\n${u.err}`; console.error(`rules update: undo in ${dir}: ${verdictOf(u.out) || u.err.trim().split("\n").pop()}`); if (u.code !== ENDED) clear(); this.noRight(dir, raw, q.pre ?? []); return { state: "failed", sentence: `APAD could not undo the update of ${name}'s rules files: ${undoWhy(raw)}` }; }
       cutAt("undone");
       const was = (f: string) => man!.files.find((x) => x.path === f)?.before;
       const restored = (q.pre ?? []).filter((f) => now(f) === was(f)), last = this.record(dir).last, errs = toolErrors(u.out).filter((x) => now(x.path) !== was(x.path));
@@ -672,6 +695,7 @@ export class ProjectUpdates {
       if (errs.length) { // not undone: what went back is committed and held, and Undo stays offered for the rest
         console.error(`rules update: undo in ${dir}: ${errs.map((x) => `${x.path}: ${x.why}`).join("; ")}`);
         end(note, (r) => { if (restored.length && r.last?.backup === q.backup) { r.last.back = back; hold(r); } });
+        this.noRight(dir, errs.map((x) => x.why).join("\n"), errs.map((x) => x.path));
         return { state: "failed", sentence: `APAD could not put back ${listNames(errs.map((x) => x.path))} of ${name}'s rules files${back.length ? " (the others are back as they were)" : "; nothing was changed"}: ${undoWhy(errs[0].why, errs[0].path)}` };
       }
       end(note, (r) => { if (r.last?.backup === q.backup) { r.last.undone = { at: r.last.undone?.at ?? new Date().toISOString(), restored: back, left, commit, note }; delete r.last.back; } hold(r); });
@@ -706,6 +730,7 @@ export class ProjectUpdates {
         if ((u.code !== 0 && u.code !== 1) || errs.length) { // APAD's own half-made change: kept as such and tried again while that can work
           console.error(`rules update: put back in ${dir}: ${errs.map((x) => `${x.path}: ${x.why}`).join("; ") || verdictOf(u.out) || u.err.trim().split("\n").pop()}`);
           if (u.code !== ENDED && !(errs.length && errs.every((x) => !/copy in the backup/.test(x.why)))) clear();
+          this.noRight(dir, errs.map((x) => x.why).join("\n") || `${u.out}\n${u.err}`, (errs.length ? errs : ours()).map((x) => x.path));
           return { state: "failed", sentence: `${STOPPED(name)} APAD could not put ${errs.length ? listNames(errs.map((x) => x.path)) : "its files"} back: ${failWhy(errs[0]?.why ?? `${u.out}\n${u.err}`, errs[0]?.path)} The files as they were are in ${q.backup}.` };
         }
       }
@@ -755,7 +780,7 @@ export class ProjectUpdates {
       if (plan.noPython) return { ...e, state: "error", cause: "python", sentence: plan.error! };
       const w = checkWhy(p, plan.error ?? "");
       if (w.cause === "tool" || w.cause === "git-read") console.error(`rules update: check of ${p.path}: ${plan.error}`);
-      return { ...e, state: "error", cause: w.cause, sentence: `APAD could not check ${p.name}'s rules files: ${w.why}`, ...(w.cause === "git-read" && { fix: GIT_FIX }) };
+      return { ...e, state: "error", cause: w.cause, sentence: `APAD could not check ${p.name}'s rules files: ${w.why}`, ...(w.cause === "git-read" && { fix: GIT_FIX }), ...(w.wrong && { fix: RULES_FIX, wrong: w.wrong }) };
     }
     const items = plan.items ?? [];
     const pre = items.filter((i) => i.kind === "precondition");
@@ -840,8 +865,8 @@ export class ProjectUpdates {
         const a = await this.applyNow(p.path, ch.pb, plan, { safe: false, how: "chosen", hash, take });
         if ("changed" in a) return { changed: true as const, entry: this.publish(this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true))) };
         if ("waiting" in a) return { error: a.hand, status: 409, ...(a.cause === "git" && { fix: GIT_FIX }) };
-        if ("error" in a) return { error: a.error, status: 500 };
-        if (a.failed) { const e = this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true)); this.publish(e); return { error: a.failed, status: 500 }; }
+        if ("error" in a) return { error: a.error, status: 500, ...this.rightsFix(p.path) };
+        if (a.failed) { const e = this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true)); this.publish(e); return { error: a.failed, status: 500, ...this.rightsFix(p.path) }; }
       }
       this.setRec(p.path, (r) => { const k = { ...(r.kept ?? {}) }; for (const c of choices) { if (take.includes(c.id)) delete k[c.id]; else k[c.id] = sha(c.yours ?? ""); } r.kept = k; delete r.hold; });
       return { ok: true as const, entry: this.publish(this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true))) };
@@ -879,7 +904,7 @@ export class ProjectUpdates {
     let bdir = join(root, stampNow());
     for (let n = 2; existsSync(bdir); n++) bdir = join(root, `${stampNow()}-${n}`);
     mkdirSync(root, { recursive: true, mode: 0o700 });
-    const instr = plan.instruction_file ?? null, its = plan.items ?? [];
+    this.denied.delete(dir); const instr = plan.instruction_file ?? null, its = plan.items ?? [];
     // the last look before the first change: checking took a while (no await between here and the claim)
     if (o.how === "automatic" && !this.may(dir)) return { changed: true };
     if (this.o.busy?.(dir)) return { waiting: `A session in ${name} is in the middle of a turn. ${follow("auto", "it has finished")} Nothing to do here.`, hand: turnHand(name), cause: "turn" };
@@ -898,9 +923,11 @@ export class ProjectUpdates {
     const s = await this.settle(dir, pb, r);
     if (s.state === "wait") return { waiting: s.sentence, hand: s.hand, cause: s.cause };
     if (s.state === "failed") return { error: s.sentence };
+    if (stopped) this.noRight(dir, raw, its.filter((i) => CHANGE.has(i.action)).map((i) => i.path));
     if (s.state === "back") return s.misfit ? { changed: true } : { error: `${STOPPED(name)} APAD put the files back as they were. The cause: ${failWhy(raw)}` };
     if (stopped && !(s.state === "done" && s.files.length)) return { error: `APAD could not update ${name}'s rules files, and nothing was changed: ${failWhy(raw)}` };
     const bad = toolErrors(r.out).filter((x) => !/bytes changed since/.test(x.why));
+    if (bad.length) this.noRight(dir, bad.map((x) => x.why).join("\n"), bad.map((x) => x.path));
     return { files: s.state === "done" ? s.files : [], failed: bad.length ? `APAD could not update ${listNames(bad.map((x) => x.path))} in ${name}: ${failWhy(bad[0].why, bad[0].path)}` : null };
   }
   /** The five newest backups of a project stay, with their copies of what was written. */
@@ -919,7 +946,7 @@ export class ProjectUpdates {
       const ch = playbookFor(p.path, this.o.pb()), pb = ch.pb ?? this.o.pb(), isGit = gitDir(p.path) !== null;
       const was = await this.settle(p.path, pb);
       if (was.state === "wait") return { error: was.hand, status: 409 };
-      if (was.state === "failed") return { error: was.sentence, status: 500 };
+      if (was.state === "failed") return { error: was.sentence, status: 500, ...this.rightsFix(p.path) };
       const last = this.record(p.path).last;
       if (!last || last.undone) return { error: "There is no update of this project's rules files to undo.", status: 409 };
       if (at !== undefined && last.at !== at) return { error: `${p.name}'s rules files were updated again since this was shown, so nothing was put back.`, status: 409 };
@@ -935,10 +962,10 @@ export class ProjectUpdates {
       if (this.o.busy?.(p.path)) return { error: turnHand(basename(p.path)), status: 409 }; // as an update: the last look before the first change
       if (!this.claim(p.path, { kind: "undo", backup: last.backup, at: new Date().toISOString(), pid: process.pid, how: last.how, take: [], planHash: last.planHash, instr: null, have: null, items: [],
         pre: man.files.filter((f) => f.after !== f.before && now(f.path) === f.after).map((f) => f.path) }, (r) => r.last?.backup === last.backup && !r.last.undone)) return { error: LOCK_HAND, status: 409 };
-      const s = await this.settle(p.path, pb, { code: 0, out: "", err: "" });
+      this.denied.delete(p.path); const s = await this.settle(p.path, pb, { code: 0, out: "", err: "" });
       if (s.state === "wait") return { error: s.hand, status: 409 };
       if (s.state === "failed" && ch.pb) this.publish(this.judge(p, ch.pb, await this.plan(p.path, ch.pb, true)));
-      if (s.state !== "undone") return { error: s.state === "failed" ? s.sentence : "APAD could not undo that update; nothing was put back. Press Check now, then try again.", status: 500 };
+      if (s.state !== "undone") return { error: s.state === "failed" ? s.sentence : "APAD could not undo that update; nothing was put back. Press Check now, then try again.", status: 500, ...(s.state === "failed" && this.rightsFix(p.path)) };
       const entry = this.publish(ch.pb ? this.judge(p, ch.pb, await this.plan(p.path, ch.pb, false)) : { ...(this.entries.get(p.path) ?? this.blank(p)), last: this.record(p.path).last ?? null });
       return { ok: true as const, restored: s.restored, left: s.left, entry };
     }).then((r) => { this.later(p, this.entries.get(p.path) ?? this.blank(p)); return r; });
@@ -973,7 +1000,7 @@ export class ProjectUpdates {
     if (plan.state !== "error") return { setUp: true };
     if (/not set up with the playbook/.test(plan.error ?? "")) return { setUp: false };
     console.error(`rules update: is ${dir} set up: ${plan.error}`);
-    const why = checkWhy(p, plan.error ?? "").why.replace(/press Check now/g, "add the project again").replace(/Press Check now/g, "Add the project again");
+    const w = checkWhy(p, plan.error ?? ""), why = `${w.why}${w.hand ? ` ${w.hand}` : ""}`.replace(/press Check now/g, "add the project again").replace(/Press Check now/g, "Add the project again");
     return { setUp: false, why: `APAD could not tell whether ${p.name} is set up with the playbook: ${why}${/add the project again/i.test(why) ? "" : " Add the project again once that is put right."}` };
   }
 }

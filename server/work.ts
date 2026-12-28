@@ -16,7 +16,7 @@ import { SECOND } from "./notes-start";
 import { commonDir, copiesOf, findGitDir, itself, lookUp, parseOpen } from "./place";
 import { mainBranch } from "./projects";
 import { hideName, hider, savedForms, type Mask } from "./hide";
-import { BOARD_FIX } from "./say";
+import { BOARD_FIX, TWO_FIX, type TwoFacts } from "./say";
 import { limit } from "./testswitch";
 import type { TurnState, TurnWhat } from "./turnmark";
 import { ASKS, bareTitle, breath, COLOUR, current, cut, FIXES, headingOf, joinRecords, LINES_MAX, look, nextOf, parseLive, parseRecord, RECORD_MAX, returns, sentenceOf, type Alive, type Away, type Live, type Rec, type Station, type Visit } from "./workrecord";
@@ -192,7 +192,7 @@ export class Work {
         const v = file(`${state}/tasks/${n}.md`, (t) => parseTask(t, hide)); if (!v) return []; const there = v.got && stateOf(v.got);
         return [{ name: n, t: v.got, why: v.why, is: { id: nameOf(n), device: deviceOf(n), state: there, needs: there === "waiting" ? sentence(cut(v.got!.needs)) : null, differs: here === there ? null : { here, there } } }];
       }), t = oneOf(r.got, more), title = sentence(t?.title ?? "") || sentence(cut(nameOf(name).replace(/[-_]+/g, " ").trim())), both = more.length ? changedOnTwo(more.map((v) => (v.t === null ? `The version from ${v.is.device} ${v.why}` : v.is.differs ? `The version from ${v.is.device} ${SAYS[v.is.state!]}${here ? `, the other one ${SAYS[here]}` : ""}.` : ""))) : "";
-      if (both) notes.push({ title, text: both, ...(more.every((v) => v.t) && { left: true as const }) });
+      if (both) notes.push({ title, text: both, fix: TWO_FIX, ...(more.every((v) => v.t) && { left: true as const }) });
       if (t) titles.add(bare(t.head)); if (!r.got && t) notes.push({ title, text: `One version of this task ${r.why}` });
       if (t) { await add(name, t, "", t.at, r, more, both); continue; }
       notes.push({ title: sentence(cut(nameOf(name).replace(/[-_]+/g, " ").trim())), text: `This task ${r.why}` }); // what is recorded of it still shows
@@ -210,7 +210,7 @@ export class Work {
     const ideas = away ? null : file(`${state}/ideas/BACKLOG.md`, (t) => parseBacklog(t, hide)); if (ideas && !ideas.got) notes.push({ title: "The list of plans", text: `It ${ideas.why}` });
     for (const n of noted && ideas ? secondsOf(base, `${state}/ideas`, "BACKLOG") : []) {
       const v = file(`${state}/ideas/${n}.md`, (t) => parseBacklog(t, hide)), had = new Set(ideas!.got?.map((i) => i.text)), only = v?.got?.filter((i) => !had.has(i.text)).length ?? 0; if (!v) continue;
-      notes.push({ title: "The list of plans", text: changedOnTwo([!v.got ? `The version from ${deviceOf(n)} ${v.why}` : only ? `${count(only, "plan is", "plans are")} only in the version from ${deviceOf(n)} and not shown here.` : ""]), ...(v.got && { left: true as const }) });
+      notes.push({ title: "The list of plans", text: changedOnTwo([!v.got ? `The version from ${deviceOf(n)} ${v.why}` : only ? `${count(only, "plan is", "plans are")} only in the version from ${deviceOf(n)} and not shown here.` : ""]), fix: TWO_FIX, ...(v.got && { left: true as const }) });
     }
     for (const f of [kept.files, kept.marks]) for (const k of f.keys()) if (!live.has(k) && !pipe.names.has(k.slice(RECORD.length))) f.delete(k);
     for (const n of kept.live.keys()) if (!runs.has(n)) kept.live.delete(n);
@@ -246,7 +246,7 @@ export class Work {
     const newest = (x: Card, y: Card) => (y.at ?? 0) - (x.at ?? 0); b.done.sort(newest);
     for (const l of [b.waiting, b.progress]) l.sort((x, y) => Number(y.kind === "session") - Number(x.kind === "session") || newest(x, y)); // a session waits or works at this moment
     const first = firstLine(b), busy = b.waiting.length > 0 || b.progress.length > 0; if (k.away && busy) b.notes.push({ title: null, text: NOT_HERE, left: true });
-    return { ...b, notes: b.notes.map((n) => (n.left ? n : { ...n, fix: BOARD_FIX })), ...first, ...(k.away && { empty: false, ...(!busy && { line: NOT_HERE }) }) };
+    return { ...b, notes: b.notes.map((n) => (n.left || n.fix ? n : { ...n, fix: BOARD_FIX })), ...first, ...(k.away && { empty: false, ...(!busy && { line: NOT_HERE }) }) };
   }
 
   /** One task's path; null = there is no such task, or its name is hidden and so not the only one of it. */
@@ -255,11 +255,11 @@ export class Work {
     let it = only(id), step: Task["steps"][number] | null = null; const m = it ? null : /^(.+)#(\d{1,4})$/s.exec(id);
     if (m) { it = only(m[1]); step = it?.t?.steps.find((s) => s.n === Number(m[2])) ?? null; if (!step) it = null; }
     if (!it) return null;
-    const pause = breath(), all = step ? it.visits.filter((v) => v.r.step === step.n) : it.visits, old = (it.rec?.old ?? []).filter((r) => !step || r.step === step.n), back = returns([...look(old, () => null, [], false, Date.now()), ...all]), v = current(all), notes: Path["notes"] = [], say = (text: string, left?: true) => { notes.push({ title: null, text, ...(left && { left }) }); };
+    const pause = breath(), all = step ? it.visits.filter((v) => v.r.step === step.n) : it.visits, old = (it.rec?.old ?? []).filter((r) => !step || r.step === step.n), back = returns([...look(old, () => null, [], false, Date.now()), ...all]), v = current(all), notes: Path["notes"] = [], say = (text: string, left?: true, fix?: string) => { notes.push({ title: null, text, ...(fix && { fix }), ...(left && { left }) }); };
     const asks = it.asks && (!step || it.asks.v.r.step === step.n) ? it.asks : null, where = step ? partOf(it, step.n, k.hide) : it.now, visits: Path["visits"] = [];
     const openOf = (x: Visit | null) => (x?.r.sid ? who.open.find((o) => o.id !== null && o.sid === x.r.sid)?.id ?? null : null);
     for (const x of all) { await pause(); visits.push({ at: x.at, station: x.r.station, role: x.r.role, result: x.result, why: whyOf(x, k.hide) || null, minutes: x.minutes, waited: x.waited, ...(x.quiet && { quiet: true as const, ...(x.sign && { sign: x.sign }), session: openOf(x) }), ...(x.on && { on: x.on }) }); }
-    if (it.both) say(it.both, it.versions.every((x) => x.state));
+    if (it.both) say(it.both, it.versions.every((x) => x.state) || undefined, TWO_FIX);
     if (it.broken) say(`The record of its steps ${it.broken}`);
     if (it.rec?.cut) say("The oldest steps are no longer in the record.", true);
     if (old.length) say(`${count(old.length, "older step is", "older steps are")} not shown.`, true);
@@ -490,7 +490,7 @@ const there = (dir: string, rel: string) => { try { lstatSync(join(dir, ...rel.s
 /** Another version of a task, as read: its name, its text and what is told of it. */
 interface Second { name: string; t: Task | null; why: string; is: Version }
 const SAYS: Record<Says, string> = { waiting: "waits for you", done: "is done", off: "is off the list", progress: "is in progress", planned: "is not started" };
-const changedOnTwo = (more: string[]) => ["Changed on two devices.", ...more.filter(Boolean), "Both versions are kept: ask a session of this project to join them into one."].join(" ");
+const changedOnTwo = (more: string[]) => ["Changed on two devices.", ...more.filter(Boolean), "Both versions are kept."].join(" ");
 /** The task that all its versions make: what any of them asks of the user, the parts of all, the newest line of a log; all else as in the first that could be read. */
 function oneOf(first: Task | null, more: Second[]): Task | null {
   const all = [...(first ? [{ t: first, on: "" }] : []), ...more.flatMap((v) => (v.t ? [{ t: v.t, on: v.is.device }] : []))], t = all[0]?.t; if (all.length < 2) return t ?? null;
@@ -512,6 +512,19 @@ function taskNames(dir: string, rel: string, notes: boolean): Names {
   if (notes) { const is = new Set(all); all = all.filter((n) => { const name = n.slice(0, -3), first = name.replace(SECOND, ""); if (first === name || !is.has(`${first}.md`)) return true; seconds.set(first, [...(seconds.get(first) ?? []), name]); return false; }); }
   const time = (n: string) => { try { return lstatSync(join(at, `${n}.md`)).mtimeMs; } catch { return 0; } }, seen = all.sort().slice(0, NAMES_MAX).map((f) => { const n = f.slice(0, -3); return { n, t: Math.max(time(n), ...(seconds.get(n) ?? []).map(time)) }; }).sort((x, y) => y.t - x.t);
   return { names: seen.slice(0, TASKS_MAX).map((x) => x.n), seconds, note: "", over: Math.max(0, all.length - TASKS_MAX) };
+}
+
+/** The folder of the tasks and plans, for a session that begins in `path`: from there, or whole where it lies elsewhere (a worktree, a folder below the checkout). */
+export function stateFolder(path: string): string {
+  const place = lookUp(path); if (place?.kind !== "private") return "agent";
+  return samePath(real(path) ?? path, place.main) ? "agent/private/work" : join(place.main, "agent", "private", "work").replaceAll("\\", "/");
+}
+/** All that was changed on two devices in a project's tasks and list of plans, also of tasks the page does not show; null = nothing. */
+export function changedTwice(path: string): TwoFacts | null {
+  const place = lookUp(path); if (place?.kind !== "private") return null; // only private notes have second versions
+  const at = "agent/private/work", md = (n: string) => `${n}.md`, plans = there(place.main, `${at}/ideas/BACKLOG.md`) ? secondsOf(place.main, `${at}/ideas`, "BACKLOG") : [];
+  const pairs = [...[...taskNames(place.main, `${at}/tasks`, true).seconds].map(([first, l]) => ({ first: `tasks/${md(first)}`, others: [...l].sort().map((n) => `tasks/${md(n)}`) })).sort((a, b) => (a.first < b.first ? -1 : 1)), ...(plans.length ? [{ first: "ideas/BACKLOG.md", others: plans.map((n) => `ideas/${md(n)}`) }] : [])];
+  return pairs.length ? { where: stateFolder(path), pairs } : null;
 }
 
 /** The last commits of the main branch, and the task files removed in its last WALK commits. Of these only the ones that

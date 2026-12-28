@@ -9,15 +9,15 @@ import { existsSync, lstatSync, readFileSync, readlinkSync, statSync } from "nod
 import { join } from "node:path";
 import { checkEnv } from "./gitcheck";
 import { gateCall, inFolder, literalPaths, refusal, repoGuard } from "./gitsafe";
-import { run, WIN } from "./os";
+import { run, WIN, writeAtomic } from "./os";
 import { key } from "./paths";
-import { TEST_FIX } from "./say";
+import { CHECKS_FIX, TEST_FIX } from "./say";
 import { limit } from "./testswitch";
 
 /** `state`: own = the project has hooks of its own; partly = another program replaced some of ours (`missing`) later; none =
  *  never switched on; `why`: what keeps them off. `test`: how the self-test stands, when it is on.
  *  `at`: when it last ran, ms. `branch`: the work is on this branch and not on `main` yet. */
-export interface GateView { path: string; state: "on" | "partly" | "off" | "none" | "own"; missing?: string[]; why?: string; test?: "none" | "never" | "passes" | "fails" | "changed"; at?: number; branch?: string; main?: string; /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string }
+export interface GateView { path: string; state: "on" | "partly" | "off" | "none" | "own"; missing?: string[]; why?: string; test?: "none" | "never" | "passes" | "fails" | "changed"; at?: number; branch?: string; main?: string; /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string; /** a second one: another program's check stands in place of one of ours */ fixChecks?: string }
 type What = "install" | "refresh" | "status" | "remove";
 export const gateScript = (pb: string) => join(pb, "bin", "gate").replaceAll("\\", "/");
 
@@ -25,6 +25,16 @@ export const gateScript = (pb: string) => join(pb, "bin", "gate").replaceAll("\\
 const STATES: Record<number, GateView["state"] | "old"> = { 0: "on", 1: "old", 4: "own", 5: "partly" };
 interface Said { state: GateView["state"] | "old"; missing?: string[]; why?: string }
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+
+/** A hook of another program that itself starts our check, from the copy under the hook's name beside the record (what the kind apad:checks asks for): both run,
+ *  so nothing is missing. The script counts only its own file as ours and keeps no such copy, so that is done here. */
+function joined(dir: string, hook: string, gate: string): boolean {
+  if (!/^pre-[a-z-]+$/.test(hook)) return false; const at = join(dir, ".git", "commit-gate", hook), file = join(dir, ".git", "hooks", hook);
+  try { if (!lstatSync(file).isFile() || (!WIN && !(statSync(file).mode & 0o111))) return false; } catch { return false; } // git runs no hook that is no program
+  if (!read(file).split("\n").some((l) => !/^\s*#/.test(l) && new RegExp(`commit-gate/${hook}(?![\\w.-])`).test(l))) return false;
+  const now = read(gate); if (!now) return false; try { if (!existsSync(at) || (lstatSync(at).isFile() && read(at) !== now)) writeAtomic(at, now, 0o755); } catch { return false; }
+  return lstatSync(at).isFile();
+}
 
 /** The command on the "- self-test" line of agent/TOOLS.md, as bin/gate reads it; "" = none yet. */
 export function selfTestCommand(tools: string): string {
@@ -39,6 +49,8 @@ export function lastRun(gitDir: string): { ok: boolean; tree: string; at: number
   const m = read(join(gitDir, "commit-gate", "results")).split("\n").map((l) => /^1\t(pass|fail)\t([0-9a-f]{40,64})\t([\dTZ:-]+)\t\d+\t\d+$/.exec(l)).filter(Boolean).pop();
   return m ? { ok: m[1] === "pass", tree: m[2], at: Date.parse(m[3]) || 0 } : null;
 }
+/** What another program took of ours; a merge setting (`fast-forward`) is the user's own. */
+export const taken = (missing: string[] = []) => missing.filter((m) => m !== "fast-forward");
 const isCode = (f: string) => !/^(agent|docs)\/|\.md$|(^|\/)\.gitignore$/i.test(f); // bin/gate's own rule
 /** A history of the project's own: the folder's .git is a folder (not a part of a larger project, not a second working folder). */
 const ownHistory = (dir: string) => { try { return statSync(join(dir, ".git")).isDirectory(); } catch { return false; } };
@@ -63,7 +75,8 @@ export class Gates {
       const state = r.code === 3 ? (/gate: off/.test(r.out) ? "off" : "none") : STATES[r.code] ?? null;
       if (!state) console.error(`apad: the guardrails of a project (${what}): ${(r.err.trim() || `exit ${r.code}`).slice(-300)}`);
       if (!state) return null; if (what === "remove") return { state: "off" };
-      return { state, missing: /partly on — without (.+)/.exec(r.out)?.[1].trim().split(" "), why: /gate: off — (.+)/.exec(r.out)?.[1].trim() };
+      const lost = /partly on — without (.+)/.exec(r.out)?.[1].trim().split(" "), missing = lost?.filter((h) => !joined(dir, h, gate)); if (lost && !missing!.length) return { state: "on" };
+      return { state, missing, why: /gate: off — (.+)/.exec(r.out)?.[1].trim() };
     };
     const p = this.line.then(go, go); this.line = p.catch(() => {}); return p;
   }
@@ -108,7 +121,7 @@ export class Gates {
     const s = await this.script(dir, "refresh"); if (!s || s.state === "old") return null; const { state, missing, why } = s; if (state !== "on" && state !== "partly") return { path: dir, state, why };
     const env = checkEnv(), args = await repoGuard(dir, env, "git", undefined, "outside"); if (refusal(args)) return null;
     const g = async (cmd: string[], input?: string) => { const r = await run(inFolder("git", args, dir, cmd), { input, cwd: dir, env: { ...env, ...literalPaths(cmd) }, timeout: limit(15_000) }); return r.code === 0 ? r.out : null; };
-    const v: GateView = { path: dir, state, missing, ...await this.offMain(g) }, last = lastRun(join(dir, ".git"));
+    const v: GateView = { path: dir, state, missing, ...(taken(missing).length > 0 && { fixChecks: CHECKS_FIX }), ...await this.offMain(g) }, last = lastRun(join(dir, ".git"));
     if (!selfTestCommand(read(join(dir, "agent", "TOOLS.md")))) return { ...v, test: "none" };
     if (!last) return { ...v, test: "never" };
     if (!last.ok) return { ...v, at: last.at, test: "fails", fix: TEST_FIX };

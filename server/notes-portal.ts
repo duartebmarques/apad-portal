@@ -12,8 +12,8 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { hasEnded, killTree, writeAtomic } from "./os";
 import { NOTES_REPO, signIn } from "./github";
-import type { Facts, Left, LeftKind, Outcome, Stopped, Trouble } from "./notes";
-import { keepOut, lookAt, RECORD_WAIT, recordHeld } from "./notes";
+import type { Facts, Left, LeftKind, Outcome, OutOfSync, Stopped, Trouble } from "./notes";
+import { keepOut, lookAt, outOfSync, RECORD_WAIT, recordHeld } from "./notes";
 import { bringMemory, leftBehind, linesHeld, namesOnly, sameFolder, settle, wouldBring } from "./memory";
 import { where } from "./layout";
 import { knownSecrets } from "./config";
@@ -22,7 +22,7 @@ import { localValues, Scanner } from "../tools/leak-check";
 import { CURRENT, markOf, Quick, STEP, WAITS, type Ended } from "./notes-quick";
 import { NOTHING, type Said, type Why } from "./notes-start";
 import { itself, mainOf, type Lives } from "./place";
-import { NOTES_FIX, type FixKind, type NotesWrong } from "./say";
+import { NOTES_FIX, NOTES_FOLDER, NOTES_OUT, type FixKind, type FolderFacts, type NotesWrong } from "./say";
 import { real, samePath } from "./paths";
 import { breath } from "./workrecord";
 import type { Folder, Job, Main, Setting } from "./notes-job";
@@ -50,7 +50,8 @@ const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, rec
 export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; /** the record of its tasks goes with them */ record?: true; bytes: number;
   sent: string | null; received: string | null; left: LeftGroup[]; others: string[];
   /** nothing of it syncs, though it should: why, in whole sentences, and git's or the system's own message where there is one; `text` is then the short word for it */ stuck?: { why: string; message?: string };
-  /** something keeps notes from being sent that a new session can put right (server/fixes.ts): the task that session is told by */ fix?: string;
+  /** something keeps notes from being sent that a new session can put right (server/fixes.ts): the task that session is told by; in a row that `cannot` sync, for its folder */ fix?: string;
+  /** files or links are left out by choice, and a press opens a session that asks which of them shall sync: its kind */ choose?: string;
   /** since when something recorded here waits to be on GitHub; not there: nothing does, or for less than a minute (WAITS) */ waits?: string;
   /** when what is here of other devices was last the same as on GitHub; not there: it is so now (within CURRENT), or never was yet */ asOf?: string;
   /** each other device that sent something of it (id), and when it recorded the last of that; the newest first */ news?: { id: string; at: string }[];
@@ -71,7 +72,7 @@ const LEFT: [LeftKind, one: string, several: string][] = [ // in the order shown
   ["case", "1 file's name differs from another's only in capital letters, so it is not sent; it stays on this computer.", "# files have names that differ from others only in capital letters, so they are not sent; they stay on this computer."],
   ["big", "1 file is larger than 1 MB, so it is not sent; it stays on this computer.", "# files are larger than 1 MB, so they are not sent; they stay on this computer."],
   ["unreadable", "1 file could not be read, so it is not sent; it stays on this computer. APAD tries again at every sync.", "# files could not be read, so they are not sent; they stay on this computer. APAD tries again at every sync."],
-  ["listed", "1 file is left out because this project's notes are set to: it, or its folder, is on the list in the notes' .gitignore file. What you change or delete there is not sent.@ To sync it again, also to delete it everywhere, ask a session in this project to take it off that list.", "# files are left out because this project's notes are set to: they, or their folders, are on the list in the notes' .gitignore file. What you change or delete there is not sent.@ To sync them again, also to delete them everywhere, ask a session in this project to take them off that list."],
+  ["listed", "1 file is left out because this project's notes are set to: it, or its folder, is on the list in the notes' .gitignore file. What you change or delete there is not sent.@", "# files are left out because this project's notes are set to: they, or their folders, are on the list in the notes' .gitignore file. What you change or delete there is not sent.@"],
   ["memory-out", "1 file of project memory is not sent: you chose to leave it out. Nothing is lost: what was added, changed or deleted here stays on this computer, and what is on GitHub already stays there.", "# files of project memory are not sent: you chose to leave it out. Nothing is lost: what was added, changed or deleted here stays on this computer, and what is on GitHub already stays there."],
   ["repository", "1 folder is a project of its own, so it is not part of these notes and is not sent. It stays on this computer; there is nothing to do.", "# folders are projects of their own, so they are not part of these notes and are not sent. They stay on this computer; there is nothing to do."],
   ["link", "1 link (a pointer to a file or folder somewhere else) is not part of the notes: nothing behind it is read or sent.@ To sync what it leads to, put the real file or folder in its place.", "# links (pointers to files or folders somewhere else) are not part of the notes: nothing behind them is read or sent.@ To sync what they lead to, put the real files or folders in their place."],
@@ -114,13 +115,16 @@ export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "projects"
   if (!f.has && !f.attached && !(f.record && f.address) && !(id && id in m.others)) return null;
   const out = (state: "out" | "cannot", text = "") => ({ state, id, yes: false, text });
   if (f.link) return out("cannot", "only on this computer: its notes folder is not an ordinary folder; with a real folder in its place, its notes sync");
-  if (f.foreign) return out("cannot", "not sent: its notes folder has a history or settings that APAD did not make, so APAD leaves it alone; a session in this project can say what they are");
+  if (f.foreign) return out("cannot", "not sent: its notes folder has a history or settings that APAD did not make, so APAD leaves it alone");
   if (f.tracked) return out("cannot", "not sent: these notes are part of the project itself and go where it goes");
-  if (f.taken) return out("cannot", "not sent: these notes would become part of the project itself; a session in this project can change that");
-  if (!f.address) return out("cannot", "only on this computer: the project has no online repository; once it has one, its notes sync");
+  if (f.taken) return out("cannot", "not sent: these notes would become part of the project itself, as its own ignore rules let them in");
+  if (!f.address) return out("cannot", "only on this computer: the project has no online repository; once it has one, its notes sync, and a private copy on GitHub, which the project's settings offer, is one");
   if (f.off || s.projects[id]?.answer === "no") return out("out");
   return { state: "synced", id, yes: true, text: "" };
 }
+
+/** A notes folder that APAD leaves alone and a session can look at with the user, as `judge` has it. */
+export const folderWrong = (f: Facts): FolderFacts["what"] | null => (f.link ? "link" : f.foreign ? "foreign" : f.tracked ? null : f.taken ? "taken" : null);
 
 export interface Clock { on: boolean; every: number; running: boolean; /** ms; 0 = not since the start */ ended: number; started: number; sessionEnded: number; trouble: Trouble["kind"] | null }
 /** Is it time for a round by itself? */
@@ -234,7 +238,7 @@ export class NotesPortal {
         else if (r.back) text = `All notes were gone from the folder. ${r.back} came back from the last sync; nothing was deleted on your other devices.`;
       }
       list.push({ project: p.path, name: p.name, id: j.id, group: j.yes ? "in" : "out", state, text, notes: f.notes, ...(f.record && { record: true as const }), bytes: f.bytes,
-        sent: r?.sent ?? null, received: r?.received ?? null, left: [...leftGroups(f.left), ...(behind ? memoryGroup(behind) : [])], others: (this.main.others[j.id] ?? []).filter((d) => d !== id), ...(stuck ? { stuck } : {}), ...(j.yes && this.wrong(p, behind) ? { fix: NOTES_FIX } : {}), ...(waits ? { waits } : {}), ...this.heard(p.path, j.id, r) });
+        sent: r?.sent ?? null, received: r?.received ?? null, left: [...leftGroups(f.left), ...(behind ? memoryGroup(behind) : [])], others: (this.main.others[j.id] ?? []).filter((d) => d !== id), ...(stuck ? { stuck } : {}), ...(j.yes ? this.wrong(p, behind) && { fix: NOTES_FIX } : this.s.on && j.state === "cannot" && folderWrong(f) && { fix: NOTES_FOLDER }), ...(j.yes && this.s.on && this.chosen(f) && { choose: NOTES_OUT }), ...(waits ? { waits } : {}), ...this.heard(p.path, j.id, r) });
     }
     return { available: this.available, on: this.available && this.s.on, want: this.available && this.s.want && !this.s.on, why: this.available && this.s.want && !this.s.on ? this.wantWhy?.text ?? null : null, cause: this.available && this.s.want && !this.s.on ? this.wantWhy?.kind ?? null : null, next: this.available && this.s.want && !this.s.on && this.wantWhy && this.wantNext > Date.now() ? new Date(this.wantNext).toISOString() : null, signin: this.signin, account, repo: repo ? { name: repo, url: `https://github.com/${repo}` } : null, every: this.s.every, me: { id, name: me?.name ?? (this.s.on ? this.s.name : ""), system: thisSystem() }, suggest: this.suggest(),
       devices: this.available ? this.main.devices.map((d) => ({ id: d.id, name: d.name, system: d.system, seen: d.seen, me: d.id === id })) : [], running: this.busy, last: this.s.last, memory: !this.memoryOut(),
@@ -249,6 +253,24 @@ export class NotesPortal {
   }
   /** The project whose notes are at `path`, as listed; a main checkout counts through its worktree. */
   home(path: string): Listed | null { return this.o.resolve(path); }
+  private chosen = (f: Facts | undefined) => !!f?.left.some((l) => l.kind === "listed" || l.kind === "link");
+  /** A project's notes folder looked at now. */
+  private async anew(p: Listed): Promise<Facts> {
+    if (!this.available || !this.s.on) throw Object.assign(new Error("Private notes are off."), { status: 409 }); if (!this.lookedAt) await this.look(); await this.look([p]); this.changed();
+    const f = this.facts[p.path]; if (!f) throw Object.assign(new Error("APAD could not read this project's notes folder just now. Try again in a moment."), { status: 409 }); return f;
+  }
+  /** What a project's notes leave out by choice; null = nothing. */
+  async leftOut(p: Listed): Promise<OutOfSync | null> {
+    const f = await this.anew(p); if (!this.judged(p)?.yes || !this.chosen(f)) return null;
+    const token = this.o.token(), hide = (l: string[]) => l.map((t) => redact(t, [token])), o = outOfSync({ apad: this.o.apad, store: this.o.store, project: p.path, git: this.o.git }, f.left, this.judges(p, "").secret); return { again: hide(o.again), gone: hide(o.gone), stay: hide(o.stay), links: hide(o.links) };
+  }
+  /** Why APAD leaves a project's notes folder alone; null = it does not, or it is as it shall be. */
+  async folder(p: Listed): Promise<FolderFacts | null> { const f = await this.anew(p), what = this.judged(p)?.state === "cannot" ? folderWrong(f) : null; return what && { what }; }
+  /** The session of one of these two ended a turn, or itself: the page says how it is now, and the project syncs with the next step. */
+  lookAgain(path: string) {
+    const p = this.o.resolve(path); if (!p || !this.available || !this.s.on || this.o.safe) return;
+    void this.look([p]).then(() => { if (this.judged(p)?.yes) this.quick.soon(p.path, this.now()); this.changed(); }, (e) => console.error(`apad: private notes: ${(e as Error).message}`));
+  }
   /** All of that in a project's folder as it is now, with what stayed in Claude's own memory; null = nothing to put right. */
   async problems(p: Listed): Promise<{ wrong: NotesWrong; memory: ReturnType<typeof leftBehind> } | null> {
     if (!this.available || !this.s.on) throw Object.assign(new Error("Private notes are off."), { status: 409 }); if (!this.lookedAt) await this.look();

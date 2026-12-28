@@ -610,7 +610,7 @@ export class Session {
     return { id: m.id, name: this.name, path: m.path, label: m.label, title: m.label || this.title, workTask: m.workTask ?? null, mode: m.mode, extra: m.extra,
       claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
       startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
-      turn: this.turnInfo(), seenAt: m.seenAt ?? null, failed: this.failed(),
+      turn: this.turnInfo(), /** this Claude Code tells what the session does: without a `turn` yet, it has only begun; false = it never will */ turns: this.turns, seenAt: m.seenAt ?? null, failed: this.failed(),
       canResume: this.canResume(), resumeWhy: this.resumeWhy(), endRemoves: this.returns(listed), quickExit: !!m.quickExit, unsaid: !!m.unsaid, ...(m.unsaid && m.say && m.workTask?.startsWith(OWN_TASK) ? { say: m.say } : {}) /* APAD's own words, without a key (server/fixes.ts): the page shows them to copy */, leftOut: m.leftOut ?? [], reached: !!m.reached, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
   }
 }

@@ -2,7 +2,7 @@
 // words them for a session and starts it, or shows the one that is at it already. The page sends only the kind and the folder, never the
 // words. A state that names a problem carries `fix`: the id of its kind, which is also what its session is told by (`workTask`). The
 // problem is gone when the module that found it finds nothing more, never because a session says so.
-import { BOARD_FIX, fixBoard, fixGit, fixHistory, fixNotes, fixTest, GIT_FIX, HISTORY_FIX, NOTES_FIX, TEST_FIX, type BoardFacts, type GitFacts, type HistoryFacts, type TestFacts } from "./say";
+import { BOARD_FIX, CHECKS_FIX, fixBoard, fixChecks, fixFolder, fixGit, fixHistory, fixNotes, fixNotesOut, fixRulesFile, fixTest, fixTwo, GIT_FIX, HISTORY_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, RULES_FIX, TEST_FIX, TWO_FIX, type BoardFacts, type ChecksFacts, type FolderFacts, type GitFacts, type HistoryFacts, type NotesOutFacts, type RulesFacts, type TestFacts, type TwoFacts } from "./say";
 import type { NotesPortal } from "./notes-portal";
 import type { Session, SessionManager } from "./sessions";
 import { samePath } from "./paths";
@@ -26,17 +26,22 @@ export interface Kind<F = any> {
 }
 /** Where a kind gets its facts, and who looks anew after its session. */
 interface Source<F> { look: (path: string) => Promise<F | null>; after: (path: string) => void }
-export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved">; /** a project of the user's list */ project: (at: string) => Place | null; git: Source<GitFacts>; test: Source<TestFacts>; history: Source<HistoryFacts>; board: Source<BoardFacts> }
+export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved" | "leftOut" | "folder" | "lookAgain">; /** a project of the user's list */ project: (at: string) => Place | null; git: Source<GitFacts>; test: Source<TestFacts>; history: Source<HistoryFacts>; board: Source<BoardFacts>; two: Source<TwoFacts>; rules: Source<RulesFacts>; checks: Source<ChecksFacts> }
 type NotesFacts = NonNullable<Awaited<ReturnType<NotesPortal["problems"]>>>;
 /** A problem of a project. Nothing left: whoever still shows it looks anew too. */
 const ofProject = <F>(d: Parts, id: string, label: string, of: Source<F>, say: Kind<F>["say"]): Kind<F> => ({ id, label, say, place: (at) => (at === null ? null : d.project(at)),
   look: async (p) => { const f = await of.look(p.path); if (!f) of.after(p.path); return f; }, after: (p) => of.after(p.path) });
 export const kinds = (d: Parts): Kind[] => [
   { id: NOTES_FIX, label: "Fix private notes", place: (at) => (at === null ? null : d.notes.home(at)), look: (p) => d.notes.problems(p), say: (f) => fixNotes(f.wrong), told: (p, f) => d.notes.mending(p.path, f), after: (p, turn) => d.notes.solved(p.path, turn) } satisfies Kind<NotesFacts>,
+  { id: NOTES_OUT, label: "Sync some of the private notes left out", place: (at) => (at === null ? null : d.notes.home(at)), look: (p) => d.notes.leftOut(p), say: fixNotesOut, after: (p) => d.notes.lookAgain(p.path) } satisfies Kind<NotesOutFacts>,
+  { id: NOTES_FOLDER, label: "Fix the notes folder", place: (at) => (at === null ? null : d.notes.home(at)), look: (p) => d.notes.folder(p), say: fixFolder, after: (p) => d.notes.lookAgain(p.path) } satisfies Kind<FolderFacts>,
   ofProject(d, GIT_FIX, "Fix the project's history", d.git, fixGit),
   ofProject(d, TEST_FIX, "Fix the self-test", d.test, fixTest),
   ofProject(d, HISTORY_FIX, "Fix the private copy", d.history, fixHistory),
   ofProject(d, BOARD_FIX, "Fix the Work page", d.board, fixBoard),
+  ofProject(d, TWO_FIX, "Join what two devices changed", d.two, fixTwo),
+  ofProject(d, RULES_FIX, "Fix the project's rules files", d.rules, fixRulesFile),
+  ofProject(d, CHECKS_FIX, "Fix the safety checks", d.checks, fixChecks),
 ];
 
 interface Deps {
@@ -56,9 +61,9 @@ export class Fixes {
   private at(id: string, path: string): Session | undefined {
     return [...this.d.sessions.sessions.values()].filter((s) => s.running && s.meta.workTask === id && samePath(s.meta.path, path)).reduce<Session | undefined>((a, s) => (a && a.meta.startedAt > s.meta.startedAt ? a : s), undefined);
   }
-  /** The session a press shows; `again` = the one the page saw: with its turn over it is done with, and a new one is told of what is left. */
+  /** The session a press shows; `again` = the one the page saw: with its turn over it is done with, and a new one is told of what is left. One that has not reported its first turn yet has only begun, unless its Claude Code reports none. */
   private shown(id: string, path: string, again?: string): Session | undefined {
-    const s = this.at(id, path); return s && s.id === again && s.turn?.s !== "work" && s.turn?.s !== "ask" ? undefined : s;
+    const s = this.at(id, path), over = !!s && (s.turn ? s.turn.s !== "work" && s.turn.s !== "ask" : !s.turns); return over && s!.id === again ? undefined : s;
   }
   /** POST /api/fix {kind, project?, again?, cols?, rows?} */
   async press(b: any): Promise<Reply> {
