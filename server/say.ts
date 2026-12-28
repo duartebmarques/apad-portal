@@ -105,6 +105,35 @@ export function fixBoard(w: BoardFacts, busy: boolean): string {
   grow([lost], text); return text();
 }
 
+/** The task of a session that puts right a file of the project's rules that APAD cannot read or write. */
+export const RULES_FIX = "apad:rules";
+/** encoding = not UTF-8 · folder = a folder has the file's name · big = over 2 MB · read, write = the user's rights keep APAD from it */
+export interface RulesWrong { what: "encoding" | "folder" | "big" | "read" | "write"; files: string[] }
+/** `system`: Windows, Linux or macOS, as each has its own rights */
+export interface RulesFacts extends RulesWrong { system: string }
+export function fixRulesFile(w: RulesFacts, busy: boolean): string {
+  const all: Named = { all: w.files.map((x) => fromProject(x)), n: 1 }, one = w.files.length === 1;
+  const RIGHTS = `This computer runs ${w.system}: ${w.system === "Windows" ? "look at the access list, the owner and the read-only mark, also of the folders above" : "look at the owner and the mode bits (ls -l), also of the folders above"}. Is it mine: give only my own user back what is missing, only there, and nobody else anything. Does it belong to another user, or does it take an administrator: change nothing, use no administrator rights, and explain to me in plain words what is needed and why.`;
+  const what = { encoding: () => `is not saved as UTF-8, so APAD cannot read it. FIRST copy it byte for byte to a free name beside it. Find out its encoding, by a mark at its start or by its special signs; show me a line with some of them if you are not sure, and ask me if parts of it have different encodings. Convert it to UTF-8 and change no word. Then check that no character was lost: converted back into the old encoding, it must be the same as the copy, byte for byte, but for a mark at the start. If it is not, put the copy back and tell me. The copy stays until I say that it can go.`,
+    folder: () => `is a folder, but APAD needs a file of that name or none. Look at what is in it and what uses it. Is it empty: remove it, with a command that removes only empty folders. Does it hold anything, a hidden file too: tell me what, and ask me under which name it shall go on. Move or delete nothing of it before I answer; after that correct what refers to it.`,
+    big: () => `is larger than 2 MB, so APAD does not read it. These are my instructions: change nothing on your own. Show me its headings with their sizes, and whether something stands there twice or does not belong there. Propose which parts go into which files, and ask me. After my yes copy it first to a free name beside it, then move the parts whole; check with a command that every line stands in one of the files, and name each new file in it. The copy stays until I say that it can go.`,
+    read: () => `cannot be read by APAD. Find out why: my rights, or a link that leads nowhere (then ask me what counts). ${RIGHTS}`,
+    write: () => `cannot be written by APAD, so its rules stay old there. Find out why. ${RIGHTS} Do not write the new rules yourself: APAD does it afterwards.` }[w.what]();
+  const text = () => sayText(`APAD keeps the files with this project's rules for sessions up to date, but cannot do it now. PROBLEM: ${named(all)} ${one ? what : what.replace(/^cannot be/, "all cannot be")} Nothing that these files say may be lost. ${fixRules(busy)}`);
+  grow([all], text); return text();
+}
+
+/** The task of a session that finds the program whose check stands in place of APAD's. */
+export const CHECKS_FIX = "apad:checks";
+/** `missing`: the hooks, and `selftest` for the alias, that are another program's */
+export interface ChecksFacts { missing: string[] }
+export const fixChecks = (w: ChecksFacts, busy: boolean) => { const hooks = w.missing.filter((m) => m !== "selftest"); return sayText([
+  `APAD checks what is saved in this project's history: for keys, and that the self-test passed. PROBLEM: another program put its own in place of a part of it: ${w.missing.map((m) => fromProject(m)).join(", ")}${hooks.length ? ` (${hooks.length > 1 ? "hooks" : "a hook"} in the folder hooks of the project's .git folder)` : ""}.`,
+  `First only look: read ${hooks.length ? "each such hook and the settings of its program" : "where the alias comes from (the setting alias.selftest of git, and the file it stands in)"}, start none of it, and tell me in plain words which program it is and what it does. Then propose the change that lets both run, and ask me before you make it. Never remove, weaken or switch off what the other program does; if both cannot run together, explain it and let me choose.`,
+  hooks.length ? `BOTH HOOKS, for each such hook NAME: (1) copy the file commit-gate/gate of the .git folder to commit-gate/NAME beside it; APAD keeps that copy current; (2) copy the other program's hook to a safe place; (3) add to that hook, before its first line that does something, a part of a few lines: if the file $(git rev-parse --git-common-dir)/commit-gate/NAME exists, run it with sh and the hook's own arguments, and if it fails, end with its exit code. Write the name out there: by this line APAD sees that its check runs. pre-push also gets a list on its input: read it once and give it to both. Change none of the other lines, and write no line that begins with # commit-gate, or APAD takes the file for its own and replaces it. Is the hook no shell script, or does its program write it anew: look for that program's own way to run a second check, and tell me if there is none.` : "",
+  w.missing.includes("selftest") ? `THE ALIAS selftest: the name is needed for APAD's self-test. Ask me under which other name the other program's command shall go on; once selftest is free, APAD sets its own by itself. If it stands in my settings for all projects, say so.` : "",
+  fixRules(busy)].join(" ")); };
+
 /** The task of a session that joins what was changed on two devices: all of a project's tasks and its list of plans in one. */
 export const TWO_FIX = "apad:two";
 /** `where`: the folder of the tasks and plans, from the project's folder or whole; `pairs`: the files below it, the one that keeps its name and the other versions beside it */

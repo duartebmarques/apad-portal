@@ -5,7 +5,7 @@
 // `--part N` runs a third of it. `--one <folder> <update|undo> <backups> <state> <playbook>` is this test's own child: one run in a process of its own, which the
 // test switch APAD_TEST_RULES_CUT ends as if it were killed. Temp folders only. Needs Python 3 (without it: the plain no-Python state is checked, the rest is a FAIL).
 import "./help";
-import { checker, testGit } from "./suite";
+import { checker, NO_AGENTS, testGit } from "./suite";
 import { until as waitFor } from "./wait";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +13,7 @@ import { basename, join, resolve } from "node:path";
 import { hookAdded, lockFile, ProjectUpdates, stats, type Entry } from "../server/projectupdate";
 import * as pih from "../server/integrate";
 import { stamp } from "../server/playbook";
-import { GIT_FIX } from "../server/say";
+import { GIT_FIX, RULES_FIX } from "../server/say";
 import { bornMark, pythonArgv, quietNetSelf } from "../server/os";
 import { testPort } from "./test-port";
 import { startTestServer } from "./test-server";
@@ -31,7 +31,7 @@ const PB = HAVE_SUB ? REAL_PB : join(APAD_DIR, "server", "fixtures", "playbook")
 /** `--part 1|2|3`: one third of the sections (the selftest runs the three side by side: git processes are slow to start
  *  on Windows); without it, all of them. */
 const PART = Number(process.argv[process.argv.indexOf("--part") + 1]) || 0, on = (k: number) => !PART || PART === k;
-const results: boolean[] = [];
+const results: boolean[] = [], J = JSON.stringify;
 const check = checker("project-update", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-pu-")));
 const GCFG = join(base, "gitconfig"), EMPTY = join(base, "gitconfig-empty");
@@ -154,7 +154,10 @@ try {
     check("the record of an update counts what was written (one line, one of them the user's choice) and names the branch of its commit", lf2.files.length === 1 && lf2.files[0].changes === 1 && lf2.files[0].taken === 1 && lf2.branch === branch(d), lf2);
     { const bad = fixture(AGES[0]); writeFileSync(join(bad, "CLAUDE.md"), Buffer.from([0x23, 0xff, 0xfe, 0x0a])); g(bad, "commit", "-qam", "not text");
       const eb = await pu.refresh(proj(bad), { auto: true }); rmSync(bad, { recursive: true, force: true }); const eg = await pu.refresh(proj(bad), { auto: true });
-      check("a failed check names its cause in plain words: a file that is not text, then a folder that is gone", eb.state === "error" && eb.cause === "unreadable" && eg.cause === "gone" && /its CLAUDE\.md contains characters APAD cannot read\. Open it in a text editor and save it again with the encoding UTF-8/.test(eb.sentence ?? "") && eg.state === "error" && /its folder is gone/.test(eg.sentence ?? "") && plain(eb) && plain(eg), { eb, eg }); }
+      check("a failed check names its cause in plain words: a file that is not text, then a folder that is gone", eb.state === "error" && eb.cause === "unreadable" && eg.cause === "gone" && eb.fix === RULES_FIX && J(eb.wrong) === J({ what: "encoding", files: ["CLAUDE.md"] }) && !eg.fix && /its CLAUDE\.md contains characters APAD cannot read, because it is not saved as UTF-8\.$/.test(eb.sentence ?? "") && eg.state === "error" && /its folder is gone/.test(eg.sentence ?? "") && plain(eb) && plain(eg), { eb, eg }); }
+    { const seen: unknown[] = [], look = async (make: (f: string) => void, end: (f: string) => void) => { const x = fixture(AGES[0]), f = join(x, "CLAUDE.md"), old = readFileSync(f); make(f); const e = await pu.refresh(proj(x), { force: true, auto: false }); end(f); if (existsSync(f)) rmSync(f, { recursive: true }); writeFileSync(f, old); const e2 = await pu.refresh(proj(x), { force: true, auto: false }); seen.push([e.fix, e.wrong, e2.state === "can-update" && !e2.fix && !e2.wrong, /press |Rename|Move most|Give your/i.test(e.sentence ?? ""), plain(e)]); };
+      await look((f) => { rmSync(f); mkdirSync(f); }, () => {}); await look((f) => writeFileSync(f, "x\n".repeat(1_100_000)), () => {}); const rights = process.platform !== "win32" && process.getuid?.() !== 0; if (rights) await look((f) => chmodSync(f, 0), (f) => chmodSync(f, 0o644));
+      check("a folder in the file's place, over 2 MB, no right to read: each says what it is and carries its kind and cause; put right, all of it is gone", J(seen) === J(["folder", "big", ...(rights ? ["read"] : [])].map((what) => [RULES_FIX, { what, files: ["CLAUDE.md"] }, true, false, true])), seen); }
     const fc = pu.fileChange(d, "CLAUDE.md");
     check("what changed: before and after of the file, from the backup", !!fc && fc.before?.includes("OTHER WORDS") === true && fc.after?.includes("OTHER WORDS") === false && !fc.changedSince, fc);
   }
@@ -466,9 +469,9 @@ try {
       const d = fixture(AGES[0]), pu = mk(), dir = join(d, "agent", "ideas");
       if (choice) { await pu.refresh(proj(d), { auto: true }); writeFileSync(join(d, "CLAUDE.md"), txt(join(d, "CLAUDE.md")).replace("Playbook state: ", "Playbook state: OURS — ")); }
       mkdirSync(dir, { recursive: true }); rmSync(join(dir, "BACKLOG.md"), { force: true }); g(d, "commit", "-qam", "no backlog"); chmodSync(dir, 0o555);
-      const e = await pu.refresh(proj(d), { auto: true }), s0 = stats.spawns, e1 = await pu.refresh(proj(d), { auto: true }), n1 = stats.spawns - s0; chmodSync(dir, 0o755);
+      const e = await pu.refresh(proj(d), { auto: true }), s0 = stats.spawns, e1 = await pu.refresh(proj(d), { auto: true }), n1 = stats.spawns - s0, denied = pu.stillDenied(d), kinds = [e.fix, e1.fix]; chmodSync(dir, 0o755); const free = pu.stillDenied(d);
       const e2 = await pu.refresh(proj(d), { force: true, auto: true });
-      check(`a file APAD may not write${choice ? " beside an open choice" : ""}: the state names the file, the cause and what to do; not tried again and again; Check now after the cause is gone makes it`, (e.state === "error" && e.cause === "update" && /agent\/ideas\/BACKLOG\.md .*not allowed to write .*press Check now/.test(e.sentence ?? "") && plain(e) && e1.state === (choice ? "needs-you" : "error") && n1 === 0 && e2.state === (choice ? "needs-you" : "up-to-date") && existsSync(join(dir, "BACKLOG.md"))), { e, e1: e1.state, n1, e2 });
+      check(`a file APAD may not write${choice ? " beside an open choice" : ""}: the state names the file, the cause and what to do; not tried again and again; Check now after the cause is gone makes it`, (J(denied) === '["agent/ideas/BACKLOG.md"]' && !free.length && !readdirSync(dir).some((x) => x.startsWith(".apad-")) && J(kinds) === J([RULES_FIX, choice ? undefined : RULES_FIX]) && e.state === "error" && e.cause === "update" && /agent\/ideas\/BACKLOG\.md .*not allowed to write .*press Check now/.test(e.sentence ?? "") && plain(e) && e1.state === (choice ? "needs-you" : "error") && n1 === 0 && e2.state === (choice ? "needs-you" : "up-to-date") && existsSync(join(dir, "BACKLOG.md"))), { e, e1: e1.state, n1, e2 });
      }
     }
   }
@@ -493,7 +496,7 @@ try {
       const d = fixture(AGES[0]), pu = mk(), b = snap(d); await pu.refresh(proj(d), { auto: true }); const inAgent = pu.record(d).last!.files.some((f) => /^agent\/[^/]+$/.test(f.path));
       chmodSync(join(d, "agent"), 0o555); const u = await pu.undo(proj(d)), r = pu.record(d); chmodSync(join(d, "agent"), 0o755);
       const held = await pu.refresh(proj(d), { auto: true }), u2 = await pu.undo(proj(d)), a = snap(d);
-      check("an Undo that may not write some files: an error naming them and the cause, not recorded as undone, not updated over; pressed again once it may, it puts back the rest", inAgent && "error" in u && /could not put back agent\/.*not allowed to write .*press Undo again/.test(u.error) && !r.last?.undone && !r.pending && held.held && "ok" in u2 && !u2.left.length && !!pu.record(d).last?.undone && [...b.keys()].every((f) => a.get(f) === b.get(f)) && g(d, "status", "--porcelain").out === "", { u, held, u2, st: g(d, "status", "--porcelain").out });
+      check("an Undo that may not write some files: an error naming them and the cause, not recorded as undone, not updated over; pressed again once it may, it puts back the rest", inAgent && "error" in u && u.fix === RULES_FIX && /could not put back agent\/.*not allowed to write .*press Undo again/.test(u.error) && !r.last?.undone && !r.pending && held.held && "ok" in u2 && !u2.left.length && !!pu.record(d).last?.undone && [...b.keys()].every((f) => a.get(f) === b.get(f)) && g(d, "status", "--porcelain").out === "", { u, held, u2, st: g(d, "status", "--porcelain").out });
       // another git program at the worst moment: a stand-in git that acts once, right before APAD's own step
       const real = Bun.which("git")!, bin = join(base, "bin"), path0 = process.env.PATH; mkdirSync(bin);
       writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$*" in *"$RACE_AT"*) if [ ! -e "$RACE_DONE" ]; then : > "$RACE_DONE"; (unset GIT_INDEX_FILE; cd "$RACE_DIR" && eval "$RACE_DO"); fi;; esac\nexec "${real}" "$@"\n`); chmodSync(join(bin, "git"), 0o755);
@@ -634,8 +637,9 @@ try {
     const D = mv(fixture(AGES[0]), "delta"); // waits (uncommitted work) with a stale pointer in CLAUDE.md and one in agent/TOOLS.md
     writeFileSync(join(D, "CLAUDE.md"), txt(join(D, "CLAUDE.md")).replace(/^(.*\n)/, "$1Playbook (defaults): /gone/agentic-pipeline-playbook — core rules\n")); writeFileSync(join(D, "agent", "TOOLS.md"), "# TOOLS\n- see `/gone/agentic-pipeline-playbook/bin/lock`\n");
     g(D, "add", "-A"); g(D, "commit", "-qm", "stale"); writeFileSync(join(D, "CLAUDE.md"), txt(join(D, "CLAUDE.md")) + "not committed\n");
-    const port = testPort(), conf = join(base, "srv.md"), st = join(base, "srv-state"), TOK = "fake-pu-test-token-0123456789";
-    writeFileSync(conf, `## Portal\n- port: ${port}\n- access_token: ${TOK}\n## Projects\n- root: ${root}\n- new_projects_root: ${root}\n## Claude\n- command: nowhere-claude-pu\n## Playbook\n- playbook_sync: notify\n`);
+    const port = testPort(), conf = join(base, "srv.md"), st = join(base, "srv-state"), prog = join(base, "claude.ts"), argv = join(base, "claude-argv.json"), TOK = "fake-pu-test-token-0123456789";
+    writeFileSync(conf, `## Portal\n- port: ${port}\n- access_token: ${TOK}\n## Projects\n- root: ${root}\n- new_projects_root: ${root}\n## Claude\n- command: "${process.execPath}" "${prog}"\n## Playbook\n- playbook_sync: notify\n`);
+    writeFileSync(prog, `${NO_AGENTS}require("node:fs").writeFileSync(${J(argv)}, J(process.argv.slice(2)));\nsetInterval(() => {}, 1000);\n`.replace("J(process", "JSON.stringify(process"));
     const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_HUD_AUTO: "off", APAD_NATIVE_USAGE: "off", APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_CONFIG_POLL_MS: "300", APAD_TEST_WRITE_TRACE: "", ...(HAVE_SUB ? {} : { APAD_PLAYBOOK_DIR: PB }) };
     if (HAVE_SUB) delete env.APAD_PLAYBOOK_DIR;
     let log = ""; const srv = (await startTestServer({ config: conf, state: st, env, onLog: (t) => { log += t; } })).proc;
@@ -684,6 +688,16 @@ try {
       const opened = of(await api("/api/project-update"), F); // the session start waits for it (up to 15 s): a slow machine may still be updating
       const settled = await until(async () => of(await api("/api/project-update"), F)?.state === "up-to-date", 60_000);
       check("server: opening a project brings its rules files up to date (before the session starts, when that takes under 15 s)", ["up-to-date", "updating"].includes(opened?.state) && settled && !!of(await api("/api/project-update"), F)?.last?.commit, { opened, now: of(await api("/api/project-update"), F) });
+      { // Fix it for a file of the rules, from the press to the end of the session's turn
+        const R = mv(fixture(AGES[0]), "rho"), f = join(R, "CLAUDE.md"), press = () => api("/api/fix", "POST", { kind: RULES_FIX, project: R }), first = await api("/api/project-update/check", "POST", { path: R }), told: any[] = [], ev = new WebSocket(`ws://127.0.0.1:${port}/ws/events?token=${TOK}`); ev.onmessage = (m) => { const x = JSON.parse(String(m.data)); if (x.type === "project-update" && x.project.name === "rho") told.push(x.project); }; await until(async () => ev.readyState === WebSocket.OPEN, 20_000);
+        const asked = async () => { rmSync(argv, { force: true }); const p = await press(); await until(async () => !!read(argv)?.length, 20_000); return { p, say: String(JSON.parse(txt(argv) || "[]")[0]), id: p.j.session?.id }; };
+        const over = async (id: string, state: string) => { told.length = 0; mkdirSync(join(st, "usage"), { recursive: true }); writeFileSync(join(st, "usage", `${id}.done`), `${Date.now()}\n`); const ok = await until(async () => told.at(-1)?.state === state, 60_000), last = told.at(-1); await api(`/api/sessions/${id}/kill`, "POST", {}); await until(async () => !(await api("/api/sessions")).j.sessions.some((s: any) => s.id === id && s.running), 20_000); return ok && !last.fix && !last.wrong; };
+        const none = await press(), old = txt(f); writeFileSync(f, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(old, "utf16le")])); const bad = await api("/api/project-update/check", "POST", { path: R }), one = await asked(); writeFileSync(f, old); const gone = await over(one.id, "up-to-date"), after = await press();
+        check("server: a rules file in UTF-16: its state carries the kind; the session is told the file, to copy it first and to compare the way back; turned into UTF-8, the failure goes at the end of its turn without Check now, and a press says solved", first.j.project.state === "up-to-date" && none.j.solved === true && bad.j.project.fix === RULES_FIX && one.p.status === 201 && one.p.j.session.label === "Fix the project's rules files" && /PROBLEM: 'CLAUDE\.md' is not saved as UTF-8.*FIRST copy it byte for byte.*change no word.*it must be the same as the copy, byte for byte/.test(one.say) && gone && after.status === 409 && after.j.solved === true, [first.j, none.j, bad.j, one, gone, after.j]);
+        if (process.platform !== "win32" && process.getuid?.() !== 0) {
+          const dir = join(R, "agent", "ideas"); rmSync(join(dir, "BACKLOG.md")); g(R, "commit", "-qam", "no backlog"); chmodSync(dir, 0o555); const shut = await api("/api/project-update/check", "POST", { path: R }), w = await asked(); chmodSync(dir, 0o755); const free = await over(w.id, "up-to-date"), end = await press();
+          check("server: a folder APAD may not write: the session is told the file and this system's rights, gives only my own user something back, and only explains what takes an administrator; put right, APAD makes the update itself at the turn's end", shut.j.project.fix === RULES_FIX && /PROBLEM: 'agent\/ideas\/BACKLOG\.md' cannot be written by APAD.*This computer runs (Linux|macOS): .*\(ls -l\).*use no administrator rights, and explain/.test(w.say) && free && existsSync(join(dir, "BACKLOG.md")) && end.j.solved === true, [shut.j, w, free, end.j]); }
+        ev.close(); }
       const ia = await api("/api/integrate", "POST", { source: "local", path: B });
       check("server: the integration (first adoption) refuses a project set up already, saying its rules files are kept current", ia.status === 409 && ia.j.setUp === true && /already set up/.test(ia.j.error), ia.j);
       const G = join(root, "gamma"); mkdirSync(G); writeFileSync(join(G, "CLAUDE.md"), "# Ours\n"); g(G, "init", "-q"); g(G, "add", "-A"); g(G, "commit", "-qm", "ours");

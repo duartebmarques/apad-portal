@@ -12,7 +12,7 @@ import { Colours, COLOURS_FILE, ProjectLooks } from "./projectlook";
 import { GitChecker, type GitState } from "./gitcheck";
 import { Backups, copyOwners, copyStopped } from "./backup";
 import { Safety, type Held, type Part } from "./safety";
-import { Gates } from "./projectgate";
+import { Gates, taken } from "./projectgate";
 import { Penpot } from "./penpot";
 import { addNote } from "./penpotnote";
 import { hider, savedForms } from "./hide";
@@ -29,7 +29,7 @@ import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
 import { endPortFilter } from "./portfilter";
 import { endProbes, probeClaude, type Probe } from "./claude";
-import { addUserBin, askWindow, bornMark, dirKey, fileEnd, killTree, LOG_KEPT, machineId, openUrl, protect, pythonArgv, run, runningWindow, spawnDetached, stillRuns, trimLog, WIN } from "./os";
+import { addUserBin, askWindow, bornMark, dirKey, fileEnd, killTree, LOG_KEPT, machineId, openUrl, OS_NAME, protect, pythonArgv, run, runningWindow, spawnDetached, stillRuns, trimLog, WIN } from "./os";
 import { pythonAutoMarker } from "./python";
 import { checkWrite, ensurePersonal, kind, ProgramWriteError, stamp, where } from "./layout";
 import { REPORT_NAME, type Report } from "./migrate";
@@ -472,6 +472,20 @@ async function testFacts(path: string) {
   if (holdsOwnPointers(path)) return null; const v = await gates.look(path); if (!v) throw Object.assign(new Error("APAD could not read this project's self-test just now. Try again in a moment."), { status: 409 });
   return v.fix ? { at: v.at ?? 0, branch: v.branch ?? "" } : null;
 }
+/** What another program took of the guardrails' own checks. */
+async function checksFacts(path: string) {
+  if (holdsOwnPointers(path)) return null; const v = await gates.look(path); if (!v) throw Object.assign(new Error("APAD could not read this project's safety checks just now. Try again in a moment."), { status: 409 });
+  return v.fixChecks ? { missing: taken(v.missing) } : null;
+}
+const gateAgain = (path: string) => { if (!holdsOwnPointers(path)) void gates.look(path).then((gate) => broadcast({ type: "gate", path, gate })).catch((e) => console.error("apad: guardrails:", (e as Error).message)); };
+/** The file of a project's rules that APAD cannot read, or those it may not write. */
+async function rulesFacts(path: string) {
+  const files = pu.stillDenied(path); if (files.length) return { what: "write" as const, files, system: OS_NAME };
+  const e = await rulesNow(path), again = pu.stillDenied(path); if (again.length) return { what: "write" as const, files: again, system: OS_NAME }; // the new look tried the update again
+  if (e?.wrong) return { ...e.wrong, system: OS_NAME };
+  if (e?.state === "error" && e.cause === "tool") throw Object.assign(new Error("APAD could not check this project's rules files just now. Try again in a moment."), { status: 409 });
+  return null;
+}
 /** What the Work page cannot show. */
 async function boardFacts(path: string) {
   const lost = (await work.board(path, workWho(path))).notes.filter((n) => n.fix === BOARD_FIX).map((n) => (n.title ? `${n.title}: ${n.text}` : n.text));
@@ -479,7 +493,9 @@ async function boardFacts(path: string) {
 }
 const fixes = new Fixes({ kinds: kinds({ notes, project: (at) => projects.resolve(at),
   git: { look: (path) => gitFacts(path, { check: (p) => gitc.check(p, { fetch: cfg.gitCheck, anew: true }), changes: (p) => gitc.changes(p), rules: (p) => pu.entry(p), rulesNow, undoHeld: (p) => pu.undoHeld(p), copy: (p) => backups.view(p) }), after: gitAgain },
-  test: { look: testFacts, after: (path) => { if (!holdsOwnPointers(path)) void gates.look(path).then((gate) => broadcast({ type: "gate", path, gate })).catch((e) => console.error("apad: guardrails:", (e as Error).message)); broadcast({ type: "projects" }); } },
+  test: { look: testFacts, after: (path) => { gateAgain(path); broadcast({ type: "projects" }); } },
+  checks: { look: checksFacts, after: gateAgain },
+  rules: { look: rulesFacts, after: (path) => void rulesNow(path).catch((e) => console.error("apad: rules files:", (e as Error).message)) },
   history: { look: (path) => backups.inTheWay(path), after: copyAgain },
   board: { look: boardFacts, after: (path) => broadcast({ type: "work", path }) },
   two: { look: async (path) => changedTwice(path), after: (path) => broadcast({ type: "work", path }) } }), sessions, safe: SAFE, hide: (t) => redact(t, logSecrets()), ready: freshRules });
