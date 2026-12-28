@@ -56,9 +56,9 @@ export class Fixes {
   private at(id: string, path: string): Session | undefined {
     return [...this.d.sessions.sessions.values()].filter((s) => s.running && s.meta.workTask === id && samePath(s.meta.path, path)).reduce<Session | undefined>((a, s) => (a && a.meta.startedAt > s.meta.startedAt ? a : s), undefined);
   }
-  /** The session a press shows; `again` = the one the page saw: with its turn over it is done with, and a new one is told of what is left. */
+  /** The session a press shows; `again` = the one the page saw: with its turn over it is done with, and a new one is told of what is left. One that has not reported its first turn yet has only begun, unless its Claude Code reports none. */
   private shown(id: string, path: string, again?: string): Session | undefined {
-    const s = this.at(id, path); return s && s.id === again && s.turn?.s !== "work" && s.turn?.s !== "ask" ? undefined : s;
+    const s = this.at(id, path), over = !!s && (s.turn ? s.turn.s !== "work" && s.turn.s !== "ask" : !s.turns); return over && s!.id === again ? undefined : s;
   }
   /** POST /api/fix {kind, project?, again?, cols?, rows?} */
   async press(b: any): Promise<Reply> {
