@@ -467,8 +467,21 @@ const rulesNow = async (path: string) => { const p = updatable().find((x) => sam
 const copyAgain = (path: string) => { if (backups.view(path)?.fix) void backups.round([path]).catch((e) => console.error("apad: private copies:", (e as Error).message)); };
 /** Everything that can name a problem of a project's history looks anew, and the open pages get what it finds. */
 const gitAgain = (path: string) => { if (cfg.gitCheck) void gitc.check(path, { anew: true }).then(gitPush, () => {}); void rulesNow(path).catch((e) => console.error("apad: rules files:", (e as Error).message)); copyAgain(path); };
+/** The newest run of a project's self-test, when it failed. */
+async function testFacts(path: string) {
+  if (holdsOwnPointers(path)) return null; const v = await gates.look(path); if (!v) throw Object.assign(new Error("APAD could not read this project's self-test just now. Try again in a moment."), { status: 409 });
+  return v.fix ? { at: v.at ?? 0, branch: v.branch ?? "" } : null;
+}
+/** What the Work page cannot show. */
+async function boardFacts(path: string) {
+  const lost = (await work.board(path, workWho(path))).notes.filter((n) => n.fix).map((n) => (n.title ? `${n.title}: ${n.text}` : n.text));
+  return lost.length ? { where: lookUp(path)?.kind === "private" ? "agent/private/work" : "agent", lost } : null;
+}
 const fixes = new Fixes({ kinds: kinds({ notes, project: (at) => projects.resolve(at),
-  git: { look: (path) => gitFacts(path, { check: (p) => gitc.check(p, { fetch: cfg.gitCheck, anew: true }), changes: (p) => gitc.changes(p), rules: (p) => pu.entry(p), rulesNow, undoHeld: (p) => pu.undoHeld(p), copy: (p) => backups.view(p) }), after: gitAgain } }), sessions, safe: SAFE, hide: (t) => redact(t, logSecrets()), ready: freshRules });
+  git: { look: (path) => gitFacts(path, { check: (p) => gitc.check(p, { fetch: cfg.gitCheck, anew: true }), changes: (p) => gitc.changes(p), rules: (p) => pu.entry(p), rulesNow, undoHeld: (p) => pu.undoHeld(p), copy: (p) => backups.view(p) }), after: gitAgain },
+  test: { look: testFacts, after: (path) => { if (!holdsOwnPointers(path)) void gates.look(path).then((gate) => broadcast({ type: "gate", path, gate })).catch((e) => console.error("apad: guardrails:", (e as Error).message)); broadcast({ type: "projects" }); } },
+  history: { look: (path) => backups.inTheWay(path), after: copyAgain },
+  board: { look: boardFacts, after: (path) => broadcast({ type: "work", path }) } }), sessions, safe: SAFE, hide: (t) => redact(t, logSecrets()), ready: freshRules });
 // D138: one yes for the four parts; each answer stands where its part keeps it
 const COPIES_OFFLINE = /could not be reached|did not answer in time/, copiesOffline = () => backups.all().some((v) => v.state === "waits" && COPIES_OFFLINE.test(v.why ?? ""));
 const safety: Safety = new Safety({ state: STATE, safe: SAFE, unused: () => (account.waits() ? unusedSignIn() : account.unsaid),

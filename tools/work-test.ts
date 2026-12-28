@@ -10,6 +10,7 @@ import { bornMark, pidSpace, quietNetSelf, WIN } from "../server/os";
 import { living, sessionsAlive } from "../server/parallel";
 import { turnFile } from "../server/turnmark";
 import { headOf, NOT_HERE, parseBacklog, parseTask, stateOf, Work, type Board, type Card, type Path, type Who } from "../server/work";
+import { BOARD_FIX } from "../server/say";
 import { RECORD_KEY } from "../server/hide";
 import { deviceId } from "../server/notes-devices";
 import { copiesOf, COPY, layRecord, lookUp, mainOf, noteHomes, STATE_AWAY, STATE_MARK } from "../server/place";
@@ -88,7 +89,7 @@ try {
     put(d, "agent/tasks/t39.md", task("t39", "done 2026-01-01")); const c = await e.board(d); check("a changed file is read again, still without git", c.waiting.length === 9 && c.planned.length === 21 && c.done.length === 12 && gits.length === n, [c.line, gits.slice(n)]);
     commit(d, "one more"); const f = await e.board(d); check("a new commit is seen", gits.length > n && f.done.some((x) => x.title === "One more"), f.done);
     const o = project("over"); for (let i = 0; i < 205; i++) put(o, `agent/tasks/t${i}.md`, task(`${i}`)); put(o, "agent/ideas/BACKLOG.md", "- [todo] x\n".repeat(203)); const ob = await engine().board(o);
-    check("more than 200 tasks or plans: 200 of each, and a line for the rest", ob.planned.length === 400 && J(ob.notes.map((x) => x.text)) === J(["5 older tasks are not shown.", "3 more plans are not shown."]) && ob.notes.every((x) => x.left), [ob.planned.length, ob.notes]);
+    check("more than 200 tasks or plans: 200 of each, and a line for the rest", ob.planned.length === 400 && J(ob.notes.map((x) => x.text)) === J(["5 older tasks are not shown.", "3 more plans are not shown."]) && ob.notes.every((x) => x.left && !x.fix), [ob.planned.length, ob.notes]);
   });
   await part("removed", async () => {
     const d = project("removed", true); put(d, "agent/tasks/finished.md", task("the finished one", "done")); put(d, "agent/tasks/left.md", task("the left one", "open", LOG)); put(d, "agent/tasks/old-name.md", task("the renamed one")); put(d, "agent/tasks/aufräumen.md", task("the last one", "done")); put(d, "agent/tasks/stays.md", task("the one that stays"));
@@ -112,7 +113,7 @@ try {
     check("broken UTF-8 shows as far as it can be read", c("latin")?.title === "Aufr\ufffdumen" && c("latin")?.state === "planned", c("latin"));
     check("markup stays text, without signs that turn or hide it", c("html")?.title === "<img src=x onerror=alert(1)> end", c("html"));
     check("a planted key, a saved secret and a password in an address are nowhere in the answer, not in a commit or a file's name either", ![FAKE, GH, SAVED, "Pa55"].some((k) => all.includes(k)) && c("keys")?.state === "waiting", all);
-    const l = project("linked"); mkdirSync(join(l, "agent")); symlinkSync(join(out, "tasks"), join(l, "agent", "tasks"), "junction"); const lb = await engine().board(l); check("a folder of tasks that is a link: one line, nothing read", !cards(lb).length && lb.notes.length === 1 && /^The folder with/.test(lb.notes[0].text) && !/folder outside/i.test(J(lb)) && !lb.empty, lb);
+    const l = project("linked"); mkdirSync(join(l, "agent")); symlinkSync(join(out, "tasks"), join(l, "agent", "tasks"), "junction"); const lb = await engine().board(l); check("a folder of tasks that is a link: one line, nothing read", !cards(lb).length && lb.notes.length === 1 && lb.notes[0].fix === BOARD_FIX && /^The folder with/.test(lb.notes[0].text) && !/folder outside/i.test(J(lb)) && !lb.empty, lb);
   });
   await part("hidden first", async () => {
     const d = project("hidden first", true), V = ["hunter2", "Secret9"].join(""), P = "pass" + "word", DASH = "my-own_saved-value", TASK = "Task-saved-9x", WIDE = "two  blanks", GAIN = "left — right", half = FAKE.slice(0, 20);

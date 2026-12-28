@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { quietNetSelf } from "../server/os";
 import { BACKUP_DESC, Backups, copyOwners, pushWhy, repoName } from "../server/backup";
-import { GIT_FIX } from "../server/say";
+import { GIT_FIX, HISTORY_FIX } from "../server/say";
 import { githubStandIn } from "./github-standin";
 import { gitTrace } from "./git-trace";
 import { startTestServer } from "./test-server";
@@ -43,7 +43,7 @@ const said: string[] = []; for (const k of ["error", "log"] as const) { const f 
 const engine = (list: string[], o: { on?: boolean | null; token?: string } = {}) => {
   const st = { done: null as any, kicked: [] as string[], now: Date.now(), on: o.on === undefined ? true : o.on, token: o.token ?? TOKEN };
   const e = new Backups({ may: async () => ({ login: gh.login() }), apadDir: join(import.meta.dir, ".."), token: () => st.token, secrets: () => [TOKEN], gh: null, on: () => st.on, projects: () => list, ending: () => false, now: () => st.now, say: (_, v) => { said.push(J(v)); }, changed: () => {}, done: (copied, held) => { st.done = { copied, held }; }, kick: (p) => { st.kicked.push(p); } });
-  return Object.assign(st, { round: () => e.round(), tell: e.tell.bind(e), rest: e.rest.bind(e), begin: () => e.begin(), look: (d: string) => e.look(d), v: (d: string) => e.view(d) });
+  return Object.assign(st, { round: () => e.round(), tell: e.tell.bind(e), rest: e.rest.bind(e), way: e.inTheWay.bind(e), begin: () => e.begin(), look: (d: string) => e.look(d), v: (d: string) => e.view(d) });
 };
 const made = () => gh.bodies.length, short = (d: string, rev: string) => g(d, "rev-parse", rev).out.slice(0, 7), head = (d: string) => g(d, "rev-parse", "HEAD").out, commit = (d: string, m = "more") => { g(d, "commit", "-q", "--allow-empty", "-m", m); return head(d); };
 const settled = async (e: ReturnType<typeof engine>, d: string) => { await until(() => e.v(d)?.state !== "working", 20_000); return e.v(d); };
@@ -117,17 +117,19 @@ try {
     check("nothing is made for any of them; example files and ordinary settings do not hold a project", made() === n + 1 && refs("harmless") !== "", [made() - n]);
 
     const d = project("secret", { "a.txt": "1\n" }, { "conf.ini": `# x\nkey=${KEY}\n` }, { "conf.ini": "# x\n" }); commit(d, `use ${KEY}`); const s = engine([d]); await s.round(); const v = s.v(d), old = head(d);
-    check("a key that only an older commit or a commit's text holds is found, naming the file and the commits and never the key", v?.state === "found" && !!v.why?.includes(`conf.ini (commit ${short(d, "HEAD~2")})`) && v.why.includes(`the text of commit ${short(d, "HEAD")}`) && !v.why.includes(KEY) && !gh.repos.has("ann/secret"), v);
+    check("a key that only an older commit or a commit's text holds is found, naming the file and the commits and never the key", v?.state === "found" && v.fix === HISTORY_FIX && !!v.why?.includes(`conf.ini (commit ${short(d, "HEAD~2")})`) && v.why.includes(`the text of commit ${short(d, "HEAD")}`) && !v.why.includes(KEY) && !gh.repos.has("ann/secret"), v);
     commit(d, "newer"); await s.tell(d, "send", old); const late = await settled(s, d), none = !gh.repos.has("ann/secret"); await s.tell(d, "send", head(d)); const sent = await settled(s, d);
     check("\"only examples\" counts for the history it was said of: an older answer waits again, the right one sends", late?.state === "found" && late.head === head(d) && none && sent?.state === "ok" && refs("secret") === `refs/heads/main ${head(d)}`, [late, sent]);
     commit(d, "after"); await s.round(); const next = s.v(d); writeFileSync(join(d, "b.ini"), KEY); g(d, "add", "-A"); g(d, "commit", "-qm", "again"); await s.round();
     check("later commits are searched alone: without a key they go, with one they wait", next?.state === "ok" && s.v(d)?.state === "found" && !!s.v(d)?.why?.includes("b.ini") && !s.v(d)?.why?.includes("conf.ini"), [next, s.v(d)]);
     const own = project("own key", { "mine.txt": `x ${TOKEN}\n` }), o = engine([own]); await o.round(); const o1 = o.v(own); await o.tell(own, "send", head(own)); const o2 = await settled(o, own);
-    check("a key this APAD itself uses never goes, whatever the user says", [o1, o2].every((q) => q?.state === "waits" && !q.head && /APAD itself uses/.test(q.why ?? "") && q.why!.includes("mine.txt") && !q.why!.includes(TOKEN)) && !gh.repos.has("ann/own-key"), [o1, o2]); rmSync(join(own, "mine.txt")); // the token check at the end looks through every file
+    check("a key this APAD itself uses never goes, whatever the user says", [o1, o2].every((q) => q?.state === "waits" && !q.head && q.fix === HISTORY_FIX && /APAD itself uses/.test(q.why ?? "") && q.why!.includes("mine.txt") && !q.why!.includes(TOKEN)) && !gh.repos.has("ann/own-key"), [o1, o2]); rmSync(join(own, "mine.txt")); // the token check at the end looks through every file
     const many = project("many", Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((i) => [`f${i}`, `${KEY} ${i}\n`]))), m = engine([many]); await m.round(); const mw = m.v(many)?.why ?? "";
     check("at most five are named, the rest counted", (mw.match(/\(commit /g) ?? []).length === 5 && / and 2 more\./.test(mw), mw);
+    { const w = await m.way(many); commit(many, "newer"); const later = await m.way(many), seen = m.v(many)?.head === head(many); await m.tell(many, "stop"); const st = await m.way(many); g(many, "config", "--unset", "apad.backup-off"); g(many, "checkout", "-q", "--orphan", "fresh"); g(many, "rm", "-rqf", "."); writeFileSync(join(many, "a.txt"), "1\n"); g(many, "add", "-A"); g(many, "commit", "-qm", "anew"); await m.round(); const clean = await m.way(many);
+      check("what is in the way in the history: of the commit the project is at, looked for anew where that is another one; nothing once the copy is stopped or the history holds it no more", w?.kind === "key" && /^f1 \(commit/.test(w.names) && later?.kind === "key" && seen && st === null && clean === null && m.v(many)?.state === "ok", [w, later, seen, st, clean, m.v(many)]); }
     const lfs = project("lfs", { "a.txt": "1\n", ".gitattributes": "*.psd filter=lfs diff=lfs merge=lfs -text\n" }), big = project("big", { "a.txt": "1\n" }); writeFileSync(join(big, "film.bin"), Buffer.alloc(100 * 1024 * 1024 + 1)); g(big, "add", "-A"); g(big, "commit", "-qm", "film"); g(big, "rm", "-q", "film.bin"); g(big, "commit", "-qm", "no film");
-    const l = engine([lfs, big]); await l.round(); check("a project with Git LFS, or with a file GitHub would refuse for its size, waits with the reason, and nothing is made", /Git LFS/.test(l.v(lfs)?.why ?? "") && /over 100 MB.*film\.bin/.test(l.v(big)?.why ?? "") && !gh.repos.has("ann/lfs") && !gh.repos.has("ann/big"), [l.v(lfs), l.v(big)]);
+    const l = engine([lfs, big]); await l.round(); check("a project with Git LFS, or with a file GitHub would refuse for its size, waits with the reason, and nothing is made", /Git LFS/.test(l.v(lfs)?.why ?? "") && !l.v(lfs)?.fix && l.v(big)?.fix === HISTORY_FIX && /over 100 MB.*film\.bin/.test(l.v(big)?.why ?? "") && !gh.repos.has("ann/lfs") && !gh.repos.has("ann/big"), [l.v(lfs), l.v(big)]);
     const rep = project("replaced", { "a.txt": KEY }), blob = g(rep, "rev-parse", "HEAD:a.txt").out; writeFileSync(join(base, "plain.txt"), "plain\n"); g(rep, "replace", blob, g(rep, "hash-object", "-w", join(base, "plain.txt")).out); const p = engine([rep]); await p.round();
     check("what is searched is what would be sent, not a local replacement", p.v(rep)?.state === "found", p.v(rep));
   }
@@ -167,6 +169,12 @@ try {
       check("the copy has commits of another device: its line carries what a press solves, the press opens a session, and once the two are combined APAD sends them by itself", a && p.status === 201 && p.session.workTask === GIT_FIX && sent2 && !over, [a, p, over, await copy()]);
       const b = await apart(); g(d, "fetch", "-q", "origin"); g(d, "merge", "-q", "--no-edit", "origin/main"); const h3 = head(d), q = await press();
       check("combined by hand: a press says solved, starts nothing, and the copy goes at once", b && q.status === 409 && q.solved === true && await until(() => refs("novel").endsWith(h3), 30_000), [b, q, await copy()]);
+    }
+    { // a key in the history: the press, a commit made meanwhile, and the key taken out
+      const s = project(join("..", "served", "keys"), { "a.txt": "1\n" }, { "conf.ini": KEY }); await api("/api/projects?fresh=1"); const line = async () => (await api(`/api/backup?path=${encodeURIComponent(s)}`)).copy, press = () => api("/api/fix", { kind: HISTORY_FIX, project: s }); await api("/api/backup", { path: s, do: "start" });
+      const found = await until(async () => (await line())?.fix === HISTORY_FIX, 30_000), at1 = await line(), c = commit(s, "later"), p = await press(), id3 = p.session?.id; const moved = (await line())?.head === c;
+      g(s, "reset", "-q", "--hard", "HEAD~2"); writeFileSync(join(state, "usage", `${id3}.done`), `${Date.now()}\n`); const sent3 = await until(async () => (await line())?.state === "ok", 30_000); await api(`/api/sessions/${id3}/kill`, {}); await until(async () => !(await api("/api/sessions")).sessions.some((x: any) => x.id === id3 && x.running)); const end = await press();
+      check("a key in the history: the line carries what a press solves, the facts are those of the newest commit, and once the key is out of the history the copy is made and a press says solved", found && at1.state === "found" && p.status === 201 && p.session.workTask === HISTORY_FIX && moved && sent3 && refs("keys").endsWith(head(s)) && end.status === 409 && end.solved === true, [at1, p, moved, await line(), end]);
     }
     const r = [await api("/api/backup", { path: home, do: "stop" }), await api("/api/backup", { path: d, do: "send", head: "x" }), await api("/api/backup", { path: d, do: "stop" }), await api("/api/safety", { answer: "maybe", parts: ["backup"] })];
     check("a folder that is no project, and an unknown request: refused; Stop answers at once", r[0].status === 403 && r[1].status === 400 && r[2].copy?.state === "stopped" && r[3].status === 400, r);

@@ -2,7 +2,7 @@
 // words them for a session and starts it, or shows the one that is at it already. The page sends only the kind and the folder, never the
 // words. A state that names a problem carries `fix`: the id of its kind, which is also what its session is told by (`workTask`). The
 // problem is gone when the module that found it finds nothing more, never because a session says so.
-import { fixGit, fixNotes, GIT_FIX, NOTES_FIX, type GitFacts } from "./say";
+import { BOARD_FIX, fixBoard, fixGit, fixHistory, fixNotes, fixTest, GIT_FIX, HISTORY_FIX, NOTES_FIX, TEST_FIX, type BoardFacts, type GitFacts, type HistoryFacts, type TestFacts } from "./say";
 import type { NotesPortal } from "./notes-portal";
 import type { Session, SessionManager } from "./sessions";
 import { samePath } from "./paths";
@@ -26,7 +26,7 @@ export interface Kind<F = any> {
 }
 /** Where a kind gets its facts, and who looks anew after its session. */
 interface Source<F> { look: (path: string) => Promise<F | null>; after: (path: string) => void }
-export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved">; /** a project of the user's list */ project: (at: string) => Place | null; git: Source<GitFacts> }
+export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved">; /** a project of the user's list */ project: (at: string) => Place | null; git: Source<GitFacts>; test: Source<TestFacts>; history: Source<HistoryFacts>; board: Source<BoardFacts> }
 type NotesFacts = NonNullable<Awaited<ReturnType<NotesPortal["problems"]>>>;
 /** A problem of a project. Nothing left: whoever still shows it looks anew too. */
 const ofProject = <F>(d: Parts, id: string, label: string, of: Source<F>, say: Kind<F>["say"]): Kind<F> => ({ id, label, say, place: (at) => (at === null ? null : d.project(at)),
@@ -34,6 +34,9 @@ const ofProject = <F>(d: Parts, id: string, label: string, of: Source<F>, say: K
 export const kinds = (d: Parts): Kind[] => [
   { id: NOTES_FIX, label: "Fix private notes", place: (at) => (at === null ? null : d.notes.home(at)), look: (p) => d.notes.problems(p), say: (f) => fixNotes(f.wrong), told: (p, f) => d.notes.mending(p.path, f), after: (p, turn) => d.notes.solved(p.path, turn) } satisfies Kind<NotesFacts>,
   ofProject(d, GIT_FIX, "Fix the project's history", d.git, fixGit),
+  ofProject(d, TEST_FIX, "Fix the self-test", d.test, fixTest),
+  ofProject(d, HISTORY_FIX, "Fix the private copy", d.history, fixHistory),
+  ofProject(d, BOARD_FIX, "Fix the Work page", d.board, fixBoard),
 ];
 
 interface Deps {

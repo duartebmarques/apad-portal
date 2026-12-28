@@ -11,12 +11,13 @@ import { checkEnv } from "./gitcheck";
 import { gateCall, inFolder, literalPaths, refusal, repoGuard } from "./gitsafe";
 import { run, WIN } from "./os";
 import { key } from "./paths";
+import { TEST_FIX } from "./say";
 import { limit } from "./testswitch";
 
 /** `state`: own = the project has hooks of its own; partly = another program replaced some of ours (`missing`) later; none =
  *  never switched on; `why`: what keeps them off. `test`: how the self-test stands, when it is on.
  *  `at`: when it last ran, ms. `branch`: the work is on this branch and not on `main` yet. */
-export interface GateView { path: string; state: "on" | "partly" | "off" | "none" | "own"; missing?: string[]; why?: string; test?: "none" | "never" | "passes" | "fails" | "changed"; at?: number; branch?: string; main?: string }
+export interface GateView { path: string; state: "on" | "partly" | "off" | "none" | "own"; missing?: string[]; why?: string; test?: "none" | "never" | "passes" | "fails" | "changed"; at?: number; branch?: string; main?: string; /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string }
 type What = "install" | "refresh" | "status" | "remove";
 export const gateScript = (pb: string) => join(pb, "bin", "gate").replaceAll("\\", "/");
 
@@ -110,7 +111,8 @@ export class Gates {
     const v: GateView = { path: dir, state, missing, ...await this.offMain(g) }, last = lastRun(join(dir, ".git"));
     if (!selfTestCommand(read(join(dir, "agent", "TOOLS.md")))) return { ...v, test: "none" };
     if (!last) return { ...v, test: "never" };
-    return { ...v, at: last.at, test: !last.ok ? "fails" : await this.changed(dir, g, last) ? "changed" : "passes" };
+    if (!last.ok) return { ...v, at: last.at, test: "fails", fix: TEST_FIX };
+    return { ...v, at: last.at, test: await this.changed(dir, g, last) ? "changed" : "passes" };
   }
   /** Is the project on a branch whose commits main does not have? */
   private async offMain(g: Git): Promise<Pick<GateView, "branch" | "main">> {

@@ -10,7 +10,7 @@
 // of this APAD itself never goes. `apad.backup-off` = the user stopped this project. Every git call goes through the guard
 // (gitsafe.ts); the GitHub token only in the Authorization header of the API and of the calls to the server (gitEnv).
 // One project at a time; a failure is said on the project's own line and tried again in the next round.
-import { GIT_FIX, takeOut } from "./say";
+import { GIT_FIX, HISTORY_FIX, takeOut, type HistoryFacts } from "./say";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { checkEnv, reachOf } from "./gitcheck";
@@ -69,7 +69,7 @@ interface Ready { dir: string; branch: string; head: string; remotes: string[]; 
 type Me = { a: Auth; login: string };
 interface Search { unsearched: number; found: string; own: string }
 /** Why a copy waits. `head`: it is a find at that commit; `refused`: GitHub took the whole push and said no. */
-class Wait extends Error { constructor(why: string, readonly o: { head?: string; refused?: boolean; needs?: boolean; signin?: boolean; claude?: string; fix?: string } = {}) { super(why); } }
+class Wait extends Error { constructor(why: string, readonly o: { head?: string; refused?: boolean; needs?: boolean; signin?: boolean; way?: HistoryFacts; fix?: string } = {}) { super(why); } }
 const USER = { needs: true }, BOTH = { fix: GIT_FIX }, SIGN = { needs: true, signin: true };
 
 export class Backups {
@@ -78,6 +78,7 @@ export class Backups {
   private searched = new Map<string, { of: string; got: Search }>(); // a copy that waits is not searched again for the same commits
   private seen = new Map<string, number>(); // when GitHub last said that the copy is there, private and the same one
   private held = new Map<string, { head: string; token: string; tries: number; next: number }>(); // pushes GitHub refused
+  private ways = new Map<string, HistoryFacts & { head: string }>(); // what in the history keeps a copy back, and at which commit it was found; kept while a round looks again
   private sent = new Map<string, number>(); private pushing = new Map<string, Bun.Subprocess>();
   constructor(private d: BackupDeps) {}
   private now = () => (this.d.now ?? Date.now)();
@@ -98,6 +99,12 @@ export class Backups {
     if (r.off) return { ...rest, state: "stopped" };
     const v = this.view(dir); if (v && (v.state !== "ok" || await this.same(r))) return v;
     if (v) this.set(dir, { state: "working", url: v.url }); this.d.kick(dir); return this.view(dir);
+  }
+  /** What in the history keeps this project's copy back, as the history is now; null = nothing does. */
+  async inTheWay(dir: string): Promise<HistoryFacts | null> {
+    const at = () => { const v = this.view(dir); return v?.fix === HISTORY_FIX || v?.state === "working" ? this.ways.get(key(dir)) : undefined; }, now = await this.head(dir); if (at() && at()!.head !== now) await this.round([dir]);
+    const w = at(); if (!w) return null; if (w.head !== now) throw Object.assign(new Error("APAD is looking at this project's history right now. Try again in a moment."), { status: 409 });
+    return { kind: w.kind, names: w.names };
   }
   /** The commit a project is at; "" = none. */
   async head(dir: string): Promise<string> { return (await this.ready(dir))?.head ?? ""; }
@@ -157,7 +164,7 @@ export class Backups {
 
   /** One project's turn. */
   private async one(dir: string): Promise<void> {
-    const k = key(dir), was = this.views.get(k); let r: Ready | null = null, end: View;
+    const k = key(dir), was = this.views.get(k); let r: Ready | null = null, end: View, way: HistoryFacts | undefined;
     try {
       r = await this.ready(dir); if (!r) return this.set(dir, null);
       const url = await this.ours(r), [id, repo = ""] = r.mark.split(" "); if (url === null) return this.set(dir, null); // only a remote that is the copy made here
@@ -176,8 +183,10 @@ export class Backups {
       if (!(e instanceof Wait)) console.error("apad: the private copy of a project:", (e as Error).message);
       this.seen.delete(k);
       if (r && e instanceof Wait && e.o.refused) { const h = this.held.get(k), token = signIn(this.d.token(), this.d.gh)?.token ?? "", tries = h && h.head === r.head && h.token === token ? h.tries + 1 : 1; this.held.set(k, { head: r.head, token, tries, next: this.now() + LATER[Math.min(tries, LATER.length) - 1] }); }
-      end = e instanceof Wait ? { state: e.o.head ? "found" : "waits", why: e.message, head: e.o.head, needs: e.o.needs || (e.o.refused && this.held.get(k)!.tries > 1) || undefined, signin: e.o.signin, claude: e.o.claude, fix: e.o.fix } : { state: "waits", why: "Something went wrong (APAD menu → Show log has the reason)." };
+      way = e instanceof Wait ? e.o.way : undefined;
+      end = e instanceof Wait ? { state: e.o.head ? "found" : "waits", why: e.message, head: e.o.head, needs: e.o.needs || (e.o.refused && this.held.get(k)!.tries > 1) || undefined, signin: e.o.signin, claude: e.o.way && takeOut(e.o.way.kind, e.o.way.names), fix: e.o.way ? HISTORY_FIX : e.o.fix } : { state: "waits", why: "Something went wrong (APAD menu → Show log has the reason)." };
     }
+    if (way && r) this.ways.set(k, { ...way, head: r.head }); else this.ways.delete(k);
     this.set(dir, !this.d.on() ? null : r && await this.stopped(r) ? await this.still(r) : end); // all switched off is no stop of this project
   }
 
@@ -287,8 +296,8 @@ export class Backups {
     if (await usesLfs(r)) throw new Wait("This project keeps large files with Git LFS, and APAD cannot copy those, so it sends nothing.", USER);
     const of = [r.head, ...known, ...this.d.secrets()].join("\n"), k = key(r.dir), had = this.searched.get(k), s = had?.of === of ? had.got : await this.search(r, known);
     this.searched.set(k, { of, got: s });
-    if (s.own) throw new Wait(`The history holds a key that APAD itself uses (APAD menu → Sign-in & secrets), in ${s.own}. Replace that key with a new one.`, { ...USER, claude: takeOut("own", s.own) });
-    if (s.found && r.reviewed !== r.head) throw new Wait(`The history holds what looks like a key or a password file: ${s.found}.`, { ...USER, head: r.head, claude: takeOut("key", s.found) });
+    if (s.own) throw new Wait(`The history holds a key that APAD itself uses (APAD menu → Sign-in & secrets), in ${s.own}. Replace that key with a new one.`, { ...USER, way: { kind: "own", names: s.own } });
+    if (s.found && r.reviewed !== r.head) throw new Wait(`The history holds what looks like a key or a password file: ${s.found}.`, { ...USER, head: r.head, way: { kind: "key", names: s.found } });
     return s;
   }
 
@@ -307,7 +316,7 @@ export class Backups {
       if (Number(n) > GITHUB_MAX) huge.push(at.get(id)!); else if (Number(n) > SEARCH_MAX) unsearched++; else want.push(id);
     }
     if (seen !== at.size) throw bad;
-    if (huge.length) throw new Wait(`GitHub takes no file over 100 MB, and this project's history holds ${list([...new Set(huge)])}.`, { ...USER, claude: takeOut("huge", list([...new Set(huge)])) });
+    if (huge.length) throw new Wait(`GitHub takes no file over 100 MB, and this project's history holds ${list([...new Set(huge)])}.`, { ...USER, way: { kind: "huge", names: list([...new Set(huge)]) } });
     const sc = new Scanner(this.d.apadDir, this.d.secrets().filter((x) => x?.length >= 8), []); sc.pub = false;
     let t = performance.now(), read = 0;
     const ok = await contents(r.argv(["cat-file", "--batch"]), r.dir, want, async (id, bytes) => {

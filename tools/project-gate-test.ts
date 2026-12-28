@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { quietNetSelf } from "../server/os";
 import { stamp } from "../server/playbook";
 import { Gates, selfTestCommand } from "../server/projectgate";
+import { TEST_FIX } from "../server/say";
 import { holdsKey, KEY_FILES, SECRET_SHAPES } from "../server/redact";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
@@ -118,6 +119,13 @@ try {
     check("the server: the yes, which needs no GitHub, is kept in the settings and does the rest", asks && before === "none" && yes.status === 200 && all && !(await info()).safety.ask.includes("gate") && /- project_gate: yes/.test(readFileSync(cfg, "utf8")), [asks, before, yes, all]);
     const hook = join(novel, ".git", "hooks", "pre-commit"); appendFileSync(hook, "# older\n"); const s = await api("/api/sessions", { path: novel }), made = await api("/api/projects", { name: "fresh", root: sroot });
     check("a session that opens brings the copy up to date; a project made here has it at once", s.status === 201 && made.status === 201 && await until(() => !readFileSync(hook, "utf8").includes("# older"), 30_000) && (await see(join(sroot, "fresh")))?.state === "on", [s.status, made]);
+    { // a self-test that failed, from the press to the end of the session's turn
+      put(poems, "agent/TOOLS.md", TOOLS); put(poems, "a.js", "broken\n"); git(poems, "selftest"); const v = await see(poems), p = await api("/api/fix", { kind: TEST_FIX, project: poems }), again = await api("/api/fix", { kind: TEST_FIX, project: poems }), id = p.session?.id; let last: any = null;
+      const ev = new WebSocket(`${srv!.base.replace("http", "ws")}/ws/events?token=${srv!.token}`); ev.onmessage = (m) => { const x = JSON.parse(String(m.data)); if (x.type === "gate" && x.path === poems) last = x.gate; }; await until(() => ev.readyState === WebSocket.OPEN);
+      put(poems, "a.js", "1\n"); git(poems, "selftest"); writeFileSync(join(state, "usage", `${id}.done`), `${Date.now()}\n`); const gone = await until(() => !!last), now = last; await api(`/api/sessions/${id}/kill`, {}); await until(async () => !(await api("/api/sessions")).sessions.some((s: any) => s.id === id && s.running)); last = null; const end = await api("/api/fix", { kind: TEST_FIX, project: poems }), redrawn = await until(() => !!last); ev.close();
+      check("a failed self-test carries what a press solves; a second press shows the same session; the test passes, and at the turn's end the open pages are told, without a press; one more press says solved, and has the line drawn anew", redrawn && v?.fix === TEST_FIX && p.status === 201 && p.session.label === "Fix the self-test" && again.status === 200 && again.session.id === id && gone && now?.test === "passes" && !now.fix && end.status === 409 && end.solved === true, [v, p, again, now, end]);
+      rmSync(join(poems, "agent"), { recursive: true }); rmSync(join(poems, ".git", "commit-gate", "results"));
+    }
     put(novel, "agent/TOOLS.md", TOOLS); put(novel, "a.js", "broken\n"); git(novel, "selftest"); const row = (await api("/api/projects")).projects.map((p: any) => [p.name, p.git?.fails ?? false]), fails = (await see(novel))?.test, off = await api("/api/gate", { path: novel, on: false }), after = (await api("/api/projects")).projects.find((p: any) => p.name === "novel").git.fails ?? false;
     check("a failed self-test marks that project in the list alone; switched off, the mark is gone", J(row) === J([["fresh", false], ["novel", true], ["poems", false]]) && fails === "fails" && off.gate?.state === "off" && after === false, [row, fails, off, after]);
     const r = [await api("/api/gate", { path: home, on: true }), await api("/api/gate", { path: novel, on: "yes" }), await api("/api/safety", { answer: "yes", parts: ["gates"] }), await api(`/api/gate?path=${encodeURIComponent(home)}`)]; check("a folder that is no project, and an unknown request: refused", J(r.map((x) => x.status)) === J([403, 400, 400, 403]), r);

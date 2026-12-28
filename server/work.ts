@@ -16,6 +16,7 @@ import { SECOND } from "./notes-start";
 import { commonDir, copiesOf, findGitDir, itself, lookUp, parseOpen } from "./place";
 import { mainBranch } from "./projects";
 import { hideName, hider, savedForms, type Mask } from "./hide";
+import { BOARD_FIX } from "./say";
 import { limit } from "./testswitch";
 import type { TurnState, TurnWhat } from "./turnmark";
 import { ASKS, bareTitle, breath, COLOUR, current, cut, FIXES, headingOf, joinRecords, LINES_MAX, look, nextOf, parseLive, parseRecord, RECORD_MAX, returns, sentenceOf, type Alive, type Away, type Live, type Rec, type Station, type Visit } from "./workrecord";
@@ -66,7 +67,7 @@ export interface Board {
   /** the groups, in the order of the work */
   planned: Card[]; progress: Card[]; done: Card[];
   /** what could not be read, a plain line each; `left`: nothing is wrong with it, there is only too much to show */
-  notes: { title: string | null; text: string; left?: true }[];
+  notes: { title: string | null; text: string; left?: true; /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string }[];
 }
 /** One task's path (D139 d). `id` of a smaller part that is a section of its file: `<task>#<number>`. */
 export interface Path {
@@ -245,7 +246,7 @@ export class Work {
     const newest = (x: Card, y: Card) => (y.at ?? 0) - (x.at ?? 0); b.done.sort(newest);
     for (const l of [b.waiting, b.progress]) l.sort((x, y) => Number(y.kind === "session") - Number(x.kind === "session") || newest(x, y)); // a session waits or works at this moment
     const first = firstLine(b), busy = b.waiting.length > 0 || b.progress.length > 0; if (k.away && busy) b.notes.push({ title: null, text: NOT_HERE, left: true });
-    return { ...b, ...first, ...(k.away && { empty: false, ...(!busy && { line: NOT_HERE }) }) };
+    return { ...b, notes: b.notes.map((n) => (n.left ? n : { ...n, fix: BOARD_FIX })), ...first, ...(k.away && { empty: false, ...(!busy && { line: NOT_HERE }) }) };
   }
 
   /** One task's path; null = there is no such task, or its name is hidden and so not the only one of it. */

@@ -78,6 +78,30 @@ export function fixNotes(w: NotesWrong): string {
   grow(of, text); return text();
 }
 
+/** The task of a session that repairs what a project's self-test found. */
+export const TEST_FIX = "apad:test";
+/** `at`: when it last ran, ms; `branch`: where the work is, "" = on the main branch */
+export interface TestFacts { at: number; branch: string }
+const minute = (t: number) => new Date(t - new Date(t).getTimezoneOffset() * 60e3).toISOString().slice(0, 16).replace("T", " ");
+export const fixTest = (w: TestFacts, busy: boolean) => sayText(`This project's self-test failed when it last ran${w.at ? ` (${minute(w.at)})` : ""}.${w.branch ? ` The latest work is on the branch ${fromProject(w.branch)}.` : ""} Please find the cause and repair it. The test's command is in agent/TOOLS.md. Run it with git selftest, which also records the result; it may pass by now. `
+  + `Repair the cause and never make the test weaker: leave out, skip or loosen nothing in it. Ask me first if the repair would change what the project does, or if you think that the test itself is wrong. Run it again until it passes and save your repair in the project's history. Changes of mine that are not saved yet are not part of it: leave them as they are. Tell me in plain words what was wrong. ${fixRules(busy)}`);
+
+/** The task of a session that looks at what keeps a private copy back in the project's history. */
+export const HISTORY_FIX = "apad:history";
+/** `names`: files and commits, never what was found there */
+export interface HistoryFacts { kind: "key" | "own" | "huge"; names: string }
+export const fixHistory = (w: HistoryFacts, busy: boolean) => sayText(`${takeOut(w.kind, w.names)} Until I answer only look and change nothing. Tell me that taking it out gives every later commit a new name. Keep the copy of the folder until I say that it can go. Push nothing: APAD sends the history by itself once nothing is in the way. ${fixRules(busy)}`);
+
+/** The task of a session that finds out why the Work page cannot show something. */
+export const BOARD_FIX = "apad:board";
+/** `where`: the folder of the tasks and plans; `lost`: what could not be shown and why, as the page says it */
+export interface BoardFacts { where: string; lost: string[] }
+export function fixBoard(w: BoardFacts, busy: boolean): string {
+  const lost: Named = { all: w.lost.map((t) => fromProject(t)), n: 1 };
+  const text = () => sayText(`APAD's Work page could not show some of this project's work: ${named(lost)}. It reads the files in ${w.where}/tasks/, the list ${w.where}/ideas/BACKLOG.md, the record of the steps and the project's git history. Find the cause of each: a file that is too large, no text file, or a link to somewhere else. Tell me in plain words what you would change, and change it only after I agree, each time. Nothing that such a file says may be lost. ${fixRules(busy)}`);
+  grow([lost], text); return text();
+}
+
 /** The task of a session that puts a project's history (git) in order: one for all of a project's git problems, as two sessions must not combine in one folder. */
 export const GIT_FIX = "apad:git";
 /** What stands in the way in a project's git folder (server/gitfacts.ts): states, counts and names, never what a commit says. */
