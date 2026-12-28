@@ -6,10 +6,11 @@
 // of the command that started it.
 // A guard first ends what a test without one left in this temp folder (`sweep`): only programs whose test is gone.
 import { spawn } from "node:child_process";
-import { appendFileSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { bornMark, browserIn, endPrograms, programs, stillRuns, type Program } from "../server/os";
+import { until } from "./wait";
 
 const WIN = process.platform === "win32", LINUX = process.platform === "linux";
 /** folder: the test's own temp folder, for the stand-in programs a server that ended before left (Bun with a file of it) */
@@ -41,7 +42,7 @@ const same = (s: string) => (WIN ? s.toLowerCase().replace(/\//g, "\\") : s);
 const names = (line: string, t: Tied): boolean => t.kind === "browser" ? browserIn(line, t.path) : t.kind === "folder" ? same(line).startsWith(same(`${process.execPath} ${t.path}${sep}`)) : /[\\/]main\.ts /.test(line) && `${same(line).trimEnd()} `.includes(same(`--state ${t.path} `));
 /** Ends every program that names one of these, and what it started. */
 export const endNaming = async (tied: Tied[]): Promise<void> => { if (tied.length) await endPrograms((line) => tied.some((t) => names(line, t))); };
-async function drop(profile: string): Promise<void> { if (PROFILE.test(basename(profile))) for (let i = 0; i < 20; i++) try { rmSync(profile, { recursive: true, force: true }); return; } catch { await Bun.sleep(500); } } // Windows: files stay locked briefly
+async function drop(profile: string): Promise<void> { if (PROFILE.test(basename(profile))) await until(() => { rmSync(profile, { recursive: true, force: true }); return !existsSync(profile); }, 0, 500); } // Windows: once nothing holds its files any more
 const parse = (t: string) => t.split("\n").map((l) => l.split("\t")).filter((x) => ["browser", "server", "folder"].includes(x[0]) && !!x[1]).map(([kind, path]) => ({ kind: kind as Kind, path }));
 async function finish(tied: Tied[]): Promise<void> { await endNaming(tied); for (const t of tied) if (t.kind === "browser") await drop(t.path); }
 

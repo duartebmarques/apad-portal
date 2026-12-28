@@ -26,6 +26,7 @@ import { WIN } from "./os";
 import { limit, testSwitch } from "./testswitch";
 import { FORBIDDEN, stage, type Staged } from "./update-core";
 import { numbered, shown, TAG, VERSION_RE, versionOrder } from "./report-schema";
+import { flow, waiting, type Flow } from "./recorder";
 
 export const PKG_EXT = ".apadpkg", SUMS = "SHA256SUMS";
 const MAGIC = Buffer.from("APADPKG1\n");
@@ -146,7 +147,7 @@ export const OFFLINE = "APAD could not reach GitHub (no internet connection?). N
 async function get(url: string, a: Auth | null, accept: string, max: number, ms: number, what = "The update package"): Promise<Got> {
   // QK-01: a test run (APAD_NO_FETCH) never reaches the real GitHub — only a stand-in named by APAD_TEST_GITHUB_API
   if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return { ok: false, error: "Checking for updates is switched off (test run). Nothing was changed." };
-  const origin = new URL(apiBase()).origin, signal = AbortSignal.timeout(limit(ms));
+  const origin = new URL(apiBase()).origin, signal = AbortSignal.timeout(limit(ms)), over = waiting("github-answer", { limit: limit(ms) });
   const big = `${what} is larger than APAD accepts, so it was not downloaded. Nothing was changed.`;
   try {
     for (let hop = 0; hop < 5; hop++) {
@@ -168,7 +169,7 @@ async function get(url: string, a: Auth | null, accept: string, max: number, ms:
   } catch (e) {
     if ((e as any)?.name === "TimeoutError") return { ok: false, error: "GitHub did not answer in time. Try again later. Nothing was changed." };
     return { ok: false, error: OFFLINE };
-  }
+  } finally { over(); }
 }
 const SETTINGS = "APAD menu → Sign-in & secrets";
 /** A plain reason for an answer that is not 200. */
@@ -393,7 +394,8 @@ export async function checkKept(dir = APAD_DIR, o: Opts = {}, since = 0): Promis
 }
 
 /** "Download ‹version›": the package and its checksum, both bounded; the hash; unpacked into a temp folder; staged. */
-export async function download(dir = APAD_DIR, o: Opts = {}): Promise<{ ok: boolean; error?: string; staged?: Staged }> {
+export async function download(dir = APAD_DIR, o: Opts = {}): Promise<{ ok: boolean; error?: string; staged?: Staged }> { const updateFlow = flow("update"); try { const r = await downloaded(dir, o, updateFlow); updateFlow.end(r.ok ? "done" : "failed"); return r; } finally { updateFlow.end("failed"); } }
+async function downloaded(dir: string, o: Opts, updateFlow: Flow): Promise<{ ok: boolean; error?: string; staged?: Staged }> {
   const lim = o.limits ?? LIMITS;
   const c = await checkFull(dir, o);
   if (c.state === "error") return { ok: false, error: c.text };
@@ -406,13 +408,13 @@ export async function download(dir = APAD_DIR, o: Opts = {}): Promise<{ ok: bool
   if (!own(r.pkg) || !own(r.sums) || r.pkg.name !== `apad-${r.tag}${PKG_EXT}`) return { ok: false, error: `The latest release (${r.version}) does not look like an APAD release (its package is named or placed differently), so it was not used. Nothing was changed.` };
   if (r.pkg.size > lim.download) return { ok: false, error: "The update package is larger than APAD accepts, so it was not downloaded. Nothing was changed." };
   const fetchAsset = async (x: Asset, max: number, what?: string) => { const g = await get(x.url, a, "application/octet-stream", max, 180000, what); return !g.ok ? g : g.status === 200 ? g : { ok: false as const, error: refused(g.status, g.headers, a, installed(dir).repo) }; };
-  const s = await fetchAsset(r.sums, 64 * 1024, "The release's checksum file"); if (!s.ok) return { ok: false, error: s.error };
+  updateFlow.step("download"); const s = await fetchAsset(r.sums, 64 * 1024, "The release's checksum file"); if (!s.ok) return { ok: false, error: s.error };
   const want = Buffer.from(s.body).toString("utf8").split(/\r?\n/).map((l) => l.trim().match(/^([0-9a-f]{64})\s+\*?(.+)$/i)).find((m) => m && m[2] === r.pkg!.name)?.[1]?.toLowerCase();
   if (!want) return { ok: false, error: "The release publishes no checksum for its package, so it was not used. Nothing was changed." };
   const p = await fetchAsset(r.pkg, lim.download); if (!p.ok) return { ok: false, error: p.error };
   if (r.pkg.size && p.body.length !== r.pkg.size) return { ok: false, error: "The downloaded package is not the size the release states (damaged or changed on the way), so it was not used. Nothing was changed." };
   if (sha(p.body) !== want) return { ok: false, error: "The downloaded package does not match its published checksum (damaged or changed on the way), so it was not used. Nothing was changed." };
-  const tmp = mkdtempSync(join(tmpdir(), "apad-release-"));
+  const tmp = mkdtempSync(join(tmpdir(), "apad-release-")); updateFlow.step("check");
   try {
     const u = unpack(p.body, join(tmp, "APAD"), lim); if (!u.ok) return u;
     const i = installed(dir), cm = u.manifest.committed ?? "";

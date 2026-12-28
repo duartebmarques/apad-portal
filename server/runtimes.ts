@@ -16,6 +16,7 @@ import { APAD_DIR } from "./layout";
 import { BUN_NAME, bunAsset, killChild, runQuiet, samePath, tryLock, WIN } from "./os";
 import { awaitStart, startGuard } from "./startwait";
 import { limit, testSwitch } from "./testswitch";
+import { flow, program, waiting, type Flow } from "./recorder";
 
 export type Sys = "linux" | "windows";
 export const THIS: Sys = WIN ? "windows" : "linux";
@@ -102,7 +103,7 @@ export async function fetchBun(os: Sys, quiet = false, version: string | null = 
   const base = testSwitch("APAD_BUN_BASE_URL") ?? (tag ? `https://github.com/oven-sh/bun/releases/download/${tag}` : "https://github.com/oven-sh/bun/releases/latest/download");
   const tmp = join(tmpdir(), `apad-bun-${process.pid}-${Date.now()}`); mkdirSync(tmp, { recursive: true });
   try {
-    const get = async (n: string) => { const r = await fetch(`${base}/${n}`, { signal: AbortSignal.timeout(limit(300000)) }); if (!r.ok) throw new Error(`${n}: HTTP ${r.status}`); return new Uint8Array(await r.arrayBuffer()); };
+    const get = async (n: string) => { const over = waiting("github-answer", { limit: limit(300000) }); try { const r = await fetch(`${base}/${n}`, { signal: AbortSignal.timeout(limit(300000)) }); if (!r.ok) throw new Error(`${n}: HTTP ${r.status}`); return new Uint8Array(await r.arrayBuffer()); } finally { over(); } };
     if (!quiet) console.log(`Downloading ${asset}.zip${tag ? ` (${tag})` : ""} …`);
     const sums = new TextDecoder().decode(await get("SHASUMS256.txt"));
     const want = (sums.split("\n").find((l) => l.trim().endsWith(` ${asset}.zip`)) ?? "").trim().split(/\s+/)[0];
@@ -194,8 +195,8 @@ export async function selfCheck(bin: string, dir = APAD_DIR): Promise<string | n
   let p: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try { p = Bun.spawn([bin, join(dir, "server", "runtimes.ts"), "selfcheck"], { stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: dir, windowsHide: true } as any) as any; }
   catch (e) { return `it does not start on this computer (${(e as Error).message.split("\n")[0]})`; }
-  const t = setTimeout(() => killChild(p), Number(process.env.APAD_SELFCHECK_TIMEOUT_MS ?? startGuard() + 60_000));
-  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); clearTimeout(t);
+  const ms = Number(process.env.APAD_SELFCHECK_TIMEOUT_MS ?? startGuard() + 60_000), t = setTimeout(() => killChild(p), ms), over = program(["bun"], { limit: ms, pid: p.pid });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]).finally(over); clearTimeout(t);
   if (code === 0 && /apad-selfcheck: ok/.test(out)) return null;
   const last = (out + "\n" + err).split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
   return (/apad-selfcheck: /.test(last) ? last.replace(/^.*apad-selfcheck: /, "") : `APAD did not run on it (${last.slice(0, 160) || "no answer in time"})`);
@@ -231,12 +232,12 @@ async function selfCheckMain(): Promise<number> {
 }
 
 /** D79: `want` for this system into runtime/next/, self-checked. A failed check is remembered (that version is not tried again). */
-async function stage(dir: string, want: string): Promise<{ kind: "download" | "check"; why: string } | null> {
+async function stage(dir: string, want: string, keepFlow: Flow): Promise<{ kind: "download" | "check"; why: string } | null> {
   const name = BUN_NAME, prev = join(runtimeDir(dir, "previous"), name);
   drop(join(runtimeDir(dir, "next"), name)); record(dir, name, null, "next"); record(dir, "checked", null, "next");
   if (isFile(prev) && versions(dir, "previous")[name] === want) { await place(dir, prev, name, "next"); record(dir, name, want, "next"); } // the version it had before: no download
-  else { const e = await fetchBun(THIS, true, want, dir, "next"); if (e) return { kind: "download", why: e }; }
-  const c = await selfCheck(join(runtimeDir(dir, "next"), name), dir);
+  else { keepFlow.step("download"); const e = await fetchBun(THIS, true, want, dir, "next"); if (e) return { kind: "download", why: e }; }
+  keepFlow.step("check"); const c = await selfCheck(join(runtimeDir(dir, "next"), name), dir);
   if (c) { clearNext(dir); reject(dir, want, c); return { kind: "check", why: c }; }
   record(dir, "checked", name, "next"); return null;
 }
@@ -274,7 +275,7 @@ export function rollback(dir = APAD_DIR, why = "APAD did not start on it", refus
 export interface KeepResult { this: string | null; other: string | null; changed: string[]; staged?: string; waiting?: string }
 /** Both runtimes present, and on their way to the pinned version (D79). Never throws. */
 export async function keep(dir = APAD_DIR): Promise<KeepResult> {
-  const out: KeepResult = { this: null, other: null, changed: [] };
+  const out: KeepResult = { this: null, other: null, changed: [] }, keepFlow = flow("runtime-keep");
   try {
     sweep(dir);
     const want = pinned(dir) || (exact(Bun.version) ? Bun.version : "");
@@ -284,28 +285,28 @@ export async function keep(dir = APAD_DIR): Promise<KeepResult> {
     // this system
     if (!isFile(mine)) {
       let e: string | null = "x";
-      if (want && want !== Bun.version && !refused() && mayFetch()) { const s = await stage(dir, want); if (!s) { promote(dir, BUN_NAME); clearNext(dir); e = null; } } // nothing there to switch under: placed once checked
+      if (want && want !== Bun.version && !refused() && mayFetch()) { const s = await stage(dir, want, keepFlow); if (!s) { promote(dir, BUN_NAME); clearNext(dir); e = null; } } // nothing there to switch under: placed once checked
       if (e) e = await vendorThis(dir); // the one running (also when the pinned one cannot be had now: the folder starts here either way)
       out.this = e; if (!e) out.changed.push(SYS_NAME(THIS));
     }
     if (isFile(mine) && want && versions(dir)[BUN_NAME] !== want && !refused()) {
       const n = versions(dir, "next");
       if (isFile(join(runtimeDir(dir, "next"), BUN_NAME)) && n[BUN_NAME] === want && n.checked === BUN_NAME) out.staged = want;
-      else if (mayFetch() || versions(dir, "previous")[BUN_NAME] === want) { const s = await stage(dir, want); if (!s) out.staged = want; else if (s.kind === "download") out.waiting = s.why; }
+      else if (mayFetch() || versions(dir, "previous")[BUN_NAME] === want) { const s = await stage(dir, want, keepFlow); if (!s) out.staged = want; else if (s.kind === "download") out.waiting = s.why; }
     }
     // the other system: cannot be run here, so it follows this one's verdict (the pinned version unless refused here)
     const o = fileOf(OTHER), have = isFile(join(runtimeDir(dir), o)), ow = refused() ? (exact(Bun.version) ? Bun.version : "") : want;
     if (!have || (ow && versions(dir)[o] !== ow && !(refused() && have))) {
       if (!mayFetch()) out.other = have ? null : "downloads are switched off";
       else {
-        const e = await fetchBun(OTHER, true, ow || null, dir, have ? "next" : "");
+        keepFlow.step("download"); const e = await fetchBun(OTHER, true, ow || null, dir, have ? "next" : "");
         if (!e && have) promote(dir, o);
         out.other = e; if (!e) out.changed.push(SYS_NAME(OTHER));
       }
       if (out.other && have) { out.waiting ??= out.other; out.other = null; } // an older copy still starts the folder there; brought up to date next time
     }
   } catch (e) { out.this ??= `the runtime could not be kept (${(e as Error).message.split("\n")[0]})`; }
-  return out;
+  keepFlow.end(out.this || out.other ? "failed" : out.changed.length || out.staged ? "done" : "same"); return out;
 }
 /** D79, for Health → Advanced: what runs, what the folder carries, what waits for the next start, what is kept. */
 export function report(dir = APAD_DIR) {

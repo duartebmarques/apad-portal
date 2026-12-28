@@ -78,7 +78,7 @@ export interface Outcome {
   state: "synced" | "waiting" | "held" | "busy" | "stopped"; trouble: Trouble | null;
   notes: number; bytes: number; sent: number; received: number; /** notes brought back after a cleanup */ back: number; /** it wrote files here: received, brought back, second ones, APAD's own */ wrote: boolean;
   /** recorded here and not on GitHub */ unsent: boolean; /** second files made, for notes changed on both sides */ both: string[];
-  left: Left[]; held: string[]; /** this device's and GitHub's commit */ here: string; other: string;
+  left: Left[]; held: string[]; /** those of them that the other device deleted */ heldGone?: string[]; /** this device's and GitHub's commit */ here: string; other: string;
 }
 export interface Result extends Outcome { ok: boolean; lines: string[] }
 const outcome = (): Outcome => ({ state: "stopped", trouble: null, notes: 0, bytes: 0, sent: 0, received: 0, back: 0, wrote: false, unsent: false, both: [], left: [], held: [], here: "", other: "" });
@@ -573,6 +573,18 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
   }
   out.goneBytes = Buffer.concat(gone); return out;
 }
+/** What a project's notes leave out by their own lists or as a link, for a session that asks which of it shall sync again. `again`: sent once, still here; `gone`: not here
+ *  any more, so off the list it is deleted everywhere; `stay`: seems to hold a password or key (`secret`), sent once or never, as the copy Fix it makes. */
+export interface OutOfSync { again: string[]; gone: string[]; stay: string[]; links: string[] }
+const NEVER_MAX = 500; // files that were never sent and are looked into: a list can cover thousands
+export function outOfSync(c: Ctx, left: Left[], secret: (text: string) => boolean): OutOfSync {
+  const M = mountOf(c), at = (f: string) => join(M, ...f.split("/").filter(Boolean)), of = (k: LeftKind) => left.filter((l) => l.kind === k).map((l) => l.path), listed = of("listed"), known = new Set(listed);
+  const never: string[] = [], r = isThere(join(M, ".git")) ? runGit(inMount(c), M, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]) : null, seen = new Set(r?.code === 0 ? r.out.split("\0") : []);
+  const walk = (d: string) => { let all; try { all = readdirSync(at(d), { withFileTypes: true }); } catch { return; } if (d && all.some((e) => e.name === ".git")) return; for (const e of all) { const f = d ? `${d}/${e.name}` : e.name; if (never.length >= NEVER_MAX) return; if (e.isDirectory()) { if (f !== ".git") walk(f); } else if (e.isFile() && !seen.has(f) && f !== ".here") never.push(f); } };
+  if (r?.code === 0) walk(""); // what is here and git does not name
+  const holds = (f: string) => { try { const st = lstatSync(at(f)); return st.isFile() && st.size <= MAX_NOTE && secret(readFileSync(at(f), "utf8")); } catch { return false; } }, held = new Set([...listed, ...never].filter(holds));
+  return { again: listed.filter((f) => !held.has(f) && isThere(at(f))), gone: listed.filter((f) => !held.has(f) && !isThere(at(f))), stay: [...held], links: of("link") };
+}
 const SENT_STAYS = "; the version sent before stays on GitHub", LISTED_WHY = `the notes' .gitignore lists it, or its folder${SENT_STAYS}`;
 const splitBytes = (b: Uint8Array) => { const out: Uint8Array[] = []; let from = 0; for (let i = b.indexOf(0); i >= 0; from = i + 1, i = b.indexOf(0, from)) out.push(b.subarray(from, i)); return [...out, b.subarray(from)]; };
 /** Of a file's folders the outermost that is a link here ("" = none): the file is then not in the notes folder. */
@@ -897,7 +909,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
       const dirs = added.filter((p) => stat(join(M, ...p.split("/")))?.isDirectory()), inside = leftOutOf(m, M, [...known].filter((f) => dirs.some((d) => f.startsWith(`${d}/`)))); if (typeof inside === "string") return no(inside); for (const f of [...inside.keys(), ...doubtful]) known.delete(f); }
     const own = pl.left.filter((l) => l.kind !== "listed" && l.kind !== "link" && (names.has(l.path) || [...names].some((p) => p.startsWith(l.path.endsWith("/") ? l.path : `${l.path}/`)))).map((l) => l.path);
     const held = [...new Set([...own, ...inTheWay(m, M, added, y, known)])];
-    if (held.length) { say(`notes: another device has a different version of a file that is left out here (${held.join(", ")}); nothing was overwritten and nothing was sent. Change, move or remove the file here, then sync again.`); return { end: done(false, { state: "held", held }) }; }
+    if (held.length) { say(`notes: another device has a different version of a file that is left out here (${held.join(", ")}); nothing was overwritten and nothing was sent. Change, move or remove the file here, then sync again.`); return { end: done(false, { state: "held", held, heldGone: held.filter((h) => { const of = ch.filter((e) => e.path === h || e.path.startsWith(h.endsWith("/") ? h : `${h}/`)); return of.length > 0 && of.every((e) => e.how === "D"); }) }) }; }
     let from = x; if (mine.length) {
       const kept = passedOf(M); for (const e of mine) if (!kept.has(e.path) && !e.path.includes("\ufffd")) kept.set(e.path, e.was); try { keepPassed(M, kept); } catch (e) { return no((e as Error).message); }
       const r = runGit(m, M, ["update-index", "-z", "--index-info"], { input: indexInput(mine, "0".repeat(y.length)) }); if (r.code !== 0) return no(r.why);

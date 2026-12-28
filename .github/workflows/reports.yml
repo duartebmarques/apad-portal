@@ -27,8 +27,8 @@ jobs:
   receive:
     if: >-
       github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
-      (github.event_name == 'issues' && contains(github.event.issue.body, '<!-- apad-report v1 -->')) ||
-      (github.event_name == 'issue_comment' && !github.event.issue.pull_request && contains(github.event.comment.body, '<!-- apad-report-plus v1 '))
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '<!-- apad-report v1 -->') || contains(github.event.issue.body, '<!-- apad-report v2 -->'))) ||
+      (github.event_name == 'issue_comment' && !github.event.issue.pull_request && (contains(github.event.comment.body, '<!-- apad-report-plus v1 ') || contains(github.event.comment.body, '<!-- apad-report-plus v2 ')))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

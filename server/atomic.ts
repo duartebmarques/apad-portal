@@ -5,10 +5,12 @@
 import { chmodSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 const WIN = process.platform === "win32"; let n = 0;
+/** One short wait for a file that another program holds open. The server's recorder puts its own in place, so that it knows of it. */
+export const held = { wait: (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } };
 export function renameOver(tmp: string, dst: string): void {
   for (let i = 0; ; i++) {
     try { renameSync(tmp, dst); return; }
-    catch (e) { const c = (e as any)?.code; if (!WIN || i >= 20 || !["EPERM", "EBUSY", "EACCES"].includes(c)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
+    catch (e) { const c = (e as any)?.code; if (!WIN || i >= 20 || !["EPERM", "EBUSY", "EACCES"].includes(c)) throw e; held.wait(100); }
   }
 }
 /** `mode`: who may read it (only the owner unless told; Windows: the folder's rights). A write that fails throws and leaves nothing behind. */

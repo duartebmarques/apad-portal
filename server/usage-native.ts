@@ -17,6 +17,7 @@ import type { Config } from "./config";
 import { runClaude } from "./claude";
 import { childEnv } from "./sessions";
 import type { ModelWindow, Window } from "./usage";
+import { flow, owns, type Flow } from "./recorder";
 
 export interface NativeUsage { fiveHour: Window | null; sevenDay: Window | null; models: ModelWindow[] }
 
@@ -145,9 +146,9 @@ export class NativeRunner {
     const prev = this.st.state;
     this.st = { ...this.st, state: "running", tried: Date.now() };
     this.onChange();
-    let res: Parsed | { ok: false; why: string; transport: true };
-    try { res = await this.once(cfg); } catch (e) { res = { ok: false, why: (e as Error).message || "failed", transport: true }; }
-    const now = Date.now();
+    const probeFlow = flow("usage-probe"); let res: Parsed | { ok: false; why: string; transport: true };
+    try { res = await this.once(cfg, probeFlow); } catch (e) { res = { ok: false, why: (e as Error).message || "failed", transport: true }; }
+    const now = Date.now(); probeFlow.step("read"); probeFlow.end(res.ok ? "done" : "failed");
     if (res.ok) {
       this.fails = 0;
       this.st = { state: "ok", at: now, tried: now, why: null, next: null };
@@ -164,9 +165,9 @@ export class NativeRunner {
     return this.st;
   }
 
-  private async once(cfg: Config): Promise<Parsed | { ok: false; why: string; transport: true }> {
+  private async once(cfg: Config, probeFlow: Flow): Promise<Parsed | { ok: false; why: string; transport: true }> {
     checkWrite(this.dir, "usage-probe"); mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    const env = childEnv(cfg, this.dir); // exactly as sessions are launched: command, config dir, sign-in; never an inherited API key
+    const env = owns(probeFlow, childEnv(cfg, this.dir)); // exactly as sessions are launched: command, config dir, sign-in; never an inherited API key
     for (const k of Object.keys(env)) if (k.toUpperCase() === "ANTHROPIC_API_KEY") delete env[k];
     // D74b a portable sign-in token cannot see plan limits (Claude Code answers with the cost summary): ask again
     // with Claude Code's own sign-in in the same config folder (as D70 reads any session's numbers on this computer)

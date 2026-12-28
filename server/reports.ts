@@ -13,25 +13,38 @@
 //            and the row marked sent. A fault at a security-relevant site goes only as a private vulnerability report
 //            (never a public issue, never automatically).
 //  limits    3 new issues and 10 comments a day; one comment per signature (again only from a newer version); the
-//            storm breaker of server/faults.ts; a 403/429 rate-limit answer backs off 1 h; the outbox
-//            (<state>/faults/outbox/) is retried at start and every 15 min while not empty; APAD_NO_FETCH honoured.
+//            storm breaker of server/faults.ts; a 403/429 rate-limit answer backs off 1 h; what waits to go is
+//            retried every 15 min while there is any; APAD_NO_FETCH honoured.
+//  the yes   (D123 l) counts only in the server it was given to: the user's queued Sends are kept in memory, and the choice
+//            "Send automatically" holds until the server ends. Every program of this user can write the state folder, so
+//            what is read from it (an entry of the outbox, the mode) is never a yes: after a restart the page asks again.
+//            <state>/faults/outbox/ holds the automatic mode's entries only.
 //  eligible  only an install whose program files match its PUBLISHED release's manifest (fetched as the update core
 //            trusts a release: package + SHA256SUMS; not fetchable = held), or a development checkout whose signed-in
 //            login owns the release repository (SPEC D123 e, Q7).
-//  state     <state>/faults/reports.json (0600, written whole by tmp + rename): mode, the first confirmation, what was
+//  tickets   (D123 l) opening the preview for a Send gives one ticket: in memory, for one Send within 10 minutes, bound to
+//            the signature, the exact title and text, the repository (and issue), the GitHub account and the way. Send
+//            builds everything again; what differs is refused and shown again. A report the user asked for goes only so,
+//            also while reporting is off: that one, with nothing queued, confirmed or switched on.
+//  consent   the state keeps which text about the reports the user agreed to (CONSENT_TEXT). A kind of problem that text says
+//            nothing of goes neither by itself nor by a Send before the user has agreed to the new one. STAYS: what does not
+//            leave this computer in this version, whatever was chosen.
+//  state     <state>/faults/reports.json (0600, written whole by tmp + rename): mode, that text's number, the first confirmation, what was
 //            sent, what the user dismissed, what GitHub answered about each signature, the day's counts.
 // Same code on Linux and Windows (the rename retries on Windows: os.ts replaceFile; the browser is opened by the page).
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkWrite, kind as folderKind, MANIFEST_NAME, programList, walk } from "./layout";
 import { writeAtomic } from "./os";
 import { api, type Answer } from "./github";
 import { auth as authOf, movedTo, releaseManifest, tagOf, type Auth } from "./release";
-import { build, buildComment, securitySite, validate, validTitle, TAG, VERSION_RE, versionOrder, type Input, type Vocab } from "./report-schema";
+import { build, buildComment, COMPONENTS, isSeen, KINDS, privateOnly, SEEN_KINDS, validate, validTitle, TAG, VERSION_RE, versionOrder, type Input, type Vocab } from "./report-schema";
 import { STATE_TEXT as FAULT_TEXT, type FaultJournal, type Row as FaultRow } from "./faults";
+import { FLOWS } from "./flows";
 import { homeForms, localValues, Scanner } from "../tools/leak-check";
 import * as Rules from "./report-rules";
+import { flow } from "./recorder";
 
 export type Mode = "off" | "ask" | "auto";
 export const MODES: Mode[] = ["off", "ask", "auto"];
@@ -39,12 +52,21 @@ export const MODES: Mode[] = ["off", "ask", "auto"];
  *  allows 10 a minute without a sign-in, and the round runs once a minute. */
 const ROUND_SEARCHES = 5;
 export const DAY_ISSUES = 3, DAY_COMMENTS = 10, BACKOFF_MS = 3600_000, OUTBOX_MS = 15 * 60_000, LINK_SEARCH_MS = 60_000, LINK_KEEP_MS = 7 * 86400_000, LINK_BODY_MAX = 6000;
+/** D123 l: how long a ticket holds, how many are kept, and how long a report the user asked for waits for the yes. */
+export const TICKET_MS = 10 * 60_000, TICKETS_MAX = 50, ASKED_MS = 7 * 86400_000;
+/** The number of the text that says what a report holds (`#rep-consent` in web/index.html carries it too). It is raised whenever
+ *  a report can hold more than the text said, and with it goes what `isTold` answers. 1: a report is about an error. 2: also
+ *  what APAD was doing, waited for and used, and the user's own answers (the kinds of format v2). */
+export const CONSENT_TEXT = 2;
+const isTold = (kind: string, text: number) => text >= CONSENT_TEXT || !isSeen(kind);
+/** Signs that stay on this computer in this version: when they are a fault is not known well enough yet (D123 p). */
+export const STAYS: readonly string[] = ["busy", "repeat"];
 /** A row's state (SPEC D123 e): the stable keys the page uses, with their words. */
 export const STATE_TEXT = {
   ...FAULT_TEXT,
   privacy: "held by the privacy check", signin: "waiting for a GitHub sign-in", opened: "opened on GitHub: submit it there",
   queued: "queued: sent when GitHub can be reached", sent: "sent", commented: "commented", private: "private report sent (security)",
-  "fix-coming": "fix on its way", fixed: "fixed in a newer version: Update", suppressed: "not APAD's (decided by its developer)", dismissed: "not sent: you chose not to",
+  local: "stays on this computer", "fix-coming": "fix on its way", fixed: "fixed in a newer version: Update", suppressed: "not APAD's (decided by its developer)", dismissed: "not sent: you chose not to",
 } as const;
 export type RowState = keyof typeof STATE_TEXT;
 /** A row queued because the day's limit was reached (GitHub is reachable): it goes out tomorrow (UTC). */
@@ -61,34 +83,53 @@ export type NotEligible = keyof typeof NOT_ELIGIBLE;
  *  reporting is off). */
 export const UNCHECKED = {
   off: "",
-  unconfirmed: "Whether this APAD may send is checked at your first Send.",
-  manifest: "This APAD's program files are checked against its published release at the first Send.",
+  unconfirmed: "Whether this APAD may send is checked when you post the first report.",
+  manifest: "This APAD's program files are checked against its published release when you post the first report.",
   backoff: "Whether this APAD may send is checked when GitHub can be reached again.",
-  unreachable: "Whether this development copy may send could not be checked: GitHub was not reachable. It is checked again at your next Send.",
+  unreachable: "Whether this development copy may send could not be checked: GitHub was not reachable. It is checked again when you next open a report to post it.",
 } as const;
 /** Words of a refused send (the answer's `error`). */
 const SAY = {
   off: "Problem reports are off. Nothing was sent.",
   laterCheck: "Whether this APAD may send is checked when GitHub can be reached again.",
-  devUnreachable: "Whether this development copy may send could not be checked: GitHub was not reachable. Nothing was sent; choose Send again later.",
-  unconfirmed: "The first report is sent only after you have seen it and chosen Send.",
+  devUnreachable: "Whether this development copy may send could not be checked: GitHub was not reachable. Nothing was sent; try again later.",
+  unconfirmed: "The first report is sent only after you have seen it and chosen to post it.",
   unknown: "There is no such problem in the list.",
   notReady: "This problem is not ready to be sent (it has not repeated, or it is not APAD's).",
   dismissed: "You chose not to send this one.",
   paused: "Sending is paused: many different problems appeared within an hour.",
   backoff: "GitHub asked APAD to wait; it tries again within the hour.",
-  noVocab: "This APAD has no report vocabulary, so it builds no report. Nothing was sent.",
+  noVocab: "A file of APAD is missing, so it cannot make a report. Update APAD to bring it back. Nothing was sent.",
   noRepo: "This APAD does not know the repository to report to. Nothing was sent.",
   privacy: "The report did not pass the privacy check, so it was not sent.",
   dayIssues: `At most ${DAY_ISSUES} new reports a day are sent; this one is queued for tomorrow.`,
   dayComments: `At most ${DAY_COMMENTS} comments a day are sent; this one is queued for tomorrow.`,
-  cannotFile: "This GitHub sign-in cannot open issues on APAD's repository. Use Open on GitHub instead.",
+  cannotFile: "This GitHub sign-in cannot open issues on APAD's repository. Open the report again: it can then be posted on GitHub itself.",
   offline: "GitHub could not be reached; the report is queued and sent later.",
-  changed: "The report changed since it was shown. Show it again, then choose Send.",
-  needsUser: "This one opens on GitHub, which needs you there: choose Send on it.",
-  refusedSignin: "GitHub did not accept this GitHub sign-in. Use Open on GitHub instead, or enter another sign-in.",
+  changed: "The report changed since it was shown, so nothing was posted. Open it again and read it before you post it.",
+  needsUser: "This one is posted on GitHub itself, which needs you there: open the report and choose Open GitHub.",
+  refusedSignin: "GitHub did not accept this GitHub sign-in. Open the report again: it can then be posted on GitHub itself. Or enter another sign-in.",
   refusedComment: "GitHub refused the comment on that issue. Nothing was sent.",
-  fixed: "A newer version of APAD fixes this problem: update APAD to get the fix. Nothing was sent.",
+  fixed: "The fix for this problem is out: update APAD to get it. Nothing was sent.",
+  fixComing: "This problem is reported and fixed already. The update with the fix is not out yet; the Update page offers it when it is. Nothing was sent.",
+  asked: "You asked for this report, so it is sent only after you have seen it and chosen to post it.",
+  ticket: "What was shown can no longer be posted: it was used already, or shown more than 10 minutes ago. Nothing was sent. Look at the report again.",
+  noAccount: "GitHub could not be reached, so APAD cannot say under which account the report would be posted. Try again; if your browser reaches GitHub, you can also post it there yourself.",
+  noAccountWait: "GitHub asked APAD to wait, so APAD cannot say under which account the report would be posted. Try again in an hour, or post it on GitHub yourself.",
+  suppressed: "APAD's developer decided this is not APAD's problem; it is not sent.",
+  local: "This kind of problem stays on this computer in this version of APAD. To report it all the same, choose Report a problem on the page Problem reports.",
+  untold: "A report on this kind of problem holds more than you agreed to when you turned problem reports on. Read what is new and agree to it first; until then nothing of this kind is sent.",
+  otherText: "This page shows another text than this version of APAD has. Load the page again and read what is new there.",
+  undoFirst: "You chose not to send this one. Take that back first.",
+  alreadyDone: "This one was already reported from here.",
+  notApads: "APAD cannot make a report of this one: it holds nothing of APAD's own.",
+} as const;
+/** The same for the one report that may go while reports are off: it is not queued. */
+const NOT_QUEUED = {
+  backoff: "GitHub asked APAD to wait for an hour. Nothing was sent, and nothing is queued since problem reports are off.",
+  offline: "GitHub could not be reached. Nothing was sent, and nothing is queued since problem reports are off.",
+  dayIssues: `At most ${DAY_ISSUES} new reports a day are sent. Nothing was sent, and nothing is queued since problem reports are off.`,
+  dayComments: `At most ${DAY_COMMENTS} comments a day are sent. Nothing was sent, and nothing is queued since problem reports are off.`,
 } as const;
 
 export interface Facts { version: string; prerelease: boolean; os: string; arch: string; bun: string; claudeCode: string }
@@ -113,6 +154,8 @@ export interface Deps {
   /** tests only: changes a built body before the check (proves that a body failing the check is never sent) */
   tamper?: (body: string) => string;
 }
+/** What left this install; its exact text is kept of the newest SENT_TEXTS (not of one submitted in GitHub's form, which the user may have changed there). */
+interface Sent { sig: string; /** what the page names it by, also when the problem has left the list: its kind, the place in the program and what was seen (absent: sent by a version before) */ kind?: string; frame?: string; about?: { sign?: string; what?: string }; what: "issue" | "comment" | "private"; n?: number; url: string; date: string; title?: string; body?: string }
 interface Done { what: "issue" | "comment" | "private" | "regression"; n?: number; url: string; version: string; date: string }
 /** `withdrawnNs`: the issues of this signature the same search found closed as withdrawn (this one too, if it is):
  *  what this install did on one of them counts as never made while it is so (report-rules didFrom); the next search
@@ -120,8 +163,8 @@ interface Done { what: "issue" | "comment" | "private" | "regression"; n?: numbe
 interface Issue { repo: string; n: number; url: string; state: "open" | "closed"; labels: string[]; at: number; releasedIn?: string; checkedBy?: string; withdrawnNs?: number[] }
 interface Opened { repo: string; at: number; existing?: { n: number; url: string }; private?: boolean }
 interface StateFile {
-  v: 1; mode: Mode; firstSendConfirmed: boolean; dismissed: string[]; dismissedKinds: string[]; suppressed: string[];
-  done: Record<string, Done[]>; sent: { sig: string; what: "issue" | "comment" | "private"; n?: number; url: string; date: string }[];
+  v: 1; mode: Mode; /** the number of the text agreed to (CONSENT_TEXT) when reports were turned on, or since; 0 = off */ consent: number; /** the text the user said "Not now" to */ notNow: number; firstSendConfirmed: boolean; dismissed: string[]; dismissedKinds: string[]; suppressed: string[];
+  done: Record<string, Done[]>; sent: Sent[];
   issues: Record<string, Issue>; held: Record<string, "privacy">; opened: Record<string, Opened>;
   /** L2: a repository where GitHub refused to create an issue for this sign-in (kind:login, never the token); tried
    *  again after a day, forgotten when the sign-in changes */
@@ -139,21 +182,37 @@ interface StateFile {
    *  release re-lists a fix first published in a pre-release). Judged against the running version each time: the row
    *  is "fixed" only while this version is older than `first` (report-rules listed "ahead"). */
   fixed: Record<string, { tag: string; first: string }>;
+  /** D123 l: the reports the user asked for, and when; `done` once one was handed over (its fault then counts like any
+   *  other as soon as it repeats) */
+  asked: Record<string, { at: number; done?: true }>;
+  /** the reports whose yes waited for GitHub, and since when: only so that the page can say after a restart that it has to
+   *  ask again; nothing is sent because of it */
+  yes: Record<string, number>;
 }
+/** The user's Send that waits for GitHub: in memory only. */
+interface Queued { at: number; hash?: string; cap?: "issues" | "comments"; bound?: Partial<Bound> }
 export interface ReportRow {
   sig: string; component: string; kind: string; frame: string; count: number; first: number; last: number;
-  state: RowState; stateText: string; why: string; reason?: "no-manifest"; dismissedBy?: "one" | "kind"; issue?: { n: number; url: string }; fixedIn?: string; canSend: boolean; security: boolean;
+  state: RowState; stateText: string; why: string; reason?: "no-manifest"; /** the error's message as a report has it, only words APAD knows */ says?: string; dismissedBy?: "one" | "kind"; issue?: { n: number; url: string }; fixedIn?: string; canSend: boolean; security: boolean; asked?: true; /** its yes was given to a server that ended before it could go */ again?: true; /** a report the user asked for: the part of APAD, what went wrong, the flow */ about?: { part?: string; what?: string; flow?: string };
 }
-export interface Preview { repo: string; title: string; body: string; hash: string; path: "api" | "link"; show: import("./report-rules").Show; linkUrl?: string; private: boolean; comment?: { n: number; url: string; regression: boolean }; existing?: { n: number; url: string; seenAt: number } }
-type SendResult = { ok: true; state: RowState; open?: string; text: string } | { ok: false; status: number; error: string; state?: RowState | "changed" };
+export interface Preview { repo: string; title: string; body: string; hash: string; path: "api" | "link"; show: import("./report-rules").Show; linkUrl?: string; private: boolean; comment?: { n: number; url: string; regression: boolean }; existing?: { n: number; url: string; seenAt: number }; /** what was sent for it last, word for word, while that is kept */ posted?: { what: Sent["what"]; n?: number; url: string; date: string; title: string; body: string } }
+/** What a Send is bound to besides its text: how it goes, where to, and as whom ("" = the user's browser decides). */
+interface Bound { way: "api" | "link"; show: Rules.Show; repo: string; n: number; account: string }
+interface Ticket extends Bound { sig: string; hash: string; prefer: "link" | null; at: number; /** reports were off when it was given */ off: boolean }
+/** A name a user's report may hold: in a person's words, and in ones short enough for a phone ("" = none). */
+export interface Choice { name: string; text: string; short: string }
+/** The preview with what the user must know before the yes, and the ticket for one Send of exactly this; `cannot` instead
+ *  of it says why nothing can be sent now. */
+export interface Offer extends Preview { public: boolean; asked: boolean; account: { login: string; from: "settings" | "cli" } | null; ticket?: string; until?: number; cannot?: { reason: string; text: string } }
+type SendResult = { ok: true; state: RowState; open?: string; text: string } | { ok: false; status: number; error: string; state?: RowState | "changed" | "ticket" | "consent" };
 /** Who chose a send: the user's own Send (after seeing its text) or the automatic mode. An outbox entry keeps it. */
 type By = "user" | "auto";
-export interface SendOpts { user: boolean; hash?: string; prefer?: "link"; outbox?: boolean }
-/** C3: the fingerprint of a report's exact text; the page gets it with the preview and gives it back with Send. */
-const MANIFEST_RETRY_MS = 6 * 3600_000, CANNOT_FILE_MS = 86400_000, REFRESH_MS = 86400_000;
+export interface SendOpts { user: boolean; hash?: string; prefer?: "link"; outbox?: boolean; bound?: Partial<Bound>; /** the one report shown while reports were off */ one?: boolean }
+/** C3: the fingerprint of a report's exact text; a ticket (D123 l) and a queued yes hold it. */
+const MANIFEST_RETRY_MS = 6 * 3600_000, SENT_TEXTS = 50, CANNOT_FILE_MS = 86400_000, REFRESH_MS = 86400_000;
 export const textHash = (title: string, body: string) => createHash("sha256").update(`${title}\n${body}`).digest("hex");
 
-const empty = (): StateFile => ({ v: 1, mode: "off", firstSendConfirmed: false, dismissed: [], dismissedKinds: [], suppressed: [], done: {}, sent: [], issues: {}, held: {}, opened: {}, cannotFile: [], manifestFailAt: 0, day: { date: "", issues: 0, comments: 0 }, backoffUntil: 0, manifestHeld: false, fixed: {} });
+const empty = (): StateFile => ({ v: 1, mode: "off", consent: 0, notNow: 0, firstSendConfirmed: false, dismissed: [], dismissedKinds: [], suppressed: [], done: {}, sent: [], issues: {}, held: {}, opened: {}, cannotFile: [], manifestFailAt: 0, day: { date: "", issues: 0, comments: 0 }, backoffUntil: 0, manifestHeld: false, fixed: {}, asked: {}, yes: {} });
 const SUPPRESS = ["not-apad", "cannot-reproduce", "invalid-report"];
 /** D123 g: a report the maintainers closed as `withdrawn` (a test report, or one taken down for a reason that says
  *  nothing about the problem): it counts as no issue (report-rules Known "withdrawn"), never suppresses, never fixes. */
@@ -194,15 +253,21 @@ export class Reporter {
     this.now = d.now ?? Date.now;
     this.file = join(d.state, "faults", "reports.json"); this.outbox = join(d.state, "faults", "outbox");
     this.s = this.read();
+    // a user's Send that an earlier version (or anybody else) left in the outbox is no yes: said on the page, never sent
+    const old = this.outboxEntries().filter((x) => x.by === "user"); for (const x of old) this.s.yes[x.sig] ??= this.now();
+    if (old.length) try { this.save(); for (const x of old) this.dropEntry(x.sig); } catch (e) { console.error("reports: what waited to go could not be settled:", String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)); } // (looked at again at the next start; never sent)
   }
   private read(): StateFile {
     let j: any; try { j = JSON.parse(readFileSync(this.file, "utf8")); } catch { return empty(); }
     if (!j || j.v !== 1) return empty();
     const e = empty(), arr = (x: unknown) => (Array.isArray(x) ? x.filter((y) => typeof y === "string") : []), obj = (x: unknown) => (x && typeof x === "object" && !Array.isArray(x) ? x as any : {});
-    return { ...e, mode: MODES.includes(j.mode) ? j.mode : "off", firstSendConfirmed: j.firstSendConfirmed === true, dismissed: arr(j.dismissed), dismissedKinds: arr(j.dismissedKinds), suppressed: arr(j.suppressed),
+    const mode: Mode = MODES.includes(j.mode) ? j.mode : "off";
+    return { ...e, mode, consent: mode === "off" ? 0 : Number.isInteger(j.consent) && j.consent > 0 ? j.consent : 1 /* turned on before the number was kept */, notNow: Number.isInteger(j.notNow) ? j.notNow : 0, firstSendConfirmed: j.firstSendConfirmed === true, dismissed: arr(j.dismissed), dismissedKinds: arr(j.dismissedKinds), suppressed: arr(j.suppressed),
       done: obj(j.done), sent: Array.isArray(j.sent) ? j.sent : [], issues: obj(j.issues), held: obj(j.held), opened: obj(j.opened), manifestFailAt: Number(j.manifestFailAt) || 0,
       cannotFile: (Array.isArray(j.cannotFile) ? j.cannotFile : []).filter((x: any) => typeof x?.repo === "string" && typeof x?.who === "string" && typeof x?.at === "number"),
       fixed: Object.fromEntries(Object.entries(obj(j.fixed)).filter(([k, x]: [string, any]) => SIG.test(k) && VERSION_RE.test(String(x?.tag)) && VERSION_RE.test(String(x?.first))).map(([k, x]: [string, any]) => [k, { tag: x.tag, first: x.first }])),
+      asked: Object.fromEntries(Object.entries(obj(j.asked)).filter(([k, x]: [string, any]) => SIG.test(k) && typeof x?.at === "number").map(([k, x]: [string, any]) => [k, { at: x.at, ...(x.done === true ? { done: true as const } : {}) }])),
+      yes: Object.fromEntries(Object.entries(obj(j.yes)).filter(([k, x]) => SIG.test(k) && typeof x === "number" && this.now() - x < ASKED_MS)) as Record<string, number>,
       day: { date: String(j.day?.date ?? ""), issues: Number(j.day?.issues) || 0, comments: Number(j.day?.comments) || 0 }, backoffUntil: Number(j.backoffUntil) || 0, manifestHeld: j.manifestHeld === true,
       ...(j.verdict && typeof j.verdict.who === "string" && typeof j.verdict.at === "number" && (j.verdict.v === null || Object.hasOwn(NOT_ELIGIBLE, j.verdict.v)) ? { verdict: { v: j.verdict.v, who: j.verdict.who, at: j.verdict.at } } : {}) };
   }
@@ -210,7 +275,13 @@ export class Reporter {
     mkdirSync(join(this.d.state, "faults"), { recursive: true, mode: 0o700 });
     checkWrite(this.file, "problem reports", this.d.apadDir); writeAtomic(this.file, JSON.stringify(this.s) + "\n");
   }
-  get mode(): Mode { return this.s.mode; }
+  /** The mode that counts: "Send automatically" only when it was chosen in this run of the server (else each is asked for). */
+  get mode(): Mode { return this.s.mode === "auto" && !this.autoYes ? "ask" : this.s.mode; }
+  private autoYes = false;
+  /** the user's Sends that wait for GitHub */
+  private mine = new Map<string, Queued>();
+  /** Does a report wait to go (the user's yes, or an entry of the automatic mode)? */
+  waiting(sig: string): boolean { return this.mine.has(sig) || existsSync(join(this.outbox, `${sig}.json`)); }
   get firstSendConfirmed() { return this.s.firstSendConfirmed; }
 
   // ---------------- sign-in and eligibility ----------------
@@ -233,6 +304,8 @@ export class Reporter {
   }
   /** L2: the sign-in as kind and login (the login only once known; never the token). */
   private signKey(a: Auth): string | null { const k = createHash("sha256").update(a.token).digest("hex"); return this.login?.tok === k && this.login.login ? `${a.from}:${this.login.login}` : null; } // R3: unknown login = no key
+  /** The login of this very sign-in, "" while it is not known. */
+  private loginKnown(a: Auth): string { return this.login?.tok === createHash("sha256").update(a.token).digest("hex") ? this.login.login : ""; }
   /** L4: sign-ins GitHub answered 401 (in this process only, by a hash of the token, never written anywhere) */
   private refused401 = new Set<string>();
   private refusedNow(a: Auth | null) { return !!a && this.refused401.has(createHash("sha256").update(a.token).digest("hex")); }
@@ -252,7 +325,7 @@ export class Reporter {
   async eligible(): Promise<NotEligible | "unchecked" | null> {
     if (folderKind(this.d.apadDir) === "dev") {
       // C4: nothing is asked of GitHub while off or before the first confirmed send: not yet checked
-      if (this.s.mode === "off") { this.uncheckedWhy = "off"; return "unchecked"; }
+      if (this.mode === "off") { this.uncheckedWhy = "off"; return "unchecked"; }
       if (!this.s.firstSendConfirmed) { // C4: nothing asked; what an earlier click learned holds while its sign-in is the one here
         const w = this.whoNow(), vd = this.s.verdict;
         if (vd && w !== null && vd.who !== w) { delete this.s.verdict; this.save(); } // the sign-in changed: checked again at the next click
@@ -332,14 +405,14 @@ export class Reporter {
     const repo = this.repoFor(e.component); if (!repo) return { ok: false, why: "noRepo" };
     const f = this.d.facts(), row = this.faultRow(sig);
     const inp: Input = { component: e.component, kind: e.kind, version: f.version, prerelease: f.prerelease, os: f.os, arch: f.arch, bun: f.bun, claudeCode: f.claudeCode,
-      errorClass: e.errorClass, errno: e.errno, frames: e.frames, message: e.message, defect: e.defect, where: e.where,
+      errorClass: e.errorClass, errno: e.errno, frames: e.frames, message: e.message, defect: e.defect, where: e.where, ...(e.seen ? { seen: e.seen } : {}),
       count: row?.count ?? e.count, sessions: row?.sessions ?? 1, firstSeenDays: Math.floor((this.now() - e.firstSeen) / 86400_000) };
     let b: ReturnType<typeof build>;
     try { b = build(inp, v, this.d.places); } catch { return { ok: false, why: "privacy", held: true }; }
     const body = this.d.tamper ? this.d.tamper(b.body) : b.body;
     const ok = validate(body, v);
     if (!ok.ok || ok.sig !== sig || b.sig !== sig || !validTitle(b.title, ok.fields) || !this.leakFree(b.title, body)) return { ok: false, why: "privacy", held: true };
-    return { ok: true, title: b.title, body, repo, security: securitySite(ok.fields.frames ?? [], ok.fields.where ?? ""), component: e.component };
+    return { ok: true, title: b.title, body, repo, security: privateOnly(ok.fields), component: e.component };
   }
   /** The leak check's content rules (secret shapes, this computer's secret values and home folder) find nothing. */
   private leakFree(...texts: string[]): boolean {
@@ -351,7 +424,7 @@ export class Reporter {
   /** The comment this install would post on issue #n (one per install and version; `regression` = seen after the fix). */
   private commentText(sig: string, n: number, regression: boolean): { title: string; body: string } {
     const f = this.d.facts(), row = this.faultRow(sig);
-    return { title: regression ? `Comment on #${n}: seen again after the fix` : `Comment on #${n}`, body: buildComment(sig, { version: f.version, prerelease: f.prerelease, os: f.os, arch: f.arch, count: row?.count ?? 1 }, regression) };
+    return { title: regression ? `Comment on #${n}: seen again after the fix` : `Comment on #${n}`, body: buildComment(sig, { version: f.version, prerelease: f.prerelease, os: f.os, arch: f.arch, count: row?.count ?? 1 }, regression, isSeen(row?.kind ?? "") ? { seen: row!.seen ?? {}, v: this.vocab()! } : undefined) };
   }
 
   // ---------------- the facts of a signature (server/report-rules.ts decides on them) ----------------
@@ -368,14 +441,20 @@ export class Reporter {
   /** Everything the table needs about one signature, with time applied here (fresh = searched within a day). */
   private factsOf(r: FaultRow, eligible: Rules.SigFacts["eligible"]): Rules.SigFacts {
     const sig = r.sig, iss = this.s.issues[sig], now = this.now(), a = this.signIn();
-    const block: Rules.Block = this.s.suppressed.includes(sig) ? "suppressed" : this.dismissedRow(r) ? "dismissed" : this.s.held[sig] ? "privacy" : r.state !== "ready" ? "waiting" : this.d.journal.pausedUntil(now) ? "paused" : "none";
+    const block: Rules.Block = STAYS.includes(r.seen?.sign ?? "") ? "local" : this.s.suppressed.includes(sig) ? "suppressed" : this.dismissedRow(r) ? "dismissed" : this.s.held[sig] ? "privacy" : r.state !== "ready" ? "waiting" : this.d.journal.pausedUntil(now) ? "paused" : "none";
     const known: Rules.Known = !iss ? "none" : withdrawn(iss) ? "withdrawn" : iss.state === "open" ? "open" : iss.releasedIn && this.holds(iss.releasedIn) ? "closed-released" : "closed"; // this version holds the fix: a repeat is a regression
-    return { mode: this.s.mode, confirmed: this.s.firstSendConfirmed, block, security: this.isSecurity(sig),
+    return { mode: this.mode, confirmed: this.s.firstSendConfirmed, block, security: this.isSecurity(sig),
       signin: !a ? "none" : this.refusedNow(a) || this.cannotFileHere(this.repoFor(r.component), a) ? "refused" : "usable",
       backoff: this.s.backoffUntil > now, eligible, known, fresh: !!iss && now - iss.at < REFRESH_MS,
       ...Rules.didFrom(this.s.done[sig] ?? [], (v) => this.newerThan(v), (n) => !!iss?.withdrawnNs?.includes(n)), // (a record on an issue last found withdrawn counts as never made)
-      pending: this.s.opened[sig] && !this.s.opened[sig].existing ? "opened" : existsSync(join(this.outbox, `${sig}.json`)) ? "queued" : "none", listed: this.listed(sig) };
+      asked: this.askedFor(r), untold: this.untold(r.kind),
+      pending: this.s.opened[sig] && !this.s.opened[sig].existing ? "opened" : this.waiting(sig) ? "queued" : "none", listed: this.listed(sig) };
   }
+  /** Were reports turned on under a text that says nothing of this kind? (Off: nothing was agreed to, and the one report the
+   *  user asks for says itself what it holds.) */
+  private untold(kind: string): boolean { return this.mode !== "off" && !isTold(kind, this.s.consent); }
+  /** Did the user ask for this report (and it still waits for their yes, or was handed over and has not repeated since)? */
+  private askedFor(r: FaultRow): boolean { const x = this.s.asked[r.sig]; return !!x && (x.done ? r.state !== "ready" : this.now() - x.at < ASKED_MS); }
   /** The row's state: the table's, with the fault's own state where it is not ready (waiting, held, not APAD's). */
   private stateFrom(r: FaultRow, f: Rules.SigFacts): RowState { const st = Rules.rowState(f); return st === "waiting" ? r.state : st; }
   private linkUrl(repo: string, title: string, body: string, priv: boolean): string {
@@ -390,22 +469,23 @@ export class Reporter {
   }
   /** GET /api/reports/preview: exactly what a Send with this path would hand over now (no request is made), from the
    *  table: the report, the comment on the issue known here, an issue to open (existing: no text), or nothing. `hash`
-   *  always covers the text shown (empty text included); the user's Send gives it back. */
+   *  always covers the text shown (empty text included). */
   preview(sig: string, prefer?: unknown): { ok: true; preview: Preview } | { ok: false; status: number; error: string } {
     if (!SIG.test(sig)) return { ok: false, status: 400, error: "sig: a report signature (v1- and 12 hex digits) is required" };
     if (prefer !== undefined && prefer !== "link") return { ok: false, status: 400, error: "path: only link may be chosen" };
     const r = this.report(sig);
     if (!r.ok) return { ok: false, status: r.why === "unknown" ? 404 : 409, error: SAY[r.why] };
     const row = this.faultRow(sig)!, f = this.factsOf(row, "yes" /* the preview does not depend on it */), pv = Rules.previewOf(f, prefer === "link" ? "link" : null);
-    const t = this.textOf(sig, pv.show, r), iss = this.s.issues[sig];
+    const t = this.textOf(sig, pv.show, r), iss = this.s.issues[sig], was = this.s.sent.findLast((x) => x.sig === sig);
     return { ok: true, preview: { repo: r.repo, title: t.title, body: t.body, hash: textHash(t.title, t.body), path: pv.path, private: r.security, show: pv.show,
+      ...(was?.body ? { posted: { what: was.what, ...(was.n ? { n: was.n } : {}), url: was.url, date: was.date, title: was.title ?? "", body: was.body } } : {}),
       ...((pv.show === "comment" || pv.show === "regression") && iss ? { comment: { n: iss.n, url: iss.url, regression: pv.show === "regression" } } : {}),
       ...(pv.show === "existing" && iss ? { existing: { n: iss.n, url: iss.url, seenAt: iss.at }, linkUrl: iss.url } : pv.path === "link" && pv.show === "report" ? { linkUrl: this.linkUrl(r.repo, r.title, r.body, r.security) } : {}) } };
   }
   /** GET /api/reports */
   async list(): Promise<object> {
     const now = this.now(), a = this.signIn();
-    const login = a && this.s.mode !== "off" && this.s.firstSendConfirmed ? await this.loginOf(a) : ""; // C4: never before the first confirmation
+    const login = a && this.mode !== "off" && this.s.firstSendConfirmed ? await this.loginOf(a) : ""; // C4: never before the first confirmation
     const e0 = await this.eligible(), notE = e0 === "unchecked" ? null : e0, ef = await this.eligibleFact();
     // after the last call that can start a back-off (the login lookup): the header and the rows see the same back-off
     const paused = Math.max(this.d.journal.pausedUntil(now), this.s.backoffUntil > now ? this.s.backoffUntil : 0);
@@ -413,14 +493,14 @@ export class Reporter {
       const f = this.factsOf(r, ef), state = this.stateFrom(r, f), iss = this.s.issues[r.sig];
       // a user's Send could do something now (their click is the confirmation)
       const canSend = Rules.canSend(f) && !!this.repoFor(r.component) && !!this.vocab(); // U4: only when a Send would post, open or queue
-      return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, stateText: state === "queued" && this.capOf(r.sig) ? CAP_TEXT[this.capOf(r.sig)!] : STATE_TEXT[state],
+      return { sig: r.sig, component: r.component, kind: r.kind, frame: r.topFrame, count: r.count, first: r.firstSeen, last: r.lastSeen, state, ...(r.seen ? { about: r.seen } : {}), stateText: this.lapsed(r.sig, state) ? "you said yes to this one, but APAD was restarted before it could be sent: look at it again" : state === "waiting" && r.kind === "user-report" ? "you asked for this report, and it was not sent" : state === "queued" && this.capOf(r.sig) ? CAP_TEXT[this.capOf(r.sig)!] : state === "waiting" && r.awaits ? r.awaits : STATE_TEXT[state], ...(r.message ? { says: r.message } : {}),
         why: state === "held" && f.eligible === "held" ? NOT_ELIGIBLE["no-manifest"] : r.why, ...(state === "held" && f.eligible === "held" ? { reason: "no-manifest" } : {}),
-        ...(iss && !withdrawn(iss) ? { issue: { n: iss.n, url: iss.url } } : {}), ...(state === "fixed" ? { fixedIn: this.fixedIn(r.sig)! } : {}), canSend, security: f.security, ...(state === "dismissed" && this.dismissedBy(r) ? { dismissedBy: this.dismissedBy(r)! } : {}) };
+        ...(iss && !withdrawn(iss) ? { issue: { n: iss.n, url: iss.url } } : {}), ...(state === "fixed" ? { fixedIn: this.fixedIn(r.sig)! } : state === "fix-coming" && iss?.releasedIn ? { fixedIn: iss.releasedIn } : {}), canSend, security: f.security, ...(f.asked ? { asked: true as const } : {}), ...(this.lapsed(r.sig, state) ? { again: true as const } : {}), ...(state === "dismissed" && this.dismissedBy(r) ? { dismissedBy: this.dismissedBy(r)! } : {}) };
     });
-    return { mode: this.s.mode, firstSendConfirmed: this.s.firstSendConfirmed, signin: { kind: a ? (a.from === "gh" ? "cli" : "settings") : "none", ...(login ? { login } : {}), ...(this.refusedNow(a) ? { refused: true } : {}) },
+    return { mode: this.mode, consent: { text: CONSENT_TEXT, agreed: this.s.consent, ...(this.s.notNow >= CONSENT_TEXT ? { notNow: true } : {}) }, ...(this.s.mode !== this.mode ? { autoEnded: true } : {}), firstSendConfirmed: this.s.firstSendConfirmed, signin: { kind: a ? (a.from === "gh" ? "cli" : "settings") : "none", ...(login ? { login } : {}), ...(this.refusedNow(a) ? { refused: true } : {}) },
       eligible: e0 === "unchecked" ? null : !notE, ...(e0 === "unchecked" ? { unchecked: { reason: this.uncheckedWhy, ...(UNCHECKED[this.uncheckedWhy] ? { text: UNCHECKED[this.uncheckedWhy] } : {}) } } : {}),
       ...(notE ? { notEligible: { reason: notE, text: NOT_ELIGIBLE[notE] } } : {}), ...(paused ? { pausedUntil: paused } : {}),
-      rows, sent: this.s.sent.slice(-200).reverse() };
+      rows, sent: this.s.sent.slice(-200).reverse().map(({ title, body, ...x }) => x) };
   }
   /** Does this version hold a fix first released in `first` (that release, or a later day)? */
   private holds(first: string): boolean { return this.d.facts().version === first || this.newerThan(first); }
@@ -465,16 +545,27 @@ export class Reporter {
     const mine = new Set(this.d.journal.rows(this.now()).map((r) => r.sig));
     return fixes.some((x) => mine.has(x.sig) && !this.s.suppressed.includes(x.sig) && this.judge(c.tag!, x.first) === "ahead");
   }
-  private isSecurity(sig: string): boolean { const e = this.d.journal.entry(sig); return !!e && securitySite(e.frames, e.where); }
+  private isSecurity(sig: string): boolean { const e = this.d.journal.entry(sig); return !!e && privateOnly({ frames: e.frames, where: e.where, what: e.seen?.what }); }
 
   // ---------------- the user's choices ----------------
-  /** POST /api/reports/mode. "off" = Stop reporting: nothing more leaves, the queue is emptied. */
-  setMode(m: unknown): { ok: true; mode: Mode } | { ok: false; error: string } {
+  /** POST /api/reports/mode. "off" = Stop reporting: nothing more leaves, the queue is emptied. `consent`: the number of the
+   *  text the user turned them on under; a page that names none is an older one, with the first text. A choice between the two
+   *  other modes agrees to nothing new. */
+  setMode(m: unknown, consent?: unknown): { ok: true; mode: Mode } | { ok: false; error: string } {
     if (!MODES.includes(m as Mode)) return { ok: false, error: `mode must be one of ${MODES.join(", ")}` };
-    this.s.mode = m as Mode;
-    if (m === "off") { rmSync(this.outbox, { recursive: true, force: true }); this.s.opened = {}; }
-    else if (m !== "auto") for (const x of this.outboxEntries()) if (x.by === "auto") this.unqueue(x.sig); // C1: what the automatic mode chose goes with it
-    this.save(); return { ok: true, mode: this.s.mode };
+    this.s.consent = m === "off" ? 0 : Math.max(this.s.consent, Number.isInteger(consent) && (consent as number) > 0 && (consent as number) <= CONSENT_TEXT ? consent as number : 1);
+    this.s.mode = m as Mode; this.autoYes = m === "auto";
+    if (m === "off") { rmSync(this.outbox, { recursive: true, force: true }); this.mine.clear(); this.s.yes = {}; this.s.opened = {}; this.tickets.clear(); }
+    else if (m !== "auto") for (const x of this.outboxEntries()) this.dropEntry(x.sig); // C1: what the automatic mode chose goes with it
+    this.save(); return { ok: true, mode: this.mode };
+  }
+  /** POST /api/reports/consent {text, not?: true}: the user read what is new and agrees, or (`not`) says "Not now": what they agreed to
+   *  before stays, and the page no longer asks by itself. The mode stays as it is. */
+  agree(text: unknown, not?: unknown): { ok: true } | { ok: false; status: number; error: string } {
+    if (this.mode === "off") return { ok: false, status: 409, error: SAY.off };
+    if (text !== CONSENT_TEXT) return { ok: false, status: 409, error: SAY.otherText };
+    if (not === true) { this.s.notNow = CONSENT_TEXT; this.save(); return { ok: true }; }
+    this.s.consent = Math.max(this.s.consent, CONSENT_TEXT); this.save(); return { ok: true };
   }
   /** POST /api/reports/dismiss: "one" = never this signature; "kind" = never this component's kind. */
   /** `undo`: the user takes their "Not this one" / "Never this kind" back; the row then shows what the table says for
@@ -494,7 +585,7 @@ export class Reporter {
     }
     if (scope === "one") { if (!this.s.dismissed.includes(sig)) this.s.dismissed.push(sig); }
     else { const k = `${e.component}|${e.kind}`; if (!this.s.dismissedKinds.includes(k)) this.s.dismissedKinds.push(k); }
-    rmSync(join(this.outbox, `${sig}.json`), { force: true });
+    this.unqueue(sig); delete this.s.asked[sig];
     this.save();
     const row = this.faultRow(sig)!; // the table decides what the row shows (a done or fixed row stays so)
     return { ok: true, state: this.stateFrom(row, this.factsOf(row, await this.eligibleFact())) };
@@ -502,29 +593,42 @@ export class Reporter {
 
   // ---------------- sending ----------------
   private today() { const d = new Date(this.now()).toISOString().slice(0, 10); if (this.s.day.date !== d) this.s.day = { date: d, issues: 0, comments: 0 }; return this.s.day; }
-  /** The outbox entries: `<sig>.json` = {sig, at, by}. An entry without a valid `by` counts as the automatic mode's. */
-  private outboxEntries(): { sig: string; by: By; hash?: string }[] {
+  /** The entries of the outbox folder, `<sig>.json` = {sig, at, by}: the automatic mode's. One without it counts as such. */
+  private outboxEntries(): { sig: string; by: By }[] {
     let names: string[] = []; try { names = readdirSync(this.outbox).filter((x) => /^v1-[0-9a-f]{12}\.json$/.test(x)); } catch {}
-    return names.map((n) => { let by: By = "auto", hash: string | undefined; try { const j = JSON.parse(readFileSync(join(this.outbox, n), "utf8")); if (j?.by === "user") by = "user"; if (typeof j?.hash === "string" && /^[0-9a-f]{64}$/.test(j.hash)) hash = j.hash; } catch {} return { sig: n.slice(0, -5), by, ...(hash ? { hash } : {}) }; });
+    return names.map((n) => { let by: By = "auto"; try { if (JSON.parse(readFileSync(join(this.outbox, n), "utf8"))?.by === "user") by = "user"; } catch {} return { sig: n.slice(0, -5), by }; });
   }
   /** C2: may this send still go on? Off always stops it; the automatic mode's send stops when the mode left auto. */
-  private stopped(by: By) { return this.s.mode === "off" || (by === "auto" && this.s.mode !== "auto"); }
+  private stopped(by: By) { return (this.mode === "off" && !this.cur.one) || (by === "auto" && this.mode !== "auto"); }
   private queue(sig: string, by: By, cap?: "issues" | "comments"): boolean {
-    if (this.stopped(by)) return false; // C2: a mode switched meanwhile wins
+    if (this.stopped(by) || this.cur.one) return false; // C2: a mode switched meanwhile wins
     this.confirmNow(); // the user's Send waits here to go: it was their choice
+    // R4: the user's keeps the hash of the text shown, and whose account and which repository were
+    if (by === "user") { const { hash, bound } = this.cur; this.mine.set(sig, { at: this.now(), ...(hash ? { hash } : {}), ...(cap ? { cap } : {}), ...(bound?.account !== undefined ? { bound: { account: bound.account, repo: bound.repo } } : {}) }); this.s.yes[sig] = this.now(); this.dropEntry(sig); return true; }
     mkdirSync(this.outbox, { recursive: true, mode: 0o700 }); const f = join(this.outbox, `${sig}.json`); checkWrite(f, "problem reports", this.d.apadDir);
-    writeFileSync(f, JSON.stringify({ sig, at: this.now(), by, ...(cap ? { cap } : {}), ...(by === "user" && this.cur.hash ? { hash: this.cur.hash } : {}) }) + "\n", { mode: 0o600 }); return true; // R4: the user's entry keeps the hash of the text shown
+    writeFileSync(f, JSON.stringify({ sig, at: this.now(), by, ...(cap ? { cap } : {}) }) + "\n", { mode: 0o600 }); return true;
+  }
+  /** What could not go now: queued, or, for the one report that goes while reports are off, only said. */
+  private waits(sig: string, by: By, status: number, why: keyof typeof NOT_QUEUED, cap?: "issues" | "comments"): SendResult {
+    if (this.cur.one) return { ok: false, status, error: NOT_QUEUED[why] };
+    return this.queue(sig, by, cap) ? { ok: false, status, error: SAY[why], state: "queued" } : this.refusal("off");
   }
   /** The day's cap an outbox entry waits for (queued today because the day's limit was reached), else null. */
   private capOf(sig: string): "issues" | "comments" | null {
-    try { const j = JSON.parse(readFileSync(join(this.outbox, `${sig}.json`), "utf8")); return (j?.cap === "issues" || j?.cap === "comments") && new Date(Number(j.at)).toISOString().slice(0, 10) === new Date(this.now()).toISOString().slice(0, 10) ? j.cap : null; } catch { return null; }
+    try { const j = this.mine.get(sig) ?? JSON.parse(readFileSync(join(this.outbox, `${sig}.json`), "utf8")); return (j?.cap === "issues" || j?.cap === "comments") && new Date(Number(j.at)).toISOString().slice(0, 10) === new Date(this.now()).toISOString().slice(0, 10) ? j.cap : null; } catch { return null; }
   }
-  private unqueue(sig: string) { rmSync(join(this.outbox, `${sig}.json`), { force: true }); }
-  private record(sig: string, d: Omit<Done, "date" | "version">, list = true) {
+  private dropEntry(sig: string) { rmSync(join(this.outbox, `${sig}.json`), { force: true }); }
+  private unqueue(sig: string) { this.mine.delete(sig); delete this.s.yes[sig]; this.dropEntry(sig); }
+  /** A yes was given and its server ended before it could go: the row can be sent again, and says why it asks. */
+  private lapsed(sig: string, state: RowState): boolean { return !!this.s.yes[sig] && !this.mine.has(sig) && state === "ready"; }
+  private record(sig: string, d: Omit<Done, "date" | "version">, text?: { title: string; body: string }) {
     const date = new Date(this.now()).toISOString(), version = this.d.facts().version;
     (this.s.done[sig] ??= []).push({ ...d, date, version });
-    if (list) this.s.sent.push({ sig, what: d.what === "regression" ? "comment" : d.what, ...(d.n ? { n: d.n } : {}), url: d.url, date });
+    if (this.s.asked[sig]) this.s.asked[sig].done = true;
+    const row = this.faultRow(sig), about = row?.seen && { ...(row.seen.sign ? { sign: row.seen.sign } : {}), ...(row.seen.what ? { what: row.seen.what } : {}) };
+    this.s.sent.push({ sig, ...(row ? { kind: row.kind, frame: row.topFrame, ...(about ? { about } : {}) } : {}), what: d.what === "regression" ? "comment" : d.what, ...(d.n ? { n: d.n } : {}), url: d.url, date, ...(text ? { title: text.title, body: text.body } : {}) });
     if (this.s.sent.length > 500) this.s.sent = this.s.sent.slice(-500);
+    for (const x of this.s.sent.slice(0, -SENT_TEXTS)) { delete x.title; delete x.body; }
   }
   /** A rate-limit answer (secondary limit, or the primary one used up): back off 1 h. */
   private limited(r: Answer) { return r.ok && (r.status === 429 || (r.status === 403 && /rate limit/i.test(String(r.json?.message ?? "")))); }
@@ -561,8 +665,101 @@ export class Reporter {
   /** Is this install's version newer than the release `tag` (versionOrder; `dev` never is)? */
   private newerThan(tag: string): boolean { const v = this.d.facts().version; return VERSION_RE.test(v) && VERSION_RE.test(tag) && (versionOrder(v, tag) ?? 0) > 0; }
 
-  /** POST /api/reports/send (`user` + `hash`: the user chose Send after seeing exactly this text; that is also the
-   *  first confirmation), the automatic mode and the outbox (an entry keeps who chose it and, for the user's, the hash).
+  // ---------------- the user's yes to one exact report (D123 l) ----------------
+  private tickets = new Map<string, Ticket>();
+  /** The user asks for a report of a problem in the list: it needs no repeat then, may go while reports are off, and waits
+   *  7 days for the yes. Nothing is asked of GitHub or sent by this. */
+  ask(sig: unknown): { ok: true; sig: string } | { ok: false; status: number; error: string; state?: RowState; /** askNew's: the report made, though it cannot go */ sig?: string } {
+    if (typeof sig !== "string" || !SIG.test(sig)) return { ok: false, status: 400, error: "sig: a report signature (v1- and 12 hex digits) is required" };
+    const row = this.faultRow(sig); if (!row) return { ok: false, status: 404, error: SAY.unknown };
+    if (!(COMPONENTS as readonly string[]).includes(row.component) || ![...KINDS, ...SEEN_KINDS].includes(row.kind as any)) return { ok: false, status: 409, error: SAY.notApads };
+    const no = this.unaskable(row); if (no) return { ok: false, status: 409, error: no.text, state: no.state };
+    this.s.asked[sig] = { at: this.now() };
+    for (const [k, x] of Object.entries(this.s.asked)) if (this.now() - x.at > ASKED_MS && !this.faultRow(k)) delete this.s.asked[k];
+    this.save(); return { ok: true, sig };
+  }
+  /** Why a problem of the list cannot be reported (any more); null = it can. */
+  private unaskable(row: FaultRow): { state: RowState; text: string } | null {
+    const f = this.factsOf(row, "yes"), state = this.stateFrom(row, f);
+    const text = state === "local" ? SAY.local : state === "suppressed" ? SAY.suppressed : state === "dismissed" ? SAY.undoFirst : state === "fixed" ? SAY.fixed : state === "privacy" ? SAY.privacy : state === "fix-coming" ? SAY.fixComing : Rules.done(f) ? SAY.alreadyDone : "";
+    return text ? { state, text } : null;
+  }
+  /** For the requests of sessions (report-requests.ts): does the user's request for this one wait for their yes? */
+  askedOpen(sig: string): boolean { const x = this.s.asked[sig]; return !!x && !x.done && this.now() - x.at < ASKED_MS; }
+  /** The request for it is taken back; what was handed over stays so. */
+  unask(sig: string) { if (this.s.asked[sig] && !this.s.asked[sig].done) { delete this.s.asked[sig]; this.save(); } }
+  /** Has the user decided on it since `at`: handed over (posted, opened on GitHub, waiting to go) or not to be sent? */
+  settled(sig: string, at: number): boolean {
+    const e = this.d.journal.entry(sig);
+    return !e || this.dismissedRow(e) || this.mine.has(sig) || (this.s.opened[sig]?.at ?? 0) >= at || (this.s.done[sig] ?? []).some((d) => Date.parse(d.date) >= at);
+  }
+  /** Why it cannot be sent, for a request that names it; null = it can. */
+  standing(sig: string): { state: RowState; text: string } | null { const row = this.faultRow(sig); return row ? this.unaskable(row) : null; }
+  /** What a user's report may name, with a person's words for each (GET /api/reports/choices). */
+  choices(): { parts: Choice[]; whats: Choice[]; flows: (Choice & { part: string })[]; /** what APAD waits for, for the reports it makes itself */ waits: Choice[]; /** where APAD's own reports go, "owner/name"; "" = not known */ repo: string } {
+    const t = this.vocab()?.flows, short = (kind: string, name: string) => FLOWS.short.get(`${kind} ${name}`) ?? "", two = (kind: string, m?: Map<string, string>) => [...(m ?? [])].map(([name, text]) => ({ name, text, short: short(kind, name) }));
+    return { parts: two("part", t?.parts), whats: two("what", t?.whats), flows: [...(t?.flows.values() ?? [])].map((f) => ({ name: f.name, part: f.part, text: f.purpose, short: short("flow", f.name) })), waits: [...(t?.waits.values() ?? [])].map((w) => ({ name: w.name, text: w.what, short: short("wait", w.name) })), repo: this.repoFor("apad") };
+  }
+  /** The user reports a problem APAD has no record of: only names of the table, never words of their own. */
+  askNew(part: unknown, what: unknown, flow?: unknown): ReturnType<Reporter["ask"]> {
+    const c = this.choices(), no = (name: string, l: { name: string }[]) => ({ ok: false as const, status: 400, error: `${name}: one of ${l.map((x) => x.name).join(", ")}` });
+    if (!c.parts.length) return { ok: false, status: 409, error: SAY.noVocab };
+    if (!c.parts.some((x) => x.name === part)) return no("part", c.parts);
+    if (!c.whats.some((x) => x.name === what)) return no("what", c.whats);
+    const of = c.flows.filter((x) => x.part === part); if (flow !== undefined && !of.some((x) => x.name === flow)) return of.length ? no("flow", of) : { ok: false, status: 400, error: `flow: the part ${part} has none` };
+    const sig = this.d.journal.add({ v: 1, source: "server", kind: "user-report", errorClass: "", errno: "", message: "", frames: [], where: "", time: this.now(), seen: { part: part as string, what: what as string, ...(flow !== undefined ? { flow: flow as string } : {}) } }, "asked", this.now());
+    if (!sig) return { ok: false, status: 409, error: SAY.noVocab };
+    const r = this.ask(sig); return r.ok ? r : { ...r, sig };
+  }
+  /** POST /api/reports/ticket: what a Send would hand over now, the account it goes out under (asked of GitHub: only here,
+   *  where the user opened the report to send it), and the ticket for one Send of exactly this. */
+  async ticket(sig: unknown, prefer?: unknown): Promise<{ ok: true; offer: Offer } | { ok: false; status: number; error: string }> {
+    if (typeof sig !== "string") return { ok: false, status: 400, error: "sig: a report signature (v1- and 12 hex digits) is required" };
+    let pv = this.preview(sig, prefer); if (!pv.ok) return pv;
+    // before GitHub is asked whose sign-in this is
+    if (["report", "comment", "regression"].includes(pv.preview.show) && this.untold(this.faultRow(sig)!.kind)) return { ok: true, offer: { ...pv.preview, public: !pv.preview.private, asked: this.askedFor(this.faultRow(sig)!), account: null, cannot: { reason: "consent", text: SAY.untold } } };
+    let a = this.signIn(), login: string | null = "";
+    if (pv.preview.path === "api" && a) {
+      login = await this.loginOf(a);
+      if (login === "") this.refused401.add(createHash("sha256").update(a.token).digest("hex")); // no account to post under: GitHub's form
+    }
+    // a development copy: whether its sign-in may send is known with the login (an install is checked at the Send)
+    const ver = folderKind(this.d.apadDir) !== "dev" ? undefined : login === null ? "dev-unreachable" : await this.verifyInstall(), may = ver === undefined ? await this.eligibleFact() : ver === null ? "yes" : ver === "dev-unreachable" ? "held" : "no";
+    a = this.signIn(); pv = this.preview(sig, prefer); if (!pv.ok) return pv; // both may have changed while GitHub was asked
+    const p = pv.preview, way = p.path, row = this.faultRow(sig)!, f = this.factsOf(row, may), via = prefer === "link" ? "link" as const : null;
+    const account = way === "api" && a ? this.loginKnown(a) : "";
+    const offer: Offer = { ...p, public: !p.private, asked: f.asked, account: account ? { login: account, from: a!.from === "gh" ? "cli" : "settings" } : null };
+    const cannot = (reason: string, text: string) => ({ ok: true as const, offer: { ...offer, cannot: { reason, text } } });
+    const act = Rules.sendStep(f, "user", via, false, p.show);
+    if (act.do === "refuse") return cannot(act.why, act.why === "notEligible" ? this.notEligibleText(ver ?? await this.eligible()) : (this.refusal(act.why) as { error: string }).error);
+    if (act.do === "hold" && way === "api" && !account) return cannot("account", this.s.backoffUntil > this.now() ? SAY.noAccountWait : SAY.noAccount);
+    if (act.do === "hold") return cannot("held", this.holdText(f, ver === "dev-unreachable"));
+    if (act.do === "wait") return cannot("backoff", NOT_QUEUED.backoff);
+    if (act.do === "nothing") return cannot("nothing", this.nothingText(sig, this.stateFrom(row, f)));
+    if (way === "api" && !account) return cannot("account", this.s.backoffUntil > this.now() ? SAY.noAccountWait : SAY.noAccount);
+    const now = this.now(), id = randomBytes(32).toString("hex");
+    for (const [k, t] of this.tickets) if (!this.holdsStill(t)) this.tickets.delete(k);
+    while (this.tickets.size >= TICKETS_MAX) this.tickets.delete(this.tickets.keys().next().value!);
+    this.tickets.set(id, { sig, hash: p.hash, prefer: via, at: now, off: this.mode === "off", account, ...this.goesTo(sig, way, p.show, p.repo) });
+    return { ok: true, offer: { ...offer, ticket: id, until: now + TICKET_MS } };
+  }
+  private holdsStill(t: Ticket) { const age = this.now() - t.at; return age >= 0 && age < TICKET_MS; }
+  /** Where a Send of `show` goes: the repository, and the issue it is added to (0 = a new one). */
+  private goesTo(sig: string, way: Bound["way"], show: Rules.Show, repo: string): Omit<Bound, "account"> {
+    const iss = show === "comment" || show === "regression" || show === "existing" ? this.s.issues[sig] : undefined;
+    return { way, show, repo: iss?.repo ?? repo, n: iss?.n ?? 0 };
+  }
+  /** POST /api/reports/send {ticket}: the user's yes. The ticket is spent whatever comes of it. */
+  sendTicket(id: unknown): Promise<SendResult> {
+    if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) return Promise.resolve({ ok: false, status: 400, error: "ticket: the ticket the preview gave (64 hex digits) is required" });
+    const t = this.tickets.get(id); this.tickets.delete(id);
+    if (!t || !this.holdsStill(t)) return Promise.resolve({ ok: false, status: 409, error: SAY.ticket, state: "ticket" });
+    const { sig, hash, prefer, way, show, repo, n, account, off } = t;
+    return this.send(sig, { user: true, hash, ...(prefer ? { prefer } : {}), bound: { way, show, repo, n, account }, one: off });
+  }
+
+  /** Inside the server only (the page's way in is sendTicket; no request hands in a hash): the user's Send (`user` +
+   *  `hash` of the text they were shown; that is also the first confirmation), the automatic mode and the outbox (an entry keeps who chose it and, for the user's, the hash).
    *  What happens is the table's (server/report-rules.ts sendStep); this carries it out. Never throws for GitHub's
    *  answers; each refusal is one plain sentence. */
   send(sig: unknown, o: SendOpts = { user: true }): Promise<SendResult> {
@@ -572,39 +769,50 @@ export class Reporter {
   }
   private chain: Promise<unknown> = Promise.resolve();
   /** the send under way (sends run one at a time): the user's, with the hash of the text they were shown */
-  private cur: { user: boolean; typed: boolean; hash?: string } = { user: false, typed: false };
-  /** The text about to be posted or put in the form is the one the user was shown (sends without the user need none). */
-  private asShown(t: { title: string; body: string }) { return !this.cur.user || this.cur.hash === textHash(t.title, t.body); }
+  private cur: { user: boolean; typed: boolean; /** the one report that goes while reports are off */ one: boolean; hash?: string; bound?: Partial<Bound> } = { user: false, typed: false, one: false };
+  /** What is about to be posted or put in the form is what the user was shown (sends without the user need none): the
+   *  text and, with a ticket, the way, the repository, the issue and the account. */
+  private asShown(t: { title: string; body: string }, to: Bound) {
+    const b = this.cur.bound;
+    return !this.cur.user || (this.cur.hash === textHash(t.title, t.body) && (!b || (Object.keys(b) as (keyof Bound)[]).every((k) => b[k] === to[k])));
+  }
   /** U1: the user's click confirms when it hands over what was shown (a post, a form, an issue to open, or the queue
    *  it waits in): called there, after the text was checked; never for a refusal, a hold or nothing. */
-  private confirmNow() { if (this.cur.typed && !this.s.firstSendConfirmed) { this.s.firstSendConfirmed = true; this.save(); } }
+  private confirmNow() { if (this.cur.typed && !this.cur.one && !this.s.firstSendConfirmed) { this.s.firstSendConfirmed = true; this.save(); } }
   private refusal(why: Rules.Why, state?: RowState): SendResult {
-    const text: Record<Rules.Why, string> = { off: SAY.off, unconfirmed: SAY.unconfirmed, dismissed: SAY.dismissed, suppressed: SAY.dismissed, fixed: SAY.fixed, privacy: SAY.privacy, notReady: SAY.notReady,
-      paused: SAY.paused, security: "A security-relevant problem is sent only after you choose Send.", notEligible: "", needsUser: SAY.needsUser };
+    const text: Record<Rules.Why, string> = { local: SAY.local, untold: SAY.untold, off: SAY.off, unconfirmed: SAY.unconfirmed, dismissed: SAY.dismissed, suppressed: SAY.dismissed, fixed: SAY.fixed, privacy: SAY.privacy, notReady: SAY.notReady,
+      paused: SAY.paused, security: "A problem that touches security is sent only after you have seen it and chosen to send it.", notEligible: "", needsUser: SAY.needsUser, asked: SAY.asked };
     return { ok: false, status: 409, error: why === "notEligible" ? "" : text[why], ...(state ? { state } : {}) };
   }
+  private notEligibleText(e: NotEligible | "dev-unreachable" | "unchecked" | null | undefined) { return e && e !== "unchecked" && e !== "dev-unreachable" ? NOT_ELIGIBLE[e] : NOT_ELIGIBLE["no-manifest"]; }
+  private holdText(f: Rules.SigFacts, unreachable = false) { return unreachable ? (this.s.backoffUntil > this.now() ? SAY.laterCheck : SAY.devUnreachable) : f.eligible === "held" || installRelease(this.d.apadDir) ? NOT_ELIGIBLE["no-manifest"] : SAY.laterCheck; }
+  private nothingText(sig: string, st: RowState) { const iss = this.s.issues[sig]; return st === "suppressed" ? SAY.suppressed : iss ? (iss.state === "closed" ? `#${iss.n} is closed; its fix is on its way.` : `Already reported as #${iss.n}.`) : "Nothing more is sent for this one."; }
   private async sendNow(sig: unknown, o: SendOpts): Promise<SendResult> {
     if (typeof sig !== "string" || !SIG.test(sig)) return { ok: false, status: 400, error: "sig: a report signature (v1- and 12 hex digits) is required" };
     if (o.prefer !== undefined && o.prefer !== "link") return { ok: false, status: 400, error: "path: only link may be chosen" };
     if (o.hash !== undefined && (typeof o.hash !== "string" || !/^[0-9a-f]{64}$/.test(o.hash))) return { ok: false, status: 400, error: "hash: the hash the preview gave (64 hex digits) is required" };
     const asker: Rules.Asker = o.user ? (o.outbox ? "outbox-user" : "user") : (o.outbox ? "outbox-auto" : "auto"), by: By = o.user ? "user" : "auto", typed = asker === "user", prefer = o.prefer ?? null;
+    // a report shown while reports were off may go while they are; one shown while they were on is stopped by a Stop
+    this.cur = { user: o.user, typed, one: typed && this.mode === "off" && !!o.one, ...(o.user && o.hash ? { hash: o.hash } : {}), ...(o.user && o.bound ? { bound: o.bound } : {}) };
     if (this.stopped(by)) return this.refusal("off");
     const row = this.faultRow(sig); if (!row) return { ok: false, status: 404, error: SAY.unknown };
+    if (typed && this.untold(row.kind)) return { ok: false, status: 409, error: SAY.untold, state: "consent" }; // every Send, with a ticket or without: that text says nothing of this kind
     const rep = this.report(sig);
     if (!rep.ok) { if (rep.held) { this.s.held[sig] = "privacy"; this.unqueue(sig); this.save(); return { ok: false, status: 409, error: SAY.privacy, state: "privacy" }; } return { ok: false, status: 409, error: SAY[rep.why] }; }
-    this.cur = { user: o.user, typed, ...(o.user && o.hash ? { hash: o.hash } : {}) };
-    let f = this.factsOf(row, await this.eligibleFact());
+    // what the user asked for goes only with a ticket: a Send without one has the rules of every other fault
+    const facts = (e: Rules.SigFacts["eligible"]): Rules.SigFacts => { const x = this.factsOf(row, e); return typed && !o.bound ? { ...x, asked: false } : x; };
+    let f = facts(await this.eligibleFact());
     // the user's click names the text it was shown: checked before anything is asked of GitHub. It confirms only when
     // the table's step for it does (report-rules confirms: it posts, opens or queues what was shown), U1
     let shown: Rules.Show | null = null;
     if (typed) {
-      if (f.mode === "off") return this.refusal("off");
-      shown = Rules.previewOf(f, prefer).show;
-      if (!this.asShown(this.textOf(sig, shown, rep))) return { ok: false, status: 409, error: SAY.changed, state: "changed" };
+      if (this.stopped(by) || (f.mode === "off" && !f.asked)) return this.refusal("off");
+      const pv = Rules.previewOf(f, prefer), a = this.signIn(); shown = pv.show;
+      if (!this.asShown(this.textOf(sig, shown, rep), { ...this.goesTo(sig, pv.path, shown, rep.repo), account: pv.path === "api" && a ? this.loginKnown(a) : "" })) return { ok: false, status: 409, error: SAY.changed, state: "changed" };
     }
     // R3: a cannot-file mark is compared with the login known (asked only once confirmed, not during a back-off)
     const a0 = this.signIn();
-    if (a0 && f.confirmed && !f.backoff) { await this.loginOf(a0); if (this.stopped(by)) return this.refusal("off"); f = this.factsOf(row, f.eligible); }
+    if (a0 && f.confirmed && !f.backoff) { await this.loginOf(a0); if (this.stopped(by)) return this.refusal("off"); f = facts(f.eligible); }
     let searched = false, verified: NotEligible | "dev-unreachable" | null | undefined;
     try {
       for (let step = 0; step < 6; step++) {
@@ -612,17 +820,18 @@ export class Reporter {
         switch (act.do) {
           case "refuse": {
             // U2: an outbox entry goes only for a final refusal; a pause, a hold or a cap keep it
-            if (o.outbox && ["off", "dismissed", "suppressed", "fixed", "privacy", "notEligible", "needsUser", "security"].includes(act.why)) this.unqueue(sig);
-            if (act.why === "notEligible") { const e = verified !== undefined ? verified : await this.eligible(); return { ok: false, status: 409, error: e && e !== "unchecked" && e !== "dev-unreachable" ? NOT_ELIGIBLE[e] : NOT_ELIGIBLE["no-manifest"] }; }
+            if (o.outbox && ["off", "local", "untold", "dismissed", "suppressed", "fixed", "privacy", "notEligible", "needsUser", "security", "asked"].includes(act.why)) this.unqueue(sig);
+            if (act.why === "notEligible") { const e = verified !== undefined ? verified : await this.eligible(); return { ok: false, status: 409, error: this.notEligibleText(e) }; }
             return this.refusal(act.why, act.state);
           }
-          case "hold": return { ok: false, status: 409, error: verified === "dev-unreachable" ? (this.s.backoffUntil > this.now() ? SAY.laterCheck : SAY.devUnreachable) : f.eligible === "held" || installRelease(this.d.apadDir) ? NOT_ELIGIBLE["no-manifest"] : SAY.laterCheck, state: "held" };
+          case "hold": return { ok: false, status: 409, error: this.holdText(f, verified === "dev-unreachable"), state: "held" };
+          case "wait": return { ok: false, status: 503, error: NOT_QUEUED.backoff };
           case "verify": {
             const e = await this.verifyInstall(); if (this.stopped(by)) return this.refusal("off"); verified = e;
             if (e === "no-manifest" && installRelease(this.d.apadDir)) this.s.manifestHeld = true; else if (!e) this.s.manifestHeld = false;
-            f = { ...this.factsOf(row, e === null ? "yes" : e === "dev-unreachable" || (e === "no-manifest" && installRelease(this.d.apadDir)) ? "held" : "no") }; continue;
+            f = { ...facts(e === null ? "yes" : e === "dev-unreachable" || (e === "no-manifest" && installRelease(this.d.apadDir)) ? "held" : "no") }; continue;
           }
-          case "queue": return this.queue(sig, by) ? { ok: false, status: 503, error: SAY.backoff, state: "queued" } : this.refusal("off");
+          case "queue": return this.waits(sig, by, 503, "backoff");
           case "search": {
             const path = Rules.pathOf(f, prefer), a = path === "api" ? this.signIn() : null; // the link path searches without the sign-in
             const found = await this.search(rep.repo, sig, a);
@@ -631,18 +840,18 @@ export class Reporter {
               if (found.unauthorized && a) return this.unauthorized(sig, a);
               if (found.limited) this.s.backoffUntil = this.now() + BACKOFF_MS;
               if (path === "link") return { ok: false, status: 503, error: found.limited ? SAY.backoff : "GitHub could not be reached. Try again later." }; // the link path never queues
-              return this.queue(sig, by) ? { ok: false, status: 503, error: found.limited ? SAY.backoff : SAY.offline, state: "queued" } : this.refusal("off");
+              return this.waits(sig, by, 503, found.limited ? "backoff" : "offline");
             }
             await this.learn(sig, found.issue, a); if (this.stopped(by)) return this.refusal("off");
-            searched = true; f = this.factsOf(row, f.eligible); continue;
+            searched = true; f = facts(f.eligible); continue;
           }
           case "post": return await this.post(sig, act.kind, rep, by);
           case "open-form": {
-            if (!this.asShown(rep)) return { ok: false, status: 409, error: SAY.changed, state: "changed" };
+            if (!this.asShown(rep, { way: "link", show: "report", repo: rep.repo, n: 0, account: "" })) return { ok: false, status: 409, error: SAY.changed, state: "changed" };
             if (rep.body.length >= LINK_BODY_MAX) return { ok: false, status: 409, error: "The report is too long for GitHub's form." };
             this.confirmNow(); this.s.opened[sig] = { repo: rep.repo, at: this.now(), ...(act.private ? { private: true } : {}) }; this.unqueue(sig);
             return { ok: true, state: "opened", open: this.linkUrl(rep.repo, rep.title, rep.body, act.private),
-              text: act.private ? "Paste the report shown into GitHub's private report form." : "GitHub opens with the report filled in: choose Submit there." };
+              text: act.private ? "Paste the report shown into GitHub's private report form." : "GitHub opens with the report filled in: choose Submit there. Until then nothing is posted." };
           }
           case "open-issue": {
             const iss = this.s.issues[sig]!; this.confirmNow();
@@ -650,8 +859,8 @@ export class Reporter {
               text: act.lastSeen ? `As last seen, this was already reported as #${iss.n}: you can add a thumbs-up or a comment there.` : `Already reported as #${iss.n}: you can add a thumbs-up or a comment there.` };
           }
           case "nothing": {
-            this.unqueue(sig); const st = this.stateFrom(row, this.factsOf(row, f.eligible)), iss = this.s.issues[sig];
-            return { ok: true, state: st, text: st === "suppressed" ? "APAD's developer decided this is not APAD's problem; it is not sent." : iss ? (iss.state === "closed" ? `#${iss.n} is closed; its fix is on its way.` : `Already reported as #${iss.n}.`) : "Nothing more is sent for this one." };
+            this.unqueue(sig); const st = this.stateFrom(row, this.factsOf(row, f.eligible));
+            return { ok: true, state: st, text: this.nothingText(sig, st) };
           }
         }
       }
@@ -671,8 +880,7 @@ export class Reporter {
   private offline(sig: string, by: By, r?: Answer): SendResult {
     const limited = !!r && this.limited(r);
     if (limited) this.s.backoffUntil = this.now() + BACKOFF_MS;
-    if (!this.queue(sig, by)) return { ok: false, status: 409, error: SAY.off };
-    return { ok: false, status: 503, error: limited ? SAY.backoff : SAY.offline, state: "queued" };
+    return this.waits(sig, by, 503, limited ? "backoff" : "offline");
   }
   /** L4: GitHub answered 401: this sign-in is not used again in this run (the link path is offered), nothing retried. */
   private unauthorized(sig: string, a: Auth): SendResult {
@@ -682,12 +890,18 @@ export class Reporter {
   /** Post what the table chose: the report as an issue, a comment or regression comment on the known issue, or the
    *  private report. The text must be the one the user was shown (else 409 changed: the page shows it again). */
   private async post(sig: string, kind: Rules.Kind | "private", rep: { title: string; body: string; repo: string }, by: By): Promise<SendResult> {
-    const a = this.signIn()!, day = this.today(), iss = this.s.issues[sig];
+    const a = this.signIn(), day = this.today(), iss = this.s.issues[sig];
+    if (!a) return { ok: false, status: 409, error: SAY.changed, state: "changed" }; // signed out meanwhile
+    if (this.cur.bound?.account && !this.loginKnown(a)) { // a queued yes names its account: whose sign-in this is must be known first
+      if ((await this.loginOf(a)) === null) return this.waits(sig, by, 503, "offline");
+      if (this.stopped(by)) return this.refusal("off");
+    }
+    const to = (show: Rules.Show, repo: string, n: number): Bound => ({ way: "api", show, repo, n, account: this.loginKnown(a) }); // of the very sign-in the request below carries
     if (kind === "private") {
-      if (!this.asShown(rep)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
+      if (!this.asShown(rep, to("report", rep.repo, 0))) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
       this.confirmNow();
       const r = await api("POST", `/repos/${rep.repo}/security-advisories/reports`, a, { summary: rep.title, description: rep.body });
-      if (r.ok && r.status === 201 && typeof r.json?.html_url === "string") { this.unqueue(sig); this.record(sig, { what: "private", url: r.json.html_url }); return { ok: true, state: "private", text: "Sent as a private security report." }; }
+      if (r.ok && r.status === 201 && typeof r.json?.html_url === "string") { this.unqueue(sig); this.record(sig, { what: "private", url: r.json.html_url }, rep); return { ok: true, state: "private", text: "Sent privately: only APAD's developer can read it, and GitHub tells you of an answer." }; }
       if (r.ok && r.status === 401) return this.unauthorized(sig, a);
       // not switched on, or this sign-in may not: the private form, with the user there (the repository is not marked)
       if (r.ok && (r.status === 403 || r.status === 404 || r.status === 422) && !this.limited(r)) {
@@ -698,17 +912,17 @@ export class Reporter {
       return this.offline(sig, by, r);
     }
     if (kind === "report") {
-      if (!this.asShown(rep)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
+      if (!this.asShown(rep, to("report", rep.repo, 0))) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
       this.confirmNow();
-      if (day.issues >= DAY_ISSUES) return this.queue(sig, by, "issues") ? { ok: false, status: 429, error: SAY.dayIssues, state: "queued" } : this.refusal("off");
+      if (day.issues >= DAY_ISSUES) return this.waits(sig, by, 429, "dayIssues", "issues");
       day.issues++; this.save(); // L1: counted before the request, given back when nothing was created
       const r = await api("POST", `/repos/${rep.repo}/issues`, a, { title: rep.title, body: rep.body });
       if (r.ok && r.status === 201 && Number.isInteger(r.json?.number)) {
         this.unqueue(sig);
         const url = String(r.json.html_url ?? `https://github.com/${rep.repo}/issues/${r.json.number}`);
         this.s.issues[sig] = { repo: rep.repo, n: r.json.number, url, state: "open", labels: [], at: this.now() };
-        this.record(sig, { what: "issue", n: r.json.number, url });
-        return { ok: true, state: "sent", text: `Sent as #${r.json.number}.` };
+        this.record(sig, { what: "issue", n: r.json.number, url }, rep);
+        return { ok: true, state: "sent", text: `Posted publicly as issue #${r.json.number}. The developer may answer there; GitHub tells you.` };
       }
       this.today().issues = Math.max(0, this.today().issues - 1);
       if (r.ok && r.status === 401) return this.unauthorized(sig, a);
@@ -721,16 +935,16 @@ export class Reporter {
     }
     // a comment (or the regression comment) on the issue known here
     const regression = kind === "regression", ct = this.commentText(sig, iss!.n, regression);
-    if (!this.asShown(ct)) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
+    if (!this.asShown(ct, to(regression ? "regression" : "comment", iss!.repo, iss!.n))) { this.unqueue(sig); return { ok: false, status: 409, error: SAY.changed, state: "changed" }; }
     this.confirmNow();
-    if (day.comments >= DAY_COMMENTS) return this.queue(sig, by, "comments") ? { ok: false, status: 429, error: SAY.dayComments, state: "queued" } : this.refusal("off");
+    if (day.comments >= DAY_COMMENTS) return this.waits(sig, by, 429, "dayComments", "comments");
     if (!this.leakFree(ct.body)) { this.s.held[sig] = "privacy"; this.unqueue(sig); return { ok: false, status: 409, error: SAY.privacy, state: "privacy" }; }
     day.comments++; this.save(); // L1: counted before the request
     const r = await api("POST", `/repos/${iss!.repo}/issues/${iss!.n}/comments`, a, { body: ct.body });
     if (r.ok && r.status === 201) {
       this.unqueue(sig);
-      this.record(sig, { what: regression ? "regression" : "comment", n: iss!.n, url: String(r.json?.html_url ?? iss!.url) });
-      return { ok: true, state: "commented", text: regression ? `Reported again on #${iss!.n}: seen after its fix.` : `Added to #${iss!.n}.` };
+      this.record(sig, { what: regression ? "regression" : "comment", n: iss!.n, url: String(r.json?.html_url ?? iss!.url) }, ct);
+      return { ok: true, state: "commented", text: regression ? `Posted as a public comment on issue #${iss!.n}: the problem is back after its fix.` : `Posted as a public comment on issue #${iss!.n}. The developer may answer there; GitHub tells you.` };
     }
     this.today().comments = Math.max(0, this.today().comments - 1);
     if (r.ok && r.status === 401) return this.unauthorized(sig, a);
@@ -749,8 +963,9 @@ export class Reporter {
    *  found by search (5 a round, in turn), the outbox (at start and every 15 min while not empty), and the rows the
    *  table lets the automatic mode send (report-rules roundSends). Nothing while off. */
   async tick(o: { outbox?: boolean } = {}): Promise<void> {
-    if (this.busy || this.s.mode === "off") return;
-    this.busy = true;
+    if (this.mode === "off") for (const [sig, x] of Object.entries(this.s.opened)) if (this.now() - x.at > LINK_KEEP_MS) { delete this.s.opened[sig]; this.save(); } // (the one report handed to GitHub's form while off)
+    if (this.busy || this.mode === "off") return;
+    this.busy = true; const roundFlow = flow("reports-round");
     try {
       const now = this.now(); let searches = 0;
       for (const [sig, x] of Object.entries(this.s.opened)) if (now - x.at > LINK_KEEP_MS) delete this.s.opened[sig]; // L7: expired ones first
@@ -761,7 +976,7 @@ export class Reporter {
         searches += take.length;
         this.linkCursor = start + take.length;
         for (const [sig, x] of take) {
-          if (this.s.mode === "off") break;
+          if (this.mode === "off") break;
           const f = await this.search(x.repo, sig, null);
           if (!f.ok && f.limited) { this.s.backoffUntil = this.now() + BACKOFF_MS; break; }
           // (a withdrawn one is not the issue the user submitted)
@@ -770,34 +985,34 @@ export class Reporter {
         this.save();
       }
       if (!this.s.firstSendConfirmed) return; // C4: nothing before the first confirmed send
-      if (o.outbox) for (const x of this.outboxEntries()) {
-        if (!this.faultRow(x.sig) || (x.by === "auto" && this.s.mode !== "auto")) { this.unqueue(x.sig); continue; } // C1
-        await this.send(x.sig, { user: x.by === "user", outbox: true, ...(x.hash ? { hash: x.hash } : {}) });
+      roundFlow.step("queue"); if (o.outbox) {
+        for (const [sig, x] of [...this.mine]) { if (!this.faultRow(sig)) this.unqueue(sig); else await this.send(sig, { user: true, outbox: true, ...(x.hash ? { hash: x.hash } : {}), ...(x.bound ? { bound: x.bound } : {}) }); }
+        for (const x of this.outboxEntries()) { if (!this.faultRow(x.sig) || this.mode !== "auto") this.dropEntry(x.sig); else if (!this.mine.has(x.sig)) await this.send(x.sig, { user: false, outbox: true }); } // C1
       }
       // D123 k: a row resting on what an issue said is looked at again once the knowledge is a day old, while the
       // fault keeps occurring (seen since the last look): the search's answer decides (withdrawn: no issue, the
       // suppression it gave lifted; still not APAD's: stays suppressed, known afresh)
       for (const r of this.d.journal.rows(this.now())) {
-        if (searches >= ROUND_SEARCHES || this.s.mode === "off" || this.s.backoffUntil > this.now()) break;
+        if (searches >= ROUND_SEARCHES || this.mode === "off" || this.s.backoffUntil > this.now()) break;
         const iss = this.s.issues[r.sig], last = this.relookAt.get(r.sig);
         if (!iss || !(r.lastSeen > iss.at) || (last !== undefined && this.now() - last < REFRESH_MS) || !Rules.relook(this.factsOf(r, "yes" /* relook does not read it: nothing is asked for it */))) continue;
         this.relookAt.set(r.sig, this.now()); searches++;
         const a = this.signIn(), use = a && !this.refusedNow(a) ? a : null;
         const found = await this.search(this.repoFor(r.component), r.sig, use);
-        if (this.s.mode === "off") break;
+        if (this.mode === "off") break;
         if (!found.ok) { if (found.limited) this.s.backoffUntil = this.now() + BACKOFF_MS; continue; } // (asked again tomorrow)
         await this.learn(r.sig, found.issue, use);
       }
       this.save();
-      if (this.s.mode !== "auto") return;
+      if (this.mode !== "auto") return;
       const ef = await this.eligibleFact();
       for (const r of this.d.journal.rows(this.now())) {
-        if (this.s.mode !== "auto") break;
-        if (Rules.roundSends(this.factsOf(r, ef))) await this.send(r.sig, { user: false });
+        if (this.mode !== "auto") break;
+        if (Rules.roundSends(this.factsOf(r, ef))) { roundFlow.step("send"); await this.send(r.sig, { user: false }); }
       }
     } catch (e) { console.error("reports: a background round failed:", String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)); }
-    finally { this.busy = false; }
+    finally { this.busy = false; roundFlow.end(); }
   }
-  /** Is the outbox empty? */
-  outboxEmpty(): boolean { try { return !readdirSync(this.outbox).some((x) => x.endsWith(".json")); } catch { return true; } }
+  /** Does nothing wait to go? */
+  outboxEmpty(): boolean { if (this.mine.size) return false; try { return !readdirSync(this.outbox).some((x) => x.endsWith(".json")); } catch { return true; } }
 }

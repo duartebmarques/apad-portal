@@ -212,7 +212,7 @@ export const openMenuPage = (page: string) => click(menuEntry(page));
 export const openRulesPage = openMenuPage("playbook");
 export const rulesHeadings = `[...document.querySelectorAll('#pbm-rules .pr-n')].map((h)=>h.textContent)`;
 /** A project on the page Rules: its row (undefined where only its name stands under a heading), and its words. */
-export const ruleOf = (name: string) => `[...document.querySelectorAll('#pbm-rules .pr-p')].find((l)=>l.querySelector('.pr-name').textContent===${J(name)})`;
+export const ruleOf = (name: string) => `[...document.querySelectorAll('#pbm-rules .pr-p')].find((l)=>(l.dataset.name??l.querySelector('.pr-name').textContent)===${J(name)})`;
 export const ruleSays = (name: string) => `(${ruleOf(name)}?.querySelector('.pr-last')?.textContent??'')`;
 export const undoRuleOf = (name: string) => click(`${ruleOf(name)}.querySelector('.pr-undo')`);
 export const seeRuleOf = (name: string) => click(`${ruleOf(name)}.querySelector('button.pr-see')`);

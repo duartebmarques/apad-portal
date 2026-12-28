@@ -20,9 +20,10 @@ const WIN = process.platform === "win32";
 const APAD_DIR = resolve(import.meta.dir, "..");
 /** Q4: a session's instructions, one append option: its own prompt file, then APAD's prompts/artifact-copy.md when
  *  that file is there (the server here uses the real APAD folder's), joined by a blank line into one file. */
+import { askInstructions } from "../server/report-ask";
 const ART_PROMPT = join(APAD_DIR, "prompts", "artifact-copy.md");
 const appendText = (argv: string[]) => { const i = argv.indexOf("--append-system-prompt-file"); try { return i < 0 ? null : readFileSync(argv[i + 1], "utf8"); } catch { return null; } };
-const wantAppend = (own: string) => [readFileSync(own, "utf8"), ...(existsSync(ART_PROMPT) ? [readFileSync(ART_PROMPT, "utf8")] : [])].join("\n\n");
+const wantAppend = (own: string) => [readFileSync(own, "utf8"), ...(existsSync(ART_PROMPT) ? [readFileSync(ART_PROMPT, "utf8")] : []), askInstructions()].join("\n\n");
 // the playbook is a submodule: a checkout without it uses the tracked stand-in (its stamp sources and adoption check)
 const REAL_PB = join(APAD_DIR, "agentic-pipeline-playbook");
 const PB = existsSync(join(REAL_PB, "templates", "project")) ? REAL_PB : join(APAD_DIR, "server", "fixtures", "playbook");
@@ -164,7 +165,7 @@ try {
   const merging = mk("merging"); g(merging, "switch", "-q", "-c", "side"); writeFileSync(join(merging, "a.txt"), "side\n"); g(merging, "commit", "-qam", "side");
   g(merging, "switch", "-q", "-"); writeFileSync(join(merging, "a.txt"), "main\n"); g(merging, "commit", "-qam", "main"); g(merging, "merge", "side");
   const mb = g(merging, "status", "--porcelain").out, p3 = await pih.protectWork(merging);
-  check("a merge in progress: refused in plain words, nothing changed", !p3.ok && /merge is in progress/i.test(p3.note) && g(merging, "status", "--porcelain").out === mb && !existsSync(join(base, "root", "merging-adopt-playbook")), JSON.stringify(p3));
+  check("a merge in progress: refused in plain words, nothing changed", !p3.ok && /^Putting two versions together was started and not finished/.test(p3.note) && g(merging, "status", "--porcelain").out === mb && !existsSync(join(base, "root", "merging-adopt-playbook")), JSON.stringify(p3));
   const plain = join(base, "root", "plain"); mkdirSync(plain); writeFileSync(join(plain, "CLAUDE.md"), "# mine\n");
   const p4 = await pih.protectWork(plain);
   check("no version history: APAD changes nothing and says the helper asks first", p4.ok && p4.branch === null && /changed nothing/.test(p4.note) && readdirSync(plain).join() === "CLAUDE.md", JSON.stringify(p4));
@@ -274,21 +275,25 @@ try {
     const af = mk("agent-file"); writeFileSync(join(af, "agent"), "not a folder\n"); g(af, "add", "agent"); g(af, "commit", "-qm", "agent file");
     const k1 = await prep(af, "4444444444444444");
     check("QJ-07/08: agent as a file → refused in plain words naming it and what to do; the checkout is back on its branch and the adoption branch APAD made is gone",
-      k1.r?.state === "failed" && /"agent" is a file, but the playbook needs a folder/.test(k1.r.error ?? "") && /Rename or move that file, then integrate again/.test(k1.r.error ?? "") && /back on the branch main/.test(k1.r.error ?? "")
+      k1.r?.state === "failed" && /^A file named "agent" is in the way: APAD needs a folder with that name for its notes\. APAD wrote none of its files\./.test(k1.r.error ?? "") && /Rename or move that file, then add the project again/.test(k1.r.error ?? "") && /back on the branch main/.test(k1.r.error ?? "")
       && head(af) === "main" && !hasBranch(af) && g(af, "status", "--porcelain").out === "", JSON.stringify(k1.r) + head(af));
     // CLAUDE.md is a folder; a branch named like the adoption branch already exists (with its own commit): said plainly, reused, kept after the failure
     const cf = mk("claude-folder"); mkdirSync(join(cf, "CLAUDE.md")); writeFileSync(join(cf, "CLAUDE.md", "x.md"), "x\n"); g(cf, "add", "-A"); g(cf, "commit", "-qm", "claude folder");
     g(cf, "switch", "-q", "-c", pih.ADOPT_BRANCH); writeFileSync(join(cf, "mine.txt"), "mine\n"); g(cf, "add", "mine.txt"); g(cf, "commit", "-qm", "my own work"); g(cf, "switch", "-q", "main");
     const k2 = await prep(cf, "5555555555555555");
     check("QJ-07: a branch named adopt-playbook already there → the note says so plainly; QJ-08: CLAUDE.md as a folder → plain reason; back on main, that branch and its commit kept",
-      k2.r?.steps.protect?.note.includes(`This project already has a branch named ${pih.ADOPT_BRANCH}; the integration continues on it.`) === true && /"CLAUDE\.md" is a folder, but the playbook needs a file/.test(k2.r?.error ?? "")
+      k2.r?.steps.protect?.note.includes(`This project already has a branch named ${pih.ADOPT_BRANCH}; the integration continues on it.`) === true && /A folder named "CLAUDE\.md" is in the way: APAD needs a file with that name/.test(k2.r?.error ?? "")
       && head(cf) === "main" && hasBranch(cf) && g(cf, "log", "-1", "--format=%s", pih.ADOPT_BRANCH).out === "my own work", JSON.stringify(k2.r) + head(cf));
+    { // Fix it for these: what stands in the way is looked at anew, also in what is committed; with it gone, bringing the project in again gets past it
+      const PBM = await import("../server/playbook"), at = async (d: string) => (await PBM.stampBlocked(PB, d)).map((w) => `${w.path} ${w.want}`).join(), was = [await at(af), await at(cf), k1.r?.steps.stamp?.wrongKind?.path, k2.r?.steps.stamp?.wrongKind?.want];
+      g(af, "mv", "agent", "agent.txt"); const half = await at(af); g(af, "commit", "-qm", "renamed"); const none = await at(af), k3 = await prep(af, "6666666666666666");
+      check("what keeps a project from being set up: named for each, also while only the last commit still has it; renamed and committed, the set-up gets past it", JSON.stringify(was) === JSON.stringify(["agent folder", "CLAUDE.md file", "agent", "file"]) && half === "agent folder" && none === "" && k3.r?.state === "ready" && fs.statSync(join(af, "agent")).isDirectory(), JSON.stringify([was, half, none, k3.r])); }
     // a project that cannot be written: the path and the next step (Linux; root may write anyway)
     if (!WIN && process.getuid?.() !== 0) {
       const ro = join(base, "readonly-proj"); mkdirSync(ro); fs.chmodSync(ro, 0o555);
       const s3 = await pih.stampAdopt(PB, ro, false); fs.chmodSync(ro, 0o755);
       check("QJ-08: a project that cannot be written → says which path was refused and what to do (no raw error text alone)",
-        !s3.ok && /may not change this project: writing "agent[^"]*" was refused \(no permission\)/.test(s3.note) && /then integrate again/.test(s3.note) && !/EACCES/.test(s3.note), s3.note + " | " + s3.out);
+        !s3.ok && /may not change this project: writing "agent[^"]*" was refused \(no permission\)/.test(s3.note) && /then add the project again/.test(s3.note) && !/EACCES/.test(s3.note), s3.note + " | " + s3.out);
     }
   }
 

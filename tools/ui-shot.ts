@@ -74,7 +74,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[]; pictu
   // setsid: own process group, so close() can take the whole browser tree down by pgid
   // Windows: no process groups — close() ends the tree with taskkill /T
   const cmd = browserCmd(profile, port, o.read, o.pictures ? ["--disable-features=IsolateSandboxedIframes"] : []);
-  const proc = Bun.spawn(process.platform === "win32" ? cmd : ["setsid", ...cmd], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+  const proc = Bun.spawn(process.platform === "win32" ? cmd : ["setsid", ...cmd], { stdout: "ignore", stderr: "ignore", stdin: "ignore", env: process.env /* as it is now, not as it was at the start */ });
   const base = `http://127.0.0.1:${port}`;
   if (!(await until(async () => (await fetch(`${base}/json/version`)).ok, 20000, 150, "the browser answers"))) throw new Error("the test browser did not start");
   const pages: Page[] = [];

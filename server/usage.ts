@@ -3,23 +3,24 @@
 // PERSONAL/state/usage/<apad id>.json and runs the user's own status-line command unchanged.
 // The server polls those files (cheap stat) and keeps per-session + account-level summaries.
 import { startFile } from "./notes-start";
+import { askedFile } from "./report-ask";
+import { reportMarks } from "./reportend";
 import { closeTurn, closeTurns, readTurn, turnFile, type Turn } from "./turnmark";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { APAD_DIR, type Config } from "./config";
+import { bunCommand } from "./hookcommand";
+export { bunCommand };
 import { writeAtomic } from "./os";
 import { checkWrite } from "./layout";
 
 export const WRAPPER = join(APAD_DIR, "server", "statusline.ts");
-const WIN = process.platform === "win32";
 
 /** Claude's config dir as the child will see it. */
 export function claudeDir(cfg: Config): string {
   return cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 }
-
-const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 function readStatusLine(file: string): Record<string, unknown> | null | undefined {
   try {
@@ -54,15 +55,6 @@ export function wrapperCommand(usageFile: string, origCmd: string): string | nul
   const id = basename(usageFile).replace(/\.json$/, ""), b64 = origCmd ? Buffer.from(origCmd, "utf8").toString("base64url") : "-";
   return bunCommand(WRAPPER, [id, b64]);
 }
-/** `<bun> '<script>' <args>` read the same way by sh, Git Bash and PowerShell (see wrapperCommand); args are
- *  [A-Za-z0-9_-] only. null = the script's path cannot be written that way on Windows. */
-export function bunCommand(file: string, args: string[]): string | null {
-  if (!WIN) return [shq(process.execPath), shq(file), ...args].join(" ");
-  const script = file.replace(/\\/g, "/");
-  if (script.includes("'")) return null; // a ' in the folder path: neither shell's quoting covers both
-  return [`bun.exe '${script}'`, ...args].join(" ");
-}
-
 /** D111: Claude Code's Stop hook (it has finished its turn and waits for the user) → server/donehook.ts marks
  *  <usage dir>/<id>.done; the server sees the mark change and the portal plays the done sound (setting done_sound). */
 export const DONE_HOOK = join(APAD_DIR, "server", "donehook.ts");
@@ -81,14 +73,23 @@ export function artifactHookCommand(usageFile: string): string | null {
 /** D121 Usage cutoff notes: the PostToolUse (every tool) and UserPromptSubmit hook → server/cutoffhook.ts reads the
  *  account usage and, once per threshold per window, tells Claude to record its resume point before the cutoff. */
 export const CUTOFF_HOOK = join(APAD_DIR, "server", "cutoffhook.ts");
-export function cutoffHookCommand(usageFile: string, event: "PostToolUse" | "UserPromptSubmit"): string | null {
-  return bunCommand(CUTOFF_HOOK, [basename(usageFile).replace(/\.json$/, ""), event]);
+export function cutoffHookCommand(usageFile: string, event: "PostToolUse" | "UserPromptSubmit", facts = ""): string | null {
+  return bunCommand(CUTOFF_HOOK, [basename(usageFile).replace(/\.json$/, ""), event, ...(facts ? [facts] : [])]);
 }
 
 /** D131: the hook that says a session waits for an answer or was stopped → server/turnhook.ts marks <usage dir>/<id>.turn. */
 export const TURN_HOOK = join(APAD_DIR, "server", "turnhook.ts");
 export function turnHookCommand(usageFile: string, event: string): string | null {
   return bunCommand(TURN_HOOK, [basename(usageFile).replace(/\.json$/, ""), event]);
+}
+
+/** D123 (o): the hook before a command or a connected service's tool runs → server/reportguard.ts; `facts`: reportend.ts packFacts. */
+/** Each call it takes starts one program, so of the connected services' tools only those that could post, open a page or run
+ *  something, by their names; every command, since any may (the settings know no list of the harmless ones). */
+export const GUARD_MATCHER = "^(Bash|PowerShell|Monitor|mcp__.*(ssue|omment|raphql|equest|ttp|etch|url|Url|avigate|[Oo]pen|rowse|hell|ash|erminal|xec|ommand|cript).*)$"; // (without the first letter where it may be a capital)
+export const REPORT_GUARD = join(APAD_DIR, "server", "reportguard.ts");
+export function reportGuardCommand(usageFile: string, facts: string): string | null {
+  return bunCommand(REPORT_GUARD, [basename(usageFile).replace(/\.json$/, ""), ...(facts ? [facts] : [])]);
 }
 
 /** D101 (k): the hook that lets the first prompt wait for the project's private notes → server/notesstarthook.ts reads
@@ -238,7 +239,8 @@ export class UsageStore {
     rmSync(startFile(this.dir, id), { force: true }); // D101 (k)
     rmSync(join(this.dir, `${id}.artifacts`), { recursive: true, force: true }); // the artifact hand-off folder
     rmSync(join(this.dir, `${id}.cutoff`), { recursive: true, force: true }); // D121: the cutoff notes given
-    rmSync(join(this.dir, `${id}.faults`), { recursive: true, force: true }); // D123 S8: the session's fault folder
+    for (const x of ["hooks", "faults"]) rmSync(join(this.dir, `${id}.${x}`), { recursive: true, force: true }); // D123 S8: the session's fault folder
+    for (const f of [askedFile(this.dir, id), ...reportMarks(this.dir, id)]) rmSync(f, { force: true }); // D123 (n), (o): its requests to report a problem of APAD, the guard's marks
   }
 
   /** D111: the turn-end mark of a session (written by server/donehook.ts). */

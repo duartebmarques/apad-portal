@@ -1,0 +1,22 @@
+{
+ "apadDir": "/home/someone/APAD",
+ "playbookDir": "/home/someone/APAD/agentic-pipeline-playbook",
+ "input": {
+  "version": "v2026.12.07-f07f3d5",
+  "prerelease": false,
+  "bun": "1.4.5",
+  "claudeCode": "2.1.325",
+  "component": "apad",
+  "os": "linux",
+  "arch": "x64",
+  "count": 1,
+  "sessions": 1,
+  "firstSeenDays": 0,
+  "kind": "user-report",
+  "seen": {
+   "part": "notes",
+   "what": "stuck",
+   "flow": "notes-round"
+  }
+ }
+}

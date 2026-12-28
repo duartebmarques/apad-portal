@@ -1,6 +1,26 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD 1.8.0 (2026-12-28 11:22 UTC)
+Where APAD names a problem, one press now solves it, and reporting a problem with APAD is as easy as saying so.
+
+### Added
+- **Fix it:** a button beside each problem APAD finds in your projects, notes, private copies and settings. It opens a session that already knows what is wrong and solves it with you. Nothing is lost without your yes.
+- **Report a problem with APAD:** tell any session in your own words, or choose *Report a problem* under *Problem reports*. APAD shows you every word, where it goes and under which name. It is posted only when you press the button there; a yes in the chat does not count.
+- **Reports of what hangs:** when APAD gets stuck or waits without end, it notes what it was doing, so that the cause can be found. The note holds only names from APAD's own list, nothing of yours.
+- **When APAD does not answer:** the page says so, and a double-click on APAD offers to restart it.
+
+### Changed
+- **Problems look the same everywhere:** what is wrong in plain words first, the details one press away.
+- **Posting to APAD's page on GitHub:** sessions are kept from doing it themselves. This stops mistakes and shortcuts, not a program made to deceive under your own account.
+
+### Fixed
+- **Renamed or copied APAD folder:** the page also loads after you rename the folder while APAD runs, and a copied folder starts at the first double-click.
+- **Notes changed on two devices:** a session deletes the second version only when nothing in it would be lost, or when you say so.
+
+### After updating
+If problem reports are on, APAD asks you once to agree to the new text on what a report can hold.
+
 ## APAD 1.7.0 (2026-12-27 23:29 UTC)
 Before it finishes, a session now checks for servers it left running.
 

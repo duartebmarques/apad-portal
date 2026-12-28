@@ -8,7 +8,7 @@
 // only from a closed set (the fixed labels, `kind:` and `os:` of the schema's lists) or a release tag of this checkout.
 // Each run reconciles the whole issue from its current state (idempotent: a run GitHub drops or repeats loses
 // nothing, the next one or the sweep decides the same; on a consistent repository the sweep writes nothing):
-//  - not a report (first line is not the report marker) → left alone;
+//  - not a report (first line is not a report marker, v1 or v2) → left alone;
 //  - invalid body, or a title that is not the body's own → label invalid-report, one fixed comment, closed; the
 //    reports merged into it are released (below);
 //  - valid → labels apad-report, kind:<kind>, os:<each system seen>, version:<newest release seen> (only versions that
@@ -30,7 +30,7 @@
 //  - merged reports stay merged only while the issue they went to holds a valid report of their signature: when it
 //    becomes invalid or changes signature, each merged one is released (its merge comments marked, reopened) and
 //    reconciled in number order, so the lowest becomes the main report and the others merge into it again;
-//  - a valid later-reporter comment (apad-report-plus, same signature) counts in the "Reporters" summary comment
+//  - a valid later-reporter comment (apad-report-plus, same signature and format) counts in the "Reporters" summary comment
 //    (distinct logins, versions, systems: for ordering the work only; never `confirmed`); one summary is kept (the
 //    oldest; later ones from concurrent runs are deleted);
 //  - such a comment marked "seen again after the fix", made after the issue was closed with fixed-unreleased or
@@ -52,7 +52,6 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as R from "../server/report-schema";
 
-export const MARK = "<!-- apad-report v1 -->";
 export const BOT = "github-actions[bot]";
 export const INVALID_MARK = "<!-- apad-receive invalid v1 -->";
 export const INVALID_TEXT = "This report does not match APAD's report format, so it was closed.";
@@ -159,6 +158,11 @@ export function judge(title: string, body: string, vocabs: Vocabs): R.Checked<R.
   }
   return { ok: false, error: first ?? "there is no report vocabulary to check it against" };
 }
+/** A later reporter's comment on the report `c`: its fields, or null (another signature, the other format, not valid). */
+export function plusOf(body: string, c: { sig: string; fields: R.Fields }, vocabs: Vocabs): (Record<string, string> & { regression: boolean }) | null {
+  for (const v of vocabs(versionIn(body))) { const p = R.validateComment(body, v); if (p.ok && p.sig === c.sig && p.format === (R.isSeen(c.fields.kind) ? 2 : 1)) return p.fields; }
+  return null;
+}
 export const isBot = (u: User | null) => !!u && u.login === BOT && u.type === "Bot";
 interface Reporter { login: string; version: string; os: string }
 /** The newest of these versions that is a release tag of this checkout, else null. */
@@ -168,7 +172,7 @@ export const DUP_RE = /^<!-- apad-dup v1 issue=(\d+) login=(\S+) version=(\S+) o
 
 /** What a run works with: GitHub, the vocabularies, the release tags of this checkout. */
 export interface Ctx { gh: Gh; vocabs: Vocabs; isTag: (version: string) => boolean; known?: Set<string> }
-const isReport = (body: string) => body.replace(/\r\n/g, "\n").split("\n")[0] === MARK;
+const isReport = (body: string) => (R.MARKS as readonly string[]).includes(body.replace(/\r\n/g, "\n").split("\n")[0]);
 
 /** One run: reconcile issue `n` with what its current state says. Returns the decisions taken, one fixed line each. */
 export async function reconcile(n: number, ctx: Ctx, depth = 0): Promise<string[]> {
@@ -249,10 +253,10 @@ export async function reconcile(n: number, ctx: Ctx, depth = 0): Promise<string[
   let regressionAt = "";
   for (const cm of comments) {
     if (isBot(cm.user)) continue;
-    const p = R.validateComment(cm.body);
-    if (!p.ok || p.sig !== sig) continue;
-    reporters.push({ login: cm.user.login, version: p.fields.version, os: p.fields.os });
-    if (p.fields.regression && cm.created_at > regressionAt) regressionAt = cm.created_at;
+    const p = plusOf(cm.body, { sig, fields: f }, vocabs);
+    if (!p) continue;
+    reporters.push({ login: cm.user.login, version: p.version, os: p.os });
+    if (p.regression && cm.created_at > regressionAt) regressionAt = cm.created_at;
   }
   // a duplicate of an older open report: merged there, closed here
   if (is.state === "open") {

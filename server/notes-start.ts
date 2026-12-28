@@ -50,12 +50,14 @@ export function pairsIn(folder: string, until = Infinity): string[] {
 const quoted = (path: string) => { const t = plainText(path.replace(/[\p{Cf}\p{Variation_Selector}]/gu, "")).replace(/["`<>]/g, "'"); /* what nobody sees goes */ return `"${t.length > 160 ? `…${t.slice(-160)}` : t}"`; };
 const two = (n: number) => String(n).padStart(2, "0");
 const when = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
-/** What Claude is told: one or two sentences, and one for the pairs. */
+/** How a pair is joined, by the rule of Fix it's session for it (fixTwo in server/say.ts): nothing either device wrote may be lost. */
+export const JOIN = "Join a pair only so: put what only the second one has into the first, and take nothing out of it. Where they contradict each other, ask the user first. Delete the second one only when a command shows that every line of it stands in the first, or the user chose what counts.";
+/** What Claude is told: one or two sentences, and for the pairs their names and the rule. */
 export function startText(s: Said, pairs: string[]): string {
   const why: Why | "" = s.why || (s.done && s.same ? "" : "late"), all = pairs.slice(0, NAMED).map(quoted).join(", ") + (pairs.length > NAMED ? ` and ${pairs.length - NAMED} more` : "");
   return [`This project's private notes are in the folder ${s.folder}: read and write them there.`,
     !why ? `They are as of ${when(s.same)} (this computer's time), the same as on GitHub.` : `They have ${s.same ? `not been synced since ${when(s.same)} (this computer's time)` : "never been synced with GitHub yet"}: ${WHY[why]}. What another device wrote ${s.same ? "since then " : ""}may be missing.`,
-    ...(pairs.length ? [`Changed on two devices, each beside the note without "(from …)" in its name: ${all}. Join both into that one, then delete the other.`] : [])].join(" ");
+    ...(pairs.length ? [`Changed on two devices, each beside the note without "(from …)" in its name: ${all}. ${JOIN}`] : [])].join(" ");
 }
 
 /** The server's word that there is nothing to say. A file that is not there is another thing: the session was quicker than the

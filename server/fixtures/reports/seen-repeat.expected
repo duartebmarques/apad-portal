@@ -1,0 +1,31 @@
+[report] apad repeat: repeat in notes-round (v1-617af81f699a)
+<!-- apad-report v2 -->
+<!-- apad-sig: v1-617af81f699a -->
+**APAD problem report** (sent by APAD with the user's consent)
+| field | value |
+|---|---|
+| component | apad |
+| kind | repeat |
+| version | v2026.12.07-f07f3d5 |
+| prerelease | no |
+| os | linux |
+| arch | x64 |
+| bun | 1.4.5 |
+| claudeCode | 2.1.325 |
+| sign | repeat |
+| part | notes |
+| what | - |
+| flow | notes-round |
+| steps | notes-round:look x20+, notes-round:open x20+ |
+| wait | - |
+| open | - |
+| child | - |
+| processor | 10-50 |
+| memory | - |
+| lasted | 1h+ |
+| ended | - |
+| slept | - |
+| frames | - |
+| count | 2-5 |
+| sessions | 2-5 |
+| firstSeen | 1-7 |

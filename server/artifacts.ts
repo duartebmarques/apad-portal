@@ -35,6 +35,7 @@ import { TOOL_MATCHER } from "./usage";
 import { localValues, Scanner } from "../tools/leak-check";
 import type { Auth } from "./release";
 import type { May } from "./safety";
+import { flow, type Flow, type How } from "./recorder";
 
 export const BRANCH = "artifacts";
 export const MAX_FILE = 32 * 1024 * 1024, MAX_PUBLISH = 64 * 1024 * 1024;
@@ -410,8 +411,9 @@ export class Artifacts {
   exclusive<T>(f: () => Promise<T>): Promise<T> { return this.serial(f); }
   private serial<T>(run: () => Promise<T>): Promise<T> { const j = this.queue.then(run, run); this.queue = j.catch(() => {}); return j; }
   /** One publish, start to end; `ack` gets the interim text once it is recorded here. Jobs run one at a time. */
-  copy(p: Pub, ack?: (text: string) => void): Promise<Result> {
+  copy(p: Pub, ack?: (text: string) => void, copyFlow?: Flow): Promise<Result> {
     return this.serial(async (): Promise<Result> => {
+      copyFlow?.step("record");
       let r = this.record(p);
       if (!r.ok && p.kind === "edit" && this.c.on() && !offline()) { await this.send(); r = this.record(p); } // the version edited may have come from another computer
       if (!r.ok) return r;
@@ -419,7 +421,7 @@ export class Artifacts {
       // the interim link names the copy's newest version, not this commit: sending may replay it as another commit
       if (!this.c.on()) return { ok: true, sent: false, commit: r.commit, folder, text: `APAD kept a copy of this ${what(p)} on this computer only: ${this.c.safe ? "APAD runs in safe mode, because its settings have errors, and sends nothing to GitHub until they are put right (APAD menu → Settings)" : "sending copies to GitHub is off (APAD menu → Keep my work safe)"}. Rendered copy in the APAD portal: ${this.portalLink(r.commit!, folder)} (opens in APAD on this computer).` };
       ack?.(`APAD is still sending the copy of this ${what(p)} to your private GitHub repository${this.repo ? ` (it will be at ${treeLink(this.repo, folder)})` : ""}. Rendered copy in the APAD portal: ${this.portalLink(LATEST, folder)}`);
-      const s = await this.send();
+      copyFlow?.step("send"); const s = await this.send();
       const commit = this.tip(), portal = this.portalLink(commit, folder);
       if (s.sent) return { ok: true, sent: true, commit, folder, text:
         `APAD kept a copy of this ${what(p)} in your private GitHub repository ${s.full}: ${blobLink(s, commit, folder, entry)} (shows as code; only you and the people you add to the repository can open it). ` +
@@ -428,7 +430,7 @@ export class Artifacts {
     }).catch((e) => ({ ok: false, text: `APAD made no copy of this ${what(p)}: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)}.` }));
   }
   /** Send what was recorded and could not be sent, or waited for the yes. */
-  retry(): Promise<unknown> { return this.serial(async () => { if (this.c.on() && this.unsent()) await this.send(); }).catch(() => {}); }
+  retry(): Promise<unknown> { return this.serial(async () => { const retryFlow = flow("artifact-retry"); let how: How = "failed"; try { if (this.c.on() && this.unsent()) { retryFlow.step("send"); how = (await this.send()).sent ? "done" : "failed"; } else how = "same"; } finally { retryFlow.end(how); } }).catch(() => {}); }
 
   /** The file a link opens: index.html, else doc.md, else the first file. */
   entry(commit: string, folder: string): string {
@@ -593,14 +595,15 @@ export class Artifacts {
       void this.answer(f, raw).finally(() => this.busy.delete(f));
     }
   }
-  private async answer(req: string, raw: string) {
+  private async answer(req: string, raw: string) { const copyFlow = flow("artifact-copy"); try { await this.answered(req, raw, copyFlow); } finally { copyFlow.end(); } }
+  private async answered(req: string, raw: string, copyFlow: Flow) {
     const base = req.slice(0, -".req.json".length);
     const put = (ext: string, text: string) => { try { writeAtomic(`${base}.${ext}.json`, JSON.stringify({ text })); } catch {} };
     // the hook writes a request whole or not at all, and only for a publish: one that cannot be understood is damaged, and is said
     let h: any = null; try { h = JSON.parse(raw); } catch {}
     const p = readHook(h);
     if (!p) noteFault(plainFault("hook", "an artifact request could not be understood"), basename(dirname(req)).replace(/\.artifacts$/, ""));
-    const r: Result = p ? await this.copy(p, (t) => put("ack", t)) : { ok: false, text: DAMAGED };
+    const r: Result = p ? await this.copy(p, (t) => put("ack", t), copyFlow) : { ok: false, text: DAMAGED }; copyFlow.step("answer");
     if (r.detail) console.error(`artifacts: a copy was not sent to GitHub (${r.detail})`); // git's words: the log only, never the session
     put("ans", r.text);
     this.end(req);

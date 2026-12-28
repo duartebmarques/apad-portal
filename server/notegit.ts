@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { alive, bornMark, killChild, runQuiet, stillRuns, WIN } from "./os";
 import { limit, testSwitch } from "./testswitch";
+import { program } from "./recorder";
 
 /** The git program to run (tests: a recorder); default `git`. */
 export interface GitCtx { git?: string[]; /** options before the command, after APAD's own (a folder's guard, for calls that stay out of a repository inside it: gitsafe.mayRun) */ pre?: string[]; /** the guard's answer in `pre`, where it was made for one call */ made?: string[]; /** called when one of its calls was ended hard */ ended?: () => void }
@@ -47,7 +48,7 @@ export async function runGitNet(c: GitCtx, cwd: string, args: string[], o: { tok
   const { argv, env } = gitArgv(c, cwd, a, o, true), t0 = Date.now(), stall = stallS() * 1000;
   let p: ReturnType<typeof Bun.spawn>;
   try { p = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, windowsHide: true } as any); } catch (e) { return { code: 127, out: "", err: (e as Error).message, why: (e as Error).message }; }
-  let last = Date.now(), ended = "";
+  let last = Date.now(), ended = ""; const over = program(["git"], { limit: NET_MAX_MS, pid: p.pid });
   const dec = new TextDecoder(), buf = { out: "", err: "" };
   const pump = async (s: any, k: "out" | "err") => { try { for await (const ch of s) { last = Date.now(); buf[k] += dec.decode(ch, { stream: true }); } } catch {} };
   const pipes = Promise.all([pump(p.stdout, "out"), pump(p.stderr, "err")]);
@@ -57,7 +58,7 @@ export async function runGitNet(c: GitCtx, cwd: string, args: string[], o: { tok
     else if (now - t0 >= NET_MAX_MS) ended = `git ${args[0]} did not finish within ${NET_MAX_MS / 60000} minutes and was ended`;
     if (ended) { clearInterval(tick); try { killChild(p); } catch {} }
   }, Math.min(1000, stall / 4));
-  await p.exited; clearInterval(tick);
+  await p.exited; clearInterval(tick); over();
   if (ended || p.signalCode) c.ended?.();
   await Promise.race([pipes, Bun.sleep(2000)]); // a helper left holding the pipes never keeps the sync waiting
   const code = p.exitCode ?? 1, s = Math.round((Date.now() - t0) / 1000);
