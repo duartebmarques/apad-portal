@@ -1030,7 +1030,7 @@ async function configChecks() {
       && /line 6: an empty projects folder line is ignored/.test(w), w);
     const bc = await fetch(`${sw.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj }) });
     const be = (await bc.json() as any).error ?? "";
-    check("bad command: clean error without internal paths", bc.status === 500 && /command not found/.test(be) && !be.includes(tmp) && !/ENOENT|posix_spawn/.test(be), be);
+    check("bad command: clean error without internal paths", bc.status === 500 && /command not found.*Check APAD can install Claude Code/.test(be) && !be.includes(tmp) && !/ENOENT|posix_spawn/.test(be), be);
   } finally { await stopServer(sw); }
   // QB-03: corrupt sessions.json kept aside + warned; QB-04: unwritable state warned, clears when fixed
   const sb = join(tmp, "state-bad"); mkdirSync(join(sb, "screens"), { recursive: true });
@@ -1358,7 +1358,7 @@ async function m6() {
   await Bun.sleep(50);
   let info: any = {};
   await until(async () => !(!(info = await get("/api/playbook")).at)); // the first scan: up to 15 s (a slow Windows start needed over 1 s)
-  check("server: playbook scan cached (state, stale pointers, changed projects)", info.state?.state === "clean" && info.stale?.length === 1 && info.stale[0].project === "pB" && info.changed?.length === 3 && info.global?.length === 1, JSON.stringify({ st: info.state?.state, stale: info.stale?.length, ch: info.changed?.length, dirty: info.state?.dirty, now: g(pb, "status", "--porcelain") }));
+  check("server: playbook scan cached (state, stale pointers, changed projects)", info.state?.state === "clean" && info.stale?.length === 1 && info.stale[0].project === "pB" && info.changed?.length === 3 && info.global?.length === 1 && info.sync === false, JSON.stringify({ st: info.state?.state, stale: info.stale?.length, ch: info.changed?.length, dirty: info.state?.dirty, now: g(pb, "status", "--porcelain") }));
   check("server: another APAD's playbook = info data (pO + global), not stale (QH-02)", info.other?.length === 2 && info.other.some((o: any) => o.project === "pO" && o.target === pb2) && !info.stale?.some((x: any) => x.project === "pO"), JSON.stringify(info.other));
   const sy = await post("/api/playbook/sync", { cols: 100, rows: 30 });
   const sa = await argvOf(sy.j.session.id);
@@ -2664,7 +2664,7 @@ console.log("stand-in installer: claude placed");`);
     check("probe: a command that reaches nothing is missing, also when a Claude Code at a usual place does not answer in time, which is not offered; the same program as the configured command is slow", there.state === "missing" && there.path === null && !there.candidates.includes(at)
       && (there.candidates.length > 0 || (there.detail.startsWith("APAD is set to use `") && there.detail.includes(`which was not found. There is a Claude Code at ${at}, but it did not answer`))) && named.state === "hangs" && named.path === at, JSON.stringify([there.state, there.path, there.candidates, there.detail, named.state]));
   }
-  check("probe: broken Claude settings reported (never edited), missing login folder, Claude Code found off the server's PATH (R12)", /not valid JSON/.test(br.settingsIssue ?? "") && br.usable
+  check("probe: broken Claude settings reported (never edited), missing login folder, Claude Code found off the server's PATH (R12)", /not valid JSON/.test(br.settingsIssue ?? "") && br.settingsFix?.fix === "apad:claude-settings" && br.usable
     && /does not exist/.test(nd.configDirIssue ?? "") && !nd.usable && off.state === "missing" && off.candidates[0] === join(homeBin, CN) && /was found at/.test(off.detail), JSON.stringify([br.usable, br.state, br.signIn, nd.usable, off.state, off.candidates, off.detail]));
   if (!WINS) { // E2E-20: ending a session ends its own processes only — a program it merely launched (the browser that
     // `claude setup-token` opens via xdg-open; the launcher exits, so it is no longer a descendant) keeps running
@@ -3588,7 +3588,7 @@ async function gitCheckPhase() {
   const [sp, sl, sd, sn, sb] = [await gc.check(plain), await gc.check(loc), await gc.check(det), await gc.check(b), await gc.check(a)];
   rmSync(join(busyGd, "MERGE_HEAD"));
   check("git check: not a git folder / history only here / not on a branch / a branch not linked to the server / a merge in progress — each said in plain words, only the last three with a chip (D96)",
-    sp.state === "not-git" && sp.short === "" && sl.state === "no-remote" && sl.short === "" && sd.state === "detached" && sn.state === "no-upstream" && /not linked/.test(sn.text) && sb.state === "busy" && /A merge is in progress/.test(sb.text),
+    sp.state === "not-git" && sp.short === "" && sl.state === "no-remote" && sl.short === "" && sd.state === "detached" && sn.state === "no-upstream" && /not linked/.test(sn.text) && sb.state === "busy" && /^A merge was begun in this folder and is not finished yet\./.test(sb.text) && !/alone/.test(sb.text),
     JSON.stringify([sp.state, sl.state, sd.state, sn.state, sb.state, sb.text]));
   // a server that cannot be reached: said, the counts as of the last fetch, never a prompt, back within the time limit
   G(b, "checkout", "-q", "main");

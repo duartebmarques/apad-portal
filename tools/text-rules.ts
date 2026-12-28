@@ -90,19 +90,12 @@ const SENDS: RegExp[] = [
 ];
 /** Does this text send the person to a session? Tags inside a sentence do not hide it. */
 export const sends = (text: string) => { const t = text.replace(/<\/?[a-z][^<>]*>/gi, ""); return SENDS.some((re) => re.test(t)); };
-/** What takes the place of such a text: a kind of server/fixes.ts, a session or an action that is there already ("playbook", "update"), APAD's own change of one line ("instructions"). */
-type Todo = "claude-settings" | "instructions" | "playbook" | "update";
+/** What takes the place of such a text: a kind of server/fixes.ts, a session or an action that is there already ("playbook"), APAD's own change of one line ("instructions"). */
+type Todo = "instructions" | "playbook";
 /** One place: its file and its words as they stand in the source. `todo`: it gets its button; `why`: it stays, for this reason. */
 export type Sent = { file: string; text: string } & ({ todo: Todo } | { why: string });
 /** Every text that sends the person to a session today. An entry covers one place and must match, so the list only gets shorter; at the end no `todo` is left. */
 export const SENT: Sent[] = [
-  { file: "server/claude.ts", text: "a session can repair it if you ask", todo: "claude-settings" },
-  { file: "server/main.ts", text: "open a session in the Playbook (APAD menu → Rules)", todo: "update" },
-  { file: "server/playbook.ts", text: "(a playbook session can finish it)", todo: "playbook" },
-  { file: "server/playbook.ts", text: "a playbook session can bring it back", todo: "playbook" },
-  { file: "server/playbook.ts", text: "a playbook session can combine them with you", todo: "playbook" },
-  { file: "server/playbook.ts", text: "a playbook session can combine them with you", todo: "playbook" }, // the same words at a second place
-  { file: "server/suggest.ts", text: "(a playbook session does it)", todo: "playbook" },
   { file: "web/app.js", text: "a playbook session saves ${r.dirty === 1 ? \"it\" : \"them\"} with you", todo: "playbook" },
   { file: "web/app.js", text: "Open the playbook and ask the session to save them.", todo: "playbook" },
   { file: "web/app.js", text: "Open the playbook and ask the session to share them.", todo: "playbook" },

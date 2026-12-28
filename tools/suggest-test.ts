@@ -56,8 +56,17 @@ try {
   const head2 = g(pb, "rev-parse", "HEAD").out;
   const a2 = await PB.autoUpdate(await state());
   check("a clash: nothing changes (same commit, same files, no git step left open), the reason says it clashes",
-    !!a2 && "why" in a2 && /clash/.test(a2.why) && g(pb, "rev-parse", "HEAD").out === head2 && g(pb, "status", "--porcelain").out === "" && read(join(pb, "rules.md")).includes("mine") && !existsSync(join(pb, ".git", "rebase-merge")), JSON.stringify(a2));
+    !!a2 && "why" in a2 && /clash/.test(a2.why) && !/session/.test(a2.why) && g(pb, "rev-parse", "HEAD").out === head2 && g(pb, "status", "--porcelain").out === "" && read(join(pb, "rules.md")).includes("mine") && !existsSync(join(pb, ".git", "rebase-merge")), JSON.stringify(a2));
+  { const c = await PB.combine(await state(), false); check("a clash of what is saved here: the button's answer leads to the Playbook sync", !c.ok && /clash/.test(c.why) && c.sync === true, JSON.stringify(c)); }
   g(pb, "reset", "-q", "--hard", "HEAD~1"); // the test drops its clashing commit
+
+  { // what the Playbook sync is told, and when the page leads to it
+    const S = join(base, "left"); g(base, "clone", "-q", bare, S); const see = async () => { const l = await PB.playbookLeft(S); return [l.mid, l.aside, await PB.needsSync(await PB.playbookState(false, S))].join(); }, seen = [await see()];
+    writeFileSync(join(S, "README.md"), "# mine\n"); seen.push(await see()); g(S, "stash", "push", "-q", "-m", "mine"); seen.push(await see()); g(S, "stash", "drop", "-q");
+    writeFileSync(join(S, "README.md"), "# mine\n"); g(S, "stash", "push", "-q", "-m", "APAD: before bringing in newer versions"); seen.push(await see()); g(S, "stash", "drop", "-q");
+    writeFileSync(join(S, ".git", "CHERRY_PICK_HEAD"), `${g(S, "rev-parse", "HEAD").out}\n`); seen.push(await see()); rmSync(S, { recursive: true, force: true });
+    const w = (mid: boolean, aside: boolean) => PB.leftWords({ mid, aside }); check("the Playbook sync is told of an unfinished step and of work that is still set aside, a stash of the user's own is none; the page leads to it for these and for lessons that are not saved",
+      seen.join(" ") === "false,false,false false,false,true false,false,false false,true,true true,false,true" && w(false, false) === "" && /unfinished step/.test(w(true, false)) && /set aside in git's stash .*drop nothing/.test(w(false, true)), JSON.stringify(seen)); }
 
   // 3. uncommitted work: never by itself; the button's combine keeps it, a clash with it changes nothing
   writeFileSync(join(pb, "notes.md"), "a local lesson\nand an unsaved line\n"); writeFileSync(join(pb, "new.md"), "an untracked file\n");
@@ -72,7 +81,7 @@ try {
   const before = { head: g(pb, "rev-parse", "HEAD").out, notes: read(join(pb, "notes.md")), status: g(pb, "status", "--porcelain").out };
   const c4 = await PB.combine(await state(), true);
   check("uncommitted changes that clash: everything as it was (commit, files, status), nothing left in the stash",
-    !c4.ok && /clash/.test(c4.why) && g(pb, "rev-parse", "HEAD").out === before.head && read(join(pb, "notes.md")) === before.notes && g(pb, "status", "--porcelain").out === before.status && g(pb, "stash", "list").out === "", JSON.stringify({ c4, before }));
+    !c4.ok && /clash/.test(c4.why) && c4.sync === true && g(pb, "rev-parse", "HEAD").out === before.head && read(join(pb, "notes.md")) === before.notes && g(pb, "status", "--porcelain").out === before.status && g(pb, "stash", "list").out === "", JSON.stringify({ c4, before }));
   g(pb, "checkout", "-q", "--", "notes.md"); rmSync(join(pb, "new.md"));
 
   // 3b. the scan's update and the button at the same moment: one after the other, never two git steps at once
@@ -102,7 +111,7 @@ try {
   const sd = await SG.send(pb, A, sstate, { title: "t", body: "" });
   rmSync(join(pb, "dirty.md"));
   const s0 = await SG.send(pb, null, sstate, { title: "t", body: "" });
-  check("not sent: with unsaved changes, or without a GitHub sign-in (plain reasons)", !sd.ok && /unsaved/.test(sd.why) && !s0.ok && /GitHub sign-in/.test(s0.why), JSON.stringify({ sd, s0 }));
+  check("not sent: with unsaved changes, or without a GitHub sign-in (plain reasons)", !sd.ok && /unsaved/.test(sd.why) && sd.sync === true && !s0.sync && !s0.ok && /GitHub sign-in/.test(s0.why), JSON.stringify({ sd, s0 }));
   const sh0 = await SG.send(pb, A, sstate, { title: "t", body: "", head: "0".repeat(40) });
   check("not sent: the commits changed since the dialog showed them", !sh0.ok && /changed since/.test(sh0.why) && gh.pulls.length === 0, JSON.stringify(sh0));
   const s1 = await SG.send(pb, A, sstate, { title: "A generic lesson", body: "- what and why", head: pv.head });

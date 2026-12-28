@@ -115,7 +115,7 @@ export function judge(p: Listed, f: Facts | undefined, s: Pick<Store, "projects"
   if (!f.has && !f.attached && !(f.record && f.address) && !(id && id in m.others)) return null;
   const out = (state: "out" | "cannot", text = "") => ({ state, id, yes: false, text });
   if (f.link) return out("cannot", "only on this computer: its notes folder is not an ordinary folder; with a real folder in its place, its notes sync");
-  if (f.foreign) return out("cannot", "not sent: its notes folder has a history or settings that APAD did not make, so APAD leaves it alone");
+  if (f.foreign) return out("cannot", "not sent: its notes folder has a history or settings that APAD did not make");
   if (f.tracked) return out("cannot", "not sent: these notes are part of the project itself and go where it goes");
   if (f.taken) return out("cannot", "not sent: these notes would become part of the project itself, as its own ignore rules let them in");
   if (!f.address) return out("cannot", "only on this computer: the project has no online repository; once it has one, its notes sync, and a private copy on GitHub, which the project's settings offer, is one");

@@ -16,7 +16,7 @@ import { apadPython } from "./python";
 import type { Config } from "./config";
 import { APAD_DIR, splitCommand } from "./config";
 import { checkWrite, ensureWork, isApadFolder } from "./layout";
-import { OWN_TASK } from "./say";
+import { OWN_TASK, type Others } from "./say";
 import { inside, key, permPath, plainText, real, samePath } from "./paths";
 
 export const HELPER_OPENING = "Hi! Please help me set up APAD (the setup helper flow).";
@@ -164,7 +164,7 @@ const NUDGE_MS = 1000; // how long a reattach nudge keeps the terminal one colum
  *  A test names a file with the time instead, so that which end is quick depends on the test and not on the computer. */
 const quickMs = () => { const f = testSwitch("APAD_TEST_QUICK_FILE"); if (f) try { return Number(readFileSync(f, "utf8")); } catch {} return WIN ? 8000 : 4000; };
 export const SECRET_TASKS = new Set(["setup-token", "claude-login"]);
-export type Mode = "new" | "continue" | "resume" | "pick" | "helper" | "playbook" | "sync" | "task" | "apaddir" | "integrate";
+export type Mode = "new" | "continue" | "resume" | "pick" | "helper" | "playbook" | "sync" | "task" | "apaddir" | "integrate" | "fix";
 export type State = "live" | "ended" | "interrupted";
 export interface Meta {
   id: string; path: string; name?: string; label: string; argvOverride?: string[]; rawArgv?: string[]; taskId?: string;
@@ -290,7 +290,7 @@ export class Session {
         data: (_t, data) => { try { this.output(data, cfg.scrollbackBytes); } catch (e) { const rec = fromError(e, "exception"); noteFault(rec, this.id); logFault("terminal output handler failed", rec); } }, // D123 G7
       },
       onExit: (_p, code, signal) => this.ended(code ?? (signal ? 128 : -1), signal == null ? null : typeof signal === "number" ? (Object.entries(osConstants.signals).find(([, n]) => n === signal)?.[0] ?? `signal ${signal}`) : String(signal)),
-    }); } catch (e) { if (file) drop(file); throw e; }
+    }); } catch (e) { if (file) drop(file); throw Object.assign(e as Error, this.meta.rawArgv ? {} : { noStart: true }); /* Claude Code itself did not start: only then is installing it the answer (startError in main.ts) */ }
     queueMicrotask(() => { try { this.mgr.onStarted(this); } catch {} }); // D96/D97: what to check when a session starts (never awaited)
     // D123 G5: the retry without APAD's options (offered after a quick exit) runs past the quick-exit time → APAD's options broke the start
     if (this.meta.reduced) setTimeout(() => { if (this.running && !this.killed) { const ev = !!this.meta.reducedEvidence; noteFault({ ...plainFault("session-start", ev ? "Claude Code named an option APAD adds when it stopped right away, and runs without them" : "Claude Code stopped right away with the options APAD adds and runs without them, naming none of them"), evidence: ev }, this.id); } }, quickMs() + 500).unref?.();
@@ -309,7 +309,7 @@ export class Session {
     if (this.meta.mode === "helper") env.APAD_SESSION_KIND = "helper"; // config-cli then refuses --config
     // R15: no GitHub token reaches the integration helper, not even one inherited from the server's environment
     if (this.meta.integrate) for (const k of Object.keys(env)) if (/^(GH|GITHUB)(_ENTERPRISE)?_TOKEN$|^GIT_ASKPASS$|^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/i.test(k)) delete env[k];
-    if ((this.meta.mode === "helper" || this.meta.mode === "sync" || this.meta.integrate) && cfg.oauthToken && !cfg.apiKey) {
+    if ((["helper", "sync", "fix"].includes(this.meta.mode) || this.meta.integrate) && cfg.oauthToken && !cfg.apiKey) {
       const dir = cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(require("node:os").homedir(), ".claude");
       if (existsSync(join(dir, ".credentials.json"))) delete env.CLAUDE_CODE_OAUTH_TOKEN;
     }
@@ -536,13 +536,13 @@ export class Session {
   resumeWhy(): string | null {
     if (this.running || this.canResume()) return null;
     if (this.meta.mode === "task") return null; // QE-14: tasks are not conversations
-    if (this.meta.mode === "helper" || this.meta.mode === "sync") return "helper sessions are not resumed — start a new one instead";
+    if (["helper", "sync", "fix"].includes(this.meta.mode)) return "helper sessions are not resumed — start a new one instead";
     if (!this.meta.claudeSessionId) return "This conversation's id was never seen (no status update) — nothing to resume here; the project's page lists its past sessions under History"; // QG-10: same promise as Check APAD
     return "no conversation was recorded (no reply yet) — nothing to resume";
   }
 
   canResume() {
-    if (this.running || !this.meta.claudeSessionId || this.meta.mode === "helper" || this.meta.mode === "sync" || this.meta.mode === "task") return false; // just open a new one
+    if (this.running || !this.meta.claudeSessionId || ["helper", "sync", "fix", "task"].includes(this.meta.mode)) return false; // just open a new one
     if (this.mgr.caps && Object.keys(this.mgr.caps).length && this.mgr.caps.resume === false) return false; // QG-10: this Claude Code has no --resume
     // the stored path first, else where the login folder is NOW (an old folder's state/claude moved into
     // PERSONAL/state/claude keeps its conversations resumable; sessions.json is not rewritten)
@@ -763,7 +763,7 @@ export class SessionManager {
   /** Must this session carry the PERSONAL guard (start refused without it)? The helper, sync, playbook and APAD-folder
    *  sessions, and any session whose folder is, contains or lies inside an APAD folder. */
   guarded(meta: Meta): boolean {
-    if (["helper", "sync", "playbook", "apaddir"].includes(meta.mode) || meta.integrate) return true;
+    if (["helper", "sync", "playbook", "apaddir", "fix"].includes(meta.mode) || meta.integrate) return true;
     const p = real(meta.path) ?? meta.path;
     return this.denyDirs(meta.path).some((d) => { const r = real(d) ?? d; return key(p) === key(r) || inside(p, r) || inside(r, p); });
   }
@@ -992,7 +992,7 @@ export class SessionManager {
     if (m.reduced) throw Object.assign(new Error("this session already is the retry without APAD's extras — the next step is in APAD menu → Check APAD"), { status: 409 });
     const evidence = old.tailText().split(/\r?\n/).some((l) => ERROR_LINE.test(l) && APAD_OPTION.test(l)); // D123 G5: an error line of the first exit named one of APAD's options
     let s: Session;
-    if (m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || m.integrate) {
+    if (m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "fix" || m.mode === "apaddir" || m.integrate) {
       const meta: Meta = { ...m, id: crypto.randomUUID(), reduced: true, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false, claudeSessionId: crypto.randomUUID() };
       const argv = this.buildArgv(meta); // refused (409) before the old entry goes: these always need the PERSONAL guard
       void this.remove(id);
@@ -1013,7 +1013,7 @@ export class SessionManager {
   retryWithoutRc(id: string): Session | null {
     const old = this.sessions.get(id);
     if (!old || old.running) return null;
-    const m = old.meta, fresh = m.mode === "new" || m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || (m.integrate && !m.resumeId);
+    const m = old.meta, fresh = m.mode === "new" || m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "fix" || m.mode === "apaddir" || (m.integrate && !m.resumeId);
     const reached = old.reached();
     if (fresh && reached) return null; // Claude Code took the option and the message: its end has another cause, and Resume continues it
     const meta: Meta = { ...m, ...(reached ? this.later(m.extra) : {}), id: crypto.randomUUID(), noRc: true, retryOf: m.id, rc: undefined, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false,
@@ -1034,16 +1034,17 @@ export class SessionManager {
 
   /** Special session kinds (helper / playbook / sync): fixed folder outside normal confinement, at most
    *  one live per kind (a second call returns the live one), old entries of that kind replaced.
-   *  `argv` (after the command; "@SETTINGS" = the status-line injection) overrides the default. */
-  special(kind: Mode, path: string, name: string, argv: string[] | null, cols?: unknown, rows?: unknown): [Session, boolean] {
-    const live = [...this.sessions.values()].find((s) => s.meta.mode === kind && s.running);
+   *  `argv` (after the command; "@SETTINGS" = the status-line injection) overrides the default.
+   *  `fix`: what it solves (server/fixes.ts, which has looked for a running one): always a new one, its message first in `argv`. */
+  special(kind: Mode, path: string, name: string, argv: string[] | null, cols?: unknown, rows?: unknown, fix?: string): [Session, boolean] {
+    const same = (s: Session) => s.meta.mode === kind && (!fix || (s.meta.workTask === fix && !s.running)), live = [...this.sessions.values()].find((s) => same(s) && s.running);
     if (live) return [live, false];
     const meta: Meta = { id: crypto.randomUUID(), path, name, label: "", mode: kind, resumeId: null, extra: [],
-      claudeSessionId: crypto.randomUUID(), transcriptPath: null, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live" };
+      claudeSessionId: crypto.randomUUID(), transcriptPath: null, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", ...(fix ? { workTask: fix, say: argv![0] } : {}) };
     if (argv) meta.argvOverride = argv.map((a) => (a === "@SESSION_ID" ? meta.claudeSessionId! : a));
     else if (kind !== "helper") meta.argvOverride = ["@SETTINGS", "--session-id", meta.claudeSessionId!];
     const full = this.buildArgv(meta); // may refuse (409) — before the old entry of this kind goes
-    for (const s of [...this.sessions.values()]) if (s.meta.mode === kind) void this.remove(s.id);
+    for (const s of [...this.sessions.values()]) if (same(s)) void this.remove(s.id);
     const s = new Session(meta, this, CLAMP(cols, COLS[0], COLS[1], 120), CLAMP(rows, ROWS[0], ROWS[1], 32));
     s.spawn(full, this.cfg);
     this.sessions.set(meta.id, s);
@@ -1144,16 +1145,20 @@ export class SessionManager {
    *  (D131: also after an end that was held back, whose mark is there too), and it printed within the last
    *  2 minutes. Its name, or null. A turn waiting longer than that on a question counts as not running. */
   turnBusy(dir: string): string | null {
-    const d = real(dir) ?? dir, now = Date.now();
-    for (const s of this.sessions.values()) {
-      if (!s.running || s.meta.mode === "task") continue;
-      const p = real(s.meta.path) ?? s.meta.path;
-      if (!(samePath(p, d) || inside(p, d))) continue;
+    const now = Date.now();
+    for (const s of this.openIn(dir)) {
       let done = 0; try { done = Number(readFileSync(this.usage.doneFile(s.id), "utf8").trim()) || 0; } catch {}
       if ((s.lastEnterAt > done || s.turn?.s === "work" || s.turn?.s === "ask") && now - s.lastOutAt < 120_000) return s.name;
     }
     return null;
   }
+  /** The running Claude Code sessions of `dir` or a folder in it. */
+  private openIn(dir: string): Session[] {
+    const d = real(dir) ?? dir;
+    return [...this.sessions.values()].filter((s) => { if (!s.running || s.meta.mode === "task") return false; const p = real(s.meta.path) ?? s.meta.path; return samePath(p, d) || inside(p, d); });
+  }
+  /** What a session that is about to start in `dir` is told of the others there. */
+  others(dir: string): Others { return { open: this.openIn(dir).length, busy: !!this.turnBusy(dir) }; }
 
   /** D111: the running sessions whose Claude Code finished a turn since the last call, with when. `goesOn`: it is
    *  not finished, helpers work on or one of them asks, teammates left out (D131 g; the hook writes the turn's mark before this one), or a hook held

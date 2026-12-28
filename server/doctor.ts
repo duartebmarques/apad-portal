@@ -45,7 +45,7 @@ const JSON_OUT = args.includes("--json");
 if (testSwitch("APAD_TEST_FAULT") === "health") (function healthTestFault() { throw new TypeError("test fault switch: the health check crashed"); })();
 // `optional`: works without it, so it is no fault: grey in the page, never counted
 // `slow`: it is there but gave no answer in time (D115): the page counts it apart from what does not work
-const results: { ok: boolean | "warn"; name: string; detail: string; fix?: string; optional?: boolean; slow?: boolean }[] = [];
+const results: { ok: boolean | "warn"; name: string; detail: string; fix?: string; /** a press opens no session: APAD does it itself */ own?: true; optional?: boolean; slow?: boolean }[] = [];
 const line = (ok: boolean | "warn", name: string, detail: string, fix?: string, optional = false) => {
   if (ok === false) problems++;
   results.push({ ok, name, detail, ...(fix ? { fix } : {}), ...(optional && ok === "warn" ? { optional } : {}) });
@@ -91,12 +91,12 @@ else {
   else line("warn", "sign-in", `unknown: ${si.note}`);
   if (pr.onboardingPending && (si.state === "token" || si.state === "api_key")) line("warn", "first run", "Claude Code would ask for a theme and a sign-in in every session; APAD can skip these questions", "claude-skip-onboarding");
 }
-if (pr.settingsIssue) line("warn", "claude cfg", pr.settingsIssue);
+if (pr.settingsIssue) { line(/no session can start/.test(pr.settingsIssue) ? false : "warn", "claude cfg", pr.settingsIssue, pr.settingsFix?.fix); if (pr.settingsFix?.own) results[results.length - 1].own = true; }
 if (pr.statusLineBlocked) line("warn", "usage", `usage strip unavailable: ${pr.statusLineBlocked}`);
 if (pr.configDirIssue) line(false, "login dir", pr.configDirIssue, existsSync(cfg.configDir) ? "helper-settings" : "claude-config-dir");
 // R14: Claude HUD (status bar with your usage) — file reads only; the fix opens its own dialog in the portal
 { const hp = probeHud({ cfgDir: claudeDir(cfg), apadDir: APAD_DIR, stateDir: W.state, claudeUsable: ["ok", "rejects-flags"].includes(pr.state) });
-  if (hp.state !== "wait") line(hp.state === "ok" ? true : "warn", "claude hud", hp.text, hp.state === "ok" ? undefined : "hud", true); }
+  if (hp.state !== "wait") line(hp.state === "ok" ? true : "warn", "claude hud", hp.text, hp.state === "ok" || (hp.fix && pr.settingsIssue) ? undefined : "hud", true); } // the settings file nobody can read has its button in the line above
 const gitSaid = await asked.git, pb = playbookDir(), pbOk = existsSync(join(pb, "bin", "new-project"));
 // the name and e-mail git holds, null = not asked. One program, one row: a git late with either answer is slow, and nothing is said about the names
 const identity = async (dir: string) => { if (!gitSaid || gitSaid.late || !existsSync(join(dir, ".git"))) return null; const r = await Promise.all(["user.email", "user.name"].map((k) => run([git!, "-C", dir, "config", "--get", k]))); return { id: r.every((x) => x.out), late: r.some((x) => x.late) }; };

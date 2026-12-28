@@ -283,6 +283,10 @@ try {
     check("QJ-07: a branch named adopt-playbook already there → the note says so plainly; QJ-08: CLAUDE.md as a folder → plain reason; back on main, that branch and its commit kept",
       k2.r?.steps.protect?.note.includes(`This project already has a branch named ${pih.ADOPT_BRANCH}; the integration continues on it.`) === true && /"CLAUDE\.md" is a folder, but the playbook needs a file/.test(k2.r?.error ?? "")
       && head(cf) === "main" && hasBranch(cf) && g(cf, "log", "-1", "--format=%s", pih.ADOPT_BRANCH).out === "my own work", JSON.stringify(k2.r) + head(cf));
+    { // Fix it for these: what stands in the way is looked at anew, also in what is committed; with it gone, bringing the project in again gets past it
+      const PBM = await import("../server/playbook"), at = async (d: string) => (await PBM.stampBlocked(PB, d)).map((w) => `${w.path} ${w.want}`).join(), was = [await at(af), await at(cf), k1.r?.steps.stamp?.wrongKind?.path, k2.r?.steps.stamp?.wrongKind?.want];
+      g(af, "mv", "agent", "agent.txt"); const half = await at(af); g(af, "commit", "-qm", "renamed"); const none = await at(af), k3 = await prep(af, "6666666666666666");
+      check("what keeps a project from being set up: named for each, also while only the last commit still has it; renamed and committed, the set-up gets past it", JSON.stringify(was) === JSON.stringify(["agent folder", "CLAUDE.md file", "agent", "file"]) && half === "agent folder" && none === "" && k3.r?.state === "ready" && fs.statSync(join(af, "agent")).isDirectory(), JSON.stringify([was, half, none, k3.r])); }
     // a project that cannot be written: the path and the next step (Linux; root may write anyway)
     if (!WIN && process.getuid?.() !== 0) {
       const ro = join(base, "readonly-proj"); mkdirSync(ro); fs.chmodSync(ro, 0o555);

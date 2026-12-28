@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Config } from "./config";
 import { resolvePath } from "./config";
+import { byApad, claudeTrouble, troubleFix, troubleText } from "./claudefiles";
 
 export type Cap = "settings" | "sessionId" | "resume" | "continue" | "appendSystemPromptFile" | "appendSystemPrompt" | "allowedTools" | "disallowedTools" | "setupToken" | "authStatus" | "settingSources" | "strictMcpConfig" | "remoteControl" | "agentsJson";
 // QG-03: whole option names only (`(?![\w-])`): --append-system-prompt never counts as --append-system-prompt-file
@@ -51,7 +52,7 @@ export interface Probe {
   /** D113: with a portable token, this computer's own login (null = not asked: no token, an API key, or no `auth status`) */
   machineSignIn?: { state: "machine" | "none" | "expired" | "unknown"; method?: string; expiresAt?: string | null } | null;
   onboardingPending: boolean; claudeJson: string;
-  settingsIssue: string | null; statusLineBlocked: string | null; configDirIssue: string | null;
+  settingsIssue: string | null; /** the press that solves it (server/fixes.ts) */ settingsFix?: ReturnType<typeof troubleFix>; statusLineBlocked: string | null; configDirIssue: string | null;
   usable: boolean; reduced: string[]; at: number;
   /** QH-05: APAD options the configured command (a wrapper) rejects although its help lists them */
   rejected: string[];
@@ -192,7 +193,7 @@ export async function probeClaude(cfg: Config, env: Record<string, string>, opts
   try { const j = JSON.parse(readFileSync(r.claudeJson, "utf8")); r.onboardingPending = !j.hasCompletedOnboarding; } catch { r.onboardingPending = true; }
   // Claude Code's own settings file and managed settings (never edited by APAD)
   const sdir = cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(HOME(), ".claude");
-  try { JSON.parse(readFileSync(join(sdir, "settings.json"), "utf8")); } catch (e) { if (existsSync(join(sdir, "settings.json"))) r.settingsIssue = "Claude Code's own settings file is not valid JSON, so Claude Code may ignore your settings (including your status line). APAD does not edit it; a session can repair it if you ask."; }
+  const bad = claudeTrouble(sdir, r.claudeJson); if (bad) { r.settingsIssue = troubleText(bad); if (r.state === "ok" || r.state === "rejects-flags") r.settingsFix = troubleFix(byApad(bad, caps, r.state === "rejects-flags")); }
   try { const m = JSON.parse(readFileSync(managedSettingsPath(), "utf8")); if (m.statusLine) r.statusLineBlocked = "this computer's managed Claude Code settings set their own status line, so APAD cannot read usage"; } catch {}
   if (cfg.configDir) {
     if (!existsSync(cfg.configDir)) r.configDirIssue = `the folder where Claude keeps its sign-in (${cfg.configDir}) does not exist`;

@@ -28,10 +28,11 @@ import { Artifacts, COMMIT_RE, FOLDER_RE, LATEST, ViewKeys } from "./artifacts";
 import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
 import { endPortFilter } from "./portfilter";
-import { endProbes, probeClaude, type Probe } from "./claude";
+import { claudeJsonPath, endProbes, probeClaude, type Probe } from "./claude";
+import { byApad, claudeTrouble, parseClaude, setAside, troubleFix, troubleText } from "./claudefiles";
 import { addUserBin, askWindow, bornMark, dirKey, fileEnd, killTree, LOG_KEPT, machineId, openUrl, OS_NAME, protect, pythonArgv, run, runningWindow, spawnDetached, stillRuns, trimLog, WIN } from "./os";
 import { pythonAutoMarker } from "./python";
-import { checkWrite, ensurePersonal, kind, ProgramWriteError, stamp, where } from "./layout";
+import { checkWrite, ensurePersonal, ensureWork, kind, ProgramWriteError, stamp, where } from "./layout";
 import { REPORT_NAME, type Report } from "./migrate";
 import { badPathReason, inside as insidePath, nameProblem, permPath, real as realPath, samePath } from "./paths";
 import { asksBeforeStop, childEnv } from "./sessions";
@@ -41,8 +42,9 @@ import { lookUp, mainOf, noteHomes } from "./place";
 import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
-import { BOARD_FIX, OWN_TASK, SAY_MAX, sayText } from "./say";
+import { BOARD_FIX, OWN_TASK, SAY_MAX, sayText, STAMP_FIX } from "./say";
 import { Fixes, kinds } from "./fixes";
+import { Instructions } from "./instructions";
 import { gitFacts } from "./gitfacts";
 import { startKeeper } from "./runtimes";
 import { awaitStart, endStart, noteStart, startGuard } from "./startwait";
@@ -57,7 +59,7 @@ import { ProjectUpdates } from "./projectupdate";
 import { inTestRun, limit, testSwitch } from "./testswitch";
 import { collectFaultDir, FaultJournal, fromClient, fromError, fromInput, fromOutput, logFault, noteFault, places as faultPlaces, plainFault, reportVocab, RunMark, setFaultSink } from "./faults";
 import { Reporter } from "./reports";
-import { autoUpdate, combine, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, holdsOwnPointers, loadSync, managedProjects, playbookDir, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
+import { autoUpdate, combine, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, holdsOwnPointers, loadSync, managedProjects, playbookDir, playbookLeft, leftWords, needsSync, stampBlocked, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
 
 // ---- args / config / state ----
 const args = process.argv.slice(2);
@@ -491,10 +493,20 @@ async function boardFacts(path: string) {
   const lost = (await work.board(path, workWho(path))).notes.filter((n) => n.fix === BOARD_FIX).map((n) => (n.title ? `${n.title}: ${n.text}` : n.text));
   return lost.length ? { where: stateFolder(path), lost } : null;
 }
-const fixes = new Fixes({ kinds: kinds({ notes, project: (at) => projects.resolve(at),
+/** What keeps a project that is being brought in from being set up; null = nothing, or it is none. One from somebody else gets no ordinary session: it would lack the guards. */
+async function stampFacts(path: string) {
+  const recs = pih.listRecs(STATE).filter((r) => samePath(r.workDir, path) || samePath(r.dir, path)); if (recs.some((r) => r.untrusted)) throw Object.assign(new Error("This project comes from someone else, so APAD opens no session in it for this. Rename or move the file or folder yourself, then add the project once more."), { status: 409 });
+  if (recs[0]?.state !== "failed" || !recs[0].steps.stamp?.wrongKind) return null; const wrong = await stampBlocked(PLAYBOOK, path); return wrong.length ? { wrong } : null;
+}
+/** Claude Code's own files as they are now, and who can put them right: a session, or only APAD (server/claudefiles.ts). */
+const claudeWrong = () => claudeTrouble(claudeDir(cfg), claudeJsonPath(cfg));
+const claudeKind = { work: () => ensureWork(sessions.work), look: async () => { const t = claudeWrong(); return t && { file: t.file, what: t.what, system: OS_NAME }; },
+  own: async () => { const t = claudeWrong(); return !t ? "" : byApad(t, sessions.caps, sessions.rejectsFlags) ? setAside(claudeWrong) : null; }, after: () => void (async () => { await probing; await reprobe(); })() }; // one that runs already may have looked before
+const fixes = new Fixes({ kinds: kinds({ notes, claude: claudeKind, project: (at) => projects.resolve(at),
   git: { look: (path) => gitFacts(path, { check: (p) => gitc.check(p, { fetch: cfg.gitCheck, anew: true }), changes: (p) => gitc.changes(p), rules: (p) => pu.entry(p), rulesNow, undoHeld: (p) => pu.undoHeld(p), copy: (p) => backups.view(p) }), after: gitAgain },
   test: { look: testFacts, after: (path) => { gateAgain(path); broadcast({ type: "projects" }); } },
   checks: { look: checksFacts, after: gateAgain },
+  stamp: { look: stampFacts, after: () => broadcast({ type: "integrations" }) },
   rules: { look: rulesFacts, after: (path) => void rulesNow(path).catch((e) => console.error("apad: rules files:", (e as Error).message)) },
   history: { look: (path) => backups.inTheWay(path), after: copyAgain },
   board: { look: boardFacts, after: (path) => broadcast({ type: "work", path }) },
@@ -679,9 +691,9 @@ async function safeguardsMissing(kind: "helper" | "sync" | "integrate", untruste
   if (!claudeProbe) await reprobe();
   const pr = claudeProbe;
   const who = kind === "helper" ? "The Settings helper" : kind === "sync" ? "The Playbook sync" : "The integration helper";
-  const instead = kind === "helper" ? "Use the Settings form instead (APAD menu → Settings)" : kind === "sync" ? "Do the sync yourself instead: open a session in the Playbook (APAD menu → Rules)"
+  const instead = kind === "helper" ? "Use the Settings form instead (APAD menu → Settings)" : kind === "sync" ? "Update Claude Code first (APAD menu → Check APAD)"
     : "The plain steps (download, branch, playbook stamp, check) are done without it; update Claude Code from APAD menu → Check APAD to get the helper";
-  if (!pr || (pr.state !== "ok" && pr.state !== "rejects-flags")) return `${who} needs a working Claude Code (${pr?.detail || "not checked yet"}). ${instead}, or install Claude Code from APAD menu → Check APAD.`;
+  if (!pr || (pr.state !== "ok" && pr.state !== "rejects-flags")) return `${who} needs a working Claude Code (${pr?.detail || "not checked yet"}). ${kind === "sync" ? "Install" : `${instead}, or install`} Claude Code from APAD menu → Check APAD.`;
   const need: [boolean, string][] = [[pr.caps.appendSystemPromptFile, "its instructions file (--append-system-prompt-file)"], [pr.caps.allowedTools, "its list of allowed commands (--allowedTools)"],
     ...(kind !== "sync" ? [[pr.caps.disallowedTools, "its list of denied commands (--disallowedTools), which keeps your secrets out of reach"] as [boolean, string]] : []),
     // R15: a project from someone else: its own Claude settings, hooks and MCP servers must stay off
@@ -750,7 +762,7 @@ function claudeSummary() {
   const p = claudeProbe;
   if (!p) return { checking: true };
   return { state: p.state, detail: p.detail, path: p.path, configured: p.configured, candidates: p.candidates, version: p.version, missingCaps: p.missingCaps,
-    installing: claudeInstalling(), signIn: p.signIn, usable: p.usable, reduced: p.reduced, onboardingPending: p.onboardingPending, claudeJson: p.claudeJson, settingsIssue: p.settingsIssue,
+    installing: claudeInstalling(), signIn: p.signIn, usable: p.usable, reduced: p.reduced, onboardingPending: p.onboardingPending, claudeJson: p.claudeJson, settingsIssue: p.settingsIssue, settingsFix: p.settingsFix,
     statusLineBlocked: p.statusLineBlocked, configDirIssue: p.configDirIssue, canSetupToken: p.caps.setupToken, canAuthLogin: p.caps.authStatus, at: p.at,
     hud: hudProbe ? { ...hudProbe, running: hudTaskRunning() } : null };
 }
@@ -822,6 +834,7 @@ const shellQuote = (a: string) => (/^[A-Za-z0-9_\/.:=@%+,-]+$/.test(a) ? a : `'$
 function startError(e: unknown): Response {
   const msg = (e as Error).message ?? "";
   if ((e as any)?.status && (e as any).status < 500) return json({ error: msg }, (e as any).status); // a plain, specific reason (QG-02/11/17)
+  if (!(e as any)?.noStart) return failed(e); // a fault on the way to it, or of a task's own program: said as what it is
   console.error("session start failed:", msg);
   const why = /ENOENT|not found|No such file/i.test(msg) ? "command not found" : /EACCES|permission/i.test(msg) ? "permission denied" : "it failed to start";
   return json({ error: `could not start \`${basename(cfg.command[0] ?? "claude")}\`: ${why} — APAD menu → Check APAD can install Claude Code, or set the Claude command in APAD menu → Settings` }, 500);
@@ -895,7 +908,8 @@ const checking = new Set<string>();
 async function integrationView(r: pih.Rec) {
   const h = helperOf(r.workDir), task = [...sessions.sessions.values()].find((s) => s.meta.mode === "task" && s.meta.taskId === intTask(r.id));
   if (r.state === "ready" && h && !h.running && h.meta.endedAt && (!r.steps.check || r.steps.check.at < h.meta.endedAt) && !checking.has(r.id)) await recheck(r);
-  return { ...r, task: task ? { id: task.id, running: task.running } : null, helper: h ? { id: h.id, running: h.running, canResume: h.canResume() } : null,
+  const room = projects.resolve(r.workDir) ? await stampFacts(r.workDir).catch(() => null) : null; // none for one from somebody else; `again`: the folder to add once more
+  return { ...r, ...(room ? { fix: STAMP_FIX } : {}), again: r.state === "failed" && r.steps.stamp?.wrongKind ? r.workDir : null, task: task ? { id: task.id, running: task.running } : null, helper: h ? { id: h.id, running: h.running, canResume: h.canResume() } : null,
     listed: !!projects.resolve(r.workDir), done: !!r.steps.check?.ok };
 }
 /** The check the record was judged by (D62 (i): a folder set up before it was added, by what an update can fix), run
@@ -1067,6 +1081,7 @@ async function integrateApi(req: Request, p: string): Promise<Response | null> {
 // ---- playbook (M6, D27-D30): pointer status, git state, learnings detection, sessions ----
 const pbDir = () => playbookDir();
 let pbCache: any = { scanning: true };
+const instructions = new Instructions({ state: STATE, backups: join(dirname(PU_BACKUPS), "instructions"), look: () => globalPointers(cfg) });
 let pbScanning: Promise<void> | null = null;
 let pbUpdated: { to: string; at: number } | null = null;
 function scanPlaybook(fetch: boolean): Promise<void> {
@@ -1097,8 +1112,9 @@ function scanPlaybook(fetch: boolean): Promise<void> {
       let push: { right: string; why: string; open: string | null } | null = null;
       if (state.ahead === 0) (await import("./suggest")).forgetSent(STATE); // QA-3: nothing of ours waits any more: the sent suggestion is done
       if (state.ahead && !state.moved) { const SG = await import("./suggest"), R = await import("./release"); const r = await SG.pushRight(state.path, R.auth(githubToken()), await SG.upstreamOf(state.path)).catch(() => ({ right: "unknown", why: "" })); push = { ...r, open: SG.loadSent(STATE)?.url ?? null }; }
-      pbCache = { at: Date.now(), state, stale, push, global: g.stale.map((x) => ({ file: g.file, ...x })), other, target: preferredPath(),
+      pbCache = { at: Date.now(), state, stale, push, global: g.stale.map((x) => ({ file: g.file, hash: g.hash, ...x })), globalChanged: instructions.view(), other, target: preferredPath(),
         changed: changed.map((c) => ({ name: c.name, path: c.path })), mode: cfg.playbookSync, minHours: cfg.playbookSyncMinHours,
+        sync: await needsSync(state), // the page leads to the Playbook sync, which is told of all this
         updated: pbUpdated && Date.now() - pbUpdated.at < 6 * 3600e3 ? pbUpdated : null, notAuto };
       broadcast({ type: "playbook", playbook: pbCache });
       const sync = loadSync(STATE);
@@ -1140,9 +1156,10 @@ async function openSync(cols?: unknown, rows?: unknown) {
   const SG = await import("./suggest"), R = await import("./release");
   const right = (st.ahead || st.dirty) ? (await SG.pushRight(pb, R.auth(githubToken()), await SG.upstreamOf(pb)).catch(() => ({ right: "unknown" as const, why: "" }))).right : "unknown";
   const local = st.ahead || st.dirty ? ` The playbook itself has ${st.ahead ?? 0} local commit(s) not on GitHub and ${st.dirty} uncommitted change(s): review them as the prompt's "Local changes" says.` : "";
+  const leftNote = leftWords(await playbookLeft(pb));
   const behindNote = st.behind && (st.ahead || st.dirty) ? ` GitHub has ${st.behind} newer version(s) that could not be combined with them by APAD: combine them first as the prompt says.` : "";
   const pushNote = right === "yes" ? " This computer may push to the playbook's GitHub repository." : right === "no" ? " This computer may NOT push to the playbook's GitHub repository: commit, never push; APAD then offers the user to send the local commits as one suggestion (a pull request)." : " Whether this computer may push is not known: push once; if GitHub refuses, leave the commits and say that APAD offers to send them as a suggestion.";
-  const opening = `Playbook sync run ${runId}. Digest: ${digest} . ${changed.length} project(s) changed.${local}${behindNote}${pushNote} When done, create the file ${doneFile} (Write tool) with a one-line summary.`
+  const opening = `Playbook sync run ${runId}. Digest: ${digest} . ${changed.length} project(s) changed.${local}${leftNote}${behindNote}${pushNote} When done, create the file ${doneFile} (Write tool) with a one-line summary.`
     + (st.identity === false ? ` Git identity is MISSING in the playbook repo: do not commit and do not set one; tell the user to set a name and e-mail in the portal's APAD menu → Check APAD (Set name + e-mail).` : "");
   // permission rules: //path = absolute; on Windows Claude Code matches POSIX-form paths (C:\x → //c/x)
   const abs = permPath;
@@ -1339,7 +1356,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     let j: any = {}, backup: string | null = null;
     if (existsSync(f)) {
       const t = readFileSync(f, "utf8");
-      try { j = JSON.parse(t); } catch { return json({ error: `Claude Code's settings file (${f}) is not valid JSON — APAD does not change it; Claude Code shows its first-run screens instead` }, 409); }
+      try { j = parseClaude(Buffer.from(t)); } catch { const w = claudeWrong(); return json({ error: w ? troubleText(w) : "Claude Code's own file changed just now. Try again.", ...(w ? { ...troubleFix(true) } : {}) }, 409); }
       backup = `${f}.apad-backup-${Date.now()}`; writeFileSync(backup, t, { mode: 0o600 });
     }
     j.hasCompletedOnboarding = true;
@@ -1788,6 +1805,11 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (b.dryRun === false) void scanPlaybook(false);
     return json(r);
   }
+  if (p === "/api/playbook/instructions" && req.method === "POST") { // the user's own instructions: one line, as the page showed it
+    const b = await body(req), r = b?.do === "change" ? instructions.change(b) : b?.do === "undo" ? instructions.undo(b) : b?.do === "seen" ? instructions.seen(b) : null; if (!r) return json({ error: "do must be change, undo or seen" }, 400);
+    const g = globalPointers(cfg); pbCache = { ...pbCache, global: g.stale.map((x) => ({ file: g.file, hash: g.hash, ...x })), globalChanged: instructions.view() }; broadcast({ type: "playbook", playbook: pbCache }); // the page has it at once, not after the next look at everything
+    return json({ ...r.body, playbook: pbCache }, r.status);
+  }
   if (p.startsWith("/api/project-update")) { const r = await projectUpdateApi(req, url, p); if (r) return r; }
   if (p === "/api/playbook/session" && req.method === "POST") {
     const b = (await body(req)) ?? {};
@@ -1798,7 +1820,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/playbook/sync" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     if (!existsSync(join(pbDir(), "README.md"))) return json({ error: playbookMissingMsg() }, 409);
-    const why = await safeguardsMissing("sync"); if (why) return json({ error: why, fallback: "manual" }, 409);
+    const why = await safeguardsMissing("sync"); if (why) return json({ error: why, fix: "task:install-claude" }, 409);
     try { const { s, created } = await openSync(b.cols, b.rows); return json({ session: s.info(), created }, created ? 201 : 200); }
     catch (e) { return startError(e); }
   }
