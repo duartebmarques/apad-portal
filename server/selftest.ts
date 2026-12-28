@@ -1030,7 +1030,7 @@ async function configChecks() {
       && /line 6: an empty projects folder line is ignored/.test(w), w);
     const bc = await fetch(`${sw.base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ path: proj }) });
     const be = (await bc.json() as any).error ?? "";
-    check("bad command: clean error without internal paths", bc.status === 500 && /command not found/.test(be) && !be.includes(tmp) && !/ENOENT|posix_spawn/.test(be), be);
+    check("bad command: clean error without internal paths", bc.status === 500 && /command not found.*Check APAD can install Claude Code/.test(be) && !be.includes(tmp) && !/ENOENT|posix_spawn/.test(be), be);
   } finally { await stopServer(sw); }
   // QB-03: corrupt sessions.json kept aside + warned; QB-04: unwritable state warned, clears when fixed
   const sb = join(tmp, "state-bad"); mkdirSync(join(sb, "screens"), { recursive: true });

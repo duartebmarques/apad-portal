@@ -822,6 +822,7 @@ const shellQuote = (a: string) => (/^[A-Za-z0-9_\/.:=@%+,-]+$/.test(a) ? a : `'$
 function startError(e: unknown): Response {
   const msg = (e as Error).message ?? "";
   if ((e as any)?.status && (e as any).status < 500) return json({ error: msg }, (e as any).status); // a plain, specific reason (QG-02/11/17)
+  if (!(e as any)?.noStart) return failed(e); // a fault on the way to it, or of a task's own program: said as what it is
   console.error("session start failed:", msg);
   const why = /ENOENT|not found|No such file/i.test(msg) ? "command not found" : /EACCES|permission/i.test(msg) ? "permission denied" : "it failed to start";
   return json({ error: `could not start \`${basename(cfg.command[0] ?? "claude")}\`: ${why} — APAD menu → Check APAD can install Claude Code, or set the Claude command in APAD menu → Settings` }, 500);

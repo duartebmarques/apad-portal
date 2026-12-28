@@ -178,6 +178,9 @@ try {
     await desk.stop(); const file = join(desk.state, "sessions.json"), saved = JSON.parse(readFileSync(file, "utf8")), one = saved.sessions[0], as = (id: string, more: object) => ({ ...one, id: `${id.repeat(8)}-0000-4000-8000-000000000000`, workTask: NOTES_FIX, say: "Look at 'a.md'.", ...more });
     writeFileSync(file, J({ ...saved, sessions: [as("a", { unsaid: true }), as("b", {}), as("c", { unsaid: true, workTask: "steps" }), as("d", { unsaid: true, workTask: undefined })] })); await desk.start(); const l2 = (await api("/api/sessions")).j.sessions as any[], sayOf = (id: string) => { const s = l2.find((x) => x.id.startsWith(id)); return s ? s.say ?? "" : "no session"; };
     check("real server: a session of Fix it that could not be given its message has it for the page to copy; one that has it, and one of any other task, does not", J(["a", "b", "c", "d"].map((x) => sayOf(x.repeat(8)))) === J(["Look at 'a.md'.", "", "", ""]), l2);
+    // a fault on the way to a start (the folder of the session's instructions cannot be written) is no missing Claude Code
+    const prompts = join(desk.state, "prompts"); rmSync(prompts, { recursive: true, force: true }); writeFileSync(prompts, ""); put(notesOf(web), { "big-3.md": "x".repeat(1_100_000) }); const broken = await press(); rmSync(prompts); const mended = await press();
+    check("real server: a fault inside a press says what failed, and no word of installing Claude Code; with its cause gone the press works", broken.status === 500 && /^APAD could not do that: .*prompts/.test(broken.j.error) && !/could not start|install/i.test(broken.j.error) && mended.status === 201, [broken, mended]); await api(`/api/sessions/${mended.j.session?.id}/kill`, {});
   }
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally { await close(); for (let i = 0; i < 20; i++) { try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(300); } } }

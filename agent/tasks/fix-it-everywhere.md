@@ -29,3 +29,4 @@ Done-when:
 - the server halves of 7, 8 and 9 built, and `turns` for "Start again".
 - Answer: changed, the text a session starts with follows the rule of `apad:two`: the second version goes only when every line of it is in the first, or the user chose (backend).
 - Answer: changed, a fault inside a press says what failed; the words on installing Claude Code come only when a start failed (backend).
+- the two answers built: `JOIN` in `server/notes-start.ts` and `prompts/private-notes.md` hold the rule of `apad:two` for every session; the words on installing Claude Code come only for an error that `Session.spawn` marked (`noStart`), all else says what failed. Seen to fail without each. Not run: Windows, the whole selftest.
