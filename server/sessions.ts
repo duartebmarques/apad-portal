@@ -16,6 +16,7 @@ import { apadPython } from "./python";
 import type { Config } from "./config";
 import { APAD_DIR, splitCommand } from "./config";
 import { checkWrite, ensureWork, isApadFolder } from "./layout";
+import { OWN_TASK } from "./say";
 import { inside, key, permPath, plainText, real, samePath } from "./paths";
 
 export const HELPER_OPENING = "Hi! Please help me set up APAD (the setup helper flow).";
@@ -610,7 +611,7 @@ export class Session {
       claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
       startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
       turn: this.turnInfo(), seenAt: m.seenAt ?? null, failed: this.failed(),
-      canResume: this.canResume(), resumeWhy: this.resumeWhy(), endRemoves: this.returns(listed), quickExit: !!m.quickExit, unsaid: !!m.unsaid, leftOut: m.leftOut ?? [], reached: !!m.reached, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
+      canResume: this.canResume(), resumeWhy: this.resumeWhy(), endRemoves: this.returns(listed), quickExit: !!m.quickExit, unsaid: !!m.unsaid, ...(m.unsaid && m.say && m.workTask?.startsWith(OWN_TASK) ? { say: m.say } : {}) /* APAD's own words, without a key (server/fixes.ts): the page shows them to copy */, leftOut: m.leftOut ?? [], reached: !!m.reached, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
   }
 }
 

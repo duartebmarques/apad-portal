@@ -918,9 +918,21 @@
   }
 
   const unsaidTold = new Set(), leftTold = new Set();
+  /** The message of a session that Fix it opened and that could not be passed on: to copy, on each return to it until the session has it */
+  function sayNote(s, done = "") {
+    actionTopnote(`This session started without its first message, because your Claude command is a script and Windows cannot pass it on. Copy the message, paste it into the session and press Enter.<pre id="say-text" tabindex="0" aria-label="The message">${esc(s.say)}</pre><b id="say-done" role="status">${esc(done)}</b>`, [{ label: "Copy", run: async () => {
+      const ok = await copyText(s.say, $("topnote")); if (actionNote || !current || current.id !== s.id) return; // another note, or another session, came meanwhile
+      sayNote(s, ok ? "Copied." : "This browser did not allow copying: use its own Copy"); if (!ok) return $("say-text").focus();
+      if (matchMedia("(pointer: coarse)").matches) $("topnote").querySelector("button").focus(); else term.focus(); /* ready to paste; on a phone it would bring up the keyboard */ } }]);
+    actionNote.of = s.id;
+  }
+  /** that note goes with its session: another one is shown (`id`), or it has a message now */
+  function dropSay(id) { if (actionNote && actionNote.of && actionNote.of !== id) { actionNote = null; setInfo(info); } }
   function attach(s) {
     detach();
-    if (s.unsaid && !unsaidTold.has(s.id)) { unsaidTold.add(s.id); actionTopnote("This session started without its first message, because your Claude command is a script and Windows cannot pass it on. Type what you want it to do.", []); }
+    dropSay(s.id);
+    if (s.say && s.running && !s.turn) sayNote(s);
+    else if (s.unsaid && !s.say && !unsaidTold.has(s.id)) { unsaidTold.add(s.id); actionTopnote("This session started without its first message, because your Claude command is a script and Windows cannot pass it on. Type what you want it to do.", []); }
     if (s.running && (s.leftOut || []).length && !leftTold.has(s.id)) { leftTold.add(s.id); const o = s.leftOut.filter((x) => x.startsWith("-"));
       actionTopnote(`${s.leftOut.length > o.length ? "This session goes on without sending its first message again." : ""}${o.length ? ` APAD left out ${o.map(esc).join(", ")}: the text after it may be a first message, which must not be sent twice. To keep such an option, start a session with it written as --option=value.` : ""}`.trim(), []); }
     closeSelect(); showCode(""); current = s; gsOpen = false; try { renderGetStarted(); } catch {}
@@ -1138,6 +1150,7 @@
   function setSessions(list) {
     const ends = list.map((s) => `${s.id} ${s.running} ${s.turn && s.turn.s === "done" ? s.turn.at : ""}`).join(); // a session started or ended, or a turn did
     const moved = endsSeen !== null && endsSeen !== ends; if (moved) lookAgain(); endsSeen = ends;
+    if (actionNote && actionNote.of && list.some((s) => s.id === actionNote.of && (s.turn || !s.running))) dropSay();
     const had = !!current && lastSessions.some((s) => s.id === current.id); const fixers = nFixers(); lastSessions = list; if (notes && fixers !== nFixers()) nDraw(); if (info.update) renderUpdateNote(); // how many the restart paused
     // R10: a finished "Update APAD" task → offer the restart right away
     const upd = list.find((s) => s.taskId === "update" && s.state === "ended" && s.exitCode === 0 && (!info.startedAt || s.endedAt > info.startedAt)); // QE-10: not after the restart
@@ -1410,7 +1423,8 @@
     leaveTask(); workAway = w; work = null; workShut(); workShown(); $("work-body").replaceChildren(); workTrail();
   }
   function workSession(id) { if (workGone()) return; const s = lastSessions.find((x) => x.id === id); if (!s) { askWork(); return; } workLeave(); attach(s); }
-  const sessionOf = (path, task) => lastSessions.find((s) => s.running && s.path === path && s.workTask === task);
+  /** the newest, as the server has it (server/fixes.ts) */
+  const sessionOf = (path, task) => lastSessions.filter((s) => s.running && s.path === path && s.workTask === task).reduce((a, s) => (a && a.startedAt > s.startedAt ? a : s), undefined);
   /** a session's name from a task's title: as much as a name can hold (80 characters), a character never cut in two */
   const titleName = (t) => { const l = [...String(t)]; while (l.join("").length > 80) l.pop(); return l.join("").trim(); };
   /** a new session in this project; `say`: its first message, `c`: the task it is for; `p`: from the project's page. One that was opened for this very
@@ -3228,15 +3242,15 @@
   const nReset = () => { Object.assign(nUi, N_CLOSED()); $("notes-say").textContent = ""; nDraw(); };
   const nEl = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter((x) => x !== null && x !== undefined && x !== "")); return e; };
   const nKey = (e, k) => { e.dataset.k = k; return e; };
-  // o: k = its name for the focus, main = the one first action, post = it calls the server, wait = its words meanwhile, label = more words for a screen reader
-  const nBtn = (text, o, go) => { const b = document.createElement("button"); b.type = "button"; b.textContent = nUi.busy === o.k && o.wait ? o.wait : text; b.className = `${o.main ? "primary" : ""} ${o.cls || ""}`.trim(); b.dataset.k = o.k;
+  // o: k = its name for the focus, main = the one first action, post = it calls the server, wait = its words meanwhile, label = more words for a screen reader, ui = the place's own busy and err (none: this page's)
+  const nBtn = (text, o, go) => { const b = document.createElement("button"); b.type = "button"; const ui = o.ui || nUi; b.textContent = ui.busy === o.k && o.wait ? o.wait : text; b.className = `${o.main ? "primary" : ""} ${o.cls || ""}`.trim(); b.dataset.k = o.k;
     if (o.label) b.setAttribute("aria-label", o.label);
-    if (o.post && nUi.busy) b.setAttribute("aria-disabled", "true"); // not `disabled`: that would drop the focus
-    b.onclick = () => { if (!(o.post && nUi.busy)) go(); };
+    if (o.post && ui.busy) b.setAttribute("aria-disabled", "true"); // not `disabled`: that would drop the focus
+    b.onclick = () => { if (!(o.post && ui.busy)) go(); };
     return b; };
   const nRow = (...kids) => nEl("div", "row", ...kids);
   const nBox = (cls, ...kids) => nEl("div", `art-note ${cls}`.trim(), ...kids);
-  const nErr = (k) => (nUi.err && nUi.err.k === k ? (nUi.err.calm ? nEl("p", "notes-calm", nUi.err.text) : nBox("art-bad notes-problem", nEl("p", "", nUi.err.text))) : null);
+  const nErr = (k, ui = nUi) => (ui.err && ui.err.k === k ? (ui.err.calm ? nEl("p", "notes-calm", ui.err.text) : nBox("art-bad notes-problem", nEl("p", "", ui.err.text))) : null);
   const nSay = (t) => { $("notes-say").textContent = t; };
   const nCount = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
   const nSystem = (s) => ({ linux: "Linux", windows: "Windows", mac: "macOS" }[s] || "another system");
@@ -3447,19 +3461,33 @@
   const nStuck = (p) => (p.stuck ? [nEl("p", "", `${p.stuck.why}${p.stuck.message && p.fix && !sessionOf(p.project, p.fix) ? " If it keeps failing, press Fix it." : ""}`), p.stuck.message ? nEl("p", "dim", `Error: ${p.stuck.message.replace(/^(error|fatal): */i, "")}`) : null] : []);
   /** A button with what it does below it */
   const nAct = (b, text, cls = "") => nEl("div", `notes-act ${cls}`.trim(), b, nEl("span", "dim", text));
-  const nFixers = () => lastSessions.filter((s) => s.running && s.workTask).map((s) => `${s.path} ${s.workTask}`).sort().join("\n");
-  /** One button for all that keeps this project's notes from being sent: a new session with the server's words, or the one that is at it already */
-  const nFix = (p) => { const k = `fix:${p.project}`, is = p.fix && sessionOf(p.project, p.fix); if (!p.fix) return [nUi.calm && nUi.calm.k === p.project ? nEl("p", "notes-calm", nCalm(p)) : null];
-    if (is) return [nAct(nBtn("Open the session", { k, main: true, label: `Open the session: ${p.name}` }, () => { $("menu").close(); attach(is); }), "A session for this is open already.")];
-    return [nErr(k), nAct(nBtn("Fix it", { k, main: true, post: true, wait: "One moment…", label: `Fix it: ${p.name}` }, async () => {
-      nUi.busy = k; nUi.err = nUi.calm = null; nDraw(); let r = null, bad = null;
-      try { r = await api("/api/notes/fix", { method: "POST", body: JSON.stringify({ project: p.project }) }); } catch (e) { bad = e; }
-      if (bad && bad.status === 409) await loadNotes(); // solved meanwhile, or something else is wrong now: the page shows how it is
-      nUi.busy = null; if (r) { nDraw(k); $("menu").close(); return startSession({ path: p.project }, { say: r.say, task: r.task, label: "Fix private notes" }); }
-      if (bad.message === "unauthorized") return nDraw();
-      const now = bad.status === 409 && !info.safe && notes.projects.find((x) => x.project === p.project);
-      if (now && !now.fix) { nUi.calm = { k: p.project, sent: p.sent }; if (now.group === "in") nSay(nCalm(now)); return nDraw(`row:${p.project}`); }
-      nUi.err = { k, calm: !!now, text: now ? `${nLeftOut(now) ? "The list of files has changed" : "The problem has changed"}. Check it, then press Fix it.` : artWhy(bad) }; nSay(nUi.err.text); nDraw(k); }), "A new session solves it. It may ask you something, and always asks before deleting the only copy of a file.")]; };
+  const nFixers = () => lastSessions.filter((s) => s.running && s.workTask).map((s) => `${s.id} ${s.path} ${s.workTask} ${s.turn ? s.turn.s : ""}`).sort().join("\n");
+  // ---- "Fix it": the one button for a problem that the server names (server/fixes.ts), in every place that shows one ----
+  /** Its elements: a new session told by the server, the one that is at it already, or, once that has stopped, a new one for what is left.
+   *  kind: `fix` of the state · name: the project's, spoken with each button · says: what a press does · ui: { busy, err, calm } of the place, as nUi · redraw(focus): draws the place anew ·
+   *  refused(error, button): after the place has loaded its state anew, what to say of it beside the button, { text, calm }, or, with the button gone, where to go, { focus } */
+  function fixPart({ kind, project, name, says, ui, redraw, refused }) {
+    const k = `fix:${project}`, is = sessionOf(project, kind), show = (s) => { $("menu").close(); attach(s); };
+    const press = (text, at, o, again) => nBtn(text, { k: at, ui, post: true, wait: "One moment…", label: `${text}: ${name}`, ...o }, async () => {
+      ui.busy = at; ui.err = ui.calm = null; redraw(); let r = null, bad = null, why = null;
+      try { fit.fit(); r = await api("/api/fix", { method: "POST", body: JSON.stringify({ kind, project, cols: term.cols, rows: term.rows, ...(again && { again }) }) }); } catch (e) { bad = e; }
+      if (bad && bad.message !== "unauthorized") why = await refused(bad, text);
+      ui.busy = null; if (r) { redraw(at); return show(r.session); }
+      if (why && why.text) ui.err = { k, ...why }; redraw(why ? why.focus || at : undefined); });
+    if (!is) return [nErr(k, ui), nAct(press("Fix it", k, { main: true }), says)];
+    const open = nBtn("Open the session", { k, main: true, label: `Open the session: ${name}` }, () => show(is)), t = is.turn && is.turn.s;
+    if (t === "work" || t === "ask" || (is.unsaid && !t)) return [nErr(k, ui), nAct(open, "A session for this is open already.")];
+    return [nErr(k, ui), nAct(nRow(open, press("Start again", `${k}:again`, {}, is.id)), t ? "The session has stopped, and something is still left. Open it first, as it may wait for your answer. Start again opens a new session for what is left." // `t` is missing with an older Claude Code, and until the session has its first message
+      : "A session for this is open already. If it has finished and something is still left, Start again opens a new one for that.")];
+  }
+  /** for all that keeps this project's notes from being sent */
+  const nFix = (p) => (!p.fix ? [nUi.calm && nUi.calm.k === p.project ? nEl("p", "notes-calm", nCalm(p)) : null] : fixPart({ kind: p.fix, project: p.project, name: p.name, ui: nUi, redraw: nDraw,
+    says: "A new session solves it. It may ask you something, and always asks before deleting the only copy of a file.", refused: async (e, button) => {
+      if (e.status === 409) await loadNotes(); // solved meanwhile, or something else is wrong now: the page shows how it is
+      const now = e.body && e.body.solved && notes.projects.find((x) => x.project === p.project); let why = null;
+      if (!now) why = { text: artWhy(e) }; else if (now.fix) why = { calm: true, text: `${nLeftOut(now) ? "The list of files has changed" : "The problem has changed"}. Check it, then press ${button}.` };
+      else { nUi.calm = { k: p.project, sent: p.sent }; if (now.group === "in") nSay(nCalm(now)); return { focus: `row:${p.project}` }; }
+      nSay(why.text); return why; } }));
   /** Fix it found nothing to put right. "Sent" is only said once a sync has sent the project since: until then the mended files are still only here */
   const nCalm = (p) => (p.stuck ? `Fix it cannot solve this. ${notes.trouble ? `${notes.trouble.text} ` : ""}What to do stands at the top of this page.`
     : p.state === "synced" && p.sent !== nUi.calm.sent ? `All files are sent${p.left.length ? ", except what is left out" : ""}.` : "Nothing is left to fix. The next sync sends what has changed.");
@@ -3769,15 +3797,19 @@
   // The fallback's helper field sits inside the preview: the menu is a modal dialog, so anything outside it is inert
   // and could neither take the focus nor hold the selection.
   async function repCopy(p, sig, btn) {
-    const d = p.data, t = `${d.title}\n\n${d.body}`; let ok = false;
+    const d = p.data, ok = await copyText(`${d.title}\n\n${d.body}`, btn && btn.closest(".rep-pv"));
+    if (repPv !== p) return;
+    p.msg = ok ? "Copied." : "This browser did not allow copying: use its own Copy"; p.err = !ok; renderReports({ sig, sel: ".rep-pv-copy" });
+  }
+  /** `t` to the clipboard; `box`: what may hold the helper field for a moment. False: the browser allowed neither */
+  async function copyText(t, box) {
+    let ok = false;
     try { await navigator.clipboard.writeText(t); ok = true; } catch {
-      const box = btn && btn.closest(".rep-pv");
-      if (box) try { const a = covExcept("never shown: the hidden helper field the Problem reports page's Copy uses where the browser gives no clipboard", document.createElement("textarea")); a.className = "rep-copy-helper"; a.value = t; a.setAttribute("readonly", ""); a.setAttribute("aria-hidden", "true"); a.tabIndex = -1;
+      if (box) try { const a = covExcept("never shown: the hidden helper field that Copy uses where the browser gives no clipboard", document.createElement("textarea")); a.className = "rep-copy-helper"; a.value = t; a.setAttribute("readonly", ""); a.setAttribute("aria-hidden", "true"); a.tabIndex = -1;
         a.style.cssText = "position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;"; box.append(a); a.focus(); a.select();
         ok = document.activeElement === a && a.selectionStart === 0 && a.selectionEnd === t.length && document.execCommand("copy"); a.remove(); } catch {}
     }
-    if (repPv !== p) return;
-    p.msg = ok ? "Copied." : "This browser did not allow copying: use its own Copy"; p.err = !ok; renderReports({ sig, sel: ".rep-pv-copy" });
+    return ok;
   }
   // Escape closes an open preview (and only that), as it would close a dialog
   $("rep-list").addEventListener("keydown", (e) => { if (e.key === "Escape" && repPv && e.target.closest(".rep-pv")) { e.preventDefault(); e.stopPropagation(); const sig = repPv.sig; repPv = null; renderReports({ sig, sel: ".rep-show, .rep-send" }); } });

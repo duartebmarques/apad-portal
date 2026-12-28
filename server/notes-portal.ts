@@ -22,7 +22,7 @@ import { localValues, Scanner } from "../tools/leak-check";
 import { CURRENT, markOf, Quick, STEP, WAITS, type Ended } from "./notes-quick";
 import { NOTHING, type Said, type Why } from "./notes-start";
 import { itself, mainOf, type Lives } from "./place";
-import { fixNotes, NOTES_FIX, type FixKind, type NotesWrong } from "./say";
+import { NOTES_FIX, type FixKind, type NotesWrong } from "./say";
 import { real, samePath } from "./paths";
 import { breath } from "./workrecord";
 import type { Folder, Job, Main, Setting } from "./notes-job";
@@ -50,7 +50,7 @@ const EMPTY = (): Store => ({ v: 1, on: false, want: false, declined: false, rec
 export type ProjectState = { project: string; name: string; id: string; group: "in" | "out"; state: "synced" | "waiting" | "out" | "cannot"; text: string; notes: number; /** the record of its tasks goes with them */ record?: true; bytes: number;
   sent: string | null; received: string | null; left: LeftGroup[]; others: string[];
   /** nothing of it syncs, though it should: why, in whole sentences, and git's or the system's own message where there is one; `text` is then the short word for it */ stuck?: { why: string; message?: string };
-  /** something keeps notes from being sent that a new session can put right (`POST /api/notes/fix` gives its first message): the task that session is told by */ fix?: string;
+  /** something keeps notes from being sent that a new session can put right (server/fixes.ts): the task that session is told by */ fix?: string;
   /** since when something recorded here waits to be on GitHub; not there: nothing does, or for less than a minute (WAITS) */ waits?: string;
   /** when what is here of other devices was last the same as on GitHub; not there: it is so now (within CURRENT), or never was yet */ asOf?: string;
   /** each other device that sent something of it (id), and when it recorded the last of that; the newest first */ news?: { id: string; at: string }[];
@@ -256,11 +256,6 @@ export class NotesPortal {
   }
   /** A session is told of these: what stayed in Claude's memory counts as looked through once its turn has ended (`solved`). */
   mending(path: string, { memory: m }: { memory: ReturnType<typeof leftBehind> }) { if (m && (m.doubt || m.held.length)) this.unsure.set(path, m); }
-  /** The first message of that session. */
-  private async fixing(b: any): Promise<Reply> {
-    const p = this.home(b.project); if (!p) return no(403, "This folder is not one of the projects in your projects folders (APAD menu → Settings).");
-    const f = await this.problems(p); if (!f) return no(409, "There is nothing left to put right in this project."); this.mending(p.path, f); return { status: 200, body: { say: fixNotes(f.wrong), task: NOTES_FIX } };
-  }
   /** A session that puts a project's notes right ended its turn (`turn`), or itself: the page says what is left, and the project syncs with the next step, also after
    *  failures. What Claude remembered in a folder that may be another project's too counts as looked through after a turn, as the files were when the session was told of them. */
   solved(path: string, turn = false) {
@@ -473,12 +468,11 @@ export class NotesPortal {
     }
     const turn = this.turn; if (!this.lookedAt) await this.look(); // a turning off during this look counts
     if (route === "on") return typeof b.on !== "boolean" ? no(400, "Say whether private notes are on or off.") : this.turnOn(b, turn);
-    if (!["device", "every", "project", "sync", "fix"].includes(route)) return no(404, "not found");
+    if (!["device", "every", "project", "sync"].includes(route)) return no(404, "not found");
     if (!this.s.on) return no(409, "Private notes are off.");
     if (route === "device") return this.device(b);
     if (route === "every") { if (!EVERY.includes(b.minutes)) return no(400, "Choose never, 5 minutes, 15 minutes or 1 hour."); this.s.every = b.minutes; this.save(); return this.ok(); }
     if (route === "project") return this.answer(b);
-    if (route === "fix") return this.fixing(b);
     if (this.s.recordFrom || this.s.memoryFrom) { this.s.recordFrom = this.s.memoryFrom = 0; this.save(); } // the user asks for it now
     await Promise.race([this.round(), Bun.sleep(limit(20_000))]); return this.ok(); // a longer one goes on; its end is sent to the page
   }

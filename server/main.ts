@@ -41,7 +41,7 @@ import { lookUp, mainOf, noteHomes } from "./place";
 import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
-import { NOTES_FIX, SAY_MAX, sayText } from "./say";
+import { OWN_TASK, SAY_MAX, sayText } from "./say";
 import { Fixes, kinds } from "./fixes";
 import { gitFacts } from "./gitfacts";
 import { startKeeper } from "./runtimes";
@@ -1264,8 +1264,8 @@ async function api(req: Request, url: URL): Promise<Response> {
     for (const k of ["label", "resumeId", "mode", "say", "task"]) if (b[k] != null && typeof b[k] !== "string") return json({ error: `${k} must be a string` }, 400);
     const say = sayText(b.say ?? ""); if (say.startsWith("-") || say.length > SAY_MAX) return json({ error: `say must be a message of at most ${SAY_MAX} characters` }, 400);
     if ((b.task ?? "").length > 400) return json({ error: "task must name one task of this project." }, 400);
-    // the notes of a worktree lie in its main checkout, which need not be listed itself: a session that puts them right starts there
-    const proj = projects.resolve(b.path) ?? (b.task === NOTES_FIX ? noteHomes(projects.names()).find((x) => x.path === b.path) : null);
+    if (b.task?.startsWith(OWN_TASK)) return json({ error: "A session that solves a problem starts with Fix it." }, 400); // POST /api/fix: told by the server, never by the page
+    const proj = projects.resolve(b.path);
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const path = proj.path;
     const mode = (b.mode ?? "new") as Mode;
