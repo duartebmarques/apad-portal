@@ -70,7 +70,7 @@ flow | artifact-retry | published | look send | 5 | Sends the copies that could 
 flow | update | updates | look download check swap | 15 | Gets a new version and puts it in place | server/update-core.ts | Getting a new version
 flow | runtime-keep | updates | look download check | 5 | Keeps the program APAD runs on ready for both systems | server/runtimes.ts | Keeping APAD's runtime ready
 flow | faults-collect | reports | look keep | 80 | Collects the problems the sessions noted | server/faults.ts | Collecting problems
-flow | reports-round | reports | search queue send | 15 | Looks after the reports that wait | server/reports.ts | Looking after waiting reports
+flow | reports-round | reports | search queue | 15 | Looks after the reports that wait | server/reports.ts | Looking after waiting reports
 wait | git | 120 | git | Git
 wait | github-cli | 30 | the GitHub command line program | GitHub's command line program
 wait | claude | 60 | Claude Code answering a question of APAD's | Claude Code

@@ -1,8 +1,8 @@
 // D123 Problem reports: the ONE table of what a report's row shows, what its preview shows and what a Send does
 // (SPEC D123 k). Pure: no I/O, no clock, no state of its own. server/reports.ts gathers the facts of a signature
 // (time already applied: "fresh" is decided by the caller) and carries out what these functions answer; the row
-// state, the preview, every Send (the user's, the outbox's, the automatic round's) and the round's choice of rows come
-// from here and nowhere else. tools/reports-send-test.ts enumerates every combination of the facts and checks the
+// state, the preview and every Send (the user's, at once or after it waited for GitHub) come from here and nowhere else.
+// Nobody but the user sends: there is no other asker (D123 l). tools/reports-send-test.ts enumerates every combination of the facts and checks the
 // invariants (what is posted is what was shown, no link path without the user, no stuck state, …).
 
 /** Why a row cannot be sent now, in the order checked; "none" = it can. "fixed" is never given by the caller: it is
@@ -23,7 +23,7 @@ export type Known = "none" | "open" | "closed" | "closed-released" | "withdrawn"
 /** The last thing this install did for the signature. */
 export type Did = "nothing" | "issue" | "comment" | "regression" | "private";
 export interface SigFacts {
-  mode: "off" | "ask" | "auto";
+  mode: "off" | "ask";
   confirmed: boolean;
   block: Block;
   security: boolean;
@@ -40,15 +40,15 @@ export interface SigFacts {
   own: boolean;
   /** this version is of a later day than the version `did` was done from */
   newer: boolean;
-  /** a link handed over and not yet found submitted, or an outbox entry */
+  /** a link handed over and not yet found submitted, or the user's Send that waits for GitHub */
   pending: "none" | "opened" | "queued";
   /** D123 h: what the newest release's notes say of the signature */
   listed: Listed;
   /** D123 l: the user asked for this very report: it needs no repeat, may go while reports are off (that one Send, nothing
-   *  switched on, queued or confirmed), and is never sent without the user */
+   *  switched on, queued or confirmed) */
   asked: boolean;
-  /** the user turned reports on under a text that says nothing of this kind of problem (reports.ts CONSENT_TEXT): it goes
-   *  neither by itself nor from a queue, and reports.ts gives no ticket and refuses every Send before the new text is agreed to */
+  /** the user turned reports on under a text that says nothing of this kind of problem (reports.ts CONSENT_TEXT): it does
+   *  not go from a queue, and reports.ts gives no ticket and refuses every Send before the new text is agreed to */
   untold?: boolean;
 }
 /** The facts as the table judges them: the user's "don't send" applies only to what is not sent yet, so a row already
@@ -63,14 +63,15 @@ const eff = (f1: SigFacts): SigFacts => {
   const f = f0.block === "dismissed" && (done(f0) || f0.listed === "ahead") ? { ...f0, block: "none" as const } : f0;
   return f.listed === "ahead" && f.block !== "suppressed" && f.block !== "dismissed" && f.block !== "fixed" ? { ...f, block: "fixed" } : f;
 };
-export type Asker = "user" | "outbox-user" | "auto" | "outbox-auto";
+/** The user's press on the report shown, or that same yes tried again after it waited for GitHub. */
+export type Asker = "user" | "outbox-user";
 export type Path = "api" | "link";
 export type Kind = "report" | "comment" | "regression";
 /** What the preview shows: the text a Send would post or put in GitHub's form, or "existing" (an open issue to
  *  open, no text), or "none" (nothing would be sent). */
 export type Show = Kind | "existing" | "none";
 export type RowState = "local" | "waiting" | "ready" | "held" | "privacy" | "signin" | "opened" | "queued" | "sent" | "commented" | "private" | "fix-coming" | "fixed" | "suppressed" | "dismissed";
-export type Why = "local" | "untold" | "off" | "unconfirmed" | "dismissed" | "suppressed" | "fixed" | "privacy" | "notReady" | "paused" | "security" | "notEligible" | "needsUser" | "asked";
+export type Why = "local" | "untold" | "off" | "unconfirmed" | "dismissed" | "suppressed" | "fixed" | "privacy" | "notReady" | "paused" | "notEligible" | "needsUser";
 export type Act =
   | { do: "refuse"; why: Why; state?: RowState }
   | { do: "hold" } | { do: "verify" } | { do: "queue" } | { do: "search" }
@@ -80,7 +81,6 @@ export type Act =
   | { do: "open-form"; private: boolean } | { do: "open-issue"; lastSeen: boolean }
   | { do: "nothing" };
 
-const user = (a: Asker) => a === "user" || a === "outbox-user";
 /** Already done from this version: nothing more is sent for the signature (one report per version). */
 const final = (f: SigFacts) => (f.did === "issue" || f.did === "comment" || f.did === "regression") && !f.newer;
 /** What this install did for a signature, from its records (oldest first): the last record that is not on an issue
@@ -154,9 +154,6 @@ export function relook(f0: SigFacts): boolean {
   if (f.mode === "off" || !f.confirmed || f.backoff || f.security || f.fresh || f.known === "none") return false;
   return f.block === "suppressed" || (f.block === "none" && f.pending === "none" && final(f));
 }
-/** May the automatic round send this row? Only a ready one, with a usable sign-in (the round never takes the link
- *  path), never a security fault. */
-export const roundSends = (f: SigFacts) => f.mode === "auto" && f.confirmed && f.signin === "usable" && !f.security && !f.asked && !f.untold && eff(f).block === "none" && rowState(f) === "ready";
 /** Does this step of the user's Send confirm (the first confirmation)? Only one that posts, opens a form or an issue
  *  the user was shown, or queues it to go later; never a refusal, a hold or nothing, and never the one report that goes
  *  while reports are off. */
@@ -174,14 +171,11 @@ export function canSend(f: SigFacts, prefer: "link" | null = null): boolean {
 export function sendStep(f0: SigFacts, asker: Asker, prefer: "link" | null, searched: boolean, shown: Show | null = null): Act {
   const f = eff(f0);
   if (f.mode === "off" && !(f.asked && asker === "user")) return { do: "refuse", why: "off" };
-  if (!user(asker) && f.mode !== "auto") return { do: "refuse", why: "off" };
   if (!f.confirmed && !(asker === "user" && shown !== null && shown !== "none")) return { do: "refuse", why: "unconfirmed" };
   if (f.block === "suppressed" && searched) return { do: "nothing" }; // this Send's search found it closed as not APAD's
   if (f.block !== "none") return { do: "refuse", why: f.block === "waiting" ? "notReady" : f.block, state: rowState(f) };
   if (asker === "user" && shown === "none") return { do: "nothing" }; // nothing was shown: nothing is handed over, queued or asked
-  if (f.asked && !user(asker)) return { do: "refuse", why: "asked", state: rowState(f) };
   if (f.untold && asker !== "user") return { do: "refuse", why: "untold", state: rowState(f) };
-  if (f.security && !user(asker)) return { do: "refuse", why: "security" };
   const path = pathOf(f, prefer);
   if (path === "link" && asker !== "user") return { do: "refuse", why: "needsUser", state: "signin" }; // the form needs the user there; nothing is checked first
   if (f.eligible === "no") return { do: "refuse", why: "notEligible" };

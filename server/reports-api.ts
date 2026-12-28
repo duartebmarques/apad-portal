@@ -20,8 +20,6 @@ export const NOT_THE_PAGE: Partial<Record<Peer, string>> = {
 const GUARDED = ["/api/reports/ask", "/api/reports/ticket", "/api/reports/send", "/api/reports/mode", "/api/reports/consent", "/api/reports/request"];
 export interface ReportsPage {
   reporter: Reporter; requests: Requests;
-  /** an automatic round soon */
-  kick: () => void;
   body: (req: Request) => Promise<any>;
   json: (o: unknown, status?: number) => Response;
   /** whose program is behind this request */
@@ -34,8 +32,8 @@ export async function reportsApi(req: Request, url: URL, o: ReportsPage): Promis
   if (p === "/api/reports" && req.method === "GET") { const waiting = o.requests.view(); return json({ ...(await reporter.list()), requests: waiting, hints: o.requests.hints() }); }
   if (p === "/api/reports/preview" && req.method === "GET") { const r = reporter.preview(url.searchParams.get("sig") ?? "", url.searchParams.get("path") ?? undefined); /* S1: the path Send will take */ return r.ok ? json(r.preview) : no(r); }
   if (p === "/api/reports/choices" && req.method === "GET") return json(reporter.choices());
-  if (p === "/api/reports/mode" && post) { const b = await o.body(req), r = reporter.setMode(b?.mode, b?.consent); if (r.ok && r.mode !== "off") o.kick(); return r.ok ? json(r) : no({ status: 400, error: r.error }); }
-  if (p === "/api/reports/consent" && post) { const b = await o.body(req), r = reporter.agree(b?.text, b?.not); if (r.ok) o.kick(); return r.ok ? json({ ok: true }) : no(r); }
+  if (p === "/api/reports/mode" && post) { const b = await o.body(req), r = reporter.setMode(b?.mode, b?.consent); return r.ok ? json(r) : no({ status: 400, error: r.error }); }
+  if (p === "/api/reports/consent" && post) { const b = await o.body(req), r = reporter.agree(b?.text, b?.not); return r.ok ? json({ ok: true }) : no(r); }
   if (p === "/api/reports/ask" && post) { const b = await o.body(req);
     if (b?.sig !== undefined && ["part", "what", "flow"].some((k) => b[k] !== undefined)) return json({ error: "sig: a problem in the list, or part and what for one that is not there, not both" }, 400);
     const r = b?.sig === undefined && b?.part !== undefined ? reporter.askNew(b.part, b.what, b.flow) : reporter.ask(b?.sig); return r.ok ? json({ sig: r.sig }) : no(r); }
