@@ -60,3 +60,4 @@ Done-when:
 - Answer: kept, the promise stands directly under the title where a page has several blocks, as the judge asked (frontend).
 - Answer: kept, what a press did stays one text whose second line is folded; two fields when that part is next touched (frontend).
 - the short Windows 10 check: the stand-in of the notes' suites did not run a hook that has `args`, so its session ended at once and the page had none to open; a link to an empty folder names nothing for git on Windows, so the check has a file in it; the check of the private copies held older words of the first message (on every system). All three were the checks' fault. `ui-check-fix` (each part), `-notes`, `-backup` pass on Windows 10.
+- released in v1.8.0 (c492895): the selftest, code-review (PASS), the hosted checks on the branch and on main, the short Windows 10 check, the download against its checksums.
