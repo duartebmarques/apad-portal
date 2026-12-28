@@ -330,28 +330,42 @@ async function autoUpdateNow(st: PlaybookState, busy: boolean): Promise<{ update
   return { updated: (await git(st.path, "log", "-1", "--format=%h %s")).out.trim() || "the newest version" };
 }
 
+/** `sync`: the Playbook sync puts it right: it is told of the unfinished step, the clash and the work set aside (playbookLeft) */
+type Combined = { ok: true; to: string } | { ok: false; why: string; sync?: true };
+const ASIDE = "APAD: before bringing in newer versions", MID = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"];
+/** What an earlier step left in the playbook: git in the middle of something, or uncommitted work that APAD set aside and could not bring back. */
+export async function playbookLeft(pb = playbookDir()): Promise<{ mid: boolean; aside: boolean }> {
+  const G = async (...a: string[]) => (await sh(["git", "-C", pb, ...a], { timeout: limit(10000), env: { LC_ALL: "C" } })).out.trim(), gd = await G("rev-parse", "--absolute-git-dir"); // APAD's own repository, as in combine
+  return { mid: !!gd && MID.some((f) => existsSync(join(gd, f))), aside: (await G("stash", "list")).includes(ASIDE) };
+}
+/** The same for the Playbook sync's first message. */
+export const leftWords = (l: { mid: boolean; aside: boolean }) => (l.mid ? " Git is in the middle of an unfinished step in the playbook (a rebase, merge or cherry-pick): look at it with git status first, tell the user what it is, and finish or end it with them before anything else." : "")
+  + (l.aside ? ` Uncommitted work from before is still set aside in git's stash ("${ASIDE}"), as it clashed: bring it back with the user, and drop nothing.` : "");
+/** Does the playbook hold what the Playbook sync has to put right with the user: lessons not saved, not shared or to be combined, or something left over? */
+export const needsSync = async (st: PlaybookState) => st.present && st.state !== "no-git" && (!!st.dirty || !!st.ahead || Object.values(await playbookLeft(st.path)).some(Boolean));
+
 /** D108 (a): the newer versions from GitHub, with the playbook's own local changes put back on top of them (rebase, never a
  *  merge commit). Before anything moves, the current commit (and, with `uncommitted`, the uncommitted work as a stash
  *  commit) is kept under refs/apad/backup/; a clash leaves everything exactly as it was. Commits whose changes GitHub
  *  already has are dropped (git drops a commit that becomes empty; a branch whose whole difference is gone goes back to
  *  GitHub's). No model, no network (it uses the last fetch). */
-export function combine(st: PlaybookState, uncommitted: boolean): Promise<{ ok: true; to: string } | { ok: false; why: string }> { return serial(() => combineNow(st, uncommitted)); }
-async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<{ ok: true; to: string } | { ok: false; why: string }> {
+export function combine(st: PlaybookState, uncommitted: boolean): Promise<Combined> { return serial(() => combineNow(st, uncommitted)); }
+async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<Combined> {
   const pb = st.path, G = (...a: string[]) => sh(["git", "-C", pb, ...a], { timeout: limit(180000), env: { GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true", LC_ALL: "C" } });
   if (!st.present || st.state === "no-git" || st.behind === null) return { ok: false, why: "the playbook has no GitHub version to combine with" };
   if (st.dirty && !uncommitted) return { ok: false, why: `the playbook has ${st.dirty} uncommitted change${st.dirty === 1 ? "" : "s"}` };
   if (st.identity === false) return { ok: false, why: "combining needs a name and e-mail for git (APAD menu → Check APAD → Set name + e-mail)" };
   const gd = (await G("rev-parse", "--absolute-git-dir")).out.trim();
-  if (!gd || ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"].some((f) => existsSync(join(gd, f)))) return { ok: false, why: "git is in the middle of another step in the playbook (a playbook session can finish it)" };
+  if (!gd || MID.some((f) => existsSync(join(gd, f)))) return { ok: false, why: "git is in the middle of another step in the playbook", sync: true };
   const head = (await G("rev-parse", "HEAD")).out.trim(), bk = backupName();
   if (!head || (await G("update-ref", bk, head, "")).code !== 0) return { ok: false, why: "git could not keep a copy of the current state, so nothing was changed" };
   let stashed = false;
   if (st.dirty) {
-    const s = await G("stash", "push", "--include-untracked", "--quiet", "-m", "APAD: before bringing in newer versions");
+    const s = await G("stash", "push", "--include-untracked", "--quiet", "-m", ASIDE);
     if (s.code !== 0) return { ok: false, why: `git could not set the uncommitted changes aside (${firstLine(s)}); nothing was changed` };
     stashed = true; const w = (await G("rev-parse", "stash@{0}")).out.trim(); if (w) await G("update-ref", `${bk}-work`, w);
   }
-  const KEPT = `your uncommitted work is kept in git's stash and in ${bk.replace("refs/", "")}-work; a playbook session can bring it back`;
+  const KEPT = `your uncommitted work is kept in git's stash and in ${bk.replace("refs/", "")}-work`;
   // the uncommitted work back: applied, and dropped from the stash only once it is fully back. A failed apply may have
   // written the stash's untracked files already; back to the commit from before, those copies removed (the stash still
   // holds them), and applied again there, where it fits as it did.
@@ -374,12 +388,12 @@ async function combineNow(st: PlaybookState, uncommitted: boolean): Promise<{ ok
   if (rb.code !== 0) {
     await G("rebase", "--abort");
     if ((await G("rev-parse", "HEAD")).out.trim() !== head) await G("reset", "--hard", "--quiet", head); // an abort that could not finish
-    if (stashed && !(await restore()) && (await G("stash", "list")).out.includes("APAD: before bringing in newer versions")) return { ok: false, why: `your local changes clash with the newer versions; ${KEPT}` };
-    return { ok: false, why: "your local changes clash with the newer versions (everything kept as it was; a playbook session can combine them with you)" };
+    if (stashed && !(await restore()) && (await G("stash", "list")).out.includes(ASIDE)) return { ok: false, why: `your local changes clash with the newer versions; ${KEPT}`, sync: true };
+    return { ok: false, why: "your local changes clash with the newer versions (everything kept as it was)", sync: true };
   }
   if (stashed && !(await restore())) {
-    const left = (await G("stash", "list")).out.includes("APAD: before bringing in newer versions");
-    return { ok: false, why: left ? `your uncommitted changes clash with the newer versions; ${KEPT}` : "your uncommitted changes clash with the newer versions (everything kept as it was; a playbook session can combine them with you)" };
+    const left = (await G("stash", "list")).out.includes(ASIDE);
+    return { ok: false, why: left ? `your uncommitted changes clash with the newer versions; ${KEPT}` : "your uncommitted changes clash with the newer versions (everything kept as it was)", sync: true };
   }
   if (!contained && !stashed && (await G("diff", "--quiet", "@{u}", "HEAD")).code === 0) await G("reset", "--keep", "--quiet", "@{u}");
   if (base) await G("update-ref", "-d", MOVED_BASE);

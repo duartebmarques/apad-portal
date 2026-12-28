@@ -164,7 +164,7 @@ const NUDGE_MS = 1000; // how long a reattach nudge keeps the terminal one colum
  *  A test names a file with the time instead, so that which end is quick depends on the test and not on the computer. */
 const quickMs = () => { const f = testSwitch("APAD_TEST_QUICK_FILE"); if (f) try { return Number(readFileSync(f, "utf8")); } catch {} return WIN ? 8000 : 4000; };
 export const SECRET_TASKS = new Set(["setup-token", "claude-login"]);
-export type Mode = "new" | "continue" | "resume" | "pick" | "helper" | "playbook" | "sync" | "task" | "apaddir" | "integrate";
+export type Mode = "new" | "continue" | "resume" | "pick" | "helper" | "playbook" | "sync" | "task" | "apaddir" | "integrate" | "fix";
 export type State = "live" | "ended" | "interrupted";
 export interface Meta {
   id: string; path: string; name?: string; label: string; argvOverride?: string[]; rawArgv?: string[]; taskId?: string;
@@ -309,7 +309,7 @@ export class Session {
     if (this.meta.mode === "helper") env.APAD_SESSION_KIND = "helper"; // config-cli then refuses --config
     // R15: no GitHub token reaches the integration helper, not even one inherited from the server's environment
     if (this.meta.integrate) for (const k of Object.keys(env)) if (/^(GH|GITHUB)(_ENTERPRISE)?_TOKEN$|^GIT_ASKPASS$|^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/i.test(k)) delete env[k];
-    if ((this.meta.mode === "helper" || this.meta.mode === "sync" || this.meta.integrate) && cfg.oauthToken && !cfg.apiKey) {
+    if ((["helper", "sync", "fix"].includes(this.meta.mode) || this.meta.integrate) && cfg.oauthToken && !cfg.apiKey) {
       const dir = cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(require("node:os").homedir(), ".claude");
       if (existsSync(join(dir, ".credentials.json"))) delete env.CLAUDE_CODE_OAUTH_TOKEN;
     }
@@ -536,13 +536,13 @@ export class Session {
   resumeWhy(): string | null {
     if (this.running || this.canResume()) return null;
     if (this.meta.mode === "task") return null; // QE-14: tasks are not conversations
-    if (this.meta.mode === "helper" || this.meta.mode === "sync") return "helper sessions are not resumed — start a new one instead";
+    if (["helper", "sync", "fix"].includes(this.meta.mode)) return "helper sessions are not resumed — start a new one instead";
     if (!this.meta.claudeSessionId) return "This conversation's id was never seen (no status update) — nothing to resume here; the project's page lists its past sessions under History"; // QG-10: same promise as Check APAD
     return "no conversation was recorded (no reply yet) — nothing to resume";
   }
 
   canResume() {
-    if (this.running || !this.meta.claudeSessionId || this.meta.mode === "helper" || this.meta.mode === "sync" || this.meta.mode === "task") return false; // just open a new one
+    if (this.running || !this.meta.claudeSessionId || ["helper", "sync", "fix", "task"].includes(this.meta.mode)) return false; // just open a new one
     if (this.mgr.caps && Object.keys(this.mgr.caps).length && this.mgr.caps.resume === false) return false; // QG-10: this Claude Code has no --resume
     // the stored path first, else where the login folder is NOW (an old folder's state/claude moved into
     // PERSONAL/state/claude keeps its conversations resumable; sessions.json is not rewritten)
@@ -763,7 +763,7 @@ export class SessionManager {
   /** Must this session carry the PERSONAL guard (start refused without it)? The helper, sync, playbook and APAD-folder
    *  sessions, and any session whose folder is, contains or lies inside an APAD folder. */
   guarded(meta: Meta): boolean {
-    if (["helper", "sync", "playbook", "apaddir"].includes(meta.mode) || meta.integrate) return true;
+    if (["helper", "sync", "playbook", "apaddir", "fix"].includes(meta.mode) || meta.integrate) return true;
     const p = real(meta.path) ?? meta.path;
     return this.denyDirs(meta.path).some((d) => { const r = real(d) ?? d; return key(p) === key(r) || inside(p, r) || inside(r, p); });
   }
@@ -992,7 +992,7 @@ export class SessionManager {
     if (m.reduced) throw Object.assign(new Error("this session already is the retry without APAD's extras — the next step is in APAD menu → Check APAD"), { status: 409 });
     const evidence = old.tailText().split(/\r?\n/).some((l) => ERROR_LINE.test(l) && APAD_OPTION.test(l)); // D123 G5: an error line of the first exit named one of APAD's options
     let s: Session;
-    if (m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || m.integrate) {
+    if (m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "fix" || m.mode === "apaddir" || m.integrate) {
       const meta: Meta = { ...m, id: crypto.randomUUID(), reduced: true, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false, claudeSessionId: crypto.randomUUID() };
       const argv = this.buildArgv(meta); // refused (409) before the old entry goes: these always need the PERSONAL guard
       void this.remove(id);
@@ -1013,7 +1013,7 @@ export class SessionManager {
   retryWithoutRc(id: string): Session | null {
     const old = this.sessions.get(id);
     if (!old || old.running) return null;
-    const m = old.meta, fresh = m.mode === "new" || m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "apaddir" || (m.integrate && !m.resumeId);
+    const m = old.meta, fresh = m.mode === "new" || m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "fix" || m.mode === "apaddir" || (m.integrate && !m.resumeId);
     const reached = old.reached();
     if (fresh && reached) return null; // Claude Code took the option and the message: its end has another cause, and Resume continues it
     const meta: Meta = { ...m, ...(reached ? this.later(m.extra) : {}), id: crypto.randomUUID(), noRc: true, retryOf: m.id, rc: undefined, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false,
@@ -1034,16 +1034,17 @@ export class SessionManager {
 
   /** Special session kinds (helper / playbook / sync): fixed folder outside normal confinement, at most
    *  one live per kind (a second call returns the live one), old entries of that kind replaced.
-   *  `argv` (after the command; "@SETTINGS" = the status-line injection) overrides the default. */
-  special(kind: Mode, path: string, name: string, argv: string[] | null, cols?: unknown, rows?: unknown): [Session, boolean] {
-    const live = [...this.sessions.values()].find((s) => s.meta.mode === kind && s.running);
+   *  `argv` (after the command; "@SETTINGS" = the status-line injection) overrides the default.
+   *  `fix`: what it solves (server/fixes.ts, which has looked for a running one): always a new one, its message first in `argv`. */
+  special(kind: Mode, path: string, name: string, argv: string[] | null, cols?: unknown, rows?: unknown, fix?: string): [Session, boolean] {
+    const same = (s: Session) => s.meta.mode === kind && (!fix || (s.meta.workTask === fix && !s.running)), live = [...this.sessions.values()].find((s) => same(s) && s.running);
     if (live) return [live, false];
     const meta: Meta = { id: crypto.randomUUID(), path, name, label: "", mode: kind, resumeId: null, extra: [],
-      claudeSessionId: crypto.randomUUID(), transcriptPath: null, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live" };
+      claudeSessionId: crypto.randomUUID(), transcriptPath: null, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", ...(fix ? { workTask: fix, say: argv![0] } : {}) };
     if (argv) meta.argvOverride = argv.map((a) => (a === "@SESSION_ID" ? meta.claudeSessionId! : a));
     else if (kind !== "helper") meta.argvOverride = ["@SETTINGS", "--session-id", meta.claudeSessionId!];
     const full = this.buildArgv(meta); // may refuse (409) — before the old entry of this kind goes
-    for (const s of [...this.sessions.values()]) if (s.meta.mode === kind) void this.remove(s.id);
+    for (const s of [...this.sessions.values()]) if (same(s)) void this.remove(s.id);
     const s = new Session(meta, this, CLAMP(cols, COLS[0], COLS[1], 120), CLAMP(rows, ROWS[0], ROWS[1], 32));
     s.spawn(full, this.cfg);
     this.sessions.set(meta.id, s);

@@ -1358,7 +1358,7 @@ async function m6() {
   await Bun.sleep(50);
   let info: any = {};
   await until(async () => !(!(info = await get("/api/playbook")).at)); // the first scan: up to 15 s (a slow Windows start needed over 1 s)
-  check("server: playbook scan cached (state, stale pointers, changed projects)", info.state?.state === "clean" && info.stale?.length === 1 && info.stale[0].project === "pB" && info.changed?.length === 3 && info.global?.length === 1, JSON.stringify({ st: info.state?.state, stale: info.stale?.length, ch: info.changed?.length, dirty: info.state?.dirty, now: g(pb, "status", "--porcelain") }));
+  check("server: playbook scan cached (state, stale pointers, changed projects)", info.state?.state === "clean" && info.stale?.length === 1 && info.stale[0].project === "pB" && info.changed?.length === 3 && info.global?.length === 1 && info.sync === false, JSON.stringify({ st: info.state?.state, stale: info.stale?.length, ch: info.changed?.length, dirty: info.state?.dirty, now: g(pb, "status", "--porcelain") }));
   check("server: another APAD's playbook = info data (pO + global), not stale (QH-02)", info.other?.length === 2 && info.other.some((o: any) => o.project === "pO" && o.target === pb2) && !info.stale?.some((x: any) => x.project === "pO"), JSON.stringify(info.other));
   const sy = await post("/api/playbook/sync", { cols: 100, rows: 30 });
   const sa = await argvOf(sy.j.session.id);
@@ -2664,7 +2664,7 @@ console.log("stand-in installer: claude placed");`);
     check("probe: a command that reaches nothing is missing, also when a Claude Code at a usual place does not answer in time, which is not offered; the same program as the configured command is slow", there.state === "missing" && there.path === null && !there.candidates.includes(at)
       && (there.candidates.length > 0 || (there.detail.startsWith("APAD is set to use `") && there.detail.includes(`which was not found. There is a Claude Code at ${at}, but it did not answer`))) && named.state === "hangs" && named.path === at, JSON.stringify([there.state, there.path, there.candidates, there.detail, named.state]));
   }
-  check("probe: broken Claude settings reported (never edited), missing login folder, Claude Code found off the server's PATH (R12)", /not valid JSON/.test(br.settingsIssue ?? "") && br.usable
+  check("probe: broken Claude settings reported (never edited), missing login folder, Claude Code found off the server's PATH (R12)", /not valid JSON/.test(br.settingsIssue ?? "") && br.settingsFix?.fix === "apad:claude-settings" && br.usable
     && /does not exist/.test(nd.configDirIssue ?? "") && !nd.usable && off.state === "missing" && off.candidates[0] === join(homeBin, CN) && /was found at/.test(off.detail), JSON.stringify([br.usable, br.state, br.signIn, nd.usable, off.state, off.candidates, off.detail]));
   if (!WINS) { // E2E-20: ending a session ends its own processes only — a program it merely launched (the browser that
     // `claude setup-token` opens via xdg-open; the launcher exits, so it is no longer a descendant) keeps running

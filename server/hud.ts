@@ -12,6 +12,8 @@ import { createHash } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { WIN } from "./os";
+import { parseClaude } from "./claudefiles";
+import { SETTINGS_FIX } from "./say";
 import { inside, key, real } from "./paths";
 import { limit, inTestRun } from "./testswitch";
 
@@ -21,7 +23,7 @@ export const HUD_MIN_CLAUDE = "2.1.260";
 export type HudState = "ok" | "adjust" | "install" | "blocked" | "wait";
 /** `installable` (QJ-10): the install action may run — state install, or the same situation held back only by the
  *  user's earlier Undo or a recent failure (Install / Try again). Every other state refuses it with `text`. */
-export interface HudProbe { state: HudState; reasons: string[]; text: string; changes: string[]; plan: string; cfgDir: string; undo: boolean; installedNote: boolean; runtime: string | null; installable: boolean }
+export interface HudProbe { state: HudState; reasons: string[]; text: string; changes: string[]; plan: string; cfgDir: string; undo: boolean; installedNote: boolean; runtime: string | null; installable: boolean; /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string }
 export interface HudCtx { cfgDir: string; apadDir: string; stateDir: string; claudeUsable: boolean; env?: Record<string, string | undefined> }
 
 const readJson = (f: string): any => JSON.parse(readFileSync(f, "utf8").replace(/^\uFEFF/, ""));
@@ -211,8 +213,8 @@ export function probeHud(c: HudCtx): HudProbe {
   }
   const sf = join(cfg, "settings.json");
   let settings: any = {};
-  if (existsSync(sf)) { try { settings = readJson(sf); } catch { settings = null; } }
-  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return out("blocked", "APAD cannot read Claude Code's settings file, so it did not set up Claude HUD. Nothing was changed.", ["settings-unreadable"]);
+  if (existsSync(sf)) { try { settings = parseClaude(readFileSync(sf)); } catch { settings = null; } }
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return { ...out("blocked", "APAD cannot read Claude Code's settings file, so it did not set up Claude HUD. Nothing was changed.", ["settings-unreadable"]), fix: SETTINGS_FIX };
   if (settings.disableAllHooks === true) return out("blocked", "Claude Code's setting disableAllHooks is on. It also switches every status line off, so Claude HUD cannot be shown. APAD does not change that setting.", ["hooks-off"]);
   if (!WIN && existsSync(cfg)) { try { accessSync(cfg, constants.W_OK); if (existsSync(sf)) accessSync(sf, constants.W_OK); } catch { return out("blocked", "APAD may not change Claude Code's settings on this computer (no permission), so Claude HUD cannot be set up.", ["no-rights"]); } }
   const rec = installRecord(cfg);

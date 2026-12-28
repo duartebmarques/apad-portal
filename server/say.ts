@@ -168,6 +168,19 @@ export const fixChecks = (w: ChecksFacts, busy: boolean) => { const hooks = w.mi
   w.missing.includes("selftest") ? `THE ALIAS selftest: the name is needed for APAD's self-test. Ask me under which other name the other program's command shall go on; once selftest is free, APAD sets its own by itself. If it stands in my settings for all projects, say so.` : "",
   fixRules(busy)].join(" ")); };
 
+/** The task of a session that mends Claude Code's own settings file; where none can, APAD sets it aside itself (server/claudefiles.ts). */
+export const SETTINGS_FIX = "apad:claude-settings";
+/** json = no valid JSON, or no object · read = it cannot be read. No name of an entry: where a quote is missing, a value looks like one */
+export interface SettingsFacts { file: string; what: "json" | "read"; system: string }
+export const fixSettings = (w: SettingsFacts) => sayText([
+  `Claude Code's own settings file is ${folderIn(w.file)} (in the path some signs may be missing). ${w.what === "json" ? "PROBLEM: it is not valid JSON" : "PROBLEM: it cannot be read"}, so Claude Code uses nothing of it and asks about it at every start. This session runs without it. Please put it right with me; no setting may be lost.`,
+  `IT CAN HOLD PASSWORDS AND KEYS, and what a tool shows is on the screen: never give the file or a copy to the read tool, never show, print or repeat a value of it, and never a message of a program that quotes its text. Look at it only through a command that hides values, such as sed -E 's/[A-Za-z0-9_+=-]{16,}/HIDDEN/g' with its name, first at the names of the entries and at the signs between them. Of anything that looks like a password or key say only the line.`,
+  w.what === "json" ? `FIND the fault with a command that prints only the line and column of the first one. Often it is a comma too many or missing, a missing quote or bracket, or a comment, which JSON does not know. The whole must be one object in curly brackets.`
+    : `FIND OUT WHY: a folder has its name, or my rights keep me out. This computer runs ${w.system}: look at the owner and the rights, also of the folder above. Is it mine, give only my own user back what is missing, and nobody else anything. Is it a folder: tell me what lies in it, and ask me before you move it. Does it take an administrator, change nothing and explain to me what is needed.`,
+  `HOW: (1) copy it byte for byte to a free name beside it, which only my user can read; (2) mend one place at a time by its line number, only signs: no name and no value changes. A comment comes out: tell me that it stood there; (3) look for the next fault until there is none. Ask me before an entry goes, when one stands there twice, and wherever it is not plain what was meant.`,
+  `At the end check that the file is valid, that it has every entry of the copy, and that its rights are as before. The copy stays until I say that it can go: tell me where it is. The settings count for sessions that start from then on. Touch no other file of that folder: my sign-in lies there.`,
+  fixRules(false)].join(" "));
+
 /** The task of a session that joins what was changed on two devices: all of a project's tasks and its list of plans in one. */
 export const TWO_FIX = "apad:two";
 /** `where`: the folder of the tasks and plans, from the project's folder or whole; `pairs`: the files below it, the one that keeps its name and the other versions beside it */
