@@ -481,10 +481,25 @@ export async function writeDigest(_state: string, runId: string, changed: Awaite
 }
 
 // ---------------- stamp (R11: TypeScript, no bash — the templates/README.md contract, byte for byte) ----------------
+const templateFiles = (tpl: string) => (readdirSync(tpl, { recursive: true }) as string[]).map(String).filter((f) => statSync(join(tpl, f)).isFile()).map((f) => f.split(sep).join("/"));
+export interface WrongKind { path: string; want: "folder" | "file" }
+/** Where the project has a file and the playbook needs a folder, or a folder named CLAUDE.md. `kind`: what lies there, as it is now unless told otherwise. */
+function wrongKinds(files: string[], dir: string, kind = (rel: string) => { try { return statSync(join(dir, ...rel.split("/"))).isDirectory() ? "dir" : "file"; } catch { return null; } }): WrongKind[] {
+  const dirs = new Set<string>(["agent", ...["tasks", "experiments", "ideas", "review"].map((d) => `agent/${d}`)]);
+  for (const f of files) { const parts = f.split("/"); for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/")); }
+  return [...[...dirs].sort().filter((rel) => kind(rel) === "file").map((path) => ({ path, want: "folder" as const })), ...(files.includes("CLAUDE.md") && kind("CLAUDE.md") === "dir" ? [{ path: "CLAUDE.md", want: "file" as const }] : [])];
+}
+/** The same for a project that is to be brought in: in the folder, and in its last commit, as with other changes waiting it is the commit that is set up. */
+export async function stampBlocked(pb: string, dir: string): Promise<WrongKind[]> {
+  let files: string[]; try { files = templateFiles(join(pb, "templates", "project")); } catch { return []; } const here = wrongKinds(files, dir);
+  const saved = existsSync(join(dir, ".git")) ? await git(dir, "ls-tree", "-r", "-t", "-z", "HEAD") : null, was = new Map((saved?.code === 0 ? saved.out.split("\0") : []).filter(Boolean).map((l) => { const [head, path] = l.split("\t"); return [path, head.includes(" tree ") ? "dir" : "file"] as const; }));
+  return [...here, ...wrongKinds(files, dir, (rel) => was.get(rel) ?? null).filter((x) => !here.some((h) => h.path === x.path))];
+}
+
 /** What the playbook's bin/new-project does, on every system: agent/{tasks,experiments,ideas,review}; every file
  *  of templates/project/ written where nothing exists yet, {{PLAYBOOK}} → the playbook's path, {{TODAY}} → the
  *  date; `git init` unless asked not to (with the guardrails unless `guard` says no: D134), already a repo, or git is not installed (then a plain folder). */
-export function stamp(pb: string, dir: string, withGit: boolean, adopt = false, guard = true): { ok: boolean; out: string; gitMissing?: boolean; linkOut?: string; wrongKind?: { path: string; want: "folder" | "file" }; failAt?: { path: string; code: string } } {
+export function stamp(pb: string, dir: string, withGit: boolean, adopt = false, guard = true): { ok: boolean; out: string; gitMissing?: boolean; linkOut?: string; wrongKind?: WrongKind; failAt?: { path: string; code: string } } {
   const tpl = join(pb, "templates", "project");
   if (!existsSync(tpl)) return { ok: false, out: `new-project: templates missing at ${tpl}` };
   if (adopt && !existsSync(dir)) return { ok: false, out: `new-project: --adopt needs an existing folder: ${dir}` };
@@ -492,8 +507,7 @@ export function stamp(pb: string, dir: string, withGit: boolean, adopt = false, 
   const fs = require("node:fs");
   const out: string[] = [];
   try {
-    const files = (fs.readdirSync(tpl, { recursive: true }) as string[]).map(String).filter((f) => fs.statSync(join(tpl, f)).isFile())
-      .map((f) => f.split(sep).join("/")).sort((a, b) => (Buffer.compare(Buffer.from(join(tpl, a)), Buffer.from(join(tpl, b))))); // = sort -z of full paths
+    const files = templateFiles(tpl).sort((a, b) => (Buffer.compare(Buffer.from(join(tpl, a)), Buffer.from(join(tpl, b))))); // = sort -z of full paths
     // contract step 10, before anything is written
     for (const rel of [...["tasks", "experiments", "ideas", "review"].map((d) => `agent/${d}`), ...files]) {
       const via = leavesFolder(dir, rel);
@@ -501,11 +515,8 @@ export function stamp(pb: string, dir: string, withGit: boolean, adopt = false, 
     }
     // QJ-08: a file where the stamp needs a folder (`agent`, `agent/tasks`, …), or a folder named CLAUDE.md: refused before
     // anything is written, with the path (the caller says it in plain words)
-    const kind = (rel: string) => { try { return fs.statSync(join(dir, ...rel.split("/"))).isDirectory() ? "dir" : "file"; } catch { return null; } };
-    const dirs = new Set<string>(["agent", ...["tasks", "experiments", "ideas", "review"].map((d) => `agent/${d}`)]);
-    for (const f of files) { const parts = f.split("/"); for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/")); }
-    for (const rel of [...dirs].sort()) if (kind(rel) === "file") return { ok: false, out: `new-project: ${rel} is a file where a folder is needed; nothing written`, wrongKind: { path: rel, want: "folder" } };
-    if (adopt && files.includes("CLAUDE.md") && kind("CLAUDE.md") === "dir") return { ok: false, out: "new-project: CLAUDE.md is a folder where a file is needed; nothing written", wrongKind: { path: "CLAUDE.md", want: "file" } };
+    const [wk] = wrongKinds(files, dir).filter((x) => adopt || x.want === "folder");
+    if (wk) return { ok: false, out: `new-project: ${wk.path} is a ${wk.want === "folder" ? "file where a folder" : "folder where a file"} is needed; nothing written`, wrongKind: wk };
     // contract step 7 (adopt; after APAD's own refusals above, which name the path in plain words): a project already set up goes to the playbook's bin/update-project, the one owner of the
     // block merge for it (it takes no choice: a line the user edited stays theirs); its output and exit code are the run's
     const upd = join(pb, "bin", "update-project");

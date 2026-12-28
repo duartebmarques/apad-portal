@@ -7,7 +7,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { killChild, pythonArgv, writeAtomic, run, WIN } from "./os";
 import { installPython } from "./python";
 import { nameProblem } from "./paths";
-import { stamp } from "./playbook";
+import { stamp, type WrongKind } from "./playbook";
 import { agentsAfterStamp, stampLines } from "./agents";
 import { redact } from "./redact";
 import { guardEnv, inFolder, literalPaths, refusal, repoGuard } from "./gitsafe";
@@ -170,7 +170,7 @@ export async function undoProtect(p: Protect): Promise<string> {
 }
 
 /** QJ-08: why the stamp failed, with the path and the next step, in plain words (never the raw error alone). */
-export function stampFailNote(r: { out: string; wrongKind?: { path: string; want: "folder" | "file" }; failAt?: { path: string; code: string } }): string {
+export function stampFailNote(r: { out: string; wrongKind?: WrongKind; failAt?: { path: string; code: string } }): string {
   const wk = r.wrongKind, fa = r.failAt;
   if (wk?.want === "folder") return `In this project "${wk.path}" is a file, but the playbook needs a folder with that name. APAD wrote none of the playbook files. Rename or move that file, then integrate again.`;
   if (wk?.want === "file") return `In this project "${wk.path}" is a folder, but the playbook needs a file with that name (Claude Code reads it). APAD wrote none of the playbook files. Rename or move that folder, then integrate again.`;
@@ -184,7 +184,7 @@ export function stampFailNote(r: { out: string; wrongKind?: { path: string; want
 /** The playbook's stamp in adopt mode, then one commit of only the stamped paths (no hooks run). A folder already set up
  *  with the playbook is handed to the rules update (D124, `updates`): its safe changes with backup and commit; the block
  *  merge has one owner, the playbook's bin/update-project. */
-export async function stampAdopt(pb: string, dir: string, isGit: boolean, updates?: ProjectUpdates): Promise<{ ok: boolean; out: string; committed: boolean; note: string }> {
+export async function stampAdopt(pb: string, dir: string, isGit: boolean, updates?: ProjectUpdates): Promise<{ ok: boolean; out: string; committed: boolean; note: string; wrongKind?: WrongKind }> {
   const was = await updates?.setUp(dir);
   if (was?.why) return { ok: false, out: "", committed: false, note: was.why };
   if (updates && was?.setUp) return rulesUpdate(updates, dir);
@@ -192,7 +192,7 @@ export async function stampAdopt(pb: string, dir: string, isGit: boolean, update
   const ag = r.ok ? agentsAfterStamp(dir, pb) : []; // D104: the role agents of the playbook the project now points at
   if (ag.length) r.out = [r.out, ...stampLines(ag)].filter(Boolean).join("\n");
   if (r.linkOut) return { ok: false, out: r.out, committed: false, note: `In this project "${r.linkOut}" is a link to a place outside the project folder, so the playbook files would land outside the project. APAD wrote none of them. Replace the link with a real folder or file inside the project, then integrate again.` };
-  if (!r.ok) return { ok: false, out: r.out, committed: false, note: stampFailNote(r) };
+  if (!r.ok) return { ok: false, out: r.out, committed: false, note: stampFailNote(r), ...(r.wrongKind ? { wrongKind: r.wrongKind } : {}) };
   if (!isGit) return { ok: true, out: r.out, committed: false, note: "" };
   const changed = /^(new |merge|update |add  )/m.test(r.out) || ag.length > 0; // update/add: bin/update-project wrote it (a project set up already)
   if (!changed) return { ok: true, out: r.out, committed: false, note: "" };
@@ -250,7 +250,7 @@ export interface Rec {
   /** it was set up with the playbook before it was added: judged by what a rules update can fix, no helper suggested */
   setUp?: boolean;
   steps: { clone?: { ok: boolean; message: string }; protect?: { ok: boolean; note: string; branch: string | null; worktree?: boolean };
-    stamp?: { ok: boolean; out: string; committed: boolean; note: string }; check?: { line: string | null; why?: string; at: string; ok: boolean } };
+    stamp?: { ok: boolean; out: string; committed: boolean; note: string; /** a file and a folder of the same name stand in the way */ wrongKind?: WrongKind }; check?: { line: string | null; why?: string; at: string; ok: boolean } };
   error?: string;
 }
 export const recDir = (state: string) => join(state, "integrations");

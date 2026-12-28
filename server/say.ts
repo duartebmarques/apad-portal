@@ -168,6 +168,25 @@ export const fixChecks = (w: ChecksFacts, busy: boolean) => { const hooks = w.mi
   w.missing.includes("selftest") ? `THE ALIAS selftest: the name is needed for APAD's self-test. Ask me under which other name the other program's command shall go on; once selftest is free, APAD sets its own by itself. If it stands in my settings for all projects, say so.` : "",
   fixRules(busy)].join(" ")); };
 
+/** The task of a session that makes room for the playbook's files in a project that is to be brought in: only one the user trusts, as an ordinary session has none of the guards another needs. */
+export const STAMP_FIX = "apad:stamp";
+/** `want`: what the playbook needs under this name */
+export interface StampFacts { wrong: { path: string; want: "folder" | "file" }[] }
+export function fixStamp(w: StampFacts, busy: boolean): string {
+  const files: Named = { all: w.wrong.filter((x) => x.want === "folder").map((x) => fromProject(x.path)), n: 1 }, folders: Named = { all: w.wrong.filter((x) => x.want === "file").map((x) => fromProject(x.path)), n: 1 }, some = [files, folders].filter((x) => x.all.length);
+  const text = () => sayText([
+    `This project is to be set up with the playbook, the shared rules for sessions, but APAD could not begin, and wrote nothing, because names are taken.`,
+    files.all.length ? `PROBLEM: These are files, and the playbook needs a folder under each name: ${named(files)}.` : "",
+    folders.all.length ? `PROBLEM: This is a folder, and the playbook needs a file under its name: ${named(folders)}.` : "",
+    `First only look: what it is, what lies in it, and what uses it: other files, scripts, settings and the project's build that name it. Tell me in plain words, propose a new name, and ask me for it. Move and change nothing before I answer.`,
+    `THEN: give it the new name whole, with everything in it, in the way that keeps its history (git mv, if git knows it), correct what refers to it, and run the project's own test or build if there is one. Never delete it, and never overwrite something that has the new name.`,
+    `If the project has a git history, APAD sets up what is committed: show me the changes, and after my yes save only these files as one commit on the branch where the folder is now. Leave other changes of mine as they are, and push nothing.`,
+    `Do not make the playbook's folders and files yourself: tell me at the end that I can add the project once more in APAD.`,
+    fixRules(busy),
+  ].join(" "));
+  grow(some, text); return text();
+}
+
 /** The task of a session that mends Claude Code's own settings file; where none can, APAD sets it aside itself (server/claudefiles.ts). */
 export const SETTINGS_FIX = "apad:claude-settings";
 /** json = no valid JSON, or no object · read = it cannot be read. No name of an entry: where a quote is missing, a value looks like one */

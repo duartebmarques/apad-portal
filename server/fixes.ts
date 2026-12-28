@@ -2,7 +2,7 @@
 // words them for a session and starts it, or shows the one that is at it already. The page sends only the kind and the folder, never the
 // words. A state that names a problem carries `fix`: the id of its kind, which is also what its session is told by (`workTask`). The
 // problem is gone when the module that found it finds nothing more, never because a session says so.
-import { BOARD_FIX, CHECKS_FIX, fixBoard, fixChecks, fixFolder, fixGit, fixHistory, fixNotes, fixNotesOut, fixRulesFile, fixTest, fixTwo, GIT_FIX, HISTORY_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, RULES_FIX, SETTINGS_FIX, TEST_FIX, TWO_FIX, fixSettings, type BoardFacts, type ChecksFacts, type FolderFacts, type GitFacts, type HistoryFacts, type NotesOutFacts, type RulesFacts, type SettingsFacts, type TestFacts, type TwoFacts } from "./say";
+import { BOARD_FIX, CHECKS_FIX, fixBoard, fixChecks, fixFolder, fixGit, fixHistory, fixNotes, fixNotesOut, fixRulesFile, fixTest, fixTwo, GIT_FIX, HISTORY_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, RULES_FIX, SETTINGS_FIX, STAMP_FIX, TEST_FIX, TWO_FIX, fixSettings, fixStamp, type BoardFacts, type ChecksFacts, type FolderFacts, type GitFacts, type HistoryFacts, type NotesOutFacts, type RulesFacts, type SettingsFacts, type StampFacts, type TestFacts, type TwoFacts } from "./say";
 import type { NotesPortal } from "./notes-portal";
 import type { Session, SessionManager } from "./sessions";
 import { samePath } from "./paths";
@@ -30,7 +30,7 @@ export interface Kind<F = any> {
 }
 /** Where a kind gets its facts, and who looks anew after its session. */
 interface Source<F> { look: (path: string) => Promise<F | null>; after: (path: string) => void }
-export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved" | "leftOut" | "folder" | "lookAgain">; /** a project of the user's list */ project: (at: string) => Place | null; git: Source<GitFacts>; test: Source<TestFacts>; history: Source<HistoryFacts>; board: Source<BoardFacts>; two: Source<TwoFacts>; rules: Source<RulesFacts>; checks: Source<ChecksFacts>; claude: { work: () => string; look: () => Promise<SettingsFacts | null>; own: () => Promise<string | null>; after: () => void } }
+export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved" | "leftOut" | "folder" | "lookAgain">; /** a project of the user's list */ project: (at: string) => Place | null; git: Source<GitFacts>; test: Source<TestFacts>; history: Source<HistoryFacts>; board: Source<BoardFacts>; two: Source<TwoFacts>; rules: Source<RulesFacts>; checks: Source<ChecksFacts>; stamp: Source<StampFacts>; claude: { work: () => string; look: () => Promise<SettingsFacts | null>; own: () => Promise<string | null>; after: () => void } }
 type NotesFacts = NonNullable<Awaited<ReturnType<NotesPortal["problems"]>>>;
 /** A problem of a project. Nothing left: whoever still shows it looks anew too. */
 const ofProject = <F>(d: Parts, id: string, label: string, of: Source<F>, say: Kind<F>["say"]): Kind<F> => ({ id, label, say, place: (at) => (at === null ? null : d.project(at)),
@@ -46,6 +46,7 @@ export const kinds = (d: Parts): Kind[] => [
   ofProject(d, TWO_FIX, "Join what two devices changed", d.two, fixTwo),
   ofProject(d, RULES_FIX, "Fix the project's rules files", d.rules, fixRulesFile),
   ofProject(d, CHECKS_FIX, "Fix the safety checks", d.checks, fixChecks),
+  ofProject(d, STAMP_FIX, "Make room for the playbook", d.stamp, fixStamp),
   // without the user's own settings Claude Code does not stop at its question about them; and it asks before each step, as their file can hold keys
   { id: SETTINGS_FIX, label: "Fix Claude Code's settings", place: (at) => (at === null ? { path: d.claude.work(), name: "Fix Claude Code's settings" } : null), look: async () => { const f = await d.claude.look(); if (!f) d.claude.after(); return f; }, say: (f) => fixSettings(f),
     options: ["--setting-sources", "project,local", "--permission-mode", "default"], own: () => d.claude.own(), after: () => d.claude.after() } satisfies Kind<SettingsFacts>,

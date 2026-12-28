@@ -42,7 +42,7 @@ import { lookUp, mainOf, noteHomes } from "./place";
 import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
-import { BOARD_FIX, OWN_TASK, SAY_MAX, sayText } from "./say";
+import { BOARD_FIX, OWN_TASK, SAY_MAX, sayText, STAMP_FIX } from "./say";
 import { Fixes, kinds } from "./fixes";
 import { Instructions } from "./instructions";
 import { gitFacts } from "./gitfacts";
@@ -59,7 +59,7 @@ import { ProjectUpdates } from "./projectupdate";
 import { inTestRun, limit, testSwitch } from "./testswitch";
 import { collectFaultDir, FaultJournal, fromClient, fromError, fromInput, fromOutput, logFault, noteFault, places as faultPlaces, plainFault, reportVocab, RunMark, setFaultSink } from "./faults";
 import { Reporter } from "./reports";
-import { autoUpdate, combine, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, holdsOwnPointers, loadSync, managedProjects, playbookDir, playbookLeft, leftWords, needsSync, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
+import { autoUpdate, combine, claudeMdBlock, ensureLeakHooks, playbookMissingMsg, addBrain, applyDone, removeRunDir, autoDue, changedProjects, globalPointers, holdsOwnPointers, loadSync, managedProjects, playbookDir, playbookLeft, leftWords, needsSync, stampBlocked, playbookState, preferredPath, repoint, saveSync, scanPointers, writeDigest } from "./playbook";
 
 // ---- args / config / state ----
 const args = process.argv.slice(2);
@@ -493,6 +493,11 @@ async function boardFacts(path: string) {
   const lost = (await work.board(path, workWho(path))).notes.filter((n) => n.fix === BOARD_FIX).map((n) => (n.title ? `${n.title}: ${n.text}` : n.text));
   return lost.length ? { where: stateFolder(path), lost } : null;
 }
+/** What keeps a project that is being brought in from being set up; null = nothing, or it is none. One from somebody else gets no ordinary session: it would lack the guards. */
+async function stampFacts(path: string) {
+  const recs = pih.listRecs(STATE).filter((r) => samePath(r.workDir, path) || samePath(r.dir, path)); if (recs.some((r) => r.untrusted)) throw Object.assign(new Error("This project comes from someone else, so APAD opens no session in it for this. Rename or move the file or folder yourself, then add the project once more."), { status: 409 });
+  if (recs[0]?.state !== "failed" || !recs[0].steps.stamp?.wrongKind) return null; const wrong = await stampBlocked(PLAYBOOK, path); return wrong.length ? { wrong } : null;
+}
 /** Claude Code's own files as they are now, and who can put them right: a session, or only APAD (server/claudefiles.ts). */
 const claudeWrong = () => claudeTrouble(claudeDir(cfg), claudeJsonPath(cfg));
 const claudeKind = { work: () => ensureWork(sessions.work), look: async () => { const t = claudeWrong(); return t && { file: t.file, what: t.what, system: OS_NAME }; },
@@ -501,6 +506,7 @@ const fixes = new Fixes({ kinds: kinds({ notes, claude: claudeKind, project: (at
   git: { look: (path) => gitFacts(path, { check: (p) => gitc.check(p, { fetch: cfg.gitCheck, anew: true }), changes: (p) => gitc.changes(p), rules: (p) => pu.entry(p), rulesNow, undoHeld: (p) => pu.undoHeld(p), copy: (p) => backups.view(p) }), after: gitAgain },
   test: { look: testFacts, after: (path) => { gateAgain(path); broadcast({ type: "projects" }); } },
   checks: { look: checksFacts, after: gateAgain },
+  stamp: { look: stampFacts, after: () => broadcast({ type: "integrations" }) },
   rules: { look: rulesFacts, after: (path) => void rulesNow(path).catch((e) => console.error("apad: rules files:", (e as Error).message)) },
   history: { look: (path) => backups.inTheWay(path), after: copyAgain },
   board: { look: boardFacts, after: (path) => broadcast({ type: "work", path }) },
@@ -902,7 +908,8 @@ const checking = new Set<string>();
 async function integrationView(r: pih.Rec) {
   const h = helperOf(r.workDir), task = [...sessions.sessions.values()].find((s) => s.meta.mode === "task" && s.meta.taskId === intTask(r.id));
   if (r.state === "ready" && h && !h.running && h.meta.endedAt && (!r.steps.check || r.steps.check.at < h.meta.endedAt) && !checking.has(r.id)) await recheck(r);
-  return { ...r, task: task ? { id: task.id, running: task.running } : null, helper: h ? { id: h.id, running: h.running, canResume: h.canResume() } : null,
+  const room = projects.resolve(r.workDir) ? await stampFacts(r.workDir).catch(() => null) : null; // none for one from somebody else; `again`: the folder to add once more
+  return { ...r, ...(room ? { fix: STAMP_FIX } : {}), again: r.state === "failed" && r.steps.stamp?.wrongKind ? r.workDir : null, task: task ? { id: task.id, running: task.running } : null, helper: h ? { id: h.id, running: h.running, canResume: h.canResume() } : null,
     listed: !!projects.resolve(r.workDir), done: !!r.steps.check?.ok };
 }
 /** The check the record was judged by (D62 (i): a folder set up before it was added, by what an update can fix), run
