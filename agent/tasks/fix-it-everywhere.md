@@ -22,3 +22,4 @@ Done-when:
 - Answer: changed, steps 4 and 5 land together (backend).
 - Answer: kept as a safeguard, nothing more is built on the message with "Copy" (frontend).
 - Answer: changed, the server tells the page whether this Claude Code reports turns, and "Start again" waits for the first one (frontend); with step 7.
+- step 5 built: a project's git has its button in Project settings, in the note of the open session's menu, in the dialog of the rules files (also beside a refused save, update or undo) and on the page Rules, which leads to that dialog. `fixSpot` in `web/app.js` is what every place but private notes uses. Where several lines tell of one problem, the first has the button and the others point to it; "Get newer code" stands for the private copy too. `OWED` no longer holds `apad:git`. No library or outside API used. Not run: Windows, the whole selftest, the whole browser check, a real Claude Code.

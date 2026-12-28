@@ -573,7 +573,7 @@
       { label: (su && su.model) || "Model not known yet", sub: su && (su.ctxPct != null || cost) ? [su.ctxPct == null ? "" : `Context ${pct(su.ctxPct).replace("%", " %")} full`, cost].filter(Boolean).join(" · ") : "Context and cost come with the first answer", run: openUsageBox },
       ...(gsWaits ? [{ label: "Get started", sub: gsWaits, tone: "warn", run: () => { gsOpen = true; renderGetStarted(); } }] : []),
       ...(o.n ? [{ label: "Others at work", sub: othersWords(o), tone: strangers(o) ? "warn" : "", run: othersNote }] : []),
-      ...(g ? [{ label: "Git", sub: gitWords(g), tone: gitOdd(g) ? "warn" : "", run: () => actionTopnote(esc(g.text), gitActions(g)) }] : []),
+      ...(g ? [{ label: "Git", sub: gitWords(g), tone: gitOdd(g) ? "warn" : "", run: () => { fixFresh("note", g.path); gitNote(g); } }] : []),
       ...(rc ? [{ label: "Remote Control", sub: !rc.on ? "Off for this session" : rc.link ? "On: use it in the Claude app" : "Asked for, not connected yet", run: () => rcSay(rc) }] : []), ...(phone ? [] : [keys]) ] };
   }
   function rcSay(rc) {
@@ -588,13 +588,16 @@
   // D96: each project's git state (pushed by the server), the chip for the open session's project, the launch dialog's line
   const gitStates = new Map();
   const pkey = (p) => String(p || "").replace(/[\\/]+$/, "");
-  function setGit(g) { if (!g || !g.path) return; gitStates.set(pkey(g.path), g); renderParallel(); if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(g.path)) renderLaunchGit(g); }
+  function setGit(g) { if (!g || !g.path) return; gitStates.set(pkey(g.path), g); renderParallel(); if (actionNote && actionNote.git === pkey(g.path)) gitNote(g); if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(g.path)) renderLaunchGit(g); }
+  /** git's line as a note: with each news of that project it is said anew */
+  function gitNote(g) { actionTopnote(esc(g.text), gitActions(g)); actionNote.git = pkey(g.path); }
   function gitActions(g, after) {
-    const a = []; if (g.canUpdate) a.push({ label: "Get newer code", run: () => gitUpdate(g.path, false, after) });
+    const a = [], e = rulesOf(g.path); if (g.canUpdate) a.push({ label: "Get newer code", run: () => gitUpdate(g.path, false, after) });
+    const fix = fixSpot("note", g.path, g.fix || (g.state === "unknown" && e && e.fix)); if (fix) a.push({ el: () => fixSpot("note", g.path, fix._fix.kind) }); // where git cannot read the folder at all, only the rules files' check says why
     a.push({ label: "Check again", quiet: true, run: () => gitRecheck(g.path) }); return a;
   }
   async function gitRecheck(path) { // the fresh answer arrives as a `git` event (the bar and its menu change)
-    try { const r = await api("/api/git?force=1&path=" + encodeURIComponent(path)); if (r.git) setGit(r.git); actionTopnote(r.checking ? "Asking the project's server again… the session's menu (its dots) shows the answer." : esc(r.git ? r.git.text : ""), r.git && !r.checking ? gitActions(r.git) : []); }
+    try { const r = await api("/api/git?force=1&path=" + encodeURIComponent(path)); if (r.git) setGit(r.git); if (r.git && !r.checking) gitNote(r.git); else actionTopnote(r.checking ? "Asking the project's server again… the session's menu (its dots) shows the answer." : "", []); }
     catch (e) { if (e.message !== "unauthorized") actionTopnote(esc(e.message)); } }
   async function gitUpdate(path, confirm = false, after) {
     try {
@@ -603,18 +606,31 @@
     } catch (e) {
       if (e.message === "unauthorized") return;
       if (e.body && e.body.confirm) { actionTopnote(esc(e.body.confirm), [{ label: "Get newer code anyway", run: () => gitUpdate(path, true, after) }, { label: "Not now", quiet: true, run: () => {} }]); return; }
-      if (e.body && e.body.git) setGit(e.body.git);
-      actionTopnote(esc(e.message), []);
+      const g = e.body && e.body.git; if (g) setGit(g);
+      actionTopnote(esc(e.message), g && g.fix ? gitActions(g) : []);
     }
   }
   const ONLY_HERE = "This project's history is only on this computer (no git server is set up for it)."; let launchGitView = null, onlyHere = false;
-  function renderLaunchGit(g) {
+  function renderLaunchGit(g) { keepFocus($("launch"), () => { drawLaunchGit(g); launchFixes(); }); }
+  /** Project settings: the button of each line that names a problem (its `.fix-at`). Where several lines tell of the same one, the first has it, and the others say so */
+  function launchFixes() {
+    const p = launchProject; let git = ""; // what stands above for the project's git: "fix" or "update"
+    if (!p) return; const of = { "launch-gitstate": launchGitView, "launch-copy": launchCopy, "launch-rules": rulesOf(p.path) };
+    for (const [id, v] of Object.entries(of)) {
+      const at = $(id).querySelector(".fix-at"), on = at && !$(id).hidden && v && pkey(v.path) === pkey(p.path); if (!at) continue; at.replaceChildren(); if (!on) continue;
+      const kind = v.claude ? "" : v.fix, there = kind === GIT_FIX && (git === "fix" || (git && id === "launch-copy")), spot = there ? nEl("small", "", "The button above is for this too.") : fixSpot(id, p.path, kind);
+      if (spot) at.append(spot); if (v.canUpdate) git = "update"; else if (kind === GIT_FIX) git = "fix"; // newer code brought here ends the copy's wait as well
+    }
+  }
+  const fixAt = () => nEl("div", "fix-at");
+  function drawLaunchGit(g) {
     const el = $("launch-gitstate");
     if (!g || !g.text || g.state === "not-git") { el.hidden = true; return; }
     // the line of the private copy below says already that the project is only here
     launchGitView = g; const text = onlyHere ? g.text.replace(ONLY_HERE, "").trim() : g.text; el.hidden = !text;
     el.replaceChildren(); const t = document.createElement("span"); t.textContent = "Git: " + text; el.append(t);
     if (g.canUpdate) el.append(" ", btn("banner-act", "Get newer code", "Downloads the newer version of this project's code from its server into this folder. It is offered only when nothing here is unsaved in git, so nothing of yours is touched.", () => gitUpdate(g.path, false, (ng) => { if (ng) renderLaunchGit(ng); })));
+    el.append(fixAt());
   }
   // D132: the project's private copy on GitHub, kept by APAD itself: one line, and a button only where the user decides.
   // What needs the user stands in words in the project's row too
@@ -690,7 +706,9 @@
   // the one GitHub sign-in; without the GitHub tools: getting them (Windows), else the page with the other way
   /** `as`: the account to sign in as, where it is to be a certain one */
   async function goGitHub(as) { if (!info.ghCli && !tasks.length) await loadTasks(); if (info.ghCli) confirmTask("gh-login", typeof as === "string" ? as : ""); else if (tasks.some((t) => t.id === "install-gh")) confirmTask("install-gh"); else openMenu("signin"); }
-  function renderCopy(c) {
+  let launchCopy = null;
+  function renderCopy(c) { keepFocus($("launch"), () => { launchCopy = c; drawCopy(c); launchFixes(); }); }
+  function drawCopy(c) {
     const el = $("launch-copy"); el.hidden = !c; el.replaceChildren(); if (!c) { onlyHere = false; return; }
     const last = c.at ? `, last copy ${clock(c.at, DAY)}` : "";
     const word = { ok: `up to date, branch ${c.branch} (${clock(c.at)}).`, working: c.url ? "new commits are being sent." : "being made.", stopped: `stopped for this project${last}.`, off: `switched off${last}.` }[c.state] || (c.needs || c.signin ? "waits for you." : "waits, APAD tries again by itself.");
@@ -706,7 +724,7 @@
     if (c.state === "off") acts.append(" ", btn("banner-act quiet", c.at ? "Switch on again…" : "Keep a private copy…", "Says first what is made on GitHub; it counts for all your projects", async () => { const p = launchProject; if (await safeLater(["backup"]) && launchProject === p) loadCopy(p); }));
     if (c.state === "stopped") acts.append(" ", btn("banner-act quiet", "Start again", "APAD keeps the private copy current again", act({ do: "start" })));
     else if (c.state !== "off") acts.append(" ", btn("banner-act quiet", "Stop", "No more is sent from this project; what is on GitHub stays there", act({ do: "stop" })));
-    if (acts.children.length) el.append(" ", acts);
+    el.append(fixAt()); if (acts.children.length) el.append(" ", acts);
     if (copyShow) { copyShow = false; el.scrollIntoView({ block: "center" }); }
   }
   // a button that hands the problem to Claude: a new session in the dialog's project, with these words as its first message
@@ -1151,7 +1169,7 @@
     const ends = list.map((s) => `${s.id} ${s.running} ${s.turn && s.turn.s === "done" ? s.turn.at : ""}`).join(); // a session started or ended, or a turn did
     const moved = endsSeen !== null && endsSeen !== ends; if (moved) lookAgain(); endsSeen = ends;
     if (actionNote && actionNote.of && list.some((s) => s.id === actionNote.of && (s.turn || !s.running))) dropSay();
-    const had = !!current && lastSessions.some((s) => s.id === current.id); const fixers = nFixers(); lastSessions = list; if (notes && fixers !== nFixers()) nDraw(); if (info.update) renderUpdateNote(); // how many the restart paused
+    const had = !!current && lastSessions.some((s) => s.id === current.id); const fixers = nFixers(); lastSessions = list; if (fixers !== nFixers()) { if (notes) nDraw(); drawFixes(); } if (info.update) renderUpdateNote(); // how many the restart paused
     // R10: a finished "Update APAD" task → offer the restart right away
     const upd = list.find((s) => s.taskId === "update" && s.state === "ended" && s.exitCode === 0 && (!info.startedAt || s.endedAt > info.startedAt)); // QE-10: not after the restart
     for (const s of list) if (s.mode === "task" && !s.running && !seenEnded.has(s.id)) {
@@ -1769,7 +1787,7 @@
   // ---- Project settings: where its files are, git, its copies and rules, and a session started with options ----
   let launchProject = null;
   async function openLaunch(p) {
-    launchProject = p;
+    launchProject = p; for (const id of ["launch-gitstate", "launch-copy", "launch-gate", "launch-rules"]) fixFresh(id, p.path);
     $("launch-name").textContent = p.name;
     const rootName = p.root ? String(p.root).replace(/[\\/]+$/, "").split(/[\\/]/).pop() : ""; // D76: no full path on screen (it is in the tooltip)
     $("launch-path").textContent = `${rootName ? `In ${rootName}` : "Project"}${p.git && p.git.branch ? ` · branch ${p.git.branch}` : ""}`; $("launch-path").title = p.path; $("launch-adv").open = false;
@@ -1835,11 +1853,11 @@
   let actionNote = null;
   const actionNoteButtons = () => [...actionNote.actions.map((a) => ({ ...a, run: () => { actionNote = null; a.run(); } })), { label: "Hide", quiet: true, run: () => { actionNote = null; setInfo(info); } }];
   function actionTopnote(html, actions) { actionNote = { html, actions: actions || [] }; topnote(html, actionNoteButtons()); }
-  function topnote(html, actions, kind, head) { note($("topnote"), html, actions, kind, head); }
+  function topnote(html, actions, kind, head) { keepFocus($("topnote"), () => note($("topnote"), html, actions, kind, head)); }
   function note(n, html, actions, kind, head) { // kind: "bad" (it failed) or "warn" (the person is needed) sets the ground, `head` says what it is (D3a)
     if (!html) { n.hidden = true; n.replaceChildren(); placeNotes(); return; }
     n.innerHTML = `${head ? `<b class="un-h">${esc(head)}</b> ` : ""}<span>${html}</span>`; n.className = kind ? "n-" + kind : "";
-    for (const a of actions || []) n.append(btn("banner-act" + (a.quiet ? " quiet" : ""), esc(a.label), a.label, a.run));
+    for (const a of actions || []) n.append(a.el ? a.el() : btn("banner-act" + (a.quiet ? " quiet" : ""), esc(a.label), a.label, a.run));
     n.hidden = false;
     placeNotes();
   }
@@ -2236,8 +2254,8 @@
   };
   // the chip of a failure says which step failed: the check, or an update
   const updFailed = (e) => e.state === "error" && e.cause === "update";
-  // a wait that ends by itself only when an update follows by itself (not held after an Undo, automatic updating on)
-  const byItself = (e) => rulesAuto && !e.held;
+  // a wait that ends by itself only when an update follows by itself (not held after an Undo, no problem that Fix it solves, automatic updating on)
+  const byItself = (e) => rulesAuto && !e.held && !e.fix;
   const lineOf = (c, es) => (c === "waiting" && !es.every(byItself) ? "Waiting" : CAT[c].line);
   const WAIT_FOR = { git: "a merge or rebase is in progress", turn: "a session is in the middle of a turn", lock: "another update is running", identity: "git has no name and e-mail yet", stopped: "an update that was cut off is being put right", history: "git is in use by another program" };
   const chipOf = (e) => (updFailed(e) ? "update failed" : CAT[rulesCat(e)].chip);
@@ -2325,7 +2343,8 @@
 
   // the project dialog: one line on its rules files (one state), Check now, the way into the one dialog; the last
   // update on a line of its own, as history
-  function renderLaunchRules(p) {
+  function renderLaunchRules(p) { keepFocus($("launch"), () => { drawLaunchRules(p); launchFixes(); }); }
+  function drawLaunchRules(p) {
     const el = $("launch-rules"), e = rulesOf(p.path);
     $("launch-integrate-wrap").hidden = !!e; // set up already: the integration is for a first set-up only
     if (!e) { el.hidden = true; return; }
@@ -2349,7 +2368,7 @@
       const a = rulesAction(e); if (a) row.append(btn("lr-go", a.label, a.title, a.run));
       if (c !== "updating") row.append(check("Check now"));
     }
-    el.append(t);
+    el.append(t, fixAt());
     if (row.children.length) { row.append(word); el.append(row); }
     const l = e.last;
     if (l && (l.files || []).length && Date.now() - new Date(l.at).getTime() < 7 * RULES_DAY) {
@@ -2384,9 +2403,10 @@
   const LINE_DOES = { "playbook-defaults": "This line makes sessions here load the rules.", "playbook-state": "This line tells sessions that agent/ is the project's memory and that agent/RULES.md holds its own rules.",
     "playbook-missing": "This line tells sessions what to do when the folder with the rules cannot be found." };
   const lineDoes = (i) => LINE_DOES[String(i.id).split("#")[1]] || (i.path === ".claude/settings.local.json" ? "This file holds the project's own Claude Code settings." : "This line is one of the few APAD keeps in your instructions file.");
-  function rulesOneFail(text, label, run, extra) {
+  /** `fix`: the button that has the cause solved (fixSpot) */
+  function rulesOneFail(text, label, run, extra, fix) {
     $("rules-err").textContent = text; $("rules-fail").hidden = false;
-    for (const b of $("rules-fail").querySelectorAll("button")) b.remove();
+    for (const b of $("rules-fail").querySelectorAll(".fix-part, button")) b.remove(); if (fix) $("rules-fail").append(fix);
     if (extra) $("rules-fail").append(btn("", extra.label, extra.title, extra.run));
     else if (label) $("rules-fail").append(btn("", label, label, run));
   }
@@ -2406,6 +2426,8 @@
   }
   // The dialog as it was when a request began: an answer is shown only in that one, still open (`gone`: closed, or on
   // another project meanwhile; then the answer is on the project's row).
+  /** a refused step's own problem: the project's state names it only sometimes. Solved, the button goes and Try again is the next step */
+  const fixRefused = (path, x) => { fixFresh("rules", path); return fixSpot("rules", path, x.body && x.body.fix, true); };
   const goneFrom = (view) => () => rulesView !== view || !$("rules").open;
   // answers true when the dialog is still on this project when its plan (or why there is none) is shown
   async function openRules(path, mode = "plan") {
@@ -2414,7 +2436,7 @@
     $("rules-go").disabled = $("rules-check").disabled = false; // another project's step may still run
     $("rules-fail").hidden = true; $("rules-result").hidden = true; $("rules-body").replaceChildren();
     rulesHead(e);
-    if (!$("rules").open) { if ($("launch").open) $("launch").close(); $("rules").showModal(); }
+    if (!$("rules").open) { fixFresh("rules", path); if ($("launch").open) $("launch").close(); $("rules").showModal(); }
     if (mode === "last") { rulesLast(e); return true; }
     const gone = goneFrom(rulesView);
     rulesButtons({ close: "Close" });
@@ -2463,6 +2485,7 @@
     rulesView.plan = r; rulesView.hash = e.hash || ""; rulesView.mode = "plan"; rulesView.state = stateKey(e);
     const body = $("rules-body"); body.replaceChildren(); $("rules-fail").hidden = true; $("rules-result").hidden = true;
     if (note) body.append(para("warn rules-again", note));
+    const fix = fixSpot("rules", e.path, e.fix); if (fix && c !== "error") body.append(fix);
     if (c === "unsaved") { // the one wait only the user ends: what Save my change does, then its button
       const pj = projOf(e.path), br = pj && pj.git && pj.git.branch, many = e.unsaved.length > 1;
       const box = document.createElement("section"); box.className = "rg rg-save";
@@ -2478,7 +2501,7 @@
       rulesButtons({ close: "Close", check: "Check now" }); return;
     }
     // a failure: its cause and what to do, the one action that fits, and Check now (the only thing that tries again)
-    if (c === "error") { rulesButtons({ close: "Close", check: "Check now" }); rulesOneFail(e.sentence || "APAD could not check this project's rules files.", "", null, rulesAction(e)); return; }
+    if (c === "error") { rulesButtons({ close: "Close", check: "Check now" }); rulesOneFail(e.sentence || "APAD could not check this project's rules files.", "", null, rulesAction(e), fix); return; }
     const G = r.groups || { change: [], kept: [], choice: [] };
     const choices = G.choice.filter((i) => i.action === "choice" && !i.dirty);
     if (G.change.length) {
@@ -2571,7 +2594,7 @@
     } catch (x) {
       if (x.message === "unauthorized" || gone()) return;
       if (x.body && x.body.changed && x.body.plan) rulesPlan(x.body.plan, "The rules files changed since this was shown, so nothing was written. Here is what would change now.");
-      else rulesOneFail(plainFail(x), "Try again", () => { $("rules-go").click(); });
+      else rulesOneFail(plainFail(x), "Try again", () => { $("rules-go").click(); }, null, fixRefused(path, x));
     } finally { view.busy = false; if (rulesView === view) { $("rules-go").disabled = false; if ($("rules-go").textContent === "Updating…") $("rules-go").textContent = "Update rules";
       // the pressed button rested or left: the focus stays in the dialog
       if ($("rules").open && !$("rules").contains(document.activeElement)) $($("rules-go").hidden ? "rules-close" : "rules-go").focus(); } }
@@ -2591,7 +2614,7 @@
       if (x.body && x.body.changed && x.body.project) setRule(x.body.project);
       if (gone()) return;
       if (x.body && x.body.changed && x.body.project) { if (await openRules(e.path)) say(x.message, "rules-again"); }
-      else rulesOneFail(plainFail(x), "Try again", () => rulesSave(rulesOf(e.path) || e), x.body && x.body.cause === "identity" ? GITID_ACTION : null);
+      else rulesOneFail(plainFail(x), "Try again", () => rulesSave(rulesOf(e.path) || e), x.body && x.body.cause === "identity" ? GITID_ACTION : null, fixRefused(e.path, x));
     } finally { view.busy = false; if (rulesView === view) { go.disabled = false; $("rules-check").disabled = false; if (go.textContent === "Saving…") go.textContent = label; } }
   }
   // what an update did, in words: files added, lines of the instructions file changed, untouched files replaced, and what
@@ -2666,7 +2689,7 @@
     } catch (x) {
       if (x.message === "unauthorized" || gone()) return;
       if (!$("rules").open) { rulesView = { path: e.path, mode: "last", hash: "", plan: null, busy: false, take: null }; rulesHead(e); $("rules-body").replaceChildren(); $("rules-result").hidden = true; rulesButtons({ close: "Close" }); $("rules").showModal(); }
-      rulesOneFail(plainFail(x), "Try again", () => rulesUndo(rulesOf(e.path) || e));
+      rulesOneFail(plainFail(x), "Try again", () => rulesUndo(rulesOf(e.path) || e), null, fixRefused(e.path, x));
     }
   }
 
@@ -2721,7 +2744,7 @@
     const l = li("pr-p"), last = lastSaid(e.last), why = c === "error" || c === "waiting" || c === "unsaved" ? rulesWhy(e) : c === "choice" ? `${plural(e.counts.choice, "line or file differs", "lines or files differ")} from APAD's rules. Keep yours, or take the new text?` : "", busy = undoing && undoing.path === e.path, key = (b, k) => { b.dataset.k = `${k}:${pkey(e.path)}`; return b; };
     const words = [nEl("span", "pr-name", e.name), why ? nEl("span", "pr-why", why) : null, last ? nEl("span", "pr-last", last) : null];
     if (last) { const b = key(btn("pr-see", "", `${e.name}: see what the last update changed`, () => openRules(e.path, "last")), "see"); b.append(...words.filter(Boolean)); l.append(b); } else l.append(nEl("div", "pr-see", ...words)); // what the last update changed opens from its words
-    const acts = nEl("div", "pr-acts"), a = c === "error" || c === "waiting" ? rulesAction(e) : null;
+    const acts = nEl("div", "pr-acts"), a = e.fix ? { label: "Fix it…", title: `${e.name}: Fix it… Opens its rules files, where the button for this stands`, run: () => openRules(e.path) } : c === "error" || c === "waiting" ? rulesAction(e) : null;
     if (a) acts.append(key(btn("", esc(a.label), a.title, a.run), "fix"));
     if (ROW_DO[c] || c === "error" || c === "waiting") for (const x of [...rowCheck(e, e, "#pbm-rules").children]) { if (x.localName === "button") key(x, "do"); acts.append(x); }
     if (CAT[c].need) acts.querySelector("button").classList.add("primary"); // only the first on the page is filled (app.css)
@@ -3465,9 +3488,9 @@
   // ---- "Fix it": the one button for a problem that the server names (server/fixes.ts), in every place that shows one ----
   /** Its elements: a new session told by the server, the one that is at it already, or, once that has stopped, a new one for what is left.
    *  kind: `fix` of the state · name: the project's, spoken with each button · says: what a press does · ui: { busy, err, calm } of the place, as nUi · redraw(focus): draws the place anew ·
-   *  refused(error, button): after the place has loaded its state anew, what to say of it beside the button, { text, calm }, or, with the button gone, where to go, { focus } */
-  function fixPart({ kind, project, name, says, ui, redraw, refused }) {
-    const k = `fix:${project}`, is = sessionOf(project, kind), show = (s) => { $("menu").close(); attach(s); };
+   *  k: its name for the focus · refused(error, button): after the place has loaded its state anew, what to say of it beside the button, { text, calm }, or, with the button gone, where to go, { focus } */
+  function fixPart({ kind, project, name, says, ui, redraw, refused, k = `fix:${project}` }) {
+    const is = sessionOf(project, kind), show = fixShow;
     const press = (text, at, o, again) => nBtn(text, { k: at, ui, post: true, wait: "One moment…", label: `${text}: ${name}`, ...o }, async () => {
       ui.busy = at; ui.err = ui.calm = null; redraw(); let r = null, bad = null, why = null;
       try { fit.fit(); r = await api("/api/fix", { method: "POST", body: JSON.stringify({ kind, project, cols: term.cols, rows: term.rows, ...(again && { again }) }) }); } catch (e) { bad = e; }
@@ -3479,6 +3502,36 @@
     if (t === "work" || t === "ask" || (is.unsaid && !t)) return [nErr(k, ui), nAct(open, "A session for this is open already.")];
     return [nErr(k, ui), nAct(nRow(open, press("Start again", `${k}:again`, {}, is.id)), t ? "The session has stopped, and something is still left. Open it first, as it may wait for your answer. Start again opens a new session for what is left." // `t` is missing with an older Claude Code, and until the session has its first message
       : "A session for this is open already. If it has finished and something is still left, Start again opens a new one for that.")];
+  }
+  /** its session comes on the screen: what stands before it goes */
+  function fixShow(s) {
+    if (work) workLeave(); for (const d of ["rules", "launch", "menu"]) if ($(d).open) $(d).close();
+    if (actionNote && actionNote.git) { actionNote = null; setInfo(info); } attach(s);
+  }
+  // Every place but private notes: the element with the button beside the line that names the problem. It draws itself anew when a session of Fix it
+  // begins, stops or ends; the place only says which problem is there. Each place of a project has its own words on what the last press came to
+  const GIT_FIX = "apad:git", FIX_WHAT = { [GIT_FIX]: "the project's git history" }; // spoken with the button: several can stand on a page
+  const fixUis = new Map(), fixUi = (place, path) => { const k = `${place} ${pkey(path)}`; if (!fixUis.has(k)) fixUis.set(k, { busy: null, err: null }); return fixUis.get(k); };
+  /** the place is opened: what an earlier press came to is not said again */
+  const fixFresh = (place, path) => { fixUi(place, path).err = null; };
+  /** kind: `fix` of the state, without one only that the last press found the problem solved is said · once: with that said, the button goes too. null = nothing to show */
+  function fixSpot(place, path, kind, once = false) {
+    const ui = fixUi(place, path), calm = ui.err && ui.err.calm; if (kind && calm && ui.err.gone) ui.err = null; // the problem is back
+    if (!kind && !calm) return null; if (!kind) ui.err.gone = true;
+    const e = nEl("div", "fix-part"); e._fix = { kind: kind || "", path, ui, once }; fillFix(e); return e;
+  }
+  function fillFix(e) {
+    const { kind, path, ui, once } = e._fix, solved = ui.err && ui.err.calm && (once || !kind);
+    if (solved) { const p = nKey(nEl("p", "notes-calm", ui.err.text), "fix:said"); p.tabIndex = -1; e.replaceChildren(p); return; }
+    e.replaceChildren(...fixPart({ kind, project: path, name: FIX_WHAT[kind] || "this problem", k: `fix:${kind}`, ui, redraw: drawFixes, says: "APAD solves it in a new session. It asks you before anything could be lost.",
+      refused: async (x) => (x.body && x.body.solved ? { calm: true, text: "This is solved already." } : { text: x.message }) }).filter(Boolean));
+    for (const b of e.querySelectorAll("button")) b.classList.add("banner-act", ...(b.matches(".primary") ? [] : ["quiet"]));
+  }
+  const drawFixes = () => { for (const e of document.querySelectorAll(".fix-part")) keepFocus(e, () => fillFix(e)); };
+  /** draws a part anew; a button of Fix it that is in use keeps the focus, and where it is gone, what stands in its place has it */
+  function keepFocus(el, draw) {
+    const a = document.activeElement, k = el.contains(a) && /^fix:/.test(a.dataset.k || "") && a.dataset.k; draw(); if (!k || el.contains(document.activeElement)) return;
+    const l = [...el.querySelectorAll('[data-k^="fix:"]')], d = el.closest("dialog"); (l.find((x) => x.dataset.k === k) || l[0] || (d && d.querySelector(".row.end button")))?.focus({ preventScroll: true });
   }
   /** for all that keeps this project's notes from being sent */
   const nFix = (p) => (!p.fix ? [nUi.calm && nUi.calm.k === p.project ? nEl("p", "notes-calm", nCalm(p)) : null] : fixPart({ kind: p.fix, project: p.project, name: p.name, ui: nUi, redraw: nDraw,
