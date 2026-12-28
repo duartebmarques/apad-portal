@@ -22,3 +22,5 @@ Done-when:
 - Answer: changed, steps 4 and 5 land together (backend).
 - Answer: kept as a safeguard, nothing more is built on the message with "Copy" (frontend).
 - Answer: changed, the server tells the page whether this Claude Code reports turns, and "Start again" waits for the first one (frontend); with step 7.
+- step 7, "Start again": a session's `turns` tells whether its Claude Code reports turns; until its first one the server shows it instead of starting a second. The page has to read it.
+- step 7, the server's half built: the kind `apad:two`, one message for all tasks and the list of plans that two devices changed (`changedTwice`); its lines on the Work page and on a task's page carry the kind; a folder that does not lie below the session's is named whole (`stateFolder`), for the kind `apad:board` too. Seen to fail with each of 11 planted faults. Not run: Windows, the browser checks, the whole selftest.

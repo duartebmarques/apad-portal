@@ -16,7 +16,7 @@ import { Gates } from "./projectgate";
 import { Penpot } from "./penpot";
 import { addNote } from "./penpotnote";
 import { hider, savedForms } from "./hide";
-import { NOT_HERE, Work, type Who } from "./work";
+import { changedTwice, NOT_HERE, stateFolder, Work, type Who } from "./work";
 import { LOGIN_RE, signIn } from "./github";
 import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
 import { GitHubAccount } from "./ghaccount";
@@ -41,7 +41,7 @@ import { lookUp, mainOf, noteHomes } from "./place";
 import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
-import { OWN_TASK, SAY_MAX, sayText } from "./say";
+import { BOARD_FIX, OWN_TASK, SAY_MAX, sayText } from "./say";
 import { Fixes, kinds } from "./fixes";
 import { gitFacts } from "./gitfacts";
 import { startKeeper } from "./runtimes";
@@ -474,14 +474,15 @@ async function testFacts(path: string) {
 }
 /** What the Work page cannot show. */
 async function boardFacts(path: string) {
-  const lost = (await work.board(path, workWho(path))).notes.filter((n) => n.fix).map((n) => (n.title ? `${n.title}: ${n.text}` : n.text));
-  return lost.length ? { where: lookUp(path)?.kind === "private" ? "agent/private/work" : "agent", lost } : null;
+  const lost = (await work.board(path, workWho(path))).notes.filter((n) => n.fix === BOARD_FIX).map((n) => (n.title ? `${n.title}: ${n.text}` : n.text));
+  return lost.length ? { where: stateFolder(path), lost } : null;
 }
 const fixes = new Fixes({ kinds: kinds({ notes, project: (at) => projects.resolve(at),
   git: { look: (path) => gitFacts(path, { check: (p) => gitc.check(p, { fetch: cfg.gitCheck, anew: true }), changes: (p) => gitc.changes(p), rules: (p) => pu.entry(p), rulesNow, undoHeld: (p) => pu.undoHeld(p), copy: (p) => backups.view(p) }), after: gitAgain },
   test: { look: testFacts, after: (path) => { if (!holdsOwnPointers(path)) void gates.look(path).then((gate) => broadcast({ type: "gate", path, gate })).catch((e) => console.error("apad: guardrails:", (e as Error).message)); broadcast({ type: "projects" }); } },
   history: { look: (path) => backups.inTheWay(path), after: copyAgain },
-  board: { look: boardFacts, after: (path) => broadcast({ type: "work", path }) } }), sessions, safe: SAFE, hide: (t) => redact(t, logSecrets()), ready: freshRules });
+  board: { look: boardFacts, after: (path) => broadcast({ type: "work", path }) },
+  two: { look: async (path) => changedTwice(path), after: (path) => broadcast({ type: "work", path }) } }), sessions, safe: SAFE, hide: (t) => redact(t, logSecrets()), ready: freshRules });
 // D138: one yes for the four parts; each answer stands where its part keeps it
 const COPIES_OFFLINE = /could not be reached|did not answer in time/, copiesOffline = () => backups.all().some((v) => v.state === "waits" && COPIES_OFFLINE.test(v.why ?? ""));
 const safety: Safety = new Safety({ state: STATE, safe: SAFE, unused: () => (account.waits() ? unusedSignIn() : account.unsaid),
