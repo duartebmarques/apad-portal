@@ -3907,7 +3907,7 @@
   // the row's state word (plain text: the whole row is one button): what the state means now, in agreement with the lines at the top (off, not eligible, paused)
   const REP_READY = "ready to send", REP_WAITS = "waits for your yes"; // what the heading above, or the row's own word, says already
   function repBadge(x, r) {
-    const on = r.mode === "ask" || r.mode === "auto", n = x.issue && x.issue.n, open = ["waiting", "ready", "signin", "queued", "opened"].includes(x.state) || (x.state === "held" && x.reason === "no-manifest");
+    const on = r.mode === "ask", n = x.issue && x.issue.n, open = ["waiting", "ready", "signin", "queued", "opened"].includes(x.state) || (x.state === "held" && x.reason === "no-manifest");
     if (x.kind === "user-report" && x.state === "waiting") return ["", "not posted"]; // its 7 days are over
     if (x.again && x.canSend) return [" warn", "not posted: review it again"]; // a yes was given, and APAD ended before it could go
     if (x.asked && x.canSend && x.state !== "opened" && x.state !== "queued" && r.eligible !== false) return [" warn", REP_WAITS];
@@ -3929,7 +3929,7 @@
       case "local": return ["", "stays on this computer"];
       case "privacy": return ["", "not sent: it might show something private"];
       case "signin": return [" warn", "waiting for a GitHub sign-in"];
-      case "ready": return ["", r.mode === "auto" || x.canSend ? REP_READY : "not posted"]; // (asked each time, nothing is ready to go by itself)
+      case "ready": return ["", x.canSend ? REP_READY : "not posted"]; // (nothing goes by itself)
       case "waiting": return ["", x.stateText || "waits until it happens again"];
       default: return ["", x.stateText || x.state];
     }
@@ -3971,27 +3971,20 @@
     repTook(n, r); repStale = false; repRest(false); $("reports-sec").classList.remove("rep-stale", "rep-loading"); $("rep-loading").hidden = true; $("rep-err").hidden = true; renderReports(focus);
   }
   /** the user can press this one to its yes now; `repWaits`: and asked for it, so it stands first on the page. These are what is counted, there as in the menu and the line */
-  const repSends = (x, r) => x.canSend && r.eligible !== false && (x.asked || x.again || ((r.mode === "ask" || r.mode === "auto") && !repNotOurs(x))) && (x.asked || x.again || r.mode === "ask" || !r.firstSendConfirmed || x.security || !r.signin || r.signin.kind === "none" || x.state === "signin" || x.state === "opened");
+  const repSends = (x, r) => x.canSend && r.eligible !== false && (x.asked || x.again || (r.mode === "ask" && !repNotOurs(x)));
   /** the newest record of a report sent for `x`, which then stands under "Sent from this computer" and nowhere else; null = there is something to post for it (again) */
   const repSentOf = (x, r) => (["sent", "commented", "private", "fix-coming", "fixed", "suppressed"].includes(x.state) && r.sent.find((t) => t.sig === x.sig)) || null;
   const repWaits = (x, r) => (!!x.asked || !!x.again) && !!repSends(x, r), repWaiting = () => { const r = repLate || rep; return r ? r.rows.filter((x) => repWaits(x, r)) : []; };
   function renderReports(focus) {
     const r = rep; if (!r) return; repDrawn = true;
-    const on = r.mode === "ask" || r.mode === "auto", s = r.signin || {};
+    const on = r.mode === "ask", s = r.signin || {};
     const sends = (x) => repSends(x, r);
     // the general explanation steps back while one report is the matter: one that waits, one that is open or was just dealt with, the form
     const waits = (x) => repWaits(x, r) || (!!repPv && !repPv.dock && !!repPv.over && repPv.sig === x.sig) /* it stays where it was opened until its OK */, fold = repCardOff || (!repCardAsked && (!!repPv || repKeep.size > 0 || !$("rep-form").hidden || r.rows.some(waits)));
-    $("rep-later").hidden = !repOld(r) || !r.consent.notNow || repNewOpen; $("rep-changed").hidden = !repOld(r) || (r.consent.notNow && !repNewOpen) || !!(repPv && repPv.data && repPv.data.cannot && repPv.data.cannot.reason === "consent"); /* (said in the open report then) */ if (repOld(r)) { $("rep-changed-how").textContent = r.mode === "auto" ? "If you agree, APAD sends these too without asking, except those you ask for yourself." : "You still see each one before it is posted."; if (!$("rep-changed-text").firstChild) $("rep-changed-text").append(...[...$("rep-consent").cloneNode(true).childNodes]); }
+    $("rep-later").hidden = !repOld(r) || !r.consent.notNow || repNewOpen; $("rep-changed").hidden = !repOld(r) || (r.consent.notNow && !repNewOpen) || !!(repPv && repPv.data && repPv.data.cannot && repPv.data.cannot.reason === "consent"); /* (said in the open report then) */ if (repOld(r) && !$("rep-changed-text").firstChild) $("rep-changed-text").append(...[...$("rep-consent").cloneNode(true).childNodes]);
     $("rep-optin").hidden = on || fold; $("rep-off").hidden = on || !fold; $("rep-on").hidden = !on;
     if (on) {
-      $("rep-mode-ask").checked = r.mode === "ask"; $("rep-mode-auto").checked = r.mode === "auto";
       const REFUSED = "GitHub did not accept the saved sign-in: each report needs you to open it on GitHub, or sign in again in Sign-in & secrets.";
-      const noSignin = s.kind === "none"; // automatic mode sends only with a sign-in (a row refused in one repository says so itself)
-      $("rep-state").textContent = r.mode === "ask" ? (r.autoEnded ? "Problem reports are on. APAD was restarted since you chose Send automatically, so it asks you before each report until you choose that again." : "Problem reports are on.")
-        : s.refused ? `Problem reports are on, set to send automatically, but ${REFUSED}` // the sign-in as a whole was refused (401)
-        : noSignin ? "Problem reports are on, set to send automatically, but without a GitHub sign-in APAD cannot post them: each report still needs you to open it on GitHub."
-        : "Problem reports are on: APAD sends them by itself.";
-      $("rep-first").hidden = r.mode !== "auto" || r.firstSendConfirmed;
       $("rep-signin").textContent = s.refused ? REFUSED : s.kind === "settings" ? `Reports are posted under your GitHub account (${s.login || "the one saved in Sign-in & secrets"}).`
         : s.kind === "cli" ? `Reports are posted under your GitHub account (${s.login || "the one this computer is signed in to GitHub with"}).`
         : "Reports are posted under your GitHub account: there is no GitHub sign-in here, so each report opens on GitHub in your browser, already filled in, for you to post there.";
@@ -4001,13 +3994,13 @@
       const ne = r.eligible === false, why = (r.notEligible && r.notEligible.text) || "This APAD does not send reports.", upd = ne && ["modified", "no-manifest"].includes(r.notEligible && r.notEligible.reason);
       $("rep-noteligible").hidden = !ne; $("rep-ne-text").textContent = ne ? `${why}${upd ? " Update APAD from the Update page to send reports." : ""}` : ""; $("rep-ne-update").hidden = !upd;
       $("rep-paused").hidden = !r.pausedUntil || ne;
-      if (r.pausedUntil) $("rep-paused").textContent = `Sending is paused until ${repWhen(r.pausedUntil)}: many different problems appeared at once, or GitHub asked APAD to wait. It resumes by itself at that time; reports wait here until then.`;
+      if (r.pausedUntil) $("rep-paused").textContent = `Sending is paused until ${repWhen(r.pausedUntil)}: many different problems appeared at once, or GitHub asked APAD to wait. Reports wait here until then, and you can post them after that.`;
     }
     // first what waits for the user's yes, then what they can do something about, then the rest (folded away, if there is anything else)
     const ul = $("rep-list"), waiting = r.rows.filter(waits), gone = new Map(r.rows.filter((x) => !waits(x)).map((x) => [repSentOf(x, r), x]).filter(([t]) => t)), moved = new Set(gone.values()), other = r.rows.filter((x) => !waits(x) && !moved.has(x)), needs = other.filter((x) => sends(x) || (x.canSend && repUntold(x, r)) || x.state === "fixed" || repKeep.has(x.sig)), split = needs.length > 0 && needs.length < other.length, rest = split ? other.filter((x) => !needs.includes(x)) : [];
     repTwice = new Set(r.rows.map(repTitle).filter((t, i, l) => l.indexOf(t) !== i));
     for (const [id, rows] of [["rep-wait-list", waiting], ["rep-list", split ? needs : other], ["rep-rest-list", rest]]) $(id).replaceChildren(...rows.map((x) => repRow(x, r, on, sends(x))));
-    $("rep-list-say").textContent = `APAD sends none of these by itself.${other.some(repAskable) ? " You can open one and post it." : ""}`; $("rep-list-say").hidden = on || !other.some((x) => !repBadge(x, r)[1]); $("rep-wait").hidden = !waiting.length; $("rep-rest").hidden = !rest.length; $("rep-rest-h").textContent = `Nothing to do (${rest.length})`;
+    $("rep-list-say").textContent = other.some(repAskable) ? "APAD posts none of these unless you open one and post it." : "APAD posts none of these."; $("rep-list-say").hidden = on || !other.some((x) => !repBadge(x, r)[1]); $("rep-wait").hidden = !waiting.length; $("rep-rest").hidden = !rest.length; $("rep-rest-h").textContent = `Nothing to do (${rest.length})`;
     if (!other.length) { const l = li("empty"); l.textContent = waiting.length || moved.size ? "No other problems recorded on this computer." : "No problems recorded on this computer. When APAD or its playbook fails, it is listed here."; ul.append(l); }
     const sl = $("rep-sent"); sl.replaceChildren();
     if (!r.sent.length) { const l = li("empty"); l.textContent = "Nothing sent from this computer yet."; sl.append(l); }
@@ -4155,7 +4148,7 @@
       const cause = already || x.about ? "" : repCause(x.why), first = already ? "" : cause ? `This computer seems to be the cause: ${cause}. Putting that right may be all it needs.` : x.about && !repSeen(x) ? "APAD has no record of this problem. The message holds your answers, the versions, your kind of system and the counts below." : repWhy(x);
       const to = ex ? `Someone already reported this (issue #${ex.n}). Nothing is sent from your computer. Open the issue and add a thumbs-up to say you have it too.`
         : nothing && (x.state === "local" || (x.state === "held" && repSeen(x) && askable)) ? "" // what was just said says it
-        : nothing ? (askable ? "APAD does not report this by itself. You can look at its report, and post it if you want." : d.cannot ? (repFixed(d) ? "This problem is reported and fixed already. The update with the fix is not out yet; the Update page offers it when it is. Nothing is posted." : `${d.cannot.reason === "nothing" ? "Nothing is posted: this problem is known already. " : ""}${d.cannot.text}`) : x.issue ? `Nothing more is sent for this problem now; its report is issue #${x.issue.n} on GitHub.` : "Nothing would be sent for this problem now.")
+        : nothing ? (askable ? "APAD does not ask you about this one. You can look at its report, and post it if you want." : d.cannot ? (repFixed(d) ? "This problem is reported and fixed already. The update with the fix is not out yet; the Update page offers it when it is. Nothing is posted." : `${d.cannot.reason === "nothing" ? "Nothing is posted: this problem is known already. " : ""}${d.cannot.text}`) : x.issue ? `Nothing more is sent for this problem now; its report is issue #${x.issue.n} on GitHub.` : "Nothing would be sent for this problem now.")
         : d.private ? "Private: only APAD's developer would see this. It would go to GitHub as a private security report, never as a public issue."
         : c && c.regression ? `This would be added as a public comment to issue #${c.n}, under your GitHub account, saying the problem is back in this version after its fix.`
         : c ? `This would be added as a public comment to issue #${c.n}, which already reports this problem, under your GitHub account.`
@@ -4221,7 +4214,7 @@
     repBusy = false; $("rep-agree").disabled = false;
     if (sig) { if (bad) { if (repPv === p) { p.msg = bad; p.err = cls === "err"; p.top = true; renderReports({ sig, sel: ".rep-pv" }); } return; } await loadReports(); if (repPv === p) await repPreview(sig, true, p.link); return; }
     if (bad) { box.textContent = bad; box.className = cls; $("rep-msg").scrollIntoView({ block: "nearest" }); renderReports(); return; }
-    box.textContent = "You agreed: problems without an error message can be reported now too."; await loadReports({ el: $("reports-sec").querySelector("input[name=rep-mode]:checked") });
+    box.textContent = "You agreed: problems without an error message can be reported now too."; await loadReports({ el: $("rep-state") });
   }
   /** it appeared by itself, under a press that was meant for the page before */
   const repEarly = (p) => p.quiet && performance.now() - p.at < 1000;
@@ -4487,8 +4480,7 @@
   $("rep-new-go").onclick = repFormStart; $("rep-form-go").onclick = repFormGo; $("rep-part").onchange = () => { repFlows(); repChosen(); }; $("rep-what").onchange = () => { repPrivate(); repChosen(); };
   $("rep-form-close").onclick = () => { repFormOpen(false); $("rep-new-go").focus(); };
   $("rep-form").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); $("rep-form-close").click(); } });
-  $("rep-ask").onclick = () => repMode("ask", () => $("rep-mode-ask"), true);
-  $("rep-auto").onclick = () => repMode("auto", () => $("rep-mode-auto"), true); $("rep-agree").onclick = () => repAgree();
+  $("rep-ask").onclick = () => repMode("ask", () => $("rep-state"), true); $("rep-agree").onclick = () => repAgree();
   let repNewOpen = false; $("rep-later-open").onclick = () => { repNewOpen = true; renderReports({ el: $("rep-agree") }); };
   $("rep-not-new").onclick = async () => {
     if (repBusy) return; const box = $("rep-msg"); box.textContent = ""; repNewOpen = false;
@@ -4497,7 +4489,6 @@
   };
   $("rep-notnow").onclick = () => { repCardOff = true; renderReports({ el: $("rep-turnon") }); };
   $("rep-turnon").onclick = () => { repCardOff = false; repCardAsked = true; renderReports({ el: $("rep-ask") }); };
-  for (const id of ["rep-mode-ask", "rep-mode-auto"]) $(id).onchange = (e) => { if (e.target.checked) repMode(e.target.value, () => $(id)); };
   const repStop = async (btn) => { if (await ask("Stop problem reports? Nothing more is sent, and reports waiting to be sent are removed. Issues already sent stay on GitHub. The list here stays.", "Stop reporting", true)) repMode("off", () => $("rep-turnon")); else btn.focus(); };
   $("rep-stop").onclick = () => repStop($("rep-stop"));
   $("rep-ne-update").onclick = () => menuGo("update");

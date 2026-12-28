@@ -501,12 +501,6 @@ dialog#artview .art-note { margin: 0; }
 @media (max-width: 720px) { .rep-consent { grid-template-columns: 1fr; gap: 2px; } .rep-consent dd { margin-bottom: 8px; }
   #menu .rep-choices { flex-direction: column; align-items: stretch; } #menu .rep-choices button { width: 100%; } }
 .rep-top { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; margin-bottom: 8px; } .rep-top .m-state { margin: 0 !important; flex: 1 1 18em; }
-#menu fieldset.rep-mode { padding: 0; margin: 0 0 8px; } #menu fieldset.rep-mode legend { font-size: 12px; color: var(--dim); padding: 0; }
-/* the unselected choice keeps a visible ring (3:1 on the panel); the selected one is lime */
-#menu fieldset.rep-mode input[type=radio] { appearance: none; width: 16px; height: 16px; margin-top: 2px; background: none; flex: none; }
-#menu fieldset.rep-mode input[type=radio]:checked { background: radial-gradient(var(--accent) 0 40%, transparent 46%); }
-@media (max-width: 720px), (pointer: coarse) { #menu fieldset.rep-mode input[type=radio] { width: 22px; height: 22px; } }
-#menu .rep-first { padding: 4px 10px; margin: 8px 0; font-size: 13px; }
 #rep-noteligible, #rep-paused { margin: 8px 0; font-size: 13px; } #rep-noteligible p { margin: 0 0 6px; }
 #menu .rep-lists li.rep-row { display: block; padding: 0; font-size: 13px; }
 #menu .rep-lists li.empty { color: var(--dim); font-style: italic; padding: 8px 0; font-size: 13px; }
@@ -932,7 +926,7 @@ dialog#menu, dialog#work, dialog#artview { padding: 0; } dialog#work, dialog#art
 #upd-say b { font-size: 16px; line-height: 20px; } #upd-say span, .news-date { color: var(--dim); } #update-sec .news > section { margin-top: 24px; padding-top: 0; } #update-sec .news > .news-next { background: var(--raised); border-radius: var(--r); padding: 16px; }
 #menu #update-sec .news summary { border-radius: var(--r-s); margin: 0 -10px; padding-inline: 10px; } #menu #update-sec .news summary:hover { background: var(--hover); } #menu #update-sec .news h4 { font-size: 16px; margin: 0; } #menu #update-sec .news h5 { font-size: 14px; margin-top: 16px; } #update-sec .news, #update-sec .news p, #menu #update-sec .news .plain li { font-size: 14px; line-height: 20px; } .news-sum { font-size: 13px; } #upd-undo { margin-top: 20px; } #menu #updf-msg { font-size: 14px; line-height: 20px; }
 /* cards inside pages; a state is a word, only a count has a ground */
-:is(#menu, #rq) :is(.rep-card, .rep-form, .rep-pv, .rep-after) { background: var(--raised); border-radius: var(--r); padding: 16px; } #menu .rep-first { padding-left: 0; } .rep-consent, .rep-t, .notes-n, #art-list .art-t { font-size: 14px; line-height: 20px; } .rep-consent dt { color: var(--fg2); }
+:is(#menu, #rq) :is(.rep-card, .rep-form, .rep-pv, .rep-after) { background: var(--raised); border-radius: var(--r); padding: 16px; } .rep-consent, .rep-t, .notes-n, #art-list .art-t { font-size: 14px; line-height: 20px; } .rep-consent dt { color: var(--fg2); }
 #menu #rep-form-h { margin-top: 0; } :is(#menu, #rq) .rep-warn, #menu .rep-form p.rep-warn { color: var(--warn); } #rep-list-say { margin: 0 0 4px; font-size: 13px; line-height: 18px; } :is(.rep-note-copy, .rep-msg-update) { min-height: 32px; padding: 6px 12px; }
 :is(#menu, #rq) ul.rep-what { margin: 4px 0 10px; padding: 0 0 0 18px; list-style: disc; } :is(#menu, #rq) dd > ul.rep-what:first-child { margin-top: 0; } :is(#menu, #rq) ul.rep-what li { display: list-item; margin: 0 0 4px; padding: 0; border: 0; background: none; font-size: 14px; line-height: 20px; color: var(--fg); }
 #menu #rep-changed h4 { margin-top: 0; } :is(#menu, #rq) .rep-pv-new { margin: 0 0 16px; } #menu #rep-changed p { margin: 0 0 10px; font-size: 14px; line-height: 20px; color: var(--fg); } #rep-changed .rep-consent { margin-top: 10px; }

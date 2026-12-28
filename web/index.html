@@ -331,7 +331,7 @@
       <p>When you turned problem reports on, a report was always about an error. APAD now also notices when it hangs or waits for something that never comes, and you can report a problem yourself.</p>
       <div id="rep-changed-what"><p><strong>New in a report</strong></p><ul class="rep-what"><li>For a problem without an error message: which parts of APAD ran last, what APAD was waiting for, roughly how long and how busy it was, how much memory it used, and whether the computer had slept.</li><li>For a problem you report yourself: your answers in the form.</li></ul></div>
       <p id="rep-changed-never">As before, a report never holds the names of your files, folders, projects or computer, what is in your sessions, or secrets. It is public, posted under your GitHub name.</p>
-      <p><span id="rep-changed-how"></span> Until you agree, nothing of this kind is sent; reports of errors go on as before.</p>
+      <p>You still see each one before it is posted. Until you agree, nothing of this kind is sent; reports of errors go on as before.</p>
       <details id="rep-changed-all"><summary>Show all that a report holds</summary><dl id="rep-changed-text" class="rep-consent"></dl></details>
       <div class="row rep-choices"><button type="button" id="rep-agree" class="primary">I agree</button> <button type="button" id="rep-not-new">Not now</button></div></div>
     <div id="rep-later" class="rep-new" hidden><button type="button" id="rep-later-open">Read what is new…</button> <small>Problems without an error message are not reported: you chose Not now. Reports of errors go on as before.</small></div>
@@ -356,18 +356,13 @@
         <dt>In a report</dt><dd>Only this:<ul class="rep-what"><li>a title and a number for the problem, the same for everyone who has it</li><li>the versions of APAD, Bun (the program APAD runs on) and Claude Code, and your kind of system</li><li>what went wrong, the place in APAD's program it came from, and roughly how often, in how many sessions and since when it was seen</li><li>for an error: the kind of error and its message, cut down to APAD's own words</li><li>without an error: what APAD was doing, its last steps, what it waited for, how long, how much of the processor and memory it used, and whether the computer had slept</li><li>a fault a session found in APAD or its playbook</li><li>your answers, when you report a problem yourself</li></ul></dd>
         <dt>Never in a report</dt><dd><ul class="rep-what"><li>the names of your files, folders, projects or computer, or your user name on it</li><li>what is in your files and sessions</li><li>secrets, such as passwords and keys</li></ul></dd>
         <dt>Who can see it</dt><dd>Anyone can read these issues and see who opened them. GitHub does not let you delete an issue you opened, but you can edit it. A problem that touches security goes to the developer privately instead, and only when you say so.</dd>
-        <dt>Your control</dt><dd>You see each report before it is sent unless you choose to send automatically, and you can stop at any time here.</dd>
+        <dt>Your control</dt><dd>You see each report before it is posted, and it is posted only when you press the button for it. You can stop at any time here.</dd>
       </dl>
-      <div class="row rep-choices"><button type="button" id="rep-ask" class="primary">Ask me each time</button> <button type="button" id="rep-auto">Send automatically</button> <button type="button" id="rep-notnow">Not now</button></div>
+      <div class="row rep-choices"><button type="button" id="rep-ask" class="primary">Ask me each time</button> <button type="button" id="rep-notnow">Not now</button></div>
     </div>
-    <div id="rep-off" hidden><p class="m-state">Problem reports are off: APAD posts nothing by itself.</p><div class="row"><button type="button" id="rep-turnon">Turn on problem reports…</button></div></div>
+    <div id="rep-off" hidden><p class="m-state">Problem reports are off.</p><div class="row"><button type="button" id="rep-turnon">Turn on problem reports…</button></div></div>
     <div id="rep-on" hidden>
-      <div class="rep-top"><p id="rep-state" class="m-state"></p><button type="button" id="rep-stop">Stop reporting</button></div>
-      <fieldset class="rep-mode"><legend>How reports are sent</legend>
-        <label class="choice"><input type="radio" name="rep-mode" id="rep-mode-ask" value="ask"> <span>Ask me each time<br><small>You see each report, and it is posted only when you say so.</small></span></label>
-        <label class="choice"><input type="radio" name="rep-mode" id="rep-mode-auto" value="auto"> <span>Send automatically<br><small>Public. Sent without asking, except the very first report, private (security) ones and those you ask for yourself.</small></span></label>
-      </fieldset>
-      <p id="rep-first" class="rep-first" hidden>The first report is always shown to you before it is sent: post it once, and later ones go by themselves.</p>
+      <div class="rep-top"><p id="rep-state" class="m-state" tabindex="-1">Problem reports are on. You see each report, and it is posted only when you press the button for it.</p><button type="button" id="rep-stop">Stop reporting</button></div>
       <p id="rep-signin" class="dim"></p>
       <p id="rep-elig" class="dim" hidden></p>
       <div id="rep-noteligible" class="m-warn" hidden><p id="rep-ne-text"></p><div class="row"><button type="button" id="rep-ne-update">Open the Update page</button></div></div>
@@ -377,7 +372,7 @@
     <h4 id="rep-sent-h" class="rep-head">Sent from this computer</h4>
     <ul id="rep-sent" class="rep-lists"></ul>
     <h4 class="rep-head">Problems seen on this computer</h4>
-    <p id="rep-list-say" class="dim" hidden>APAD sends none of these by itself.</p>
+    <p id="rep-list-say" class="dim" hidden></p>
     <ul id="rep-list" class="rep-lists"></ul>
     <details id="rep-rest" hidden><summary id="rep-rest-h">Nothing to do</summary><ul id="rep-rest-list" class="rep-lists"></ul></details>
   </section>
