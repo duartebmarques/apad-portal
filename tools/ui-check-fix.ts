@@ -1,11 +1,11 @@
-// "Fix it" for ./apad uicheck, also alone (`bun tools/ui-check-fix.ts [--git | --choice | --own] [--shots DIR]`, ~90 s; --git, --choice, --own: that part only): the page's one button (`fixPart` in web/app.js)
+// "Fix it" for ./apad uicheck, also alone (`bun tools/ui-check-fix.ts [--git | --choice | --own | --line] [--shots DIR]`, ~90 s; --git, --choice, --own, --line: that part only): the page's one button (`fixPart` in web/app.js)
 // against a real server (server/fixes.ts) with the stand-in Claude Code, at 1280, 390 and 360 px, in the place that has it so far, a project's
 // private notes: a press, a second one, "Start again" once the session has stopped, and which of several is opened; then the message of a session
 // that could not be given it, with Copy. That one is staged: it takes a script of one's own as the command on Windows. No network.
 // Then what notes leave out by choice, and a notes folder that APAD leaves alone (`fixChoiceChecks`).
 // Then a project's git (`fixGitChecks`): one press in each place that tells of it, Project settings, the open session's menu, the dialog of the rules
 // Then what belongs to no project (`fixOwnChecks`): a file of Claude Code's own that it cannot read, in Check APAD, on the start page and after a
-// start that failed; and the playbook's page, which leads to its session.
+// start that failed; and the playbook's page, which leads to its session. Then the outdated line in the user's own instructions (`fixLineChecks`).
 // files and the page Rules; one button where three lines tell of one problem; a refused step; the line that goes once it is solved.
 import "./help";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -222,17 +222,16 @@ export async function fixGitChecks(o: { b: Awaited<ReturnType<typeof launchBrows
   check("Fix it, git: at 1280, 390 and 360 px nothing is wider than the screen or over another control, every control is named and 44 px high on a phone, contrast 4.5:1, and one button is filled", !bad.length, bad.join("\n").slice(0, 3000));
 }
 
-/** What belongs to no project, in the made-up home folder of a real server: Claude Code's own files, and the playbook's page (its states staged) */
-export async function fixOwnChecks(o: { b: Awaited<ReturnType<typeof launchBrowser>>; tmp: string; check: Check; shot: (p: Page, name: string) => Promise<void> }) {
-  const { b, check, shot } = o, base = join(o.tmp, "fix-own"); mkdirSync(base, { recursive: true });
-  const F = notesFixture(base), bad: string[] = []; let pg: Page | null = null;
+type Part = { b: Awaited<ReturnType<typeof launchBrowser>>; tmp: string; check: Check; shot: (p: Page, name: string) => Promise<void> };
+/** A page of a real server with a made-up home folder (`before`: what lies there), and what the parts below look at and press */
+async function stand(o: Part, name: string, kind: string, before: (at: { F: ReturnType<typeof notesFixture>; root: string; home: string }) => void) {
+  const { b, shot } = o, base = join(o.tmp, name); mkdirSync(base, { recursive: true });
+  const F = notesFixture(base), bad: string[] = [], desk = F.device("Desk"), home = join(base, "Desk", "home"), stay = join(base, "Desk", "stay"); writeFileSync(stay, ""); before({ F, root: desk.root, home });
   try {
-    const desk = F.device("Desk"), home = join(base, "Desk", "home"), stay = join(base, "Desk", "stay"), sf = join(home, ".claude", "settings.json"), hf = join(home, ".claude.json"), BROKEN = '{\n  "env": {"A": "planted-value"}\n  "model": "x"\n}\n', OK = '{"env": {}}\n';
-    F.project(desk.root, "website", null); mkdirSync(join(home, ".claude"), { recursive: true }); writeFileSync(sf, OK); writeFileSync(stay, "");
     await desk.start({ APAD_TEST_TURNS: "on" });
-    const p = pg = await b.page(`${desk.s.base}/?token=${encodeURIComponent(desk.s.token)}`, EVENTS_INIT); await p.waitFor(`${menuButton} && !document.body.classList.contains('locked') && ${connected}`);
+    const p = await b.page(`${desk.s.base}/?token=${encodeURIComponent(desk.s.token)}`, EVENTS_INIT); await p.waitFor(`${menuButton} && !document.body.classList.contains('locked') && ${connected}`);
     await p.ev(`(()=>{const e=document.createElement('i');e.style.background='var(--accent)';document.body.append(e);window.__lime=getComputedStyle(e).backgroundColor;e.remove();window.alert=(t)=>{window.__alert=t};return 1})()`);
-    const head = { authorization: `Bearer ${desk.s.token}`, origin: desk.s.base, "content-type": "application/json" }, list = async () => ((await (await fetch(`${desk.s.base}/api/sessions`, { headers: head })).json()) as any).sessions as any[], ours = async () => (await list()).filter((s) => s.workTask === SETTINGS_FIX && s.running);
+    const head = { authorization: `Bearer ${desk.s.token}`, origin: desk.s.base, "content-type": "application/json" }, list = async () => ((await (await fetch(`${desk.s.base}/api/sessions`, { headers: head })).json()) as any).sessions as any[], ours = async () => (await list()).filter((s) => s.workTask === kind && s.running);
     const says = (id: string, s: string) => writeFileSync(turnFile(join(desk.state, "usage"), id), J({ s, at: Date.now() })), ended = (id: string) => { says(id, "done"); writeFileSync(join(desk.state, "usage", `${id}.done`), `${Date.now()}\n`); };
     const shut = `(()=>{for(const d of document.querySelectorAll('dialog[open]'))d.close();return 1})()`, page = async (n: string) => { await p.ev(`(()=>{${shut};${openMenu};${openMenuPage(n)};return 1})()`); };
     /** the place's buttons (* = filled) and the words below them; two such places at once are two lines */
@@ -240,7 +239,18 @@ export async function fixOwnChecks(o: { b: Awaited<ReturnType<typeof launchBrows
     const is = async (q: string, want: string, why: string) => { if (await p.waitFor(`(${part(q)})===${J(want)}`, 30000)) return true; bad.push(`${why}: wanted ${want}, there is ${await p.ev(part(q))}`); return false; };
     const press = (q: string, t: string) => p.ev(`(()=>{const e=[...document.querySelectorAll('${q} .fix-part button')].find((x)=>x.checkVisibility()&&x.textContent===${J(t)});if(!e)return 0;e.focus();e.click();return 1})()`);
     const shown = (id: string) => until(async () => (await p.ev(`!document.querySelector('dialog[open]')`)) === true && (await list()).filter((s) => s.viewers > 0).map((s) => s.id).join() === id, 20000);
-    const looks = async (id: string, at: string, name: string) => { for (const [s, w, h, mobile] of SIZES) { await p.viewport(w, h, mobile ? 2 : 1, mobile); await p.waitFor(`innerWidth===${w}`); if (id === "getstarted") await p.waitFor(notesPlaced); if (mobile && id !== "menu") await p.waitFor(panelAway); await p.ev(`document.querySelector(${J(at)})?.scrollIntoView({block:'center'});1`); const m = String(await p.ev(measure(id))).split(" ; ").filter((x) => x && !/^words: (command|git)$|^low control (42|26): (Show the \d+ checks that passed|Advanced|For the playbook's maintainers|Show details)$/.test(x) /* there before */).join(" ; "); if (m) bad.push(`${name}, ${s}: ${m}`); await shot(p, `${name}-${s}`); } await p.viewport(1280, 800, 1, false); await p.waitFor(`innerWidth===1280`); };
+    const looks = async (id: string, at: string, name: string) => { for (const [s, w, h, mobile] of SIZES) { await p.viewport(w, h, mobile ? 2 : 1, mobile); await p.waitFor(`innerWidth===${w}`); if (id === "getstarted") await p.waitFor(notesPlaced); if (mobile && id !== "menu") await p.waitFor(panelAway); await p.ev(`document.querySelector(${J(at)})?.scrollIntoView({block:'center'});1`); const m = String(await p.ev(measure(id))).split(" ; ").filter((x) => x && !/^words: (command|git|address)$|^low control (42|26): (Show the \d+ checks that passed|Advanced|For the playbook's maintainers|Show details)$/.test(x) /* there before */).join(" ; "); if (m) bad.push(`${name}, ${s}: ${m}`); await shot(p, `${name}-${s}`); } await p.viewport(1280, 800, 1, false); await p.waitFor(`innerWidth===1280`); };
+    const close = async () => { try { await p.close(); } catch {} await F.close(); }, post = async (u: string, x: unknown) => (await (await fetch(desk.s.base + u, { method: "POST", headers: head, body: J(x) })).json()) as any;
+    return { F, bad, desk, home, stay, p, head, list, ours, says, ended, shut, page, part, is, press, shown, looks, close, post };
+  } catch (e) { await F.close(); throw e; }
+}
+
+/** What belongs to no project, in the made-up home folder of a real server: Claude Code's own files, and the playbook's page (its states staged) */
+export async function fixOwnChecks(o: Part) {
+  const { check } = o, BROKEN = '{\n  "env": {"A": "planted-value"}\n  "model": "x"\n}\n', OK = '{"env": {}}\n';
+  const { bad, desk, home, stay, p, head, list, ours, says, ended, shut, page, is, press, shown, looks, close } = await stand(o, "fix-own", SETTINGS_FIX, (x) => { x.F.project(x.root, "website", null); mkdirSync(join(x.home, ".claude"), { recursive: true }); writeFileSync(join(x.home, ".claude", "settings.json"), OK); });
+  const sf = join(home, ".claude", "settings.json"), hf = join(home, ".claude.json");
+  try {
     const HEALTH = `#health li[data-check="claude cfg"]`, FIX = `Fix it*|${CAPTION}`, line = `document.querySelector('${HEALTH}')`, sum = `document.getElementById('health-sum').textContent`;
 
     // ---- a settings file that is not valid, since APAD looked last ----
@@ -283,11 +293,43 @@ export async function fixOwnChecks(o: { b: Awaited<ReturnType<typeof launchBrows
     check("The playbook's page: what is not saved, shared or finished has the session that is told of it as its leading button, by the server's word and not by a text; where a suggestion is the way, that one; refused for an old Claude Code, the update is offered; what it can solve in a refused step and in a suggestion leads to it too", J(said3) === J(WANT) && old && task && comb && plain && asked === "POST /api/playbook/combine,POST /api/playbook/combine" && sug && save, J({ said3, old, task, comb, plain, asked, sug, save, bad }));
 
   } catch (e) { check("Fix it, of no project: ran to the end", false, `${(e as Error).stack ?? e}\n${bad.join("\n")}`); }
-  finally { try { await pg?.close(); } catch {} await F.close(); }
+  finally { await close(); }
   check("Fix it, of no project: at 1280, 390 and 360 px nothing is wider than the screen or over another control, every control is named and 44 px high on a phone, contrast 4.5:1", !bad.length, bad.join("\n").slice(0, 3000));
 }
 
-// run on its own: bun tools/ui-check-fix.ts [--git | --choice | --own] [--shots DIR]
+/** The user's own instructions for all projects, in the made-up home folder: a line that names an old place is shown with its new text and changed by a press */
+export async function fixLineChecks(o: Part) {
+  const { check } = o, OLD = "# How I work\r\nPlaybook (defaults): /gone/x/agentic-pipeline-playbook\r\nAnswer briefly.\r\nRead /gone/x/agentic-pipeline-playbook/CORE.md first; <b>this too</b>\r\n";
+  const { bad, home, p, shut, page, looks, close, desk } = await stand(o, "fix-line", "", (x) => { x.F.project(x.root, "website", null); mkdirSync(join(x.home, ".claude"), { recursive: true }); writeFileSync(join(x.home, ".claude", "CLAUDE.md"), OLD); });
+  const file = join(home, ".claude", "CLAUDE.md"), now = () => readFileSync(file, "utf8"), box = "document.getElementById('pbm-notices')", btns = `[...${box}.querySelectorAll('button')].map((x)=>x.textContent+(getComputedStyle(x).backgroundColor===window.__lime?'*':'')).join()`, focus = "document.activeElement.textContent";
+  const press = (name: string) => p.ev(`(()=>{const e=[...${box}.querySelectorAll('button')].find((x)=>x.getAttribute('aria-label')===${J(name)});if(!e)return 0;e.focus();e.click();return 1})()`), has = async (want: string) => { if (await p.waitFor(`(${btns})===${J(want)}`, 30000)) return true; bad.push(`wanted ${want}, there is ${await p.ev(btns)}`); return false; };
+  const OF = "of your own Claude instructions";
+  try {
+    await p.ev(`(()=>{const f=window.fetch;window.__sent=[];window.fetch=async(u,q)=>{if(String(u)==='/api/playbook/instructions'){window.__sent.push(JSON.parse(q.body));if(window.__hold)await new Promise((go)=>{window.__go=go})}return f(u,q)};return 1})()`);
+    await page("playbook"); const two = await has("Change this line*,Change this line"), texts = JSON.parse(String(await p.ev(`JSON.stringify([...${box}.querySelectorAll('.ins-line')].map((l)=>[...l.querySelectorAll('small, pre')].map((x)=>x.textContent.trim())))`))) as string[][], marked = await p.ev(`${box}.querySelector('.ins-line pre b').textContent`), words = String(await p.ev(`${box}.innerText`)), untouched = now() === OLD; await looks("menu", ".ins", "rules-own-line");
+    const NEW = texts[0]?.[3] ?? "", shows = texts.length === 2 && texts[0][0] === "Line 2 now" && texts[0][1] === "Playbook (defaults): /gone/x/agentic-pipeline-playbook" && /^Playbook \(defaults\): .*agentic-pipeline-playbook$/.test(NEW) && !NEW.includes("/gone/") && texts[1][1].endsWith("first; <b>this too</b>") && String(marked).includes("gone") && words.includes(file) && /changes only the line whose button you press, and keeps a copy/.test(words);
+    // ---- a press: that line only, the copy named, Undo ----
+    await p.ev(`window.__hold=1;1`); await press(`Change line 2 ${OF}`); const waits = await has("One moment…,Change this line"); await press(`Change line 4 ${OF}`); await press(`Change line 2 ${OF}`); const once = await p.ev(`window.__sent.length`); await p.ev(`window.__hold=0;window.__go();1`);
+    const done = await has("Undo,OK,Change this line*"), copy = String(await p.ev(`${box}.querySelector('.ins-done code').textContent`)), said = await p.ev(`${box}.querySelector('.ins-done p').textContent.startsWith('APAD changed line 2 ${OF}. The file as it was before is kept here: ')`), at = await p.ev(focus), one = now() === OLD.replace(texts[0][1], NEW), kept = existsSync(copy) && readFileSync(copy, "utf8") === OLD; await looks("menu", ".ins-done", "rules-own-line-changed");
+    check("The user's own instructions: the page Rules shows each line that names an old place with its new text, as text, and what differs stands out; nothing is written before the press; it changes that line only, is not sent twice, says where the copy lies, and has Undo, with the focus on it", two && shows && untouched && waits && once === 1 && done && said === true && one && kept && at === "Undo", J({ two, texts, marked, words, untouched, waits, once, done, said, copy, one, kept, at, bad }));
+    // ---- after a reload it is still there; Undo; and put away ----
+    await p.reload(`${menuButton} && ${connected}`); await p.ev(`(()=>{const e=document.createElement('i');e.style.background='var(--accent)';document.body.append(e);window.__lime=getComputedStyle(e).backgroundColor;e.remove();return 1})()`); await page("playbook"); const still = await has("Undo,OK,Change this line*"); await press(`Undo the change in line 2 ${OF}`); const back = await has("Change this line*,Change this line") && now() === OLD, at2 = await p.ev(focus);
+    await press(`Change line 4 ${OF}`); await has("Undo,OK,Change this line*"); await press(`Change line 2 ${OF}`); await has("Undo,OK"); const last = await p.ev(`${box}.querySelector('.ins-done p').textContent.includes('line 2 ')`); await press("OK, hide this"); const away = await p.waitFor(`${box}.hidden&&/^pbm-(check|auto)$/.test(document.activeElement.id)`, 20000), both = !now().includes("/gone/") && now().split("\r\n").length === 5;
+    check("The user's own instructions: the change and its Undo are there after a reload; Undo brings the file back byte for byte; two lines are two presses; OK puts the notice away and the focus stays on the page", still && back && at2 === "Change this line" && last === true && away && both, J({ still, back, at2, last, away, both, bad }));
+    // ---- the file changed since the page showed it: nothing written, shown again ----
+    writeFileSync(file, OLD); await fetch(`${desk.s.base}/api/playbook?fresh=1`, { headers: { authorization: `Bearer ${desk.s.token}` } }); await has("Change this line*,Change this line"); const mine = `A line of mine.\n${OLD}`; writeFileSync(file, mine); await press(`Change line 2 ${OF}`);
+    const told = await p.waitFor(`/changed since this line was shown; nothing was written/.test(${box}.querySelector('[role=alert]')?.textContent)&&document.activeElement===${box}.querySelector('[role=alert] p')&&[...${box}.querySelectorAll('.ins-line small')].map((x)=>x.textContent).join().startsWith('Line 3 now')`, 20000), same = now() === mine; await looks("menu", ".ins", "rules-own-line-moved"); await press(`Change line 3 ${OF}`); const then = await has("Undo,OK,Change this line*") && now() === mine.replace(texts[0][1], NEW) && await p.ev(`!${box}.querySelector('[role=alert]')`);
+    writeFileSync(file, now().replace(NEW, "Mine again.")); await press(`Undo the change in line 3 ${OF}`); const no = await p.waitFor(`/changed again since, so APAD leaves it/.test(${box}.querySelector('.art-bad[role=alert]')?.textContent)`, 20000), left = now().includes("Mine again."); await looks("menu", "#pbm-notices [role=alert]", "rules-own-line-no-undo"); await page("playbook"); const clean = await p.ev(`!${box}.querySelector('[role=alert]')`);
+    check("The user's own instructions: a file that changed meanwhile is not written; the page says so and shows its lines anew, and the next press works; an Undo that would undo the user's own change is refused with the reason, which is not said again later", told && same && then === true && no && left && clean === true, J({ told, same, then, no, left, clean, text: await p.ev(`${box}.innerText`), bad }));
+    // ---- the dialog for project files points to it, and a line that names another APAD's folder is no work for anybody ----
+    await p.ev(`document.getElementById('pbm-repoint').click();1`); const points = await p.waitFor(`/^Your own Claude instructions name an old place too\\. The page Rules shows that line/.test(document.getElementById('repoint-list').innerText.trim())&&/^Every project file names the right place/.test(document.getElementById('repoint-msg').textContent)`, 20000); await looks("repoint", "#repoint-list", "repoint-own-line"); await p.ev(shut);
+    check("The user's own instructions: the dialog on project files says where that line stands and gives nobody any work", points, String(await p.ev(`document.getElementById('repoint').textContent`)).slice(0, 900));
+  } catch (e) { check("The user's own instructions: ran to the end", false, `${(e as Error).stack ?? e}\n${bad.join("\n")}`); }
+  finally { await close(); }
+  check("The user's own instructions: at 1280, 390 and 360 px nothing is wider than the screen or over another control, every control is named and 44 px high on a phone, contrast 4.5:1, and one button is filled", !bad.length, bad.join("\n").slice(0, 3000));
+}
+
+// run on its own: bun tools/ui-check-fix.ts [--git | --choice | --own | --line] [--shots DIR]
 if (import.meta.main) {
   const { launchBrowser } = await import("./ui-shot"), { quietNetSelf } = await import("../server/os"); await quietNetSelf();
   const { mkdtempSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
@@ -295,7 +337,7 @@ if (import.meta.main) {
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uifix-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null, b = await launchBrowser(join(tmp, "browser")); let bad = 0;
   try {
     const o = { b, tmp, check: (n: string, ok: boolean, d?: string) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p: Page, n: string) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } };
-    const only = ["--git", "--choice", "--own"].find((x) => process.argv.includes(x)); if (!only) await fixPageChecks(o); if (!only || only === "--choice") await fixChoiceChecks(o); if (!only || only === "--git") await fixGitChecks(o); if (!only || only === "--own") await fixOwnChecks(o);
+    const only = ["--git", "--choice", "--own", "--line"].find((x) => process.argv.includes(x)); if (!only) await fixPageChecks(o); if (!only || only === "--choice") await fixChoiceChecks(o); if (!only || only === "--git") await fixGitChecks(o); if (!only || only === "--own") await fixOwnChecks(o); if (!only || only === "--line") await fixLineChecks(o);
   } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
   process.exit(bad ? 1 : 0);
 }

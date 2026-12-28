@@ -90,13 +90,10 @@ const SENDS: RegExp[] = [
 ];
 /** Does this text send the person to a session? Tags inside a sentence do not hide it. */
 export const sends = (text: string) => { const t = text.replace(/<\/?[a-z][^<>]*>/gi, ""); return SENDS.some((re) => re.test(t)); };
-/** What takes the place of such a text: a kind of server/fixes.ts, a session or an action that is there already ("playbook"), APAD's own change of one line ("instructions"). */
-type Todo = "instructions" | "playbook";
-/** One place: its file and its words as they stand in the source. `todo`: it gets its button; `why`: it stays, for this reason. */
-export type Sent = { file: string; text: string } & ({ todo: Todo } | { why: string });
-/** Every text that sends the person to a session today. An entry covers one place and must match, so the list only gets shorter; at the end no `todo` is left. */
+/** One place that stays: its file, its words as they stand in the source, and why. */
+export type Sent = { file: string; text: string; why: string };
+/** Every text that may send the person to a session. An entry covers one place and must match; a new text gets the button instead (server/fixes.ts). */
 export const SENT: Sent[] = [
-  { file: "web/app.js", text: "a session can make that change for you", todo: "instructions" },
   { file: "web/app.js", text: "To begin, start a session and say what you would like to have.", why: "no problem: a project without any work yet, and the button that starts the session stands beside it" },
   { file: "web/app.js", text: "A new session solves it.", why: "the words below the button Fix it itself" },
   { file: "web/index.html", text: "Open a session in the APAD folder", why: "a button's own words, in a development folder only" },

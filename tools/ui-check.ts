@@ -1141,7 +1141,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   await (await import("./ui-check-panel")).panelPageChecks({ b, tmp, check, shot }); // D141
   await (await import("./ui-check-work")).workPageChecks({ b, tmp, check, shot }); // D139
   { const n = await import("./ui-check-notes"); await n.notesPageChecks({ b, tmp, check, shot }); await n.notesDevicesChecks({ b, tmp, check, shot }); } // D101
-  { const F = await import("./ui-check-fix"); await F.fixPageChecks({ b, tmp, check, shot }); await F.fixChoiceChecks({ b, tmp, check, shot }); await F.fixGitChecks({ b, tmp, check, shot }); await F.fixOwnChecks({ b, tmp, check, shot }); } // "Fix it", the one button
+  { const F = await import("./ui-check-fix"); await F.fixPageChecks({ b, tmp, check, shot }); await F.fixChoiceChecks({ b, tmp, check, shot }); await F.fixGitChecks({ b, tmp, check, shot }); await F.fixOwnChecks({ b, tmp, check, shot }); await F.fixLineChecks({ b, tmp, check, shot }); } // "Fix it", the one button
 
   await (await import("./ui-check-jobs")).jobsPageChecks({ b, tmp, check, shot }); // work that outlasts a request
 

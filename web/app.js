@@ -2853,20 +2853,49 @@
       act(btn("banner-act quiet", push.open ? "Update the suggestion…" : "Suggest to the playbook's maintainers…", "Shows what would be sent to the playbook's maintainers, publicly on GitHub; nothing is sent until you press Send", openSuggest));
     }
     { const m = $("pbm-maint"); m.replaceChildren(...maint); m.hidden = !maint.length; }
-    const other = () => { if (!others.length) return;
+    const other = () => { if (!others.length) return; // a line of the user's own instructions is left alone: it works
       const np = new Set(others.filter((o) => o.project).map((o) => o.project)).size, og = others.some((o) => !o.project);
       const who = [np ? `${np} project${np > 1 ? "s" : ""}` : "", og ? "your global Claude instructions" : ""].filter(Boolean).join(" and ");
       // D75d: which copy is used is the path in each project's own CLAUDE.md; this folder's playbook is not involved
       // named by the folder, never by its path (D76): the APAD folder the rules lie in; the whole path is the tooltip
       const paths = [...new Set(others.map((o) => o.target))], name = (t) => { const d = t.split(/[\\/]+/).filter(Boolean); return (d.at(-1) === "agentic-pipeline-playbook" && d.at(-2)) || d.at(-1) || t; };
       line(`${who} use${np === 1 && !og ? "s" : ""} the rules of another APAD folder (${[...new Set(paths.map(name))].join(", ")}), not this folder's. That works as it is: that copy keeps itself up to date, and lessons from ${np === 1 && !og ? "it" : "them"} go there.`).title = paths.join("\n");
-      add(covExcept("only when projects use another APAD folder's playbook", btn("banner-act quiet", "Switch to this folder&#39;s rules…", "Shows each file that would change first; nothing is written until you confirm", () => openRepoint(true)))); };
+      if (np) add(covExcept("only when projects use another APAD folder's playbook", btn("banner-act quiet", "Switch to this folder&#39;s rules…", "Shows each file that would change first; nothing is written until you confirm", () => openRepoint(true)))); };
     const calm = () => { parts = []; grp = null; upd(); other(); return parts; };
     renderPbPage();
-    const stale = (pb.stale || []).length, gl = (pb.global || []).length;
-    { const l = [], box = $("pbm-notices"), np = new Set((pb.stale || []).map((x) => x.project)).size, who = [np ? plural(np, "project") : "", gl ? "your own Claude instructions" : ""].filter(Boolean).join(" and ");
-      if (who) l.push(nEl("div", "art-note", nEl("p", "", `${who.replace(/^./, (x) => x.toUpperCase())} ${np === 1 && !gl ? "looks for its" : !np ? "look for the" : "look for their"} rules in an old place. Sessions do not find them there.`), nEl("div", "row", covExcept("only when project files point to an old playbook location", btn("banner-act", np ? "Show and correct…" : "Show…", np ? "Shows each file and its new text first; nothing is written until you confirm" : "Shows the line and what it should say", openRepoint)))));
-      l.push(...calm()); box.replaceChildren(...l); box.hidden = !l.length; }
+    pbCalm = calm; drawPbNotices();
+  }
+  // ---- what the page Rules says on top: an old place in projects' files, one in the user's own instructions, and what is only news ----
+  let pbCalm = () => []; const insUi = { busy: null, err: null };
+  function drawPbNotices() {
+    const box = $("pbm-notices"), in_ = box.contains(document.activeElement), np = new Set((pb.stale || []).map((x) => x.project)).size;
+    keepFocus(box, () => {
+      const l = [np ? nEl("div", "art-note", nEl("p", "", `${plural(np, "project")} ${np === 1 ? "looks for its" : "look for their"} rules in an old place. Sessions do not find them there.`), nEl("div", "row", covExcept("only when project files point to an old playbook location", btn("banner-act", "Show and correct…", "Shows each file and its new text first; nothing is written until you confirm", openRepoint)))) : null, ...insBoxes(), ...pbCalm()].filter(Boolean);
+      box.replaceChildren(...l); box.hidden = !l.length;
+    });
+    if (in_ && !box.contains(document.activeElement)) [$("pbm-check"), $("pbm-auto")].find((x) => x.checkVisibility())?.focus({ preventScroll: true }); // the last notice went with the press
+  }
+  /** The user's own instructions for all projects, the one file of theirs that APAD changes: a line that names an old place stands with its new text, and a press changes that line only (server/instructions.ts); then what was changed, where the file as it was lies, and Undo */
+  function insBoxes() {
+    const say = "of your own Claude instructions", c = pb.globalChanged, lines = pb.global || [], k = (x) => `fix:ins:${x}`;
+    const b = (text, what, o, body) => nBtn(text, { k: k(what), ui: insUi, post: true, wait: "One moment…", ...o }, () => insPost(k(what), body));
+    const err = insUi.err ? nBox(insUi.err.changed ? "" : "art-bad", nKey(nEl("p", "", insUi.err.text), k("said"))) : null; if (err) { err.firstChild.tabIndex = -1; err.setAttribute("role", "alert"); }
+    const done = c ? nBox("notes-good ins-done", nEl("p", "", `APAD changed line ${c.line} ${say}. The file as it was before is kept here: `, nEl("code", "", c.copy)), nRow(b("Undo", `undo:${c.id}`, { label: `Undo the change in line ${c.line} ${say}` }, { do: "undo", id: c.id }), b("OK", `ok:${c.id}`, { cls: "plain", label: "OK, hide this" }, { do: "seen", id: c.id }))) : null;
+    const old = lines.length ? nBox("ins", nEl("p", "", "Your own Claude instructions look for the rules in an old place. Sessions do not find them there."), nEl("p", "dim", lines[0].file),
+      ...lines.map((x) => nEl("div", "ins-line", ...insShow(x), b("Change this line", x.line, { main: true, label: `Change line ${x.line} ${say}` }, { do: "change", line: x.line, hash: x.hash, fix: x.fix }))),
+      nEl("p", "dim", "APAD changes only the line whose button you press, and keeps a copy of the file first. You can undo it.")) : null;
+    return [err, done, old].filter(Boolean).map((e) => covExcept("only when the user's own Claude instructions name a folder with rules that is gone", e));
+  }
+  /** a line now and with its new text; what differs stands out */
+  function insShow({ line, text, fix }) {
+    let a = 0, z = 0; const least = Math.min(text.length, fix.length); while (a < least && text[a] === fix[a]) a++; while (z < least - a && text.at(-1 - z) === fix.at(-1 - z)) z++;
+    return [[`Line ${line} now`, text], ["What APAD writes instead", fix]].map(([label, x]) => nEl("div", "rx", nEl("small", "", label), nEl("pre", "", x.slice(0, a), nEl("b", "", x.slice(a, x.length - z)), x.slice(x.length - z))));
+  }
+  async function insPost(k, body) {
+    insUi.busy = k; insUi.err = null; drawPbNotices(); let r = null;
+    try { r = await api("/api/playbook/instructions", { method: "POST", body: JSON.stringify(body) }); } catch (e) { r = e.body; if (e.message !== "unauthorized") insUi.err = { text: e.message, changed: !!(r && r.changed) }; }
+    insUi.busy = null; if (r && r.playbook) setPlaybook(r.playbook); drawPbNotices(); // drawn also when nothing else is new
+    if (insUi.err) document.querySelector('#pbm-notices [data-k="fix:ins:said"]')?.focus(); // what the press came to
   }
   let repointAdopt = false;
   // ---- D108: local playbook changes — combine with the newer versions; suggest them when this computer may not push ----
@@ -2937,7 +2966,7 @@
       const r = await api("/api/playbook/repoint", { method: "POST", body: JSON.stringify({ dryRun: true, adopt: repointAdopt }) });
       renderRepoint(r);
       const n = r.files.filter((f) => f.status !== "skipped").length;
-      $("repoint-msg").textContent = n ? `${n} file${n > 1 ? "s" : ""} will change.` : r.files.length || (r.global.stale || []).length ? "Nothing here that APAD can change by itself; the list says what to do." : "Every project file names the right place. Nothing to do.";
+      $("repoint-msg").textContent = n ? `${n} file${n > 1 ? "s" : ""} will change.` : r.files.length ? "Nothing here that APAD can change by itself; the list says what to do." : `Every project file names the right place.${(r.global.stale || []).length ? "" : " Nothing to do."}`;
       $("repoint-go").disabled = !n; $("repoint-go").hidden = !n; $("repoint-note").hidden = !n; $("repoint-why").hidden = !n && !r.files.length; $("repoint-list").hidden = !$("repoint-list").children.length;
     } catch (e) { $("repoint-msg").textContent = e.message; }
   }
@@ -2947,7 +2976,7 @@
     const word = { "would-change": "will change", changed: "changed", skipped: "skipped" };
     for (const f of r.files) { const l = li(f.status); l.textContent = `${word[f.status] || f.status}: ${f.project}/${f.file}${f.reason ? " — " + f.reason : ""} · ${f.changes.map((c) => `L${c.line} ${c.from} → ${c.to}`).join("; ")}`; ul.append(l); }
     for (const c of r.commits || []) { const l = li("changed"); l.textContent = `committed: ${c.project} ${c.commit} (only these files)`; ul.append(l); }
-    for (const g of [...r.global.stale, ...(repointAdopt ? r.global.other || [] : [])]) { const l = li("manual"); l.textContent = `your own Claude instructions (APAD never changes them): ${r.global.file}, line ${g.line} should read: ${g.fix.trim()} — a session can make that change for you`; ul.append(l); }
+    for (const [l, says] of [[r.global.stale, "name an old place too. The page Rules shows that line with its new text, and changes it when you say so."], [repointAdopt ? r.global.other || [] : [], "use the rules of that APAD folder too. That works, and APAD leaves them as they are."]]) if (l.length) { const e = li("manual"); e.textContent = `Your own Claude instructions ${says}`; ul.append(e); }
   }
   $("repoint-go").onclick = async () => {
     $("repoint-go").disabled = true;
@@ -3031,7 +3060,7 @@
     const b = document.querySelector(`#menu .m-go[data-page="${menuPage}"] .m-n`); $("menu-where").textContent = b ? b.textContent : "";
     const pg = document.querySelector(`#menu .m-page[data-page="${menuPage}"]`); if (pg) pg.scrollTop = 0;
     const pages = document.querySelector("#menu .m-pages"); if (pages) pages.scrollTop = 0;
-    if (menuPage === "playbook") renderPbPage();
+    if (menuPage === "playbook") { insUi.err = null; drawPbNotices(); renderPbPage(); }
     if (menuPage !== "signin") goesBack = false;
     if (menuPage === "artifacts") loadArtifacts();
     if (menuPage === "update") loadNews();
