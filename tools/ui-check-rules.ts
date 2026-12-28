@@ -258,15 +258,15 @@ setInterval(() => {}, 1000);
     // a failed "Get the newer playbook" (staged: GitHub has a newer playbook, local work clashes) shows its reason and its
     // follow-up on the page Rules itself, not under the menu's backdrop
     await p.ev(`(()=>{const f=window.fetch;window.__realFetch=f;window.fetch=async(u,o)=>{const q=String(u).split('?')[0];
-      if(q==='/api/playbook/combine')return new Response(JSON.stringify({error:'clash',why:'a clash in notes.md: nothing was changed'}),{status:409,headers:{'content-type':'application/json'}});
+      if(q==='/api/playbook/combine')return new Response(JSON.stringify({error:'clash',why:'a clash in notes.md: nothing was changed',sync:true}),{status:409,headers:{'content-type':'application/json'}});
       const r=await f(u,o);if(q!=='/api/playbook')return r;const j=await r.clone().json();j.notAuto='not brought in by itself because of your 1 unsaved change here';j.state={...(j.state||{}),behind:1,dirty:1};return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})};
       window.dispatchEvent(new Event('focus'));return 1})()`);
     await p.ev(`(()=>{document.getElementById('pbm-maint-fold').open=true;return 1})()`);
     const card2 = await p.waitFor(`[...document.querySelectorAll('#pbm-maint button')].some((b)=>b.textContent==='Get the newer playbook')`, 10000);
     await p.ev(`(()=>{[...document.querySelectorAll('#pbm-maint button')].find((b)=>b.textContent==='Get the newer playbook').click();return 1})()`);
-    const said = await p.waitFor(`(()=>{const m=document.getElementById('pbm-msg');const b=m.querySelector('button');if(m.hidden||!/The newer playbook was not taken: a clash in notes\\.md/.test(m.textContent)||!b||b.textContent!=='Combine them in a session…')return false;const r=b.getBoundingClientRect();const h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!h&&(h===b||b.contains(h))})()`, 10000);
+    const said = await p.waitFor(`(()=>{const m=document.getElementById('pbm-msg');const b=m.querySelector('button');if(m.hidden||!/The newer playbook was not taken: a clash in notes\\.md/.test(m.textContent)||!b||b.textContent!=='Solve it in a session…')return false;const r=b.getBoundingClientRect();const h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!h&&(h===b||b.contains(h))})()`, 10000);
     await shot(p, "rules-combine-failed");
-    check("a failed \"Get the newer playbook\" shows its reason and \"Combine them in a session…\" on the page Rules, on top and pressable (not under the menu's backdrop)", card2 && said, J({ card2, said, msg: await p.ev(`document.getElementById('pbm-msg').textContent`) }));
+    check("a failed \"Get the newer playbook\" shows its reason and \"Solve it in a session…\" on the page Rules, on top and pressable (not under the menu's backdrop)", card2 && said, J({ card2, said, msg: await p.ev(`document.getElementById('pbm-msg').textContent`) }));
     await p.ev(`(()=>{if(window.__realFetch)window.fetch=window.__realFetch;document.getElementById('menu').close();return 1})()`);
 
     // the words: renamed labels; the phone's start screen names the project

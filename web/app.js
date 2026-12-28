@@ -525,6 +525,7 @@
   function exitReason(s) { // the server words it (QC-13): closed by you / stopped (SIGTERM) / finished / exited with code N
     return `ended — ${s.endReason || (s.exitCode == null ? "ended" : `exited with code ${s.exitCode}`)}`;
   }
+  const endLooked = new Set(), endFile = new Set(); // sessions that ended at once: what Claude Code can read was looked at since; it could not read a file of its own
   function endedBanner(s) {
     if (s && s.mode === "task") { // QE-05/09/14: tasks are worded as tasks, failures offer "check again"
       if (s.running) { banner(`task running: ${s.name}`, { label: "Cancel task", run: async () => { try { await api(`/api/sessions/${s.id}/kill`, { method: "POST" }); } catch {} } }); return; }
@@ -538,7 +539,10 @@
     if (!s || s.running) { banner(""); return; }
     if (s.quickExit && s.state === "ended" && !(s.reached && s.canResume)) { // R12: Claude Code stopped right away (after a message had reached it, Resume goes on with the conversation)
       // QG-15: point to Health only when Health has something to say; otherwise say what APAD knows
+      if (!endLooked.has(s.id)) { endLooked.add(s.id); api("/api/claude?fresh=1").then((x) => { setInfo({ ...info, claude: x }); if (current && current.id === s.id) endedBanner(current); }).catch(() => {}); } // what keeps it from starting can have come since APAD looked
       const c = info.claude || {}, healthSays = c.state !== "ok" || (c.reduced || []).length || c.settingsIssue || c.configDirIssue || c.statusLineBlocked;
+      if (!c.settingsFix && endFile.has(s.id)) { banner(`Claude Code stopped right away (${exitReason(s)}). It could not read one of its files; it can now. Start a new session.`); return; }
+      if (c.settingsFix) { endFile.add(s.id); banner(`Claude Code stopped right away (${exitReason(s)}). It cannot read one of its files: the button for it stands at the top of this page.`); if (getStartedDismissed) { getStartedDismissed = ""; renderGetStarted(); } return; }
       banner(`Claude Code stopped right away${s.reduced ? " (even without APAD's extras)" : ""} (${exitReason(s)}) — its last output is above.${healthSays ? " APAD menu → Check APAD shows what is wrong." : ""}`,
         s.reduced ? { label: "Check APAD", run: () => openMenu() } : { label: "Retry without APAD's extras", run: async () => { try { fit.fit(); const r = await api(`/api/sessions/${s.id}/retry-reduced`, { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); attach(r.session); } catch (e) { alert(e.message); } } });
       return;
@@ -1290,7 +1294,7 @@
   /** `there`: on the project's own page nothing leads to it */
   function entryActs(id, there) {
     const s = lastSessions.find((x) => x.id === id); if (!s) return null; const p = s.mode === "task" ? null : projOf(s.path), over = lastSessions.filter((x) => panel.place(x).is === "stopped" && (!there || (x.mode !== "task" && pkey(x.path) === pkey(s.path)))), title = s.title || ""; // `over`: what stands under History where one is, not what an error stopped unseen
-    const ends = s.mode === "task" ? "The task stops where it is." : ["helper", "sync"].includes(s.mode) ? "Its work stops."
+    const ends = s.mode === "task" ? "The task stops where it is." : ["helper", "sync", "fix"].includes(s.mode) ? "Its work stops."
       : s.endRemoves ? `Its work stops. You can continue it later from the project's History${s.label ? ", under the conversation's own title, not your name" : ""}.`
       : `Its work stops. It moves to History, ${s.turn || s.reached ? "where you can continue it" : "with its last screen"}.`; // the server knows which (D141 h)
     return { label: `${s.name}${title && title !== s.name ? `, ${title}` : ""}`, items: [
@@ -1453,8 +1457,8 @@
     leaveTask(); workAway = w; work = null; workShut(); workShown(); $("work-body").replaceChildren(); workTrail();
   }
   function workSession(id) { if (workGone()) return; const s = lastSessions.find((x) => x.id === id); if (!s) { askWork(); return; } workLeave(); attach(s); }
-  /** the newest, as the server has it (server/fixes.ts) */
-  const sessionOf = (path, task) => lastSessions.filter((s) => s.running && s.path === path && s.workTask === task).reduce((a, s) => (a && a.startedAt > s.startedAt ? a : s), undefined);
+  /** the newest, as the server has it (server/fixes.ts); path null: a problem of no project */
+  const sessionOf = (path, task) => lastSessions.filter((s) => s.running && (path === null || s.path === path) && s.workTask === task).reduce((a, s) => (a && a.startedAt > s.startedAt ? a : s), undefined);
   /** a session's name from a task's title: as much as a name can hold (80 characters), a character never cut in two */
   const titleName = (t) => { const l = [...String(t)]; while (l.join("").length > 80) l.pop(); return l.join("").trim(); };
   /** a new session in this project; `say`: its first message, `c`: the task it is for; `p`: from the project's page. One that was opened for this very
@@ -1913,11 +1917,13 @@
     if (x) note(n, x.html, x.actions, x.kind, x.head); else note(n, "");
   }
   // ---- R12: Get started checklist (Claude Code installed → signed in → settings), live, re-checks itself ----
-  function renderGetStarted() {
+  const gsKey = (c) => JSON.stringify([c.state, (c.signIn || {}).state, c.reduced, c.settingsIssue]);
+  function renderGetStarted() { keepFocus($("getstarted"), drawGetStarted); }
+  function drawGetStarted() {
     const g = $("getstarted"), c = info.claude || {}; gsWaits = "";
     if (updNoteUp()) { g.hidden = true; placeNotes(); return; }
-    const show = c.state && (!c.usable || (c.onboardingPending && ["token", "api_key"].includes((c.signIn || {}).state)) || (c.reduced || []).length || c.configDirIssue);
-    if (!show || getStartedDismissed === JSON.stringify([c.state, (c.signIn || {}).state, c.reduced])) { g.hidden = true; return; }
+    const show = c.state && (!c.usable || (c.onboardingPending && ["token", "api_key"].includes((c.signIn || {}).state)) || (c.reduced || []).length || c.configDirIssue || c.settingsFix || (fixUi("start", null).err || {}).calm);
+    if (!show || getStartedDismissed === gsKey(c)) { g.hidden = true; return; }
     g.replaceChildren();
     const h = document.createElement("b"); g.append(h);
     const ul = document.createElement("ol"); g.append(ul);
@@ -1933,6 +1939,8 @@
     else if (c.installing) step("Installing Claude Code", "Installing Claude Code (Anthropic's official installer)…", [["Watch", () => { const s = lastSessions.find((x) => x.taskId === "install-claude" && x.running); if (s) attach(s); }]]); // E2E-09
     else if (c.state === "hangs") step("Claude Code is slow to answer.", "It is installed. Wait a moment, then choose Check again.", [["Check again", () => { api("/api/claude?fresh=1").catch((e) => alert(e.message)); }]]); // there, so nothing to install; the answer comes with the live updates
     else step(c.state === "missing" ? "Install Claude Code" : "Claude Code does not start", c.state === "missing" ? "Claude Code is not installed yet." : `${c.detail}.`, [c.state === "missing" ? install : ["Reinstall Claude Code…", install[1]]]);
+    { const f = c.settingsFix || {}, spot = fixSpot("start", null, f.fix, false, "", f.own); // a file of Claude Code's own that it cannot read; or what a press here came to. Before the sign-in, which Claude Code cannot tell without it
+      if (spot) { step(f.fix ? "Claude Code cannot read one of its files" : "Claude Code's settings", f.fix ? c.settingsIssue || "" : "", []); ul.lastElementChild.append(spot); } }
     const si = c.signIn || {};
     // QG-01: a sign-in state that cannot be read must not trap the user: "I am signed in — continue" (remembered here
     // until Claude Code answers clearly again)
@@ -1942,14 +1950,14 @@
     if (!signedIn && c.state !== "hangs") step(si.state === "expired" ? "Sign in again" : "Sign in to Claude", !installed ? "Then sign in to Claude." : si.state === "expired" ? "Your Claude sign-in has run out." : si.state === "none" ? "You are not signed in to Claude yet." : `APAD could not check the sign-in (${si.note || "Claude Code gave no clear answer"}).`,
       !installed ? [] : si.state === "unknown" ? [...signIn, ["I am signed in", () => { try { localStorage.setItem("apad-assume-signed-in", "1"); } catch {} renderGetStarted(); }]] : signIn);
     if (c.onboardingPending && ["token", "api_key"].includes(si.state)) step("Skip Claude's first questions", "Claude Code would ask for a theme and a sign-in in every session, although you are signed in.", [["Skip them", async () => { if (!(await ask("Skip Claude Code's first questions? APAD notes in Claude Code's own settings that they were answered, and keeps a copy of that file.", "Skip them"))) return;
-        try { const r = await api("/api/claude/skip-onboarding", { method: "POST" }); if (await ask(`Undo it again? Claude's first questions are skipped now.${r.backup ? " A backup was kept." : " (The file did not exist before.)"}`, "Undo")) { const u = await api("/api/claude/skip-onboarding/undo", { method: "POST" }); alert(`Restored: ${u.restored}`); } } catch (e) { alert(e.message); } }]]);
+        try { const r = await api("/api/claude/skip-onboarding", { method: "POST" }); if (await ask(`Undo it again? Claude's first questions are skipped now.${r.backup ? " A backup was kept." : " (The file did not exist before.)"}`, "Undo")) { const u = await api("/api/claude/skip-onboarding/undo", { method: "POST" }); alert(`Restored: ${u.restored}`); } } catch (e) { if (!skipRefused(e)) alert(e.message); } }]]);
     if (c.configDirIssue) step("Claude's sign-in is missing", / does not exist$/.test(c.configDirIssue) ? "The folder where Claude keeps its sign-in is gone." : `${c.configDirIssue.replace(/^t/, "T")}.`, [[/ does not exist$/.test(c.configDirIssue) ? "Make a new one" : "Try again", async () => { try { await api("/api/claude/config-dir", { method: "POST" }); } catch (e) { alert(e.message); } }], ["Settings", () => openMenu("settings")]]);
     if (info.firstLaunch) step("Choose your project folders", "Choose where your projects are.", [["Settings", () => openMenu("settings")]]);
     h.textContent = gsTitle = gsTitle || "Claude Code works in part";
     for (const r of c.reduced || []) { const l = li("gs-note"); l.textContent = "• " + r; ul.append(l); }
     if (installed && (c.reduced || []).length) { const l = li("gs-note"); l.append(covExcept("only when the installed Claude Code lacks options APAD uses (a reduced Claude Code)", btn("fix", "Update Claude Code…", "Update Claude Code", () => confirmTask("install-claude")))); ul.append(l); }
     if (!ul.children.length) { g.hidden = true; placeNotes(); return; }
-    g.append(btn("act", ic("x"), "Hide (comes back when something changes)", () => { getStartedDismissed = JSON.stringify([c.state, (c.signIn || {}).state, c.reduced]); g.hidden = true; }));
+    g.append(btn("act", ic("x"), "Hide (comes back when something changes)", () => { getStartedDismissed = gsKey(c); fixFresh("start", null); g.hidden = true; }));
     // QG-01/QG-16: never over a running session — it folds into a line of the page's bar and its menu (the terminal keeps every row)
     if (current && current.running && !gsOpen) {
       g.hidden = true;
@@ -1959,6 +1967,8 @@
     g.hidden = false;
     placeNotes();
   }
+  /** the file is broken where Claude Code notes its first questions: the state gets the problem with its button, here and in Check APAD, from a fresh look */
+  const skipRefused = (e) => { if (!(e.body && e.body.fix)) return false; setInfo({ ...info, claude: { ...info.claude, settingsIssue: e.message, settingsFix: { fix: e.body.fix, own: e.body.own } } }); return true; };
   let gsOpen = false, gsWaits = ""; // gsWaits: what is still to do, while the list is folded into the bar
   /** the update's result, the top note and Get started, one under the other (placed again when one changes its height) */
   function placeNotes() { let y = 6; for (const id of ["updnote", "topnote", "getstarted"]) { const n = $(id); n.style.top = y + "px"; if (!n.hidden) y += n.offsetHeight + 8; if (id === "getstarted") $("main").style.setProperty("--notes-h", y > 6 ? y + "px" : "0px"); } } // the page under the notes starts below them
@@ -1972,6 +1982,7 @@
       $("int-menu-label").textContent = "Add APAD to the Start menu and the desktop";
       $("stopped-how").innerHTML = "To start it again, double-click <b>Start APAD (Windows)</b> in the APAD folder (or the APAD shortcut in your Start menu, if you added one).";
     }
+    { const c = info.claude || {}; if (changed("claude-settings", [c.settingsIssue, c.settingsFix]) || (healthFix && c.state && !c.settingsFix)) { /* Check APAD looks by itself and can know of it first */ if ($("menu").open && menuPage === "health") loadHealth(true); else healthAt = 0; if (current && endFile.has(current.id)) endedBanner(current); } }
     renderGetStarted(); renderHome(); renderSafety(); choiceMoved(); if (backed !== info.projectBackup && $("launch").open && launchProject) loadCopy(launchProject);
     renderUpdateNote();
     showNotice();
@@ -2829,11 +2840,10 @@
     // D75: the playbook keeps itself current; a short note when it did, the plain reason when it could not
     const upd = () => { if (pb.updated) line(`APAD has newer rules since ${dur(Date.now() - pb.updated.at)} ago (${pb.updated.to}).`, "pb-upd"); };
     if (pb.notAuto) line(/playbook/i.test(pb.notAuto) ? `${pb.notAuto}.` : `Playbook: ${pb.notAuto}.`, "pb-why");
-    // D108: newer versions not taken because of local work → combine without a model; a clash → a session combines with you
+    // D108: newer versions not taken because of local work → combine without a model; what clashes, the session of the leading button combines with you (`sync` of the state)
     const pst = pb.state || {};
     if (pb.notAuto && pst.behind) {
-      if (/clash/.test(pb.notAuto)) act(covExcept("only when combining the playbook's local changes with a newer GitHub version clashed (D108)", btn("banner-act quiet", "Combine them in a session…", "Opens the playbook sync session: it combines the newer versions with your changes, with you", () => { $("menu").close(); openSpecial("/api/playbook/sync")(); })));
-      else if (pst.dirty) act(btn("banner-act quiet", "Get the newer playbook", "Takes GitHub's newer version and puts your changes back on top; a copy of the current state is kept, and a clash changes nothing", () => combinePlaybook()));
+      if (pst.dirty) act(btn("banner-act quiet", "Get the newer playbook", "Takes GitHub's newer version and puts your changes back on top; a copy of the current state is kept, and a clash changes nothing", () => combinePlaybook()));
     }
     // D108: local commits this computer may not push → offered as one suggestion to the playbook's maintainers
     const push = pb.push;
@@ -2877,7 +2887,7 @@
     } catch (e) {
       if (e.body && e.body.playbook) setPlaybook(e.body.playbook);
       const why = (e.body && (e.body.why || e.body.error)) || e.message;
-      pbSay(`The newer playbook was not taken: ${why}.`, /clash/.test(why) ? { label: "Combine them in a session…", run: () => { pbSay(""); if ($("menu").open) $("menu").close(); openSpecial("/api/playbook/sync")(); } } : null);
+      pbSay(`The newer playbook was not taken: ${why}.`, e.body && e.body.sync ? { label: "Solve it in a session…", run: () => { pbSay(""); openPbSync(); } } : null);
     }
   }
   let suggestHead = "";
@@ -2894,7 +2904,7 @@
     for (const c of r.commits) { const li = document.createElement("li"); li.textContent = c.subject; ul.append(li); const h = document.createElement("li"); h.textContent = `${c.hash} ${c.subject}`; $("suggest-hashes").append(h); }
     $("suggest-stat").textContent = r.stat || "";
     if (r.authors && r.authors.length) { $("suggest-public").textContent = `Public on GitHub: these changes show the name and e-mail they were saved with — ${r.authors.join(", ")}.`; $("suggest-public").hidden = false; }
-    if (r.dirty) { $("suggest-dirty-text").textContent = `Send is off: the playbook also has ${r.dirty} unsaved change${r.dirty === 1 ? "" : "s"}. Save ${r.dirty === 1 ? "it" : "them"} first, then open this again; a playbook session saves ${r.dirty === 1 ? "it" : "them"} with you.`; $("suggest-dirty").hidden = false; }
+    if (r.dirty) { $("suggest-dirty-text").textContent = `Send is off: the playbook also has ${r.dirty} unsaved change${r.dirty === 1 ? "" : "s"}. ${r.dirty === 1 ? "It has" : "They have"} to be saved first.`; $("suggest-dirty").hidden = false; }
     if (r.open) { const p = $("suggest-open"); p.replaceChildren(); const a = document.createElement("a"); a.href = r.open; a.target = "_blank"; a.rel = "noopener"; a.textContent = "your open suggestion"; p.append("You already sent a suggestion: ", a, ". Sending again updates it; the title and text below replace the earlier ones."); p.hidden = false; go.textContent = "Send the update"; }
     if (!$("suggest-title-in").value) $("suggest-title-in").value = r.commits.length === 1 ? r.commits[0].subject : "Playbook suggestions";
     if (!$("suggest-body").value) $("suggest-body").value = r.commits.map((c) => "- " + c.subject).join("\n");
@@ -2903,7 +2913,7 @@
     go.disabled = !can;
   }
   $("suggest-cancel").onclick = () => $("suggest").close();
-  $("suggest-save").onclick = () => { $("suggest").close(); openSpecial("/api/playbook/session")(); };
+  $("suggest-save").onclick = () => { $("suggest").close(); openPbSync(); };
   $("suggest-go").onclick = async () => {
     const go = $("suggest-go"), msg = $("suggest-msg");
     go.disabled = true; msg.className = "dim"; msg.textContent = "Sending… (making your copy on GitHub can take a minute)";
@@ -2913,7 +2923,7 @@
       $("suggest-done-h").textContent = r.updated ? "Suggestion updated" : "Suggestion sent";
       $("suggest-done-text").textContent = "The playbook's maintainers can now see it. Your changes stay in this playbook until they take them, and it keeps updating itself meanwhile.";
       $("suggest-done-link").href = r.url; $("suggest-done").hidden = false;
-    } catch (e) { msg.className = "err"; msg.textContent = (e.body && (e.body.why || e.body.error)) || e.message; go.disabled = false; }
+    } catch (e) { const why = (e.body && (e.body.why || e.body.error)) || e.message, save = !!(e.body && e.body.sync); go.disabled = save; msg.className = save ? "dim" : "err"; msg.textContent = save ? "" : why; if (save) { $("suggest-dirty-text").textContent = why; $("suggest-dirty").hidden = false; } }
   };
   async function openRepoint(adopt) {
     repointAdopt = adopt === true;
@@ -2950,15 +2960,16 @@
   $("repoint-cancel").onclick = () => $("repoint").close();
   const openSpecial = (path) => async () => {
     try { fit.fit(); const r = await api(path, { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); attach(r.session); }
-    catch (e) { if (e.message !== "unauthorized") alert(e.message); }
+    catch (e) { if (e.message === "unauthorized") return; if (e.body && /^task:/.test(e.body.fix || "")) { if (await ask(`${e.message} Update Claude Code?`, "Update Claude Code…")) confirmTask(e.body.fix.slice(5)); } else alert(e.message); }
   };
+  /** the session that is told what is not saved, shared or finished in the playbook, and solves it with the person */
+  const openPbSync = () => { if ($("menu").open) $("menu").close(); return openSpecial("/api/playbook/sync")(); };
   // D76: the page Rules says the state in plain words; sessions only on a button press
-  const PB_WORDS = { clean: "Up to date: every lesson is saved and shared.", uncommitted: "Has new lessons that are not saved yet. Open the playbook and ask the session to save them.",
-    unpushed: "Has saved lessons that are not shared yet (not on GitHub). Open the playbook and ask the session to share them.", behind: "A newer version exists; APAD brings it in by itself when nothing of yours is in the way.",
-    diverged: "Has its own lessons and newer ones exist elsewhere. Open the playbook and ask the session to combine them.",
+  const PB_WORDS = { clean: "Up to date: every lesson is saved and shared.", uncommitted: "Has new lessons that are not saved yet.",
+    unpushed: "Has saved lessons that are not shared yet (not on GitHub).", behind: "A newer version exists; APAD brings it in by itself when nothing of yours is in the way.",
     "no-git": "Read-only: this copy of the playbook came without its history, so its lessons can be read and followed, but new ones cannot be saved or shared from here. To change that, update APAD (APAD menu → Update), or copy a whole APAD folder that has the full playbook.", missing: "The playbook folder is missing. APAD menu → Check APAD shows how to get it back." };
   // one name per state, the same in the menu's list and on the page; one primary action that matches the text
-  const PB_TAG = { "no-git": "read-only", clean: "up to date", uncommitted: "unsaved changes", unpushed: "not shared yet", behind: "newer exists", diverged: "needs combining", missing: "missing" };
+  const PB_TAG = { "no-git": "read-only", clean: "up to date", uncommitted: "unsaved changes", unpushed: "not shared yet", behind: "newer exists", missing: "missing" };
   // the menu's line says what matters to everyone (the projects' rules); the playbook's own
   // upkeep (unsaved, not shared, lessons waiting) is for its maintainers, on the page Rules under its fold (D124)
   function renderPbTag() {
@@ -2970,23 +2981,24 @@
   }
   function renderPbPage() {
     const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", n = (pb.changed || []).length;
-    const words = PB_WORDS[st] || (st === "…" || st === "?" ? "Checking…" : `State: ${st}.`);
-    const canCollect = st !== "no-git" && st !== "missing", own = st === "uncommitted" || st === "unpushed" || st === "diverged"; // its own lessons come first
+    const left = !!pb.sync && (st === "clean" || st === "behind"), only = st === "unpushed" && pb.push && pb.push.right === "no", lead = !!pb.sync && !only; // left: a step begun or work set aside, which the counts do not show · only: from this computer it goes out as a suggestion, whose button stands below
+    const words = left ? "Work on it was begun or set aside, and is not finished yet." : PB_WORDS[st] || (st === "…" || st === "?" ? "Checking…" : `State: ${st}.`);
+    const canCollect = st !== "no-git" && st !== "missing", own = st === "uncommitted" || st === "unpushed" || left; // its own work comes first
     const many = `${n} project${n > 1 ? "s have" : " has"} new lessons`;
     $("pbm-state").textContent = !canCollect ? words
-      : n && st === "clean" ? `${many} to collect (button below). Everything else is saved in the playbook and shared with your other projects.`
-      : n && own ? `${words} After that, collect the new lessons of ${n} project${n > 1 ? "s" : ""}.` : n ? `${words} ${many} to collect.` : words;
-    $("pbm-state").className = "m-state " + (st === "clean" && !n ? "h-sum-ok" : st === "missing" ? "h-sum-bad" : "h-sum-warn");
+      : n && st === "clean" && !left ? `${many} to collect (button below). Everything else is saved in the playbook and shared with your other projects.`
+      : n && own ? `${words} ${many} to collect as well.` : n ? `${words} ${many} to collect.` : words;
+    $("pbm-state").className = "m-state " + (st === "clean" && !n && !left ? "h-sum-ok" : st === "missing" ? "h-sum-bad" : "h-sum-warn");
     $("pbm-sync").hidden = !canCollect;
     renderPbTag();
     $("pbm-hint").textContent = canCollect ? "Both open a session you can watch." : "It opens a session you can watch.";
-    $("pbm-sync").textContent = n ? `Collect ${n} project${n > 1 ? "s'" : "'s"} new lessons` : "Collect new lessons now";
+    $("pbm-sync").classList.toggle("primary", lead); $("pbm-sync").textContent = lead ? (left ? "Finish it in a session…" : st === "unpushed" ? `${pb.state.behind ? "Combine and share" : "Share"} them in a session…` : "Save them in a session…") : n ? `Collect ${n} project${n > 1 ? "s'" : "'s"} new lessons` : "Collect new lessons now";
     $("pbm-bump").hidden = !info.devFolder;
     renderPbRules();
   }
   $("pbm-open").onclick = () => { $("menu").close(); openSpecial("/api/playbook/session")(); };
   document.querySelector('#menu .m-go[data-page="playbook"]').addEventListener("click", () => loadRules());
-  $("pbm-sync").onclick = () => { $("menu").close(); openSpecial("/api/playbook/sync")(); };
+  $("pbm-sync").onclick = () => openPbSync();
   $("pbm-repoint").onclick = () => openRepoint(false);
   async function brainPreview(p) {
     $("launch-append-wrap").hidden = true; $("launch-append").checked = false; $("launch-block").textContent = "";
@@ -3034,6 +3046,7 @@
     if (!$("menu").open) $("menu").showModal();
     $("gitid").hidden = true; $("upd-text").hidden = true; $("upd-go").hidden = true; $("upd-stash").hidden = true; $("upd-session").hidden = true; drawUpd();
     menuGo(page || MENU_REST); if (!page) $("menu").classList.remove("m-paged"); // More: a phone starts at the list
+    if (fixUi("health", null).err) { fixFresh("health", null); healthAt = 0; }
     if (Date.now() - healthAt > 60000) loadHealth(); loadIntegration(); loadSecrets(); loadSettings(); loadPersonal(); copyUi(); loadPlaces(); if (page !== "notes") loadNotes(true); if (!info.devFolder) loadUpdateCore(); $("upd-adv").hidden = !!info.devFolder;
     await loadTasks();
   }
@@ -3518,7 +3531,8 @@
       ui.busy = at; ui.err = ui.calm = null; redraw(); let r = null, bad = null, why = null;
       try { fit.fit(); r = await api("/api/fix", { method: "POST", body: JSON.stringify({ kind, project, cols: term.cols, rows: term.rows, ...(again && { again }) }) }); } catch (e) { bad = e; }
       if (bad && bad.message !== "unauthorized") why = await refused(bad, text);
-      ui.busy = null; if (r) { redraw(at); return show(r.session); }
+      ui.busy = null; if (r && r.session) { redraw(at); return show(r.session); }
+      if (r) why = { calm: true, done: true, text: r.done }; // APAD did it itself, without a session: the button is done with until the place is drawn anew
       if (why && why.text) ui.err = { k, ...why }; redraw(why ? why.focus || at : undefined); });
     if (!is) return [nErr(k, ui), nAct(press(choice || "Fix it", k, { main: !choice }), says, "fix-new")];
     const open = nBtn("Open the session", { k, main: !choice, label: `Open the session: ${name}` }, () => show(is)), t = is.turn && is.turn.s;
@@ -3529,26 +3543,26 @@
   }
   /** its session comes on the screen: what stands before it goes */
   function fixShow(s) {
-    if (work) { if (workGone()) return; workLeave(); } for (const d of ["rules", "launch", "menu"]) if ($(d).open) $(d).close();
+    if (work) { if (workGone()) return; workLeave(); } for (const d of ["rules", "launch", "integ", "hud", "menu"]) if ($(d).open) $(d).close();
     if (actionNote && actionNote.git) { actionNote = null; setInfo(info); } attach(s);
   }
   // Every place but private notes: the element with the button beside the line that names the problem. It draws itself anew when a session of Fix it
   // begins, stops or ends; the place only says which problem is there. Each place of a project has its own words on what the last press came to
-  const GIT_FIX = "apad:git", TWO_FIX = "apad:two", FIX_WHAT = { [GIT_FIX]: "the project's git history", "apad:test": "the self-test that failed", "apad:history": "what keeps the private copy back", "apad:board": "what could not be shown", [TWO_FIX]: "what was changed on two devices", "apad:rules": "the rules files", "apad:checks": "the safety checks" }; // spoken with the button: several can stand on a page
-  const FIX_SAYS = "APAD solves it in a new session. It asks you before anything could be lost.";
+  const GIT_FIX = "apad:git", TWO_FIX = "apad:two", FIX_WHAT = { [GIT_FIX]: "the project's git history", "apad:test": "the self-test that failed", "apad:history": "what keeps the private copy back", "apad:board": "what could not be shown", [TWO_FIX]: "what was changed on two devices", "apad:rules": "the rules files", "apad:checks": "the safety checks", "apad:claude-settings": "Claude Code's settings", "apad:stamp": "the names that keep the project from being set up" }; // spoken with the button: several can stand on a page
+  const FIX_SAYS = "APAD solves it in a new session. It asks you before anything could be lost.", FIX_OWN = "APAD sets the file aside. Nothing in it is lost."; // `own` of the state: no session can help there
   const fixUis = new Map(), fixUi = (place, path) => { const k = `${place} ${pkey(path)}`; if (!fixUis.has(k)) fixUis.set(k, { busy: null, err: null }); return fixUis.get(k); };
   /** the place is opened: what an earlier press came to is not said again */
   const fixFresh = (place, path) => { fixUi(place, path).err = null; };
-  /** kind: `fix` of the state, without one only that the last press found the problem solved is said · once: with that said, the button goes too · of: the project, spoken with the button where several stand below each other. null = nothing to show */
-  function fixSpot(place, path, kind, once = false, of = "") {
-    const ui = fixUi(place, path), calm = ui.err && ui.err.calm; if (kind && calm && ui.err.gone) ui.err = null; // the problem is back
+  /** kind: `fix` of the state, without one only that the last press found the problem solved is said · once: with that said, the button goes too · of: the project, spoken with the button where several stand below each other · own: APAD does it itself, without a session · path null: of no project. null = nothing to show */
+  function fixSpot(place, path, kind, once = false, of = "", own = false) {
+    const ui = fixUi(place, path), calm = ui.err && ui.err.calm; if (kind && calm && ui.err.gone) ui.err = null; /* the problem is back */ if (kind && ui.err) ui.err.done = false;
     if (!kind && !calm) return null; if (!kind) ui.err.gone = true;
-    const e = nEl("div", "fix-part"); e._fix = { kind: kind || "", path, ui, once, of, work: /^work/.test(place) }; fillFix(e); return e;
+    const e = nEl("div", "fix-part"); e._fix = { kind: kind || "", path, ui, once, of, own, work: /^work/.test(place) }; fillFix(e); return e;
   }
   function fillFix(e) {
-    const { kind, path, ui, once, of } = e._fix, solved = ui.err && ui.err.calm && (once || !kind);
+    const { kind, path, ui, once, of, own } = e._fix, solved = ui.err && ui.err.calm && (once || !kind || ui.err.done);
     if (solved) { const p = nKey(nEl("p", "notes-calm", ui.err.text), "fix:said"); p.tabIndex = -1; e.replaceChildren(p); return; }
-    e.replaceChildren(...fixPart({ kind, project: path, name: `${FIX_WHAT[kind] || "this problem"}${of && `, ${of}`}`, k: `fix:${kind}`, ui, redraw: drawFixes, says: FIX_SAYS,
+    e.replaceChildren(...fixPart({ kind, project: path, name: `${FIX_WHAT[kind] || "this problem"}${of && `, ${of}`}`, k: `fix:${kind}`, ui, redraw: drawFixes, says: own ? FIX_OWN : FIX_SAYS,
       refused: async (x) => (x.body && x.body.solved ? { calm: true, text: "This is solved already." } : { text: x.message }) }).filter(Boolean));
     for (const b of e.querySelectorAll("button")) { b.classList.add("banner-act", ...(b.matches(".primary") ? [] : ["quiet"])); if (e._fix.work) { b.dataset.wk = b.dataset.k; if (!ui.busy) b.dataset.live = ""; } } // the Work page keeps the focus by the one, and by the other nothing is pressed there while APAD does not answer
     if (e._fix.work) workLive(e);
@@ -4035,26 +4049,30 @@
   }
   let healthAt = 0; // the list stays between openings for a minute (a check takes seconds, on Windows longer)
   let healthGen = 0;
-  async function loadHealth() {
+  let healthFix = false; // the list names a file of Claude Code's own
+  /** `quiet`: the list stands until the answer is there */
+  async function loadHealth(quiet = false) {
     const gen = ++healthGen; // a second check started meanwhile (Check again, a reopening) owns the list
-    const ul = $("health"), okUl = $("health-ok"); ul.replaceChildren(); okUl.replaceChildren(); const l0 = li("empty"); l0.textContent = "checking…"; ul.append(l0);
-    $("health-recheck").disabled = true; $("health-sum").textContent = "Checking… (a few seconds)"; $("health-sum").className = "m-lead h-busy"; $("nav-health").textContent = "checking…"; $("nav-health").className = ""; $("health-ok-box").hidden = $("health-opt-box").hidden = $("health-again").hidden = true;
+    const ul = $("health"), okUl = $("health-ok"), inFix = () => ul.contains(document.activeElement) && /^fix:/.test(document.activeElement.dataset.k || ""); let had = false;
+    if (!quiet) { ul.replaceChildren(); okUl.replaceChildren(); const l0 = li("empty"); l0.textContent = "checking…"; ul.append(l0); }
+    $("health-recheck").disabled = !quiet; /* disabled, it would lose the focus */ $("health-sum").textContent = "Checking… (a few seconds)"; $("health-sum").className = "m-lead h-busy"; $("nav-health").textContent = "checking…"; $("nav-health").className = ""; $("health-ok-box").hidden = $("health-opt-box").hidden = $("health-again").hidden = true;
     try {
       const r = await api("/api/health");
       if (gen !== healthGen) return;
-      ul.replaceChildren(); okUl.replaceChildren();
-      const optUl = $("health-opt"); optUl.replaceChildren(); let bad = 0, warn = 0, ok = 0, slow = 0;
+      had = inFix(); ul.replaceChildren(); okUl.replaceChildren();
+      const optUl = $("health-opt"); optUl.replaceChildren(); let bad = 0, warn = 0, ok = 0, slow = 0, settings = false;
       for (const x of [...unsaved().map((u) => ({ name: "state", ok: false, detail: u.why, says: u })), ...r.results]) {
         const l = li("h-" + (x.ok === true ? "ok" : x.optional ? "opt" : x.ok === "warn" ? "warn" : "fail")); l.dataset.check = x.name;
         const gone = /^folder:(.+)/.exec(x.fix || "");
         const t = document.createElement("span"); const name = gone ? missingText(gone[1]) : x.says ? x.says.head : HEALTH_NAME[x.name] || x.name;
         const det = gone ? missingWhere(gone[1]) : x.says ? x.says.more : plainDetail(x.detail).replace(new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " (is )?", "i"), ""); // D100: "Git git version 2.55" read "Git Git version"
         t.innerHTML = `<b>${x.ok === true ? "✓ " : x.optional ? "" : x.ok === "warn" ? "! " : "✗ "}${esc(name)}${gone || x.says ? "" : ":"}${x.slow ? " slow to answer." : ""}</b> <span class="h-d">${esc(x.slow ? det.replace(/^slow to answer\. /, "") : det)}</span>`; t.title = x.detail; l.append(t);
-        if (x.fix && x.ok !== true) {
+        if (/^apad:/.test(x.fix || "") && x.ok !== true) { settings = true; l.append(fixSpot("health", null, x.fix, false, "", x.own)); }
+        else if (x.fix && x.ok !== true) {
           const ix = x.fix.indexOf(":"), kind = ix < 0 ? x.fix : x.fix.slice(0, ix), rest = ix < 0 ? "" : x.fix.slice(ix + 1), [a, b] = rest.split(":");
           if (kind === "folder") l.append(btn("fix", FOLDER_DO, "Choose the folder that holds your projects", () => chooseFolder(rest)));
           else if (kind === "claude-use") l.append(btn("fix", "Use this one", "Use the Claude Code found at " + rest, async () => { try { await api("/api/claude/use", { method: "POST", body: JSON.stringify({ path: rest }) }); setTimeout(loadHealth, 3000); } catch (e) { alert(e.message); } }));
-          else if (kind === "claude-skip-onboarding") l.append(btn("fix", "Skip them", "A copy of Claude Code's settings file is kept", async () => { if (!(await ask("Skip Claude Code's first questions? APAD notes in Claude Code's own settings that they were answered, and keeps a copy of that file.", "Skip them"))) return; try { await api("/api/claude/skip-onboarding", { method: "POST" }); loadHealth(); } catch (e) { alert(e.message); } }));
+          else if (kind === "claude-skip-onboarding") l.append(btn("fix", "Skip them", "A copy of Claude Code's settings file is kept", async () => { if (!(await ask("Skip Claude Code's first questions? APAD notes in Claude Code's own settings that they were answered, and keeps a copy of that file.", "Skip them"))) return; try { await api("/api/claude/skip-onboarding", { method: "POST" }); loadHealth(); } catch (e) { if (!skipRefused(e)) alert(e.message); } }));
           else if (kind === "claude-config-dir") l.append(btn("fix", "Make a new one", "Makes the folder where Claude keeps its sign-in", async () => { try { await api("/api/claude/config-dir", { method: "POST" }); loadHealth(); } catch (e) { alert(e.message); } }));
           else if (kind === "hud") l.append(btn("fix", "Set up Claude HUD…", "Claude HUD: see what APAD would change, then let it", () => openHud()));
           else if (kind === "helper-settings" || kind === "helper" || rest === "settings") l.append(btn("fix", "Go to Settings", "Open Settings", () => menuGo("settings")));
@@ -4066,19 +4084,20 @@
         if (x.slow) { slow++; l.dataset.slow = "1"; }
         if (x.ok === true) { ok++; okUl.append(l); } else if (x.optional) optUl.append(l); else { if (x.slow) {} else if (x.ok === false) bad++; else warn++; ul.append(l); }
       }
+      healthFix = settings; if (!settings) { const said = fixSpot("health", null, ""); if (said) { const l = li("h-ok"); l.append(nEl("span", "", nEl("b", "", `✓ ${HEALTH_NAME["claude cfg"]}`)), said); ul.prepend(l); } } // the line is gone, what the press came to is not
       runtimeLine(r.runtime);
       const n = bad + warn, tone = bad ? "h-sum-bad" : warn || slow ? "h-sum-warn" : "h-sum-ok"; // what is optional never counts: green when all that is needed works
       const late = !slow ? "" : `${slow === 1 ? "1 program is" : `${slow} programs are`} slow to answer. Nothing to install: choose Check again in a moment.`; // every slow row counts here, an optional one too, and none as "does not work"
       $("health-again").hidden = !slow;
-      $("health-sum").textContent = !n ? late || "Everything needed works." : (n === 1 ? "1 thing does not work." : `${n} things do not work.`) + ([...ul.children].every((l) => l.dataset.slow || l.querySelector(".fix")) ? (n === 1 ? " It has a button to fix it." : " Each has a button to fix it.") : "") + (late && " " + late);
+      $("health-sum").textContent = !n ? late || "Everything needed works." : (n === 1 ? "1 thing does not work." : `${n} things do not work.`) + ([...ul.children].every((l) => l.dataset.slow || l.querySelector(".fix, .fix-part")) ? (n === 1 ? " It has a button to fix it." : " Each has a button to fix it.") : "") + (late && " " + late);
       $("health-sum").className = "m-lead " + tone; $("health-opt-box").hidden = !optUl.children.length;
       $("nav-health").textContent = [n && `${plural(n, "thing")} to check`, slow && `${slow} slow to answer`].filter(Boolean).join(", ") || "all is well";
       $("nav-health").className = bad ? "notes-bad" : warn ? "notes-warn" : ""; healthAt = Date.now();
       $("health-ok-sum").textContent = `Show the ${ok} check${ok === 1 ? "" : "s"} that passed`; $("health-ok-box").hidden = !ok;
     } catch (e) { ul.replaceChildren(); const l = li("h-fail"); l.textContent = e.message; ul.append(l); $("health-sum").textContent = "The health check could not run."; }
-    finally { if (gen === healthGen) $("health-recheck").disabled = false; } // D100: no second run while one runs
+    finally { if (gen === healthGen) { $("health-recheck").disabled = false; if (had) (ul.querySelector('[data-k^="fix:"]') || $("health-recheck")).focus({ preventScroll: true }); } } // D100: no second run while one runs
   }
-  $("health-recheck").onclick = $("health-again-go").onclick = () => loadHealth();
+  $("health-recheck").onclick = $("health-again-go").onclick = () => { fixFresh("health", null); loadHealth(); };
   // a task (a fixed command run as a visible session): a focused modal says what it does; the command only under "Show details"
   async function confirmTask(id, as = "") {
     if (!tasks.length) await loadTasks();
@@ -4152,6 +4171,7 @@
     hudShown = h; $("hud-msg").textContent = ""; $("hud-text").textContent = h.text || "";
     const changes = h.state === "adjust" || (h.state === "blocked" && h.reasons.includes("choice")) || (h.state === "blocked" && h.changes.length) || h.state === "install" ? h.changes : [];
     $("hud-changes").replaceChildren(...changes.map((t) => { const l = li(); l.textContent = t; return l; })); $("hud-changes-box").hidden = !changes.length;
+    fixFresh("hud", null); $("hud-fix").replaceChildren(...[fixSpot("hud", null, h.fix, false, "", (((info.claude || {}).settingsFix) || {}).own)].filter(Boolean));
     const choiceOff = h.state === "blocked" && h.reasons[0] === "choice";
     $("hud-go").hidden = !changes.length || h.running;
     $("hud-go").textContent = h.state === "adjust" || (h.state === "blocked" && h.reasons.includes("choice") && !choiceOff) ? "Adjust now" : h.state === "install" || choiceOff ? "Install Claude HUD" : "Try again";

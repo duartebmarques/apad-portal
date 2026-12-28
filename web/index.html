@@ -167,6 +167,7 @@
   <p id="hud-text"></p>
   <div id="hud-changes-box" hidden><p class="dim">Nothing has been changed yet. If you choose the button below, APAD will:</p><ul id="hud-changes"></ul>
     <p class="dim">Sessions that are open keep their status line; new sessions show the change. Undo is offered afterwards.</p></div>
+  <div id="hud-fix"></div>
   <p id="hud-msg" class="dim"></p>
   <div class="row end"><button id="hud-close" type="button">Close</button> <button id="hud-undo" type="button" hidden data-cov-except="only after APAD changed Claude HUD; the stand-in Claude Code has none">Undo the last Claude HUD change</button> <button id="hud-leave" type="button" hidden data-cov-except="only after APAD changed Claude HUD; the stand-in Claude Code has none">Leave it</button> <button id="hud-go" type="button" class="primary" hidden>Adjust now</button></div>
 </dialog>
@@ -190,7 +191,7 @@
   <ul id="suggest-commits"></ul>
   <details id="suggest-more"><summary>Show details</summary><ul id="suggest-hashes"></ul><pre id="suggest-stat"></pre></details>
   <p id="suggest-public" class="s-public" hidden></p>
-  <div id="suggest-dirty" class="s-warn" hidden><p id="suggest-dirty-text"></p><button id="suggest-save" type="button">Save them in a playbook session…</button></div>
+  <div id="suggest-dirty" class="s-warn" hidden><p id="suggest-dirty-text"></p><button id="suggest-save" type="button">Save in a session…</button></div>
   <label for="suggest-title-in">Title</label> <input id="suggest-title-in" type="text" maxlength="200" autocomplete="off">
   <label for="suggest-body">What it changes and why (the maintainers read this; leave out anything private, such as the names of your projects or customers)</label>
   <textarea id="suggest-body" rows="6" maxlength="20000"></textarea>

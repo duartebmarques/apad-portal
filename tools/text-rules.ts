@@ -96,10 +96,6 @@ type Todo = "instructions" | "playbook";
 export type Sent = { file: string; text: string } & ({ todo: Todo } | { why: string });
 /** Every text that sends the person to a session today. An entry covers one place and must match, so the list only gets shorter; at the end no `todo` is left. */
 export const SENT: Sent[] = [
-  { file: "web/app.js", text: "a playbook session saves ${r.dirty === 1 ? \"it\" : \"them\"} with you", todo: "playbook" },
-  { file: "web/app.js", text: "Open the playbook and ask the session to save them.", todo: "playbook" },
-  { file: "web/app.js", text: "Open the playbook and ask the session to share them.", todo: "playbook" },
-  { file: "web/app.js", text: "Open the playbook and ask the session to combine them.", todo: "playbook" },
   { file: "web/app.js", text: "a session can make that change for you", todo: "instructions" },
   { file: "web/app.js", text: "To begin, start a session and say what you would like to have.", why: "no problem: a project without any work yet, and the button that starts the session stands beside it" },
   { file: "web/app.js", text: "A new session solves it.", why: "the words below the button Fix it itself" },
