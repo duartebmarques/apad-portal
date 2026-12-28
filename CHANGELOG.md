@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD 1.8.0 (2026-12-28 11:22 UTC)
+## APAD 1.8.0 (2026-12-28 13:12 UTC)
 Where APAD names a problem, one press now solves it, and reporting a problem with APAD is as easy as saying so.
 
 ### Added
