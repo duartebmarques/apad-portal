@@ -1,7 +1,7 @@
 # Task: no problem report is posted without the user's press
 Goal: the choice "Send automatically" is gone from Problem reports: the modes are off and "ask", and nothing is posted unless the user pressed the button for exactly that text.
 Owner: coordinator
-State: open
+State: done
 Files: server/report-rules.ts, server/reports.ts, server/reports-api.ts, server/main.ts, web/index.html, web/app.js, web/app.css, tools/report*-test.ts, tools/ui-check-reports.ts, tools/ui-tour.ts, docs/spec/D123.md, docs/SPEC.md, CHANGELOG.md
 Design:
 - No mode "auto", no asker "auto" or "outbox-auto", no `autoYes` or `autoEnded`, no round that sends by itself; what is dead by it goes. What the periodic round does besides sending stays, and so does the user's own queued send, held in memory.
@@ -18,3 +18,4 @@ Done-when:
 - the whole selftest, code-review, the hosted checks and the short Windows 10 check pass
 
 ## Log
+- released in v1.8.1 (a10a898): the selftest, code-review (PASS), the hosted checks on the branch and on main, the short Windows 10 check, the download against its checksums. The button that turns reports on is called *Turn on problem reports*, as there is no other way to choose from.
