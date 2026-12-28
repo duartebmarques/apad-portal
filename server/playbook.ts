@@ -16,6 +16,7 @@ import { gitEnv, parseRepoLink } from "./integrate";
 import { pythonArgv, writeAtomic, run } from "./os";
 import { gateCall, inFolder, literalPaths, refusal, repoGuard, type For } from "./gitsafe";
 import { gateScript } from "./projectgate";
+import { hashOf } from "./instructions";
 import { setUpHint } from "./projectupdate";
 import { movedTo } from "./release";
 
@@ -130,16 +131,17 @@ export async function scanPointers(cfg: Config, pb = playbookDir()): Promise<Pro
   return out;
 }
 
-/** Stale pointers in the user's global Claude config — reported, never edited. */
+/** Stale pointers in the user's global Claude config, one entry a line: reported here; a press changes one line (server/instructions.ts). `hash`: of the file these were found in. */
 export function globalPointers(cfg: Config, pb = playbookDir()) {
   const f = join(cfg.configDir || process.env.CLAUDE_CONFIG_DIR || join(HOME(), ".claude"), "CLAUDE.md");
-  let text = "";
   type G = { line: number; text: string; fix: string; target: string };
-  try { text = readFileSync(f, "utf8"); } catch { return { file: f, stale: [] as G[], other: [] as G[] }; }
-  const lines = text.split("\n"), found = scanText(text, dirname(f), pb);
-  const of = (st: PtrState): G[] => found.filter((p) => p.state === st)
-    .map((p) => ({ line: p.line, text: lines[p.line - 1], fix: lines[p.line - 1].split(p.text).join(preferredPath(pb)), target: p.resolved }));
-  return { file: f, stale: of("stale"), other: of("other") };
+  let bytes: Buffer; try { bytes = readFileSync(f); } catch { return { file: f, hash: "", stale: [] as G[], other: [] as G[] }; }
+  const text = bytes.toString("utf8"), lines = text.split("\n"), found = scanText(text, dirname(f), pb), to = preferredPath(pb);
+  // only the whole path: one that is the beginning or the end of a longer one there is another path
+  const whole = (tok: string) => new RegExp(String.raw`(?<![^\s\`'"(<\[{=:])${tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_.-])`, "g");
+  const of = (st: PtrState): G[] => [...new Set(found.filter((p) => p.state === st).map((p) => p.line))].map((n) => { const ps = found.filter((p) => p.state === st && p.line === n), l = lines[n - 1];
+    return { line: n, text: l, fix: ps.reduce((t, p) => t.replace(whole(p.text), () => to), l), target: ps[0].resolved }; });
+  return { file: f, hash: hashOf(bytes), stale: of("stale"), other: of("other") };
 }
 
 // ---------------- repoint ----------------

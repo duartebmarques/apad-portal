@@ -44,6 +44,7 @@ import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
 import { BOARD_FIX, OWN_TASK, SAY_MAX, sayText } from "./say";
 import { Fixes, kinds } from "./fixes";
+import { Instructions } from "./instructions";
 import { gitFacts } from "./gitfacts";
 import { startKeeper } from "./runtimes";
 import { awaitStart, endStart, noteStart, startGuard } from "./startwait";
@@ -1073,6 +1074,7 @@ async function integrateApi(req: Request, p: string): Promise<Response | null> {
 // ---- playbook (M6, D27-D30): pointer status, git state, learnings detection, sessions ----
 const pbDir = () => playbookDir();
 let pbCache: any = { scanning: true };
+const instructions = new Instructions({ state: STATE, backups: join(dirname(PU_BACKUPS), "instructions"), look: () => globalPointers(cfg) });
 let pbScanning: Promise<void> | null = null;
 let pbUpdated: { to: string; at: number } | null = null;
 function scanPlaybook(fetch: boolean): Promise<void> {
@@ -1103,7 +1105,7 @@ function scanPlaybook(fetch: boolean): Promise<void> {
       let push: { right: string; why: string; open: string | null } | null = null;
       if (state.ahead === 0) (await import("./suggest")).forgetSent(STATE); // QA-3: nothing of ours waits any more: the sent suggestion is done
       if (state.ahead && !state.moved) { const SG = await import("./suggest"), R = await import("./release"); const r = await SG.pushRight(state.path, R.auth(githubToken()), await SG.upstreamOf(state.path)).catch(() => ({ right: "unknown", why: "" })); push = { ...r, open: SG.loadSent(STATE)?.url ?? null }; }
-      pbCache = { at: Date.now(), state, stale, push, global: g.stale.map((x) => ({ file: g.file, ...x })), other, target: preferredPath(),
+      pbCache = { at: Date.now(), state, stale, push, global: g.stale.map((x) => ({ file: g.file, hash: g.hash, ...x })), globalChanged: instructions.view(), other, target: preferredPath(),
         changed: changed.map((c) => ({ name: c.name, path: c.path })), mode: cfg.playbookSync, minHours: cfg.playbookSyncMinHours,
         sync: await needsSync(state), // the page leads to the Playbook sync, which is told of all this
         updated: pbUpdated && Date.now() - pbUpdated.at < 6 * 3600e3 ? pbUpdated : null, notAuto };
@@ -1795,6 +1797,11 @@ async function api(req: Request, url: URL): Promise<Response> {
     const r = await repoint(cfg, b.dryRun !== false, pbDir(), b.adopt === true);
     if (b.dryRun === false) void scanPlaybook(false);
     return json(r);
+  }
+  if (p === "/api/playbook/instructions" && req.method === "POST") { // the user's own instructions: one line, as the page showed it
+    const b = await body(req), r = b?.do === "change" ? instructions.change(b) : b?.do === "undo" ? instructions.undo(b) : b?.do === "seen" ? instructions.seen(b) : null; if (!r) return json({ error: "do must be change, undo or seen" }, 400);
+    const g = globalPointers(cfg); pbCache = { ...pbCache, global: g.stale.map((x) => ({ file: g.file, hash: g.hash, ...x })), globalChanged: instructions.view() }; broadcast({ type: "playbook", playbook: pbCache }); // the page has it at once, not after the next look at everything
+    return json({ ...r.body, playbook: pbCache }, r.status);
   }
   if (p.startsWith("/api/project-update")) { const r = await projectUpdateApi(req, url, p); if (r) return r; }
   if (p === "/api/playbook/session" && req.method === "POST") {
