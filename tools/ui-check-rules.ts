@@ -16,6 +16,7 @@
 //  words:      the renamed labels, and the phone's start screen
 import "./help";
 import { NO_AGENTS } from "./suite";
+import { measure } from "./ui-check-notes";
 import { until as wait } from "./wait";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -171,12 +172,19 @@ setInterval(() => {}, 1000);
     check("Check now: a project whose rules are up to date has no button on the page, and its own dialog checks (the answer there, the focus kept, also when news of the rules draws the line anew; APAD not answering is said), in the row still waiting for a merge (\"Checked just now.\"), and once that has ended and the change is saved it brings the update; a row waiting for the user's change offers Save… instead", saves === "Save…" && okTag === true && okSaid && held && notSaid && !!at1 && at1 !== at0 && still && rowUpd, J({ saves, okTag, okSaid, held, notSaid, at0, at1, still, rowUpd, e: (await entry(lambda))?.state }));
 
     // a check that fails (a CLAUDE.md that is not text, for real): its cause in plain words, one action, Check now
-    const cause = await p.waitFor(`${ruleState("theta")}==='error' && ${ruleWhy("theta")}==="APAD could not check theta's rules files: its CLAUDE.md contains characters APAD cannot read. Open it in a text editor and save it again with the encoding UTF-8, or ask a session in theta to do that, then press Check now." && [...${ruleOf("theta")}.querySelectorAll('.pr-acts button')].map((b)=>b.textContent).join()==='Open folder,Check now'`, 15000);
+    const cause = await p.waitFor(`${ruleState("theta")}==='error' && ${ruleWhy("theta")}==="APAD could not check theta's rules files: its CLAUDE.md contains characters APAD cannot read, because it is not saved as UTF-8." && [...${ruleOf("theta")}.querySelectorAll('.pr-acts button')].map((b)=>b.textContent).join()==='Fix it…,Check now'`, 15000);
     await shot(p, "rules-check-failed");
-    writeFileSync(join(theta, "CLAUDE.md"), readFileSync(join(theta, "CLAUDE.md")).subarray(0, -3)); g(theta, "commit", "-qam", "text again");
-    await p.ev(`${ruleButton("theta")}.click(); 1`);
-    const mended = await until(async () => (await entry(theta))?.state === "up-to-date", 30000);
-    check("a check that fails names its cause (a CLAUDE.md that is not text) with one action, Open folder, in its row; once mended, Check now clears it", cause && mended, J({ cause, mended, err: await p.ev(ruleWhy("theta")), e: await entry(theta) }));
+    // Fix it, from its row by way of the dialog: a session in that project; the same one from Project settings; mended, the end of its turn is enough
+    const CAPTION = "APAD solves it in a new session. It asks you before anything could be lost.", btnsOf = (q: string) => `[...document.querySelectorAll('${q}')].filter((x)=>x.checkVisibility()).map((x)=>x.textContent+(getComputedStyle(x).backgroundColor===window.__lime?'*':'')).join()`, sizes: string[] = [], fixers = async () => ((await call("GET", "/api/sessions")).j.sessions as any[]).filter((s) => s.running && s.workTask === "apad:rules"), closed = () => p.waitFor(`!document.querySelector('dialog[open]')`, 20000);
+    const looks = async (id: string, name: string) => { for (const [s, w, h, mobile] of [["desktop", 1280, 800, false], ["phone", 390, 844, true], ["phone360", 360, 780, true]] as const) { await p.viewport(w, h, mobile ? 2 : 1, mobile); await p.waitFor(`innerWidth===${w}`); await p.ev(`document.querySelector('#${id} .fix-part').scrollIntoView({block:'center'});1`); const m = String(await p.ev(measure(id))).split(" ; ").filter((x) => x && !/^words: git$/i.test(x) /* the line's own name */).join(" ; "); if (m) sizes.push(`${name}, ${s}: ${m}`); await shot(p, `rules-${name}-${s}`); } await p.viewport(1280, 800, 1, false); await p.waitFor(`innerWidth===1280`); };
+    await p.ev(`(()=>{const e=document.createElement('i');e.style.background='var(--accent)';document.body.append(e);window.__lime=getComputedStyle(e).backgroundColor;e.remove();[...${ruleOf("theta")}.querySelectorAll('.pr-acts button')][0].click();return 1})()`);
+    const offers = await p.waitFor(`${btnsOf("#rules-fail button")}==='Fix it*,Open folder'&&document.querySelector('#rules-fail .notes-act > .dim').textContent===${J(CAPTION)}&&document.getElementById('rules-err').textContent.endsWith('because it is not saved as UTF-8.')`, 30000), seenAs = await p.ev(btnsOf("#rules-fail button")); await looks("rules", "unreadable");
+    await p.ev(`document.querySelector('#rules-fail .fix-part button').click();1`); const away = await closed(); await until(async () => (await fixers()).length === 1, 20000); const mender = (await fixers())[0];
+    await p.ev(`${openProjectSettings("theta")};1`); const there = await p.waitFor(`/^Open the session\\*/.test(${btnsOf("#launch-rules button")})&&/[^r],Check now$/.test(${btnsOf("#launch-rules button")})`, 20000); await looks("launch", "unreadable-settings"); await p.ev(`document.querySelector('#launch-rules .fix-part button').click();1`); const same = await closed() && (await fixers()).length === 1;
+    writeFileSync(join(theta, "CLAUDE.md"), readFileSync(join(theta, "CLAUDE.md")).subarray(0, -3)); g(theta, "commit", "-qam", "text again"); await p.ev(`(()=>{${openMenu};${openRulesPage};return 1})()`); await p.waitFor(`!!${ruleOf("theta")}`, 10000); const before0 = await p.ev(ruleState("theta")); mkdirSync(join(st, "usage"), { recursive: true }); writeFileSync(join(st, "usage", `${mender?.id}.done`), `${Date.now()}\n`);
+    const mended = await p.waitFor(`${ruleState("theta")}!=='error'&&![...document.querySelectorAll('#pbm-rules button')].some((b)=>b.textContent==='Fix it…')`, 40000) && await until(async () => (await entry(theta))?.state === "up-to-date", 10000);
+    check("a check that fails names its cause (a CLAUDE.md that is not text): its row leads to the dialog, where Fix it, has one session of that project mend the file and Open folder is quiet beside it; Project settings has the same button and opens that session; mended, the end of its turn clears the row without Check now", cause && offers && away && mender?.path === theta && there && same && before0 === "error" && mended && !sizes.length, J({ cause, offers, seenAs, away, at: mender?.path, there, same, before0, mended, sizes, err: await p.ev(ruleWhy("theta")), e: await entry(theta) }));
+    await fetch(`${base}/api/sessions/${mender?.id}/kill`, { method: "POST", headers: { authorization: "Bearer " + tok, origin: base } });
 
     // changed since shown: 409, shown again, nothing written
     await openChip("eps");
@@ -220,7 +228,7 @@ setInterval(() => {}, 1000);
     const tagW = await p.waitFor(`document.getElementById('nav-playbook').textContent==='1 project waits for you' && ${ruleState("gamma")}==='waiting'`, 15000);
     await p.ev(`[...${ruleOf("gamma")}.querySelectorAll('button')].find((b)=>b.textContent==='Set name and e-mail…').click(); 1`);
     const ticked = await p.waitFor(`document.getElementById('menu').open && !document.getElementById('gitid').hidden && document.getElementById('gitid-global').checked && /also in your projects/.test(document.getElementById('gitid-scope').textContent)`, 15000);
-    await p.ev(`(()=>{document.getElementById('gitid-cancel').click();return 1})()`);
+    await p.ev(`(()=>{document.getElementById('gitid-cancel').click();document.getElementById('health-recheck').click();return 1})()`); // the page keeps an answer for a minute: the staged one is asked for
     await p.waitFor(`[...document.querySelectorAll('#health button.fix')].some((b)=>/Set name/.test(b.textContent))`, 15000);
     await p.ev(`(()=>{[...document.querySelectorAll('#health button.fix')].find((b)=>/Set name/.test(b.textContent)).click();return 1})()`);
     const unticked = await p.ev(`!document.getElementById('gitid').hidden && !document.getElementById('gitid-global').checked && /this repository only, unless you tick the box/.test(document.getElementById('gitid-scope').textContent)`);

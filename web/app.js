@@ -616,13 +616,14 @@
   function launchFixes() {
     const p = launchProject; let git = ""; // what stands above for the project's git: "fix" or "update"
     if (!p) return; const of = { "launch-gitstate": launchGitView, "launch-copy": launchCopy, "launch-gate": launchGate, "launch-rules": rulesOf(p.path) };
-    for (const [id, v] of Object.entries(of)) {
-      const at = $(id).querySelector(".fix-at"), on = at && !$(id).hidden && v && pkey(v.path) === pkey(p.path); if (!at) continue; at.replaceChildren(); if (!on) continue;
-      const kind = v.fix, there = kind === GIT_FIX && (git === "fix" || (git && id === "launch-copy")), spot = there ? nEl("small", "", "The button above is for this too.") : fixSpot(id, p.path, kind);
+    for (const [id, v] of Object.entries(of)) for (const at of $(id).querySelectorAll(".fix-at")) {
+      at.replaceChildren(); if ($(id).hidden || !v || pkey(v.path) !== pkey(p.path)) continue;
+      const kind = v[at.dataset.of], there = kind === GIT_FIX && (git === "fix" || (git && id === "launch-copy")), spot = there ? nEl("small", "", "The button above is for this too.") : fixSpot(at.dataset.of === "fix" ? id : FIX_CHECKS, p.path, kind);
       if (spot) at.append(spot); if (v.canUpdate) git = "update"; else if (kind === GIT_FIX) git = "fix"; // newer code brought here ends the copy's wait as well
     }
   }
-  const fixAt = () => nEl("div", "fix-at");
+  /** where the button of a line stands; `of`: the state's field with its kind. The line of the self-test has a second one, as another program's check can stand in the way as well */
+  const FIX_CHECKS = "launch-gate-checks", fixAt = (of = "fix") => { const e = nEl("div", "fix-at"); e.dataset.of = of; return e; };
   function drawLaunchGit(g) {
     const el = $("launch-gitstate");
     if (!g || !g.text || g.state === "not-git") { el.hidden = true; return; }
@@ -738,8 +739,8 @@
     const el = $("launch-gate"); el.hidden = !v; el.replaceChildren(); if (!v) return; const part = v.state === "partly", on = part || v.state === "on";
     const when = v.at ? clock(v.at, DAY) : "";
     const test = { passes: `passes (${when}).`, fails: `fails (${when}).`, changed: `passed on ${when}, but files changed since.`, never: "never run.", none: "none yet. Until there is one, the main branch takes any code." }[v.test];
-    el.append(on ? `Self-test: ${test}${v.branch ? ` The latest work is on the branch ${v.branch}, not on ${v.main} yet.` : ""}${part ? ` ${partly(v.missing || [])}` : ""}` : v.state === "own" ? "Safety checks off: this project has checks of its own." : `Safety checks off: ${v.why || "changes are not checked"}.`); if (v.state === "own") return;
-    const acts = nEl("span", "ln-acts"); el.append(fixAt(), " ", acts);
+    el.append(on ? `Self-test: ${test}${v.branch ? ` The latest work is on the branch ${v.branch}, not on ${v.main} yet.` : ""}` : v.state === "own" ? "Safety checks off: this project has checks of its own." : `Safety checks off: ${v.why || "changes are not checked"}.`); if (v.state === "own") return;
+    const acts = nEl("span", "ln-acts"); el.append(fixAt(), ...(part ? [" ", nEl("span", "ln-more", partly(v.missing || [])), fixAt("fixChecks")] : []), " ", acts); // each button under its own words
     acts.append(btn("banner-act quiet", on ? "Turn safety checks off" : "Turn on", on ? "Changes in this project are no longer checked for keys and untested code" : GUARDS, async () => {
       const p = launchProject; try { const r = await api("/api/gate", { method: "POST", body: JSON.stringify({ path: v.path, on: !on }) }); setGate(p.path, r.gate); api("/api/projects").then(setProjects).catch(() => {}); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } }));
   }
@@ -1796,7 +1797,7 @@
   // ---- Project settings: where its files are, git, its copies and rules, and a session started with options ----
   let launchProject = null;
   async function openLaunch(p) {
-    launchProject = p; for (const id of ["launch-gitstate", "launch-copy", "launch-gate", "launch-rules"]) fixFresh(id, p.path);
+    launchProject = p; for (const id of ["launch-gitstate", "launch-copy", "launch-gate", FIX_CHECKS, "launch-rules"]) fixFresh(id, p.path);
     $("launch-name").textContent = p.name;
     const rootName = p.root ? String(p.root).replace(/[\\/]+$/, "").split(/[\\/]/).pop() : ""; // D76: no full path on screen (it is in the tooltip)
     $("launch-path").textContent = `${rootName ? `In ${rootName}` : "Project"}${p.git && p.git.branch ? ` · branch ${p.git.branch}` : ""}`; $("launch-path").title = p.path; $("launch-adv").open = false;
@@ -2374,7 +2375,7 @@
       t.innerHTML = `<span class="rd-chip rd-${k.cls}">${chipOf(e)}</span>${c === "choice" || c === "undone" ? "" : ` ${esc(rulesWhy(e))}`}`;
       if (c === "choice" || c === "off" || c === "undone") row.append(btn("lr-go", ROW_DO[c], "Shows what would change, and asks what needs your choice", () => openRules(p.path)));
       if (c === "unsaved") row.append(btn("lr-go", `${saveLabel(e)}…`, "Shows what it saves first, and asks once", () => openRules(p.path)));
-      const a = rulesAction(e); if (a) row.append(btn("lr-go", a.label, a.title, a.run));
+      const a = e.cause === "unreadable" ? null /* Open folder stands above already */ : rulesAction(e); if (a) row.append(btn("lr-go", a.label, a.title, a.run));
       if (c !== "updating") row.append(check("Check now"));
     }
     el.append(t, fixAt());
@@ -3519,7 +3520,7 @@
   }
   // Every place but private notes: the element with the button beside the line that names the problem. It draws itself anew when a session of Fix it
   // begins, stops or ends; the place only says which problem is there. Each place of a project has its own words on what the last press came to
-  const GIT_FIX = "apad:git", TWO_FIX = "apad:two", FIX_WHAT = { [GIT_FIX]: "the project's git history", "apad:test": "the self-test that failed", "apad:history": "what keeps the private copy back", "apad:board": "what could not be shown", [TWO_FIX]: "what was changed on two devices" }; // spoken with the button: several can stand on a page
+  const GIT_FIX = "apad:git", TWO_FIX = "apad:two", FIX_WHAT = { [GIT_FIX]: "the project's git history", "apad:test": "the self-test that failed", "apad:history": "what keeps the private copy back", "apad:board": "what could not be shown", [TWO_FIX]: "what was changed on two devices", "apad:rules": "the rules files", "apad:checks": "the safety checks" }; // spoken with the button: several can stand on a page
   const fixUis = new Map(), fixUi = (place, path) => { const k = `${place} ${pkey(path)}`; if (!fixUis.has(k)) fixUis.set(k, { busy: null, err: null }); return fixUis.get(k); };
   /** the place is opened: what an earlier press came to is not said again */
   const fixFresh = (place, path) => { fixUi(place, path).err = null; };
