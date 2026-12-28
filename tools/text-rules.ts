@@ -91,15 +91,11 @@ const SENDS: RegExp[] = [
 /** Does this text send the person to a session? Tags inside a sentence do not hide it. */
 export const sends = (text: string) => { const t = text.replace(/<\/?[a-z][^<>]*>/gi, ""); return SENDS.some((re) => re.test(t)); };
 /** What takes the place of such a text: a kind of server/fixes.ts, a session or an action that is there already ("playbook", "update"), APAD's own change of one line ("instructions"). */
-type Todo = "board" | "notes-out" | "notes-folder" | "claude-settings" | "instructions" | "playbook" | "update";
+type Todo = "board" | "claude-settings" | "instructions" | "playbook" | "update";
 /** One place: its file and its words as they stand in the source. `todo`: it gets its button; `why`: it stays, for this reason. */
 export type Sent = { file: string; text: string } & ({ todo: Todo } | { why: string });
 /** Every text that sends the person to a session today. An entry covers one place and must match, so the list only gets shorter; at the end no `todo` is left. */
 export const SENT: Sent[] = [
-  { file: "server/notes-portal.ts", text: "ask a session in this project to take it off that list", todo: "notes-out" },
-  { file: "server/notes-portal.ts", text: "ask a session in this project to take them off that list", todo: "notes-out" },
-  { file: "server/notes-portal.ts", text: "a session in this project can say what they are", todo: "notes-folder" },
-  { file: "server/notes-portal.ts", text: "a session in this project can change that", todo: "notes-folder" },
   { file: "server/claude.ts", text: "a session can repair it if you ask", todo: "claude-settings" },
   { file: "server/main.ts", text: "open a session in the Playbook (APAD menu → Rules)", todo: "update" },
   { file: "server/playbook.ts", text: "(a playbook session can finish it)", todo: "playbook" },
