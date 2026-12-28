@@ -47,10 +47,12 @@ export async function fixPageChecks(o: { b: Awaited<ReturnType<typeof launchBrow
 
     // ---- a press, and a second one ----
     await notesPage(); const first = await isPart("Fix it*|A new session solves it. It may ask you something, and always asks before deleting the only copy of a file."); await looks("new"); await go(FIX);
-    const a = await newest(1), shown = await onScreen(a); await notesPage(); const quiet = await isPart(`Open the session*+Start again|${UNKNOWN}`); await looks("unknown");
+    const a = await newest(1), shown = await onScreen(a); await notesPage(); const begun = await isPart(`Open the session*|${OPEN}`); await looks("begun");
+    // staged: the same session with an older Claude Code, which never says what it does (the real one: tools/ui-check-gate.ts)
+    await p.ev(`window.__events.onmessage({data:${J(J({ type: "sessions", sessions: (await list()).map((x) => ({ ...x, turns: false })) }))}});1`); const quiet = await isPart(`Open the session*+Start again|${UNKNOWN}`); await looks("unknown");
     says(a, "work"); const works = await isPart(`Open the session*|${OPEN}`); await looks("works"); says(a, "done"); await isPart(`Open the session*+Start again|${STOPPED}`); /* so that the next is seen to change it */ says(a, "ask", { what: "question", text: ["Which one?"] }); const asks = await isPart(`Open the session*|${OPEN}`);
     await size(390, 844, true); await go(FIX); const second = await onScreen(a) && (await ours()).length === 1; await size(1280, 800, false);
-    check("Fix it: a press starts one session and shows it; while that works or asks something the one button opens it, and no second one is started", first && shown && works && asks && second, J({ first, shown, works, asks, second, bad }));
+    check("Fix it: a press starts one session and shows it; while that has only begun, works or asks something the one button opens it, and no second one is started", first && shown && begun && works && asks && second, J({ first, shown, begun, works, asks, second, bad }));
     // ---- stopped, and something is left ----
     await notesPage(); says(a, "done"); const over = await isPart(`Open the session*+Start again|${STOPPED}`), spoken = await p.ev(`[...${at(FIX)}.closest('.notes-act').querySelectorAll('button')].map((x)=>x.getAttribute('aria-label')).join()`); await looks("stopped"); await go(FIX); const back = await onScreen(a) && (await ours()).length === 1;
     await notesPage(); await go(AGAIN); const c = await newest(2), anew = c !== a && await onScreen(c); await notesPage(); says(c, "work"); const one = await isPart(`Open the session*|${OPEN}`); await go(FIX); const latest = await onScreen(c) && (await ours()).length === 2;

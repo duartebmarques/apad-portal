@@ -31,3 +31,4 @@ Done-when:
 - the server halves of 7, 8 and 9 built, and `turns` for "Start again".
 - Answer: changed, the text a session starts with follows the rule of `apad:two`: the second version goes only when every line of it is in the first, or the user chose (backend).
 - Answer: changed, a fault inside a press says what failed; the words on installing Claude Code come only when a start failed (backend).
+- "Start again" reads `turns`: with a Claude Code that reports turns it waits for the first one; with an older one it stands there from the start, as before. Not run: Windows, the whole selftest, the whole browser check.

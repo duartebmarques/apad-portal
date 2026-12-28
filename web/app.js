@@ -3484,7 +3484,7 @@
   const nStuck = (p) => (p.stuck ? [nEl("p", "", `${p.stuck.why}${p.stuck.message && p.fix && !sessionOf(p.project, p.fix) ? " If it keeps failing, press Fix it." : ""}`), p.stuck.message ? nEl("p", "dim", `Error: ${p.stuck.message.replace(/^(error|fatal): */i, "")}`) : null] : []);
   /** A button with what it does below it */
   const nAct = (b, text, cls = "") => nEl("div", `notes-act ${cls}`.trim(), b, nEl("span", "dim", text));
-  const nFixers = () => lastSessions.filter((s) => s.running && s.workTask).map((s) => `${s.id} ${s.path} ${s.workTask} ${s.turn ? s.turn.s : ""}`).sort().join("\n");
+  const nFixers = () => lastSessions.filter((s) => s.running && s.workTask).map((s) => `${s.id} ${s.path} ${s.workTask} ${s.turn ? s.turn.s : !!s.turns}`).sort().join("\n");
   // ---- "Fix it": the one button for a problem that the server names (server/fixes.ts), in every place that shows one ----
   /** Its elements: a new session told by the server, the one that is at it already, or, once that has stopped, a new one for what is left.
    *  kind: `fix` of the state · name: the project's, spoken with each button · says: what a press does · ui: { busy, err, calm } of the place, as nUi · redraw(focus): draws the place anew ·
@@ -3499,8 +3499,8 @@
       if (why && why.text) ui.err = { k, ...why }; redraw(why ? why.focus || at : undefined); });
     if (!is) return [nErr(k, ui), nAct(press("Fix it", k, { main: true }), says)];
     const open = nBtn("Open the session", { k, main: true, label: `Open the session: ${name}` }, () => show(is)), t = is.turn && is.turn.s;
-    if (t === "work" || t === "ask" || (is.unsaid && !t)) return [nErr(k, ui), nAct(open, "A session for this is open already.")];
-    return [nErr(k, ui), nAct(nRow(open, press("Start again", `${k}:again`, {}, is.id)), t ? "The session has stopped, and something is still left. Open it first, as it may wait for your answer. Start again opens a new session for what is left." // `t` is missing with an older Claude Code, and until the session has its first message
+    if (t === "work" || t === "ask" || (!t && (is.turns || is.unsaid))) return [nErr(k, ui), nAct(open, "A session for this is open already.")];
+    return [nErr(k, ui), nAct(nRow(open, press("Start again", `${k}:again`, {}, is.id)), t ? "The session has stopped, and something is still left. Open it first, as it may wait for your answer. Start again opens a new session for what is left." // without `t` and `turns`: an older Claude Code, which never says what it does
       : "A session for this is open already. If it has finished and something is still left, Start again opens a new one for that.")];
   }
   /** its session comes on the screen: what stands before it goes */
