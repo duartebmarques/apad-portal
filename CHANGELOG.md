@@ -1,6 +1,15 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
+## APAD next
+A report about APAD is now posted only after you have seen it and pressed the button for it.
+
+### Changed
+- **Problem reports:** the choice *Send automatically* is gone. APAD shows you each report first, and posts nothing by itself.
+
+### After updating
+If you had chosen *Send automatically*, problem reports stay on, and APAD now asks you before each one.
+
 ## APAD 1.8.0 (2026-12-28 12:51 UTC)
 Where APAD names a problem, one press now solves it, and reporting a problem with APAD is as easy as saying so.
 

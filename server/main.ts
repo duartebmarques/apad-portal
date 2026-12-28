@@ -622,19 +622,16 @@ const reporter = new Reporter({
       os: WIN ? "windows" : process.platform === "darwin" ? "macos" : "linux", arch: process.arch, bun: Bun.version, claudeCode: v ?? "unknown" };
   },
 });
-let reportKick: ReturnType<typeof setTimeout> | null = null;
-/** A fault was kept: an automatic round soon (coalesced), so a ready one goes out in automatic mode. */
 const requests = new Requests({ state: STATE, apadDir: APAD_DIR, journal: faults, reporter, over: (r) => broadcast({ type: "report-request", id: r.id, session: r.session, over: true }) }); // D123 (n): the sessions' requests to report a problem of APAD
 sessions.guardFacts = () => packFacts({ repos: [...new Set([reporter.repoFor("apad"), reporter.repoFor("playbook"), ...Object.entries(moved).flat()].filter(Boolean))], port: server.port ?? 0, ...(cfg.accessToken ? { key: CONFIG_PATH } : {}) });
-const kickReports = () => { if (reporter.mode === "auto" && !reportKick) { reportKick = setTimeout(() => { reportKick = null; void reporter.tick(); }, 2000); (reportKick as any).unref?.(); } };
 setInterval(/* flow: reports-round */ () => void reporter.tick(), Number(process.env.APAD_REPORT_TICK_MS) || 60_000).unref?.();
-// the outbox: at start and every 15 minutes while it is not empty
-setTimeout(() => void reporter.tick({ outbox: true }), 5000).unref?.();
+setTimeout(() => void reporter.tick(), 5000).unref?.();
+// the user's Sends that wait for GitHub: every 15 minutes while there is one
 setInterval(/* flow: reports-round */ () => { if (!reporter.outboxEmpty()) void reporter.tick({ outbox: true }); }, 15 * 60_000).unref?.();
 // S8: a session's fault folder (PLAYBOOK_FAULT_DIR) is read when its turn ends (the done hook's mark), when it ends,
 // and by one slow timer for all sessions as the fallback (nothing to do while no session has a folder)
 const faultSeen = new Set<string>(), hooks = new HookWatch();
-function collectFaults(id: string): boolean { const got = collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen, Date.now(), (a) => { const r = requests.add(a, id); if (r) broadcast({ type: "report-request", id: r.id, session: id }); else faults.dropped(); }); if (got) kickReports(); return !!got; }
+function collectFaults(id: string): boolean { const got = collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen, Date.now(), (a) => { const r = requests.add(a, id); if (r) broadcast({ type: "report-request", id: r.id, session: id }); else faults.dropped(); }); return !!got; }
 sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); if (s.meta.exitCode === 0) void account.look(savedGithub(), true); void account.ready(); broadcast({ type: "config", info: configInfo() }); signInCounts(); } notes.sessionEnded(s.id); fixes.ended(s, false); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
 every("faults-collect", Number(process.env.APAD_FAULT_POLL_MS) || 10_000, async (faultsFlow) => {
   let how: How = "same"; for (const id of sessions.faultDirs) if (collectFaults(id)) { faultsFlow.step("keep"); how = "done"; }
@@ -1621,10 +1618,10 @@ async function api(req: Request, url: URL): Promise<Response> {
     clientFaults.push(now);
     const rec = fromClient(b, portalOrigin);
     if (!rec) return json({ ok: true, kept: false }); // no frame of the portal's own (an extension, another page)
-    noteFault(rec); kickReports(); return json({ ok: true, kept: true }, 202);
+    noteFault(rec); return json({ ok: true, kept: true }, 202);
   }
   // D123 problem reports (server/reports.ts): the page's Problem reports
-  if (p === "/api/reports" || p.startsWith("/api/reports/")) return reportsApi(req, url, { reporter, requests, kick: kickReports, body, json, peer: () => { const a = server.requestIP(req);
+  if (p === "/api/reports" || p.startsWith("/api/reports/")) return reportsApi(req, url, { reporter, requests, body, json, peer: () => { const a = server.requestIP(req);
     return peerOf({ address: a?.address ?? "", port: a?.port ?? 0, to: server.port ?? 0, mark: `APAD_USAGE_DIR=${sessions.usageDir}`, roots: [...sessions.sessions.values()].flatMap((s) => (s.running && s.proc?.pid ? [s.proc.pid] : [])) }); } });
   if (p === "/api/health" && req.method === "GET") {
     if (TEST_FAULT === "api") testFaultThrow();

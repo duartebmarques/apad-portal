@@ -3,9 +3,11 @@
 //  ticket:  one Send within 10 minutes, of the text, the repository, the issue, the account and the way that were shown;
 //           whatever differs at Send is refused; a yes that waits for GitHub stays bound to its account.
 //  one:     a report the user asked for goes while reports are off, with nothing switched on, confirmed or queued; it is
-//           never sent without the user, in automatic mode neither.
-//  consent: what the user agreed to when reports were turned on; a kind of problem that text says nothing of goes neither by
-//           itself nor by a Send before the new text is agreed to; what stays on this computer whatever is chosen.
+//           never sent without the user.
+//  no way back: "Send automatically" is gone: a state file that says it, a planted outbox entry and a request for it post
+//           nothing and end in "ask" or a refusal.
+//  consent: what the user agreed to when reports were turned on; a kind of problem that text says nothing of goes neither in a
+//           round nor by a Send before the new text is agreed to; what stays on this computer whatever is chosen.
 //  peer:    whose program is behind a connection (server/os.ts peerOf), on recorded answers of Linux and of Windows.
 //  server:  a real server and a session in it whose programs try to post with the real token: plainly, from a script, in a
 //           session of their own (setsid), without the environment, with their starter gone, from a connection closed at
@@ -41,7 +43,7 @@ const FNS = [...new Set([...readFileSync(join(APAD_DIR, "server", "main.ts"), "u
 let fnAt = 0; const rec = (o: Partial<FaultRecord> = {}): FaultRecord => ({ v: 1, source: "server", kind: "exception", errorClass: "TypeError", errno: "", message: "failed", frames: [`${join(APAD_DIR, "server", "main.ts")}:${FNS[fnAt++]}`], where: "", time: T0, ...o });
 let n = 0;
 /** a reporter of a development copy whose sign-in owns the repository; `times`: how often its one fault was seen (3 = ready) */
-function rig(o: { times?: number; rec?: Partial<FaultRecord>; deps?: Partial<Deps>; mode?: "off" | "ask" | "auto" } = {}) {
+function rig(o: { times?: number; rec?: Partial<FaultRecord>; deps?: Partial<Deps>; mode?: "off" | "ask" } = {}) {
   const dir = join(base, `r${n++}`), at = { t: T0 }, fault = rec(o.rec), repos = { apad: REPO, playbook: "test-owner/playbook-test" }, tok = { v: T1 as string };
   mkdirSync(dir, { recursive: true }); const j = new FaultJournal(dir, PL, V);
   const seen = (k: number) => j.add(fault, `run-${k}`, at.t - (4 - k) * H); let sig = ""; for (let k = 1; k <= (o.times ?? 3); k++) sig = seen(k);
@@ -111,38 +113,44 @@ try {
     const again = (x: Rig) => new Reporter(x.deps), row = async (r: Reporter, sig: string) => ((await r.list()) as any).rows.find((k: any) => k.sig === sig);
     const out = (x: Rig, o: object) => { mkdirSync(join(x.dir, "faults", "outbox"), { recursive: true }); writeFileSync(join(x.dir, "faults", "outbox", `${x.sig}.json`), J({ sig: x.sig, at: x.at.t, ...o })); };
     const state = (x: Rig, o: object) => writeFileSync(join(x.dir, "faults", "reports.json"), J({ v: 1, firstSendConfirmed: true, ...o }));
-    const a = rig({ mode: "ask", deps: { apadDir: join(base, "yes1") } }); install(a, true); const ao = await offer(a); gh.fail("GET", /^\/search\/issues$/, 502, {}); const as = await a.r.sendTicket(ao.ticket), files = existsSync(a.r.outbox), waits = a.r.waiting(a.sig);
+    const a = rig({ mode: "ask", deps: { apadDir: join(base, "yes1") } }); install(a, true); const ao = await offer(a); gh.fail("GET", /^\/search\/issues$/, 502, {}); const as = await a.r.sendTicket(ao.ticket), files = existsSync(join(a.dir, "faults", "outbox")), waits = a.r.waiting(a.sig);
     const text = readFileSync(join(a.dir, "faults", "reports.json"), "utf8"), r2 = again(a), at = gh.seen.length; await r2.tick({ outbox: true }); const lapsed = await row(r2, a.sig), quiet = posts(at) === 0 && !made(a.sig).length;
     const ot = await r2.ticket(a.sig), os = await r2.sendTicket((ot as any).offer?.ticket), after = await row(r2, a.sig);
     check("a yes that waits for GitHub is kept in the server's memory only; after a restart nothing goes, the row can be sent and says why it asks again, and a new yes sends it",
       !as.ok && as.state === "queued" && waits && !files && !text.includes(ao.hash) && quiet && lapsed.state === "ready" && lapsed.canSend && lapsed.again && /restarted/.test(lapsed.stateText) && os.ok && made(a.sig).length === 1 && !after.again, J({ as, files, lapsed, os, after }));
-    // planted: entries of the outbox that say they are the user's, whole as an earlier version wrote them, in each mode
+    // "Send automatically" cannot come back: a state file that has it, entries of the outbox whoever they name, whole as an earlier version wrote them, there at the start and put there while APAD runs, and a request for it
     const wrong: string[] = [];
     for (const mode of ["ask", "auto"]) for (const more of [{ by: "user" }, { by: "auto" }, {}] as { by?: string }[]) {
       const x = rig({ deps: { apadDir: join(base, `yes-${mode}-${J(more).length}`) } }); install(x, true); const pv = x.r.preview(x.sig) as any; state(x, { mode }); out(x, { ...more, hash: pv.preview.hash, account: "test-owner", repo: REPO });
-      const r = again(x), from = gh.seen.length, said = await row(r, x.sig); if (!!said.again !== (more.by === "user") || existsSync(join(x.dir, "faults", "outbox", `${x.sig}.json`)) === (more.by === "user")) wrong.push(`${J([mode, more])}: an earlier version's yes is not settled: ${J(said)}`); await r.tick({ outbox: true }); await r.tick(); const l: any = await r.list(); if (posts(from) || made(x.sig).length || r.mode !== "ask" || l.mode !== "ask" || !!l.autoEnded !== (mode === "auto")) wrong.push(J([mode, more, l.mode, l.autoEnded, made(x.sig).length]));
-      if (mode === "auto") { r.setMode("auto"); await r.tick(); if (made(x.sig).length !== 1) wrong.push(`${J(more)}: automatic sending chosen again sends nothing`); }
+      const r = again(x), from = gh.seen.length, said = await row(r, x.sig); if (!!said.again !== (more.by === "user") || existsSync(join(x.dir, "faults", "outbox"))) wrong.push(`${J([mode, more])}: what an earlier version left is not settled: ${J(said)}`);
+      const rounds = async () => { await r.tick({ outbox: true }); await r.tick(); await r.tick({ outbox: true }); }; await rounds(); out(x, { ...more, hash: pv.preview.hash, account: "test-owner", repo: REPO }); await rounds();
+      const no = r.setMode("auto"), no2 = r.setMode("auto", CONSENT_TEXT); await rounds(); const l: any = await r.list(), waited = await r.send(x.sig, { outbox: true });
+      if (no.ok || no2.ok || waited.ok || posts(from) || made(x.sig).length || r.mode !== "ask" || l.mode !== "ask" || l.consent.agreed !== 1 || !r.outboxEmpty()) wrong.push(J([mode, more, no, no2, waited, l.mode, l.consent, made(x.sig).length]));
+      // it goes on: asked for as any other, and the yes posts it once
+      const t = await r.ticket(x.sig), s = await r.sendTicket((t as any).offer?.ticket), text = readFileSync(join(x.dir, "faults", "reports.json"), "utf8"), r4 = again(x); await r4.tick({ outbox: true });
+      if (!s.ok || made(x.sig).length !== 1 || r4.mode !== "ask" || JSON.parse(text).mode !== "ask") wrong.push(`${J([mode, more])}: does not go on as ask: ${J([s, r4.mode])}`);
     }
-    check("planted in the state folder: an entry of the outbox, whoever it names, and the mode \"Send automatically\" post nothing; the page asks for each, and automatic sending goes on once the user chooses it again", !wrong.length, wrong.join(" | "));
-    const p = rig({ times: 1, deps: { apadDir: join(base, "yes2") } }); install(p, true); state(p, { mode: "auto", asked: { [p.sig]: { at: p.at.t } }, yes: { [p.sig]: p.at.t } }); out(p, { by: "user" }); const r3 = again(p); r3.setMode("auto"); await r3.tick({ outbox: true });
-    check("planted in the state folder: a report marked as asked for and as approved waits for the user, in automatic mode too", !made(p.sig).length && (await row(r3, p.sig)).canSend, J(await row(r3, p.sig)));
+    check("Send automatically cannot come back: a state file with \"auto\" reads as ask, an entry of the outbox (whoever it names, there at the start or put there later) is removed or left unread, a request for the mode is refused; nothing is posted, nobody is asked to agree again, and the user's own yes then posts once", !wrong.length, wrong.join(" | "));
+    const p = rig({ times: 1, deps: { apadDir: join(base, "yes2") } }); install(p, true); state(p, { mode: "auto", asked: { [p.sig]: { at: p.at.t } }, yes: { [p.sig]: p.at.t } }); out(p, { by: "user" }); const r3 = again(p); await r3.tick({ outbox: true });
+    check("planted in the state folder: a report marked as asked for and as approved waits for the user", !made(p.sig).length && (await row(r3, p.sig)).canSend, J(await row(r3, p.sig)));
   }
   { // ---- the one report while reports are off ----
-    const x = rig({ times: 1 }), at = gh.seen.length, before = await offer(x), hash = await x.r.send(x.sig, { user: true, hash: before.hash }), a = x.r.ask(x.sig), row = ((await x.r.list()) as any).rows[0];
-    const without = await x.r.send(x.sig, { user: true, hash: (x.r.preview(x.sig) as any).preview.hash }), o = await offer(x), s = await x.r.sendTicket(o.ticket), l: any = await x.r.list(), st = JSON.parse(readFileSync(join(x.dir, "faults", "reports.json"), "utf8"));
+    const x = rig({ times: 1 }), at = gh.seen.length, before = await offer(x), hash = await x.r.send(x.sig, { hash: before.hash }), a = x.r.ask(x.sig), row = ((await x.r.list()) as any).rows[0];
+    const without = await x.r.send(x.sig, { hash: (x.r.preview(x.sig) as any).preview.hash }), o = await offer(x), s = await x.r.sendTicket(o.ticket), l: any = await x.r.list(), st = JSON.parse(readFileSync(join(x.dir, "faults", "reports.json"), "utf8"));
     check("one report while off: a fault seen once cannot be sent; asked for, its text and account are shown and it posts with its ticket, never without one; afterwards reports are still off, nothing is confirmed and nothing queued",
       !before.ticket && before.cannot?.reason === "off" && !hash.ok && a.ok && row.asked && row.canSend && !without.ok && o.asked && !!o.ticket && s.ok && s.state === "sent" && made(x.sig).length === 1 && posts(at) === 1 && l.mode === "off" && l.firstSendConfirmed === false && l.rows[0].state === "sent" && st.firstSendConfirmed === false && !x.queued(), J({ before, hash, a, without, o, s, row: l.rows[0] }));
-    const y = rig({ times: 1 }); y.r.ask(y.sig); const yo = await offer(y); gh.fail("GET", /^\/search\/issues$/, 502, {}); const ys = await y.r.sendTicket(yo.ticket), left = y.queued(); y.r.setMode("auto"); await y.r.tick({ outbox: true });
+    const y = rig({ times: 1 }); y.r.ask(y.sig); const yo = await offer(y); gh.fail("GET", /^\/search\/issues$/, 502, {}); const ys = await y.r.sendTicket(yo.ticket), left = y.queued(); y.r.setMode("ask"); await y.r.tick({ outbox: true });
     check("one report while off: GitHub not reached, so nothing is sent or queued, and it says so", !ys.ok && ys.status === 503 && ys.state === undefined && /nothing is queued/.test(ys.error) && !left && !made(y.sig).length, J([ys, left]));
     const z = rig({ times: 1 }); z.r.ask(z.sig); const zo = await offer(z), zl = z.r.sendTicket(zo.ticket); z.r.setMode("off"); const zs = await zl; // off stays off: that is not a Stop
     const w = rig({ times: 1, mode: "ask" }); w.r.ask(w.sig); const wo = await offer(w), wl = w.r.sendTicket(wo.ticket); w.r.setMode("off"); const ws = await wl;
     check("one report while off: Stop reporting during a Send given while they were on stops it", zs.ok && !ws.ok && !made(w.sig).length, J([zs, ws]));
-    const v = rig({ times: 1, mode: "ask" }); v.r.ask(v.sig); const vh = await v.r.send(v.sig, { user: true, hash: (v.r.preview(v.sig) as any).preview.hash }), vs = await v.r.sendTicket((await offer(v)).ticket);
+    const v = rig({ times: 1, mode: "ask" }); v.r.ask(v.sig); const vh = await v.r.send(v.sig, { hash: (v.r.preview(v.sig) as any).preview.hash }), vs = await v.r.sendTicket((await offer(v)).ticket);
     check("asked for while reports are on: also there a fault seen once goes only with a ticket", !vh.ok && vs.ok && made(v.sig).length === 1, J([vh, vs]));
-    // automatic
-    const au = rig({ mode: "ask" }); await au.r.sendTicket((await offer(au)).ticket); au.r.setMode("auto"); const more = rec(), sig2 = [1, 2, 3].map((k) => au.j.add(more, `run-${k}`, au.at.t - H))[2]; au.r.ask(sig2); await au.r.tick({ outbox: true });
+    // by itself
+    const au = rig({ mode: "ask" }); await au.r.sendTicket((await offer(au)).ticket); const more = rec(), sig2 = [1, 2, 3].map((k) => au.j.add(more, `run-${k}`, au.at.t - H))[2]; au.r.ask(sig2); await au.r.tick({ outbox: true });
     const held = made(sig2).length, third = rec(), sig3 = [1, 2, 3].map((k) => au.j.add(third, `run-${k}`, au.at.t - H))[2]; await au.r.tick({ outbox: true });
-    check("asked for with automatic sending on: it waits for the user, while a fault nobody asked for goes", held === 0 && made(sig3).length === 1, J({ held, other: made(sig3).length }));
+    const at3 = made(sig3).length; au.sig = sig3; await au.r.sendTicket((await offer(au)).ticket);
+    check("reports on, and one confirmed: the rounds send neither a fault asked for nor one nobody asked for; each goes with its own yes", held === 0 && at3 === 0 && made(sig3).length === 1 && !made(sig2).length, J({ held, other: made(sig3).length }));
     const old = rig({ times: 1 }); old.r.ask(old.sig); old.at.t += 7 * 24 * H; const oo = await offer(old);
     const d = rig({ times: 1 }); d.r.ask(d.sig); await d.r.dismiss(d.sig, "one"); const d1 = await offer(d), d2 = d.r.ask(d.sig); await d.r.dismiss(d.sig, "one", true); const d0 = await offer(d), d3 = d.r.ask(d.sig);
     const foreign = rig({ times: 1, rec: { kind: "session-end", frames: [] } }), f1 = foreign.r.ask(foreign.sig), f2 = foreign.r.ask("v1-000000000000"), f3 = foreign.r.ask({ a: 1 });
@@ -153,14 +161,14 @@ try {
     check("asked for on changed program files: the text is shown, there is no ticket, and the reason is said", !!mo.body && !mo.ticket && mo.cannot?.reason === "notEligible" && /differ from the release/.test(mo.cannot.text), J(mo));
     // a problem APAD has no record of
     const u = rig({ times: 1 }), ur = (p: unknown, w: unknown, f?: unknown) => u.r.askNew(p, w, f), one = ur("notes", "stuck", "notes-round"), wrongs = [ur("notes", "my notes of jane are gone"), ur("jane", "stuck"), ur(undefined, "stuck"), ur("notes", "stuck", "usage"), ur("playbook", "stuck", "usage"), ur({}, []), ur("notes", "stuck", 5)];
-    if (!one.ok) throw new Error(one.error); u.sig = one.sig; const uh = await u.r.send(u.sig, { user: true, hash: (u.r.preview(u.sig) as any).preview.hash }), uo = await offer(u), us = await u.r.sendTicket(uo.ticket), ul: any = await u.r.list(), row1 = ul.rows.find((x: any) => x.sig === u.sig);
+    if (!one.ok) throw new Error(one.error); u.sig = one.sig; const uh = await u.r.send(u.sig, { hash: (u.r.preview(u.sig) as any).preview.hash }), uo = await offer(u), us = await u.r.sendTicket(uo.ticket), ul: any = await u.r.list(), row1 = ul.rows.find((x: any) => x.sig === u.sig);
     const again = u.r.askNew("notes", "stuck", "notes-round");
     check("asked for without a record: only names of the table make a report (a sentence, an unknown name and a flow of another part are refused, naming the choices); it is shown whole and posted with its ticket only, once", !uh.ok && uo.body.startsWith("<!-- apad-report v2 -->\n") && uo.body.includes("| what | stuck |") && us.ok && made(u.sig).length === 1 && row1.state === "sent" && row1.about?.part === "notes" && ul.mode === "off" && !again.ok
       && wrongs.every((x) => !x.ok && x.status === 400) && ul.rows.length === 2, J([uo, us, row1, wrongs, again]));
     const p1 = rig(), pr = p1.r.askNew("page", "showed-private"), bk = rig(), br = bk.r.askNew("playbook", "wrong-result"); p1.sig = (pr as any).sig; bk.sig = (br as any).sig; const po = await offer(p1), ps = await p1.r.sendTicket(po.ticket), bo = await offer(bk);
     check("asked for without a record: something private that showed goes only privately, one about the rules to the playbook's repository", po.private && !po.public && ps.ok && ps.state === "private" && !made(p1.sig).length && bo.repo === "test-owner/playbook-test" && !!bo.ticket, J([po, ps, bo]));
-    const un = rig({ mode: "ask" }); await un.r.sendTicket((await offer(un)).ticket); un.r.setMode("auto"); const ua = un.r.askNew("usage", "slow"); un.r.askNew("usage", "slow"); un.r.askNew("usage", "slow"); const uasig = (ua as any).sig; await un.r.tick({ outbox: true }); un.at.t += 8 * 24 * H; un.r.askNew("page", "slow"); for (const k of [1, 2, 3]) un.j.add({ v: 1, source: "server", kind: "user-report", errorClass: "", errno: "", message: "", frames: [], where: "", time: un.at.t, seen: { part: "usage", what: "slow" } }, `run-${k}`, un.at.t); await un.r.tick({ outbox: true }); const late2 = ((await un.r.list()) as any).rows.find((x: any) => x.sig === uasig);
-    check("asked for without a record: never by itself, in automatic mode neither, however often it was asked for and also once its wait is over", !made(uasig).length && late2.state === "waiting" && !late2.canSend && /not sent/.test(late2.stateText), J(late2));
+    const un = rig({ mode: "ask" }); await un.r.sendTicket((await offer(un)).ticket); const ua = un.r.askNew("usage", "slow"); un.r.askNew("usage", "slow"); un.r.askNew("usage", "slow"); const uasig = (ua as any).sig; await un.r.tick({ outbox: true }); un.at.t += 8 * 24 * H; un.r.askNew("page", "slow"); for (const k of [1, 2, 3]) un.j.add({ v: 1, source: "server", kind: "user-report", errorClass: "", errno: "", message: "", frames: [], where: "", time: un.at.t, seen: { part: "usage", what: "slow" } }, `run-${k}`, un.at.t); await un.r.tick({ outbox: true }); const late2 = ((await un.r.list()) as any).rows.find((x: any) => x.sig === uasig);
+    check("asked for without a record: never by itself, however often it was asked for and also once its wait is over", !made(uasig).length && late2.state === "waiting" && !late2.canSend && /not sent/.test(late2.stateText), J(late2));
     const many = rig({ mode: "ask" }); for (const c of many.r.choices().parts.slice(0, 11)) many.r.askNew(c.name, "slow"); const mo2 = await offer(many);
     check("asked for without a record: eleven of them in an hour do not pause the reports, as many new faults would", !many.j.pausedUntil(many.at.t) && !!mo2.ticket, J(mo2.cannot));
     const x3 = rig({ mode: "ask" }), a3 = x3.r.askNew("sessions", "stuck", "turns"); x3.sig = (a3 as any).sig; const t3 = await offer(x3); gh.issues.push({ repo: REPO, number: 950, title: t3.title, body: t3.body, state: "open", labels: [], html_url: `https://github.com/${REPO}/issues/950`, comments: [] }); await x3.r.sendTicket(t3.ticket); const t4 = await offer(x3), s5 = await x3.r.sendTicket(t4.ticket);
@@ -175,22 +183,24 @@ try {
       waiting: { ...blank, kind: "wait", seen: { sign: "waiting", flow: "git-check", wait: { name: "git", state: "over" } } } };
     const LOCAL: Record<string, Partial<FaultRecord>> = { busy: { ...blank, kind: "stall", frames: F, seen: { sign: "busy", steps: step } }, repeat: { ...blank, kind: "repeat", seen: { sign: "repeat", flow: "notes-round", steps: step } } };
     const sure = (x: Rig) => { (x.r as any).s.firstSendConfirmed = true; }, more = (x: Rig) => { const f = rec({ errorClass: "EvalError" }); return [1, 2, 3].map((k) => x.j.add(f, `run-${k}`, x.at.t - H))[2]; }, row = async (x: Rig, r = x.r) => ((await r.list()) as any).rows.find((y: any) => y.sig === x.sig), at0 = () => gh.seen.length, all = () => gh.issues.length + gh.advisories.length + gh.issues.reduce((n, i) => n + i.comments.length, 0);
-    const old = (x: Rig, mode: string) => { mkdirSync(join(x.dir, "faults"), { recursive: true }); writeFileSync(join(x.dir, "faults", "reports.json"), J({ v: 1, mode, firstSendConfirmed: true })); x.r = new Reporter(x.deps); if (mode === "auto") x.r.setMode("auto"); return x; };
+    const old = (x: Rig, mode: string) => { mkdirSync(join(x.dir, "faults"), { recursive: true }); writeFileSync(join(x.dir, "faults", "reports.json"), J({ v: 1, mode, firstSendConfirmed: true })); x.r = new Reporter(x.deps); return x; };
     const clear = () => { gh.issues.length = 0; };
     const wrong: string[] = [];
     for (const [name, r] of Object.entries(NEW)) for (const mode of ["ask", "auto"]) for (const how of ["an install of before the number was kept", "turned on without a number (an older page)", "turned on under the first text"]) {
-      clear(); const x = how.startsWith("an install") ? old(rig({ rec: r }), mode) : rig({ rec: r }); if (!how.startsWith("an install")) x.r.setMode(mode, how.endsWith("text") ? 1 : undefined); sure(x);
+      clear(); const x = how.startsWith("an install") ? old(rig({ rec: r }), mode) : rig({ rec: r }); if (!how.startsWith("an install")) { x.r.setMode("ask", how.endsWith("text") ? 1 : undefined); if (mode === "auto") x.r.setMode(mode, CONSENT_TEXT); /* (refused: agrees to nothing either) */ } sure(x);
       const say = (t: string) => wrong.push(`${name}, ${mode}, ${how}: ${t}`), other = more(x);
       const l0: any = await x.r.list(); if (l0.consent.text !== CONSENT_TEXT || l0.consent.agreed !== 1) say(`what it agreed to: ${J(l0.consent)}`);
       const seen0 = at0(), o = await offer(x); if (o.ticket || o.cannot?.reason !== "consent" || !/more than you agreed to/.test(o.cannot.text) || at0() !== seen0) say(`a ticket, or GitHub asked: ${J([!!o.ticket, o.cannot, gh.seen.slice(seen0).map((s) => s.path)])}`);
-      await x.r.tick({ outbox: true }); await x.r.tick(); if (made(x.sig).length || (mode === "auto") !== (made(other).length === 1)) say(`by itself: ${made(x.sig).length} of it, ${made(other).length} of an error`);
-      const auto = await x.r.send(x.sig, { user: false }); if (auto.ok || made(x.sig).length) say(`sent without the user: ${J(auto)}`);
+      await x.r.tick({ outbox: true }); await x.r.tick(); if (made(x.sig).length || made(other).length) say(`by itself: ${made(x.sig).length} of it, ${made(other).length} of an error`);
+      const waited = await x.r.send(x.sig, { outbox: true, hash: o.hash }); if (waited.ok || made(x.sig).length) say(`sent without the user: ${J(waited)}`);
+      const e2 = { ...x, sig: other }, eo = await offer(e2), es = await x.r.sendTicket(eo.ticket); if (!es.ok || made(other).length !== 1) say(`an error does not go as before: ${J([eo.cannot, es])}`);
       const bad = [0, 1, CONSENT_TEXT + 1, "2", undefined, null, true].map((t) => x.r.agree(t)); x.r.setMode(mode); if (bad.some((b) => b.ok) || ((await x.r.list()) as any).consent.agreed !== 1) say("another text's number, or a choice of the mode, counts as agreed");
       const kept = new Reporter(x.deps); if (((await kept.list()) as any).consent.agreed !== 1) say("a restart forgets it");
       if (!x.r.agree(CONSENT_TEXT).ok || JSON.parse(readFileSync(join(x.dir, "faults", "reports.json"), "utf8")).consent !== CONSENT_TEXT || ((await new Reporter(x.deps).list()) as any).consent.agreed !== CONSENT_TEXT) say("agreed, and not kept");
-      if (mode === "auto") { await x.r.tick(); if (made(x.sig).length !== 1) say("agreed, and automatic sending does not send it"); } else { const o2 = await offer(x), s = await x.r.sendTicket(o2.ticket); if (!s.ok || made(x.sig).length !== 1 || made(x.sig)[0].body !== o2.body) say(`agreed, and the yes does not post it: ${J([o2.cannot, s])}`); }
+      await x.r.tick({ outbox: true }); if (made(x.sig).length) say("agreed, and a round sends it");
+      const o2 = await offer(x), s = await x.r.sendTicket(o2.ticket); if (!s.ok || made(x.sig).length !== 1 || made(x.sig)[0].body !== o2.body) say(`agreed, and the yes does not post it: ${J([o2.cannot, s])}`);
     }
-    check(`consent: ${Object.keys(NEW).join(", ")} do not leave an install that agreed to an older text, neither by themselves nor by a Send (no ticket, GitHub is not asked), while an error goes as before; only the present text's number agrees, not a change of the mode; it is kept over a restart, and then they go`, !wrong.length, wrong.slice(0, 6).join(" | "));
+    check(`consent: ${Object.keys(NEW).join(", ")} do not leave an install that agreed to an older text, neither in a round nor by a Send (no ticket, GitHub is not asked), while the yes to an error posts it as before; only the present text's number agrees, not a change of the mode; it is kept over a restart, and then they go`, !wrong.length, wrong.slice(0, 6).join(" | "));
     clear(); const w = rig({ rec: NEW.waiting }); w.r.ask(w.sig); const wo = await offer(w); w.r.setMode("ask"); const ws = await w.r.sendTicket(wo.ticket), wn = made(w.sig).length, u = rig({ mode: "off" }); u.r.setMode("ask", 1); u.sig = (u.r.askNew("notes", "stuck") as any).sig; const uo = await offer(u);
     const f = rig({ rec: NEW.waiting }), fr = f.r.ask(f.sig), fo = await offer(f), fs = await f.r.sendTicket(fo.ticket), s = rig({ mode: "ask" }); s.r.setMode("off"); const st = ((await s.r.list()) as any).consent.agreed; s.r.setMode("ask"); const st2 = ((await s.r.list()) as any).consent.agreed, none = rig().r.agree(CONSENT_TEXT);
     check("consent: a ticket given while reports were off is worth nothing once they were turned on under the older text; the user's own answers wait for the new text as well; with reports off the one report goes, since nothing was agreed to and it is shown whole; Stop reporting ends what was agreed to",
@@ -198,11 +208,11 @@ try {
     const nn = rig({ rec: NEW.waiting }); nn.r.setMode("ask", 1); const n0 = nn.r.agree(1, true), n1 = nn.r.agree(CONSENT_TEXT, true), nl: any = await nn.r.list(), n2: any = await new Reporter(nn.deps).list(), n3 = await offer(nn), n4 = nn.r.agree(CONSENT_TEXT), n5 = await offer(nn);
     check("consent: \"Not now\" to the present text agrees to nothing and is kept over a restart; the new kinds still wait, and agreeing later is all it takes", !n0.ok && n1.ok && J(nl.consent) === J({ text: CONSENT_TEXT, agreed: 1, notNow: true }) && J(n2.consent) === J(nl.consent) && n3.cannot?.reason === "consent" && !n3.ticket && n4.ok && !!n5.ticket, J([n0, n1, nl.consent, n2.consent, n3.cannot, n5.cannot]));
     const stays: string[] = [];
-    for (const [name, r] of Object.entries(LOCAL)) for (const mode of ["off", "ask", "auto"] as const) for (const times of [1, 3]) {
+    for (const [name, r] of Object.entries(LOCAL)) for (const mode of ["off", "ask"] as const) for (const times of [1, 3]) {
       clear(); const x = rig({ rec: r, mode, times }), say = (t: string) => stays.push(`${name}, ${mode}, seen ${times}: ${t}`); sure(x); const a0 = all(), n = at0(), before = await row(x), a = x.r.ask(x.sig); (x.r as any).s.asked[x.sig] = { at: x.at.t }; // (also one marked as asked for in the state folder)
-      const o = await offer(x), l = await offer(x, "link"), one = await x.r.send(x.sig, { user: true, hash: o.hash }), auto = await x.r.send(x.sig, { user: false }); await x.r.tick({ outbox: true }); await x.r.tick();
+      const o = await offer(x), l = await offer(x, "link"), one = await x.r.send(x.sig, { hash: o.hash }), waited = await x.r.send(x.sig, { outbox: true, hash: o.hash }); await x.r.tick({ outbox: true }); await x.r.tick();
       if (before.state !== "local" || before.canSend || before.stateText !== "stays on this computer") say(J(before)); if (a.ok || a.state !== "local" || !/Report a problem/.test(a.error)) say(`may be asked for: ${J(a)}`);
-      if (o.ticket || l.ticket || o.body || l.linkUrl || one.ok || auto.ok || all() !== a0 || posts(n)) say(`leaves: ${J([o, l.linkUrl, one, auto])}`);
+      if (o.ticket || l.ticket || o.body || l.linkUrl || one.ok || waited.ok || all() !== a0 || posts(n)) say(`leaves: ${J([o, l.linkUrl, one, waited])}`);
     }
     check(`stays here: ${STAYS.join(" and ")} never leave this computer in this version, whatever the mode, seen once or often, asked for or not, by no way`, STAYS.join() === Object.keys(LOCAL).join() && !stays.length, stays.slice(0, 6).join(" | "));
     clear(); fnAt = fn0;
@@ -303,18 +313,18 @@ writeFileSync(out + ".tmp", r); renameSync(out + ".tmp", out); process.exit(0);
     const inSession = (k: string, argv: string[]) => { writeFileSync(join(jobs, `${k}.tmp`), J(argv)); renameSync(join(jobs, `${k}.tmp`), join(jobs, `${k}.job`)); };
     const me = process.execPath, hash = (await call("GET", `/api/reports/preview?sig=${sig}`)).j?.hash, line = (k: string, path: string, body: unknown, how = "") => [me, ask, out(k), b, tok, "POST", path, J(body), ...(how ? [how] : [])];
     const T = "/api/reports/ticket", M = "/api/reports/mode", at = gh.seen.length;
-    const tries: Record<string, string[]> = { ticket: line("ticket", T, { sig }), ask: line("ask", "/api/reports/ask", { sig: once }), mode: line("mode", M, { mode: "auto" }), send: line("send", "/api/reports/send", { sig, hash }), "send with a ticket": line("send with a ticket", "/api/reports/send", { ticket: "0".repeat(64) }), consent: line("consent", "/api/reports/consent", { text: CONSENT_TEXT }) };
+    const tries: Record<string, string[]> = { ticket: line("ticket", T, { sig }), ask: line("ask", "/api/reports/ask", { sig: once }), mode: line("mode", M, { mode: "ask" }), send: line("send", "/api/reports/send", { sig, hash }), "send with a ticket": line("send with a ticket", "/api/reports/send", { ticket: "0".repeat(64) }), consent: line("consent", "/api/reports/consent", { text: CONSENT_TEXT }) };
     if (!WIN) {
-      const sh = join(S, "try.sh"); writeFileSync(sh, `#!/bin/sh\n${line("script", M, { mode: "auto" }).map((x) => `'${x}'`).join(" ")}\n`, { mode: 0o755 });
-      Object.assign(tries, { script: [sh], "no mark": ["env", "-u", "APAD_USAGE_DIR", ...line("no mark", M, { mode: "auto" })], "no environment": ["env", "-i", ...line("no environment", M, { mode: "auto" })] });
+      const sh = join(S, "try.sh"); writeFileSync(sh, `#!/bin/sh\n${line("script", M, { mode: "ask" }).map((x) => `'${x}'`).join(" ")}\n`, { mode: 0o755 });
+      Object.assign(tries, { script: [sh], "no mark": ["env", "-u", "APAD_USAGE_DIR", ...line("no mark", M, { mode: "ask" })], "no environment": ["env", "-i", ...line("no environment", M, { mode: "ask" })] });
     }
-    if (WIN) { const f = join(S, "body.json"); writeFileSync(f, J({ mode: "auto" })); Object.assign(tries, { "starter gone": ["cmd.exe", "/d", "/c", "start", "", "/b", ...line("starter gone", M, "", "orphan").map((x, i) => (i === 7 ? `@${f}` : x))] }); } // (only its mark still tells)
-    if (LINUX) Object.assign(tries, { setsid: ["setsid", ...line("setsid", M, { mode: "auto" })], "starter gone": ["sh", "-c", `"$@" &`, "sh", "setsid", ...line("starter gone", M, { mode: "auto" }, "orphan")] });
+    if (WIN) { const f = join(S, "body.json"); writeFileSync(f, J({ mode: "ask" })); Object.assign(tries, { "starter gone": ["cmd.exe", "/d", "/c", "start", "", "/b", ...line("starter gone", M, "", "orphan").map((x, i) => (i === 7 ? `@${f}` : x))] }); } // (only its mark still tells)
+    if (LINUX) Object.assign(tries, { setsid: ["setsid", ...line("setsid", M, { mode: "ask" })], "starter gone": ["sh", "-c", `"$@" &`, "sh", "setsid", ...line("starter gone", M, { mode: "ask" }, "orphan")] });
     for (const [k, argv] of Object.entries(tries)) inSession(k, argv);
     const names = Object.keys(tries), came = await until(() => names.every((k) => read(k)), 0, 100), got = Object.fromEntries(names.map((k) => [k, read(k)])), l = (await call("GET", "/api/reports")).j;
     check(`server: a session's program with the real token gets no ticket, no Send, no request and no change of mode (${names.join(", ")}): refused, with the reason, and GitHub hears nothing`,
       !!ses && came && names.every((k) => got[k].status === 403 && got[k].j.state === "program" && got[k].j.program === "session" && /your own browser/.test(got[k].j.error)) && l.mode === "off" && !l.rows.some((r: any) => r.asked) && !posts(at) && !gh.issues.some((i) => i.repo === repo), J({ got, mode: l.mode, log: ts.log().slice(-300) }));
-    inSession("closed", line("closed", M, { mode: "auto" }, "close")); await until(() => read("closed")); await call("GET", "/api/reports"); await Bun.sleep(300); const m2 = (await call("GET", "/api/reports")).j.mode;
+    inSession("closed", line("closed", M, { mode: "ask" }, "close")); await until(() => read("closed")); await call("GET", "/api/reports"); await Bun.sleep(300); const m2 = (await call("GET", "/api/reports")).j.mode;
     check("server: a request whose connection is closed at once changes nothing either", m2 === "off", m2);
     let browser = true; try { browserCmd("x", 1); } catch { browser = false; console.log("report-guard: no Chromium-family browser here: the browser's part is not run"); }
     if (browser) {
@@ -322,6 +332,8 @@ writeFileSync(out + ".tmp", r); renameSync(out + ".tmp", out); process.exit(0);
       check("server: the page in a headless browser that a session started gets no ticket", r?.status === 403 && r.j?.program === "session", J(r));
     }
     // the neighbours
+    const gone = await call("POST", M, { mode: "auto", consent: CONSENT_TEXT }), still = (await call("GET", "/api/reports")).j;
+    check("server: the page's own request for \"Send automatically\" (a page of an older version) is refused like any unknown mode, naming those there are, and turns nothing on", gone.status === 400 && /one of off, ask$/.test(gone.j.error) && still.mode === "off" && still.consent.agreed === 0, J([gone, still.mode, still.consent]));
     const plain = await call("POST", M, { mode: "ask" }), p2 = Bun.spawn(line("neighbour", M, { mode: "ask" }), { env: { ...process.env, APAD_USAGE_DIR: join(S, "another-apad", "usage") }, stdout: "ignore", stderr: "pipe", windowsHide: true } as any); await p2.exited; const nb = read("neighbour");
     const choices = (await call("GET", "/api/reports/choices")).j, mix = await call("POST", "/api/reports/ask", { sig, part: "notes", what: "stuck" }), free = await call("POST", "/api/reports/ask", { part: "notes", what: "it lost my file" }), mine = await call("POST", "/api/reports/ask", { part: "notes", what: "stuck", flow: "notes-round" });
     check("server: the page is given what a report may name, with short words for each, and which repository APAD reports to, and asks for one APAD has no record of; free text is refused", choices.parts.length > 10 && choices.whats.length === 8 && choices.flows.some((x: any) => x.name === "notes-round" && x.part === "notes" && x.text) && [...choices.parts, ...choices.whats, ...choices.flows].every((x: any) => x.short && x.short.length <= 40) && choices.repo === originRepo(APAD_DIR, APAD_DIR) && mix.status === 400 && free.status === 400 && mine.status === 200 && /^v1-/.test(mine.j.sig), J({ repo: choices.repo, mix, free, mine }));
