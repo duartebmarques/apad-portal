@@ -1370,7 +1370,7 @@
   const workLine = (e) => { e.tabIndex = -1; e.dataset.wk = "line"; return e; };
   function workOpen(w) {
     if (work) leaveTask();
-    workAway = null; work = w; w.drawn = ""; fixFresh("work", w.p.path); $("work-body").replaceChildren(); $("work-title").textContent = `Work in ${w.p.name}`;
+    workAway = null; work = w; w.drawn = ""; for (const at of ["work", "work-two"]) fixFresh(at, w.p.path); $("work-body").replaceChildren(); $("work-title").textContent = `Work in ${w.p.name}`;
     if (!$("work").open) $("work").showModal();
     workShown();
   }
@@ -1484,6 +1484,11 @@
     if (list.length > max) { const b = btn("work-all", "", "", () => { if (all) w.more.delete(id); else w.more.add(id); drawWork(); }); b.dataset.wk = `more ${id}`; b.setAttribute("aria-expanded", String(all)); b.textContent = all ? "Show fewer" : `Show ${list.length - max} more`; box.append(b); }
     return box;
   }
+  /** What two devices changed, with the one button for all of it, whether both versions could be read or not. `draw`: the words, without what each line would repeat */
+  function twoBox(notes, path, draw) {
+    const l = notes.filter((n) => n.fix === TWO_FIX), fix = fixSpot("work-two", path, l.length ? TWO_FIX : ""); if (!l.length) return fix;
+    return wEl("div", "art-note work-lost work-two", ...draw(l.map((n) => ({ ...n, text: n.text.replace(/^Changed on two devices\. ?/, "").replace(/ ?Both versions are kept\.$/, "") }))), fix);
+  }
   function workPlans(on) {
     const w = work, s = $("work-scroll"); if (on) w.top = s.scrollTop;
     w.plans = on; drawWork(); s.scrollTop = on ? 0 : w.top;
@@ -1507,13 +1512,15 @@
         wEl("ul", "", ...l.map((c) => wEl("li", "", ...planRow(c))))));
       if (!plans.length) body.append(wEl("p", "dim", "Nothing is planned any more."));
     } else {
-      const act = (text, cls, title, run) => { const x = btn(`work-open${cls}`, "", title, run); x.textContent = text; x.dataset.live = ""; x.dataset.wk = `do ${text}`; return x; }, lost = b.notes.filter((n) => !n.left), left = b.notes.filter((n) => n.left), noteList = (l) => l.map((n) => wEl("li", "", n.title && wEl("b", "", `${n.title}: `), n.text));
+      const act = (text, cls, title, run) => { const x = btn(`work-open${cls}`, "", title, run); x.textContent = text; x.dataset.live = ""; x.dataset.wk = `do ${text}`; return x; }, lost = b.notes.filter((n) => !n.left && n.fix !== TWO_FIX), left = b.notes.filter((n) => n.left && n.fix !== TWO_FIX), noteList = (l) => l.map((n) => wEl("li", "", n.title && wEl("b", "", `${n.title}: `), n.text));
       body.append(workLine(wEl("h3", "work-line", ...b.line.split(/(?<=\.) /).flatMap((s, i) => [...(i ? [" "] : []), wEl("span", "", s)])))); // a line breaks between two sentences first
       if (b.empty) body.append(wEl("div", "work-begin", wEl("p", "", "To begin, start a session and say what you would like to have."), act("Start a session", " primary", "", () => workStart())));
+      const two = twoBox(b.notes, w.p.path, (l) => [wEl("b", "", "Changed on two devices"), wEl("ul", "", ...l.map((n) => wEl("li", "", n.title && wEl("b", "", n.title), (n.title && n.text ? ": " : "") + n.text))), wEl("p", "", "Both versions are kept.")]);
       if (lost.length) body.append(wEl("div", "art-note work-lost", wEl("b", "", `${plural(lost.length, "thing")} could not be shown`), wEl("ul", "", ...noteList(lost)),
         b.planned.length + b.progress.length + b.done.length > 0 && wEl("p", "", "Everything else is here."), fixSpot("work", w.p.path, (lost.find((n) => n.fix) || {}).fix)));
       else { const said = fixSpot("work", w.p.path, ""); if (said) body.append(said); }
       if (b.waiting.length) body.append(wEl("section", "work-wait", wEl("h4", "", "Waiting for you"), workRows("waiting", b.waiting, 6, () => true, true)));
+      if (two) body.append(two);
       const cols = [], counted = /; \d+ planned\.$/.test(b.line); // a number that the first line has said stands in no heading
       if (open(plans).length) { const l = open(plans).slice(0, WORK_PLANS), box = wEl("div", "work-rows", ...l.map((c) => workCard(c, false)));
         if (plans.length > l.length || plans.some((c) => c.more)) { const all = btn("work-all", "", "", () => workPlans(true)); all.dataset.wk = "plans"; all.textContent = plans.length === 1 ? "More about it" : "See the whole list"; box.append(all); }
@@ -1610,14 +1617,14 @@
     let v = w.view; const fresh = !v;
     if (fresh) {
       v = w.view = { pick: "", parts: "", map: null, el: {} }; const E = v.el;
-      E.title = workLine(wEl("h3", "work-line")); E.where = wEl("p", "work-where"); E.now = wEl("div", "work-now", E.where); E.small = wEl("div", "work-small", wEl("span", "need"), btn("work-open", "", "", () => { const to = workNeed({ title: t.title, below: t.one.below, belowCount: t.one.belowCount }); if (to.list) toParts(); else to.run(); }));E.act = wEl("div", "work-act"); E.key = wEl("p", "dim work-key"); E.signs = wEl("details", "work-fold work-signs", wEl("summary", "", "What the signs mean"), E.key); E.more = wEl("p", "dim work-more"); E.kin = wEl("div", "work-kin"); E.notes = wEl("ul", "work-notes"); E.map = wEl("div", "work-map"); E.say = wEl("div", "work-say"); E.say.setAttribute("role", "status"); E.none = wEl("p", "dim", "The steps of this task are not recorded, so there is no way to draw."); E.none.classList.add("work-none"); E.parts = wEl("section", "work-parts"); E.steps = wEl("ol", "work-steps");
+      E.title = workLine(wEl("h3", "work-line")); E.where = wEl("p", "work-where"); E.now = wEl("div", "work-now", E.where); E.small = wEl("div", "work-small", wEl("span", "need"), btn("work-open", "", "", () => { const to = workNeed({ title: t.title, below: t.one.below, belowCount: t.one.belowCount }); if (to.list) toParts(); else to.run(); }));E.act = wEl("div", "work-act"); E.key = wEl("p", "dim work-key"); E.signs = wEl("details", "work-fold work-signs", wEl("summary", "", "What the signs mean"), E.key); E.more = wEl("p", "dim work-more"); E.kin = wEl("div", "work-kin"); E.two = wEl("div", "work-pair"); E.notes = wEl("ul", "work-notes"); E.map = wEl("div", "work-map"); E.say = wEl("div", "work-say"); E.say.setAttribute("role", "status"); E.none = wEl("p", "dim", "The steps of this task are not recorded, so there is no way to draw."); E.none.classList.add("work-none"); E.parts = wEl("section", "work-parts"); E.steps = wEl("ol", "work-steps");
       E.again = btn("work-all work-again", "", "", () => { pickStation(""); v.map.fly(); }); E.again.textContent = "Replay"; E.again.setAttribute("aria-label", "Replay the way of this task"); if (!matchMedia("(prefers-reduced-motion: reduce)").matches) E.now.append(E.again);
       E.session = btn("work-open primary", "", "", () => workSession(taskSession(t.one))); E.session.dataset.live = ""; E.session.dataset.wk = "session";
       E.answer = btn("work-open primary", "", ASKS, () => workAnswer({ id: t.id, title: t.title, sum: t.one.sum })); E.answer.textContent = ANSWER; E.answer.dataset.live = ""; E.answer.dataset.wk = "answer";
       E.goon = btn("work-open primary", "", ASKS, () => workGoOn({ id: t.id, title: t.title, sum: t.one.sum }, !!t.one.now && t.one.now.state === "stopped")); E.goon.dataset.live = ""; E.goon.dataset.wk = "go on";
       E.how = btn("work-all", "", "", () => openHow(null)); E.how.textContent = HOW; E.how.dataset.wk = "how"; E.again.dataset.wk = "again";
       E.fold = wEl("details", "work-fold", wEl("summary", "", "Every step so far"), E.steps); E.fold.addEventListener("toggle", taskSteps);
-      body.replaceChildren(E.title, E.now, E.act, E.small, E.kin, E.more, E.none, E.map, E.say, E.signs, wEl("div", "work-kin", E.how), E.parts, E.fold, E.notes);
+      body.replaceChildren(E.title, E.now, E.act, E.small, E.two, E.kin, E.more, E.none, E.map, E.say, E.signs, wEl("div", "work-kin", E.how), E.parts, E.fold, E.notes);
     }
     const E = v.el, legs = apadOrbit.legs(one); t.title = one.title || t.title; E.title.textContent = t.title; E.more.textContent = one.more ? `What it is for: ${one.more}` : ""; E.more.hidden = !one.more;
     E.none.hidden = legs.length > 0; for (const e of [E.signs, E.map, E.say, E.fold, E.again]) e.hidden = !legs.length;
@@ -1635,7 +1642,9 @@
       const had = E.parts.contains(document.activeElement) && document.activeElement.dataset.wk; v.parts = parts; const l = Array.isArray(one.parts) ? one.parts : []; E.parts.hidden = !l.length;
       E.parts.replaceChildren(wEl("h4", "", "Smaller tasks"), partRows(one)); if (had) workFocus([...E.parts.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had));
     }
-    const notes = Array.isArray(one.notes) ? one.notes : []; E.notes.replaceChildren(...notes.map((n) => wEl("li", "", n.title && wEl("b", "", `${n.title}: `), n.text))); E.notes.hidden = !notes.length;
+    const told = Array.isArray(one.notes) ? one.notes : [], notes = told.filter((n) => n.fix !== TWO_FIX), two = JSON.stringify(told.filter((n) => n.fix === TWO_FIX));
+    if (v.two !== two || two === "[]") { const at = E.two.contains(document.activeElement); v.two = two; keepFocus(E.two, () => { const box = twoBox(told, w.p.path, (l) => [wEl("b", "", "Changed on two devices"), ...l.map((n) => wEl("p", "", `${n.text} Both versions are kept.`.trim()))]); E.two.replaceChildren(...(box ? [box] : [])); E.two.hidden = !box; }); if (at && !E.two.contains(document.activeElement)) workFocus(); }
+    E.notes.replaceChildren(...notes.map((n) => wEl("li", "", n.title && wEl("b", "", `${n.title}: `), n.text))); E.notes.hidden = !notes.length;
     if (legs.length) {
       if (!v.map) {
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.id = "work-orbit"; svg.setAttribute("role", "group"); svg.setAttribute("aria-label", "The way of this task from station to station. “Every step so far” below tells it as a list."); E.map.append(svg);
@@ -3510,7 +3519,7 @@
   }
   // Every place but private notes: the element with the button beside the line that names the problem. It draws itself anew when a session of Fix it
   // begins, stops or ends; the place only says which problem is there. Each place of a project has its own words on what the last press came to
-  const GIT_FIX = "apad:git", FIX_WHAT = { [GIT_FIX]: "the project's git history", "apad:test": "the self-test that failed", "apad:history": "what keeps the private copy back", "apad:board": "what could not be shown" }; // spoken with the button: several can stand on a page
+  const GIT_FIX = "apad:git", TWO_FIX = "apad:two", FIX_WHAT = { [GIT_FIX]: "the project's git history", "apad:test": "the self-test that failed", "apad:history": "what keeps the private copy back", "apad:board": "what could not be shown", [TWO_FIX]: "what was changed on two devices" }; // spoken with the button: several can stand on a page
   const fixUis = new Map(), fixUi = (place, path) => { const k = `${place} ${pkey(path)}`; if (!fixUis.has(k)) fixUis.set(k, { busy: null, err: null }); return fixUis.get(k); };
   /** the place is opened: what an earlier press came to is not said again */
   const fixFresh = (place, path) => { fixUi(place, path).err = null; };
@@ -3518,7 +3527,7 @@
   function fixSpot(place, path, kind, once = false) {
     const ui = fixUi(place, path), calm = ui.err && ui.err.calm; if (kind && calm && ui.err.gone) ui.err = null; // the problem is back
     if (!kind && !calm) return null; if (!kind) ui.err.gone = true;
-    const e = nEl("div", "fix-part"); e._fix = { kind: kind || "", path, ui, once, work: place === "work" }; fillFix(e); return e;
+    const e = nEl("div", "fix-part"); e._fix = { kind: kind || "", path, ui, once, work: /^work/.test(place) }; fillFix(e); return e;
   }
   function fillFix(e) {
     const { kind, path, ui, once } = e._fix, solved = ui.err && ui.err.calm && (once || !kind);

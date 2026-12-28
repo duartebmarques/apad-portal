@@ -963,6 +963,7 @@ async function workTour() {
   await shoot(p, "work-small", "a small project with saved changes and one session, and no tasks", open("recipes"), body);
   await shoot(p, "work-empty", "a project with nothing yet", open("new-idea"), body);
   await shoot(p, "work-partly-unreadable", "a project where one task and the list of plans cannot be read", open("photos"), body);
+  await shoot(p, "work-two-devices", "a project with two tasks and the list of plans changed on two devices: one box, one button", open("choir"), body);
   await shoot(p, "work-40-tasks", "40 tasks with long titles; the long columns start with 8", open("house-move"), body);
   // one task's page; the server's answer for it is staged (D139 d), so that each state is there
   await p.ev(`${STAND_IN}; 1`); const T = workTasks(), task = (t: object, then = "") => async (q: Page) => { await open("garden-planner")(q); await q.ev(`window.__task=${J(t)};document.querySelector('[data-wk="task watering-reminders"]').click(); 1`); if (!await q.waitFor(`document.querySelector('.work-where')&&!document.querySelector('#work-orbit.flying')`, 20000)) throw new Error("the task's page did not open"); if (then) { await q.ev(then); await still(q); } };
