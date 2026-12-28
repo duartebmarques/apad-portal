@@ -1396,8 +1396,8 @@ async function api(req: Request, url: URL): Promise<Response> {
     // QG-07: only this one key; an unreadable file is never replaced; the backup is named; Undo restores it
     let j: any = {}, backup: string | null = null;
     if (existsSync(f)) {
-      const t = readFileSync(f, "utf8");
-      try { j = parseClaude(Buffer.from(t)); } catch { const w = claudeWrong(); return json({ error: w ? troubleText(w) : "Claude Code's own file changed just now. Try again.", ...(w ? { ...troubleFix(true) } : {}) }, 409); }
+      const t = readFileSync(f);
+      try { j = parseClaude(t); } catch { const w = claudeWrong(); return json({ error: w ? troubleText(w) : "Claude Code's own file changed just now. Try again.", ...(w ? { ...troubleFix(true) } : {}) }, 409); }
       backup = `${f}.apad-backup-${Date.now()}`; writeFileSync(backup, t, { mode: 0o600 });
     }
     j.hasCompletedOnboarding = true;
@@ -1408,7 +1408,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   if (p === "/api/claude/skip-onboarding/undo" && req.method === "POST") {
     const u = lastOnboardingBackup; if (!u) return json({ error: "nothing to undo" }, 409);
-    try { if (u.backup) writeFileSync(u.file, readFileSync(u.backup, "utf8"), { mode: 0o600 }); else rmSync(u.file, { force: true }); } catch { return json({ error: "could not restore the backup (permission?)" }, 500); }
+    try { if (u.backup) writeFileSync(u.file, readFileSync(u.backup), { mode: 0o600 }); else rmSync(u.file, { force: true }); } catch { return json({ error: "could not restore the backup (permission?)" }, 500); }
     lastOnboardingBackup = null; await reprobe();
     return json({ ok: true, restored: u.backup ?? "(the file did not exist before — removed)" });
   }

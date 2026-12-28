@@ -45,7 +45,7 @@ export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending
 /** Without it a session runs in the mode the user has, which can be one that asks nothing. */
 const ASKS = ["--permission-mode", "default"];
 type NotesFacts = NonNullable<Awaited<ReturnType<NotesPortal["problems"]>>>;
-const OFTEN = "Claude Code will ask you often in that session, before each command,";
+const OFTEN = "Claude Code will ask you often in that session, before each step,";
 /** The short titles of what `apad:git`, the notes and the rules files can stand for, as their blocks name it. */
 const gitName = (f: GitFacts) => `Fix: ${f.unread ? "history cannot be read" : f.op ? stepName(f.op) : f.conflicts.length ? "two versions not put together" : (f.ahead && f.behind) || f.theirs ? "changed here and elsewhere" : f.behind ? "newer version cannot come in" : f.loose ? "an earlier state is shown" : f.held.length ? "rules update not undone" : "project history"}`;
 const notesName = (f: NotesFacts) => (f.wrong.failed || f.wrong.held.length ? "Fix: notes do not sync" : "Fix: files not sent");

@@ -61,15 +61,16 @@ export class Requests {
   add(a: Ask, session: string): Request | null {
     const now = this.now(), t = (this.times.get(session) ?? []).filter((x) => now - x < ASKS_MS); if (t.length >= ASKS_MAX) return null;
     this.times.set(session, [...t, now]); this.maybe.delete(session);
+    const again = (x: { session: string; sig: string }, sig: string) => !!sig && x.session === session && x.sig === sig;
     const back = a.when === "earlier" ? EARLIER_MS : NOW_MS, r: Request = { id: crypto.randomUUID(), session, at: now, part: a.part, what: a.what, ...(a.flow ? { flow: a.flow } : {}), when: a.when, sig: "", found: false };
     for (const row of this.d.journal.rows(now)) { // the newest first
       if (now - row.lastSeen > back || row.kind === "user-report" || !partsOf(row).includes(a.part)) continue;
-      const before = this.d.reporter.askedOpen(row.sig), got = this.d.reporter.ask(row.sig);
+      const twin = this.list.find((x) => again(x, row.sig)), before = twin ? twin.before : this.d.reporter.askedOpen(row.sig) /* asked for by this very request a moment ago is not "before" */, got = this.d.reporter.ask(row.sig);
       if (got.ok || ["fixed", "sent", "commented", "private", "fix-coming"].includes(got.state ?? "")) { r.sig = row.sig; r.found = true; if (before) r.before = true; break; }
     }
     if (!r.found) this.plain(r);
     // the same again (the agent ran it twice): one line on the page
-    this.list = [...this.view().filter((x) => !(x.session === session && x.sig === r.sig && r.sig)).map(({ state, text, ...x }) => x), r].slice(-REQUESTS_MAX); this.save();
+    this.list = [...this.view().filter((x) => !again(x, r.sig)).map(({ state, text, ...x }) => x), r].slice(-REQUESTS_MAX); this.save();
     return r;
   }
   /** A turn ended in which the user perhaps asked for a report and none was handed over (reportend.ts): the page may ask, in one

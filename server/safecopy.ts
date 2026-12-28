@@ -28,10 +28,10 @@ export function copyOf(dir: string): string | null {
 export class SafeCopies {
   private made = new Map<string, string[]>();
   /** `roots`: the folders of projects; `home`: tests */
-  constructor(private roots: () => string[], private home = homedir()) {}
+  constructor(private roots: () => string[], private home = "") {}
   /** The name begins with a dot, so it is listed nowhere even where the home folder itself is a folder of projects. */
   private folder(): string {
-    const at = [WIN ? process.env.LOCALAPPDATA || join(this.home, "AppData", "Local") : join(this.home, ".local", "share"), this.home].map((d) => join(d, NAME)), within = (p: string) => this.roots().some((r) => inside(p, r) || samePath(p, r));
+    const home = this.home || homedir(), at = [WIN ? (!this.home && process.env.LOCALAPPDATA) || join(home, "AppData", "Local") : join(home, ".local", "share"), home].map((d) => join(d, NAME)), within = (p: string) => this.roots().some((r) => inside(p, r) || samePath(p, r));
     return at.find((p) => !within(p)) ?? at[0];
   }
   /** An empty folder for the copy of this project, which gets its mark. `was`: the one that a session's message names, when it is started once more. Refuses with an error that has a `status`. */

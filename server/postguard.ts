@@ -68,7 +68,7 @@ function formOf(w: string): string | null { const u = urlOf(w), m = u && /^(www\
 const isGraph = (w: string) => { const u = urlOf(w); return !!u && u.host === "api.github.com" && /^\/graphql\/?$/.test(u.path); };
 /** The requests of APAD's server that make, show for sending or send a report. */
 function isRoute(x: Facts, w: string): boolean {
-  const u = urlOf(w); return !!u && /^\/+api\/reports\/(ask|ticket|send|mode|request)\/*$/.test(u.path) && (u.port === GAP ? LOCAL.test(u.host) : Number(u.port || 80) === x.port);
+  const u = urlOf(w); return !!u && /^\/+api\/reports\/(ask|ticket|send|mode|request|consent)\/*$/.test(u.path) && (u.port === GAP ? LOCAL.test(u.host) : Number(u.port || 80) === x.port);
 }
 /** All texts in a value, however deep. */
 function inJson(v: unknown, out: string[] = [], depth = 0): string[] { if (typeof v === "string") out.push(v); else if (v && typeof v === "object" && depth < 6) for (const x of Object.values(v)) inJson(x, out, depth + 1); return out; }
@@ -330,7 +330,7 @@ function code(x: Ctx, text: string, lang: Lang | "ps"): Refusal | null {
     if (lang === "js" && name(i) === "$" || lang === "rb" && t[i - 1]?.v === "=" && /^\s*(gh|curl)\s/.test(k.v)) { const r = judge(x, k.v, "sh"); if (r) return r; }
     const called = lang !== "ps" || (inside[i] >= 0 && chain(inside[i]).some((w) => /Read|Open|Load|Stream|Post|Upload|Send/i.test(w))); // (PowerShell's own commands are judged as commands)
     if (called && isKey(x, k.v)) return "sign";
-    if (called && (isRoute(x, k.v) || (/^\/api\/reports\/(ask|ticket|send|mode|request)$/.test(k.v) && mine()))) return "route";
+    if (called && (isRoute(x, k.v) || (/^\/api\/reports\/(ask|ticket|send|mode|request|consent)$/.test(k.v) && mine()))) return "route";
     const repo = issuesOf(k.v); if (repo && (ours(x, repo) || (/[\u0000%{]/.test(repo) && about())) && sent(i)) return "post"; // (a repository put in when it runs: one the program names)
     if (isGraph(k.v) && sent(i) && graphWrites(x, words.filter((w) => w !== k.v), () => folderRepo(x.cwd))) return "post";
     const form = formOf(k.v); if (form && ours(x, form) && inside[i] >= 0 && /^(open|open_new|open_new_tab|launch|goto|navigate|startfile|openExternal|Start)$/.test(name(inside[i]))) return "post";

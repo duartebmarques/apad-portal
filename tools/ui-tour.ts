@@ -373,7 +373,7 @@ async function notesTour(p: Page) {
     ["git", "a program that private notes need is too old", at(STATES.git)],
     ["left", "two files are not sent and folders are left out: the line says so, the list is folded", at(STATES.left)],
     ["left-open", "the project opened: one folded line per reason (2 files that can be put right, with the button that opens a session for them, 544 folders that are no notes); a project that cannot sync with its reason", at(STATES.left, ["list", `row:${W}`])],
-    ["left-names", "both reasons opened: at most three names and how many more", at(STATES.left, ["list", `row:${W}`, `left:${W}:secret`, `left:${W}:repository`])],
+    ["left-names", "the folders left out opened: at most three names and how many more", at(STATES.left, ["list", `row:${W}`, `left:${W}:repository`])],
     ["leftout-open", "nothing to put right, but a folder the notes leave out and a link: the line on top says that files are left out, the closed row names both kinds, the opened one says what happened and that nothing is lost, with Sync some of these…", at(STATES.leftout, ["list", `row:${W}`])],
     ["held", "two projects that wait as a whole: another device's version of a file that is left out here, and a sync that failed; each says that nothing is lost", at(STATES.held, ["list"])],
     ["held-open", "the project that waits as a whole, opened: one button solves it in a new session of that project", at(STATES.held, ["list", `row:${W}`])],
@@ -561,7 +561,7 @@ async function healthyTour() {
   writeFileSync(hFake, standIn(SAMPLE_SCREEN)); writeFileSync(scen, usageText(34, 41, 28));
   writeFileSync(hCfg, `## Portal\n- port: ${port}\n## Projects\n- root: ${hRoot}\n## Claude\n- command: ${process.execPath} ${hFake}\n- config_dir: ${hCfgDir}\n`);
   const must = (ok: unknown, what: string) => { if (!ok) throw new Error(`the healthy sample state: ${what}`); };
-  const s = await startServer(join(hHome, "run"), { HOME: hHome, ...(WIN ? { USERPROFILE: hHome } : {}) }, hCfg);
+  const s = await startServer(join(hHome, "run"), { APAD_TEST_HEALTH_LIMIT_MS: "600000" /* a slow computer is no finding */, HOME: hHome, ...(WIN ? { USERPROFILE: hHome } : {}) }, hCfg);
   const list = async () => (await s.api("/api/sessions")).sessions as any[], P = (n: string) => join(hRoot, n);
   // two sessions of earlier, closed by the user, each with its conversation where Claude Code keeps it: they can be resumed
   for (const [name, label] of [["recipes", "shopping list"], ["photos", "find duplicates"]]) {
@@ -576,7 +576,7 @@ async function healthyTour() {
   // Remote Control connected, in Claude Code's own list, under the id the session was started with
   must(await until(async () => { const x = (await list()).find((y) => y.id === live.id); if (x?.claudeSessionId) writeFileSync(join(hCfgDir, "sessions", "4242.json"), J({ pid: 4242, sessionId: x.claudeSessionId, bridgeSessionId: "session_01Healthy" })); return x?.rc?.link; }, 0, 500), "Remote Control is not connected");
   // Health: the server's own answer; only the rows about the computer the tour runs on may differ, and they are shown as fine
-  const h = await s.api("/api/health"), bad = (h.results as any[]).filter((r) => r.ok !== true && !COMPUTER_ROWS.includes(r.name));
+  const h = await s.api("/api/health"); must(h.results, `Check APAD gave no answer: ${h.error}`); const bad = (h.results as any[]).filter((r) => r.ok !== true && !COMPUTER_ROWS.includes(r.name));
   must(!bad.length, `Check APAD has a problem: ${bad.map((r) => `${r.name}: ${r.detail}`).join("; ")}`);
   const seen = new Set<string>(), results = (h.results as any[]).filter((r) => !seen.has(r.name) && seen.add(r.name)).map((r) => ({ ok: true, name: r.name, detail: HEALTHY_ROWS[r.name] ?? r.detail }));
   const p = await b.page(s.url, `{const f=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/health')?Promise.resolve(new Response(${J(J({ ...h, problems: 0, results }))},{status:200,headers:{'content-type':'application/json'}})):f(u,o)}`);
