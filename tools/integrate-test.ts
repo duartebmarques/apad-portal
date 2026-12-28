@@ -164,7 +164,7 @@ try {
   const merging = mk("merging"); g(merging, "switch", "-q", "-c", "side"); writeFileSync(join(merging, "a.txt"), "side\n"); g(merging, "commit", "-qam", "side");
   g(merging, "switch", "-q", "-"); writeFileSync(join(merging, "a.txt"), "main\n"); g(merging, "commit", "-qam", "main"); g(merging, "merge", "side");
   const mb = g(merging, "status", "--porcelain").out, p3 = await pih.protectWork(merging);
-  check("a merge in progress: refused in plain words, nothing changed", !p3.ok && /merge is in progress/i.test(p3.note) && g(merging, "status", "--porcelain").out === mb && !existsSync(join(base, "root", "merging-adopt-playbook")), JSON.stringify(p3));
+  check("a merge in progress: refused in plain words, nothing changed", !p3.ok && /^Putting two versions together was started and not finished/.test(p3.note) && g(merging, "status", "--porcelain").out === mb && !existsSync(join(base, "root", "merging-adopt-playbook")), JSON.stringify(p3));
   const plain = join(base, "root", "plain"); mkdirSync(plain); writeFileSync(join(plain, "CLAUDE.md"), "# mine\n");
   const p4 = await pih.protectWork(plain);
   check("no version history: APAD changes nothing and says the helper asks first", p4.ok && p4.branch === null && /changed nothing/.test(p4.note) && readdirSync(plain).join() === "CLAUDE.md", JSON.stringify(p4));
@@ -274,7 +274,7 @@ try {
     const af = mk("agent-file"); writeFileSync(join(af, "agent"), "not a folder\n"); g(af, "add", "agent"); g(af, "commit", "-qm", "agent file");
     const k1 = await prep(af, "4444444444444444");
     check("QJ-07/08: agent as a file → refused in plain words naming it and what to do; the checkout is back on its branch and the adoption branch APAD made is gone",
-      k1.r?.state === "failed" && /"agent" is a file, but the playbook needs a folder/.test(k1.r.error ?? "") && /Rename or move that file, then integrate again/.test(k1.r.error ?? "") && /back on the branch main/.test(k1.r.error ?? "")
+      k1.r?.state === "failed" && /"agent" is a file, but the playbook needs a folder/.test(k1.r.error ?? "") && /Rename or move that file, then add the project again/.test(k1.r.error ?? "") && /back on the branch main/.test(k1.r.error ?? "")
       && head(af) === "main" && !hasBranch(af) && g(af, "status", "--porcelain").out === "", JSON.stringify(k1.r) + head(af));
     // CLAUDE.md is a folder; a branch named like the adoption branch already exists (with its own commit): said plainly, reused, kept after the failure
     const cf = mk("claude-folder"); mkdirSync(join(cf, "CLAUDE.md")); writeFileSync(join(cf, "CLAUDE.md", "x.md"), "x\n"); g(cf, "add", "-A"); g(cf, "commit", "-qm", "claude folder");
@@ -292,7 +292,7 @@ try {
       const ro = join(base, "readonly-proj"); mkdirSync(ro); fs.chmodSync(ro, 0o555);
       const s3 = await pih.stampAdopt(PB, ro, false); fs.chmodSync(ro, 0o755);
       check("QJ-08: a project that cannot be written → says which path was refused and what to do (no raw error text alone)",
-        !s3.ok && /may not change this project: writing "agent[^"]*" was refused \(no permission\)/.test(s3.note) && /then integrate again/.test(s3.note) && !/EACCES/.test(s3.note), s3.note + " | " + s3.out);
+        !s3.ok && /may not change this project: writing "agent[^"]*" was refused \(no permission\)/.test(s3.note) && /then add the project again/.test(s3.note) && !/EACCES/.test(s3.note), s3.note + " | " + s3.out);
     }
   }
 

@@ -27,8 +27,8 @@ export function claudeTrouble(dir: string, home: string): Trouble | null {
 /** No session can put it right: it would not start, not start without this file, or may not touch it as it lies among APAD's own private files. */
 export const byApad = (t: Trouble, caps: { settingSources?: boolean; disallowedTools?: boolean }, rejects: boolean) =>
   t.which === "home" || rejects || caps.settingSources === false || caps.disallowedTools === false || ["PERSONAL", "state"].some((d) => { const p = join(APAD_DIR, d); return inside(real(dirname(t.file)) ?? t.file, real(p) ?? p); });
-export const troubleText = (t: Trouble) => (t.which === "home" ? "Claude Code's own record file (.claude.json) is not valid JSON, so no session can start."
-  : `Claude Code's own settings file ${t.what === "json" ? "is not valid JSON" : "cannot be read"}, so Claude Code uses nothing of it, your status line included, and asks about it at every start.`);
+export const troubleText = (t: Trouble) => (t.which === "home" ? "Claude Code cannot read its own record file, so no session can start."
+  : `Claude Code cannot read its own settings file, so it uses nothing of it, your status line included, and asks about it at every start.`);
 /** What a page needs of it. `own`: a press opens no session, APAD sets the file aside. */
 export const troubleFix = (own: boolean): { fix: string; own?: true } => ({ fix: SETTINGS_FIX, ...(own ? { own: true as const } : {}) });
 /** The file gets a free name beside itself; what the page says of it. "" = there is nothing wrong any more. */

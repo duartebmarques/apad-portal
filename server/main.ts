@@ -1218,7 +1218,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const proj = projects.resolve(typeof b?.path === "string" ? b.path : null);
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     const live = [...sessions.sessions.values()].filter((s) => s.running && s.meta.mode !== "task" && dirKey(s.meta.path) === dirKey(proj.path));
-    if (live.length && b.confirm !== true) return json({ error: "confirm", confirm: `APAD is working in this folder (${live.length === 1 ? "1 session" : `${live.length} sessions`}): its files will change under it. Bring it up to date anyway?` }, 409);
+    if (live.length && b.confirm !== true) return json({ error: "confirm", confirm: `Get newer code now?\n${live.length === 1 ? "A session is" : `${live.length} sessions are`} working in this folder. New files arrive while ${live.length === 1 ? "it works" : "they work"}; nothing of yours is overwritten.` }, 409);
     const why = await gitc.fastForward(proj.path);
     const g = gitc.get(proj.path); if (g) gitPush(g); if (!why) copyAgain(proj.path);
     return why ? json({ error: why, git: g, fix: g?.fix }, 409) : json({ ok: true, git: g });

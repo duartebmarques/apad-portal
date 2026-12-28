@@ -521,9 +521,9 @@ try {
   {
     await p1.waitFor(projectKnown("gitproj"), 15000);
     await p1.ev(`${openProjectSettings("gitproj")}; 0`);
-    const line = await p1.waitFor(`${projectDialogOpen} && /1 newer commit/.test(document.getElementById('launch-gitstate').textContent) && /written on the other device/.test(document.getElementById('launch-gitstate').textContent) && !!document.querySelector('#launch-gitstate button')`, 15000);
+    const line = await p1.waitFor(`${projectDialogOpen} && /A newer version is on the project's server/.test(document.getElementById('launch-problems').innerText) && /written on the other device/.test(document.getElementById('launch-problems').textContent) && !!document.querySelector('#launch-problems button')`, 15000);
     await shot(p1, "launch-git-behind");
-    await p1.ev(`document.querySelector('#launch-gitstate button').click(); 0`);
+    await p1.ev(`document.querySelector('#launch-problems button').click(); 0`);
     const updated = await p1.waitFor(`document.getElementById('launch-gitstate').textContent.includes('Up to date with origin/main')`, 15000);
     check("launch dialog: says the project is 1 commit behind its server (with the newest commit) and Get newer code fast-forwards it (D96)", line && updated && readFileSync(join(gitProj, "notes.txt"), "utf8") === "written on the other device\n",
       JSON.stringify({ line, updated, t: await p1.ev(`document.getElementById('launch-gitstate').textContent`) }));
@@ -534,10 +534,10 @@ try {
     const chipBehind = await p1.waitFor(`${pageSays("Git")}==='Newer code is on its server'`, 15000);
     await shot(p1, "session-git-behind");
     await p1.ev(`${pressPage("Git")}; 0`);
-    const note = await p1.waitFor(`/1 newer commit/.test(document.getElementById('topnote').textContent) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Get newer code')`, 5000);
+    const note = await p1.waitFor(`/A newer version is on the project's server/.test(document.getElementById('topnote').innerText) && [...document.querySelectorAll('#topnote button')].some(b=>b.textContent==='Get newer code')`, 5000);
     await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>b.textContent==='Get newer code').click(); 0`);
-    const asks = await p1.waitFor(`/APAD is working in this folder/.test(document.getElementById('topnote').textContent)`, 8000);
-    await p1.ev(`[...document.querySelectorAll('#topnote button')].find(b=>/anyway/.test(b.textContent)).click(); 0`);
+    const asks = await p1.waitFor(`document.getElementById('ask').open&&/A session is working in this folder\\. New files arrive while it works/.test(document.getElementById('ask-text').textContent)`, 8000);
+    await p1.ev(`document.getElementById('ask-yes').click(); 0`);
     const chipOk = await p1.waitFor(`${pageSays("Git")}==='Up to date with its server'&&!/server/.test(${barSays})`, 15000); await p1.ev(`${closeSmallMenu}; 1`);
     check("git: the menu of a session in a project behind its server says so; a press tells more, with Get newer code, which asks first while Claude works there, then fast-forwards (D96)",
       chipBehind && note && asks && chipOk && readFileSync(join(gitProj, "notes.txt"), "utf8") === "second from the other device\n", JSON.stringify({ chipBehind, note, asks, chipOk, bar: await p1.ev(barSays), menu: await p1.ev(`${closeSmallMenu};${openPageMenu};document.getElementById('p-menu').innerText`), t: await p1.ev(`document.getElementById('topnote').textContent`) }));

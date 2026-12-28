@@ -82,27 +82,29 @@
 <dialog id="launch" aria-labelledby="launch-title">
   <h2 id="launch-title">Project settings</h2>
   <p id="launch-name"></p>
+  <div id="launch-problems"></div>
   <button id="launch-work" type="button"><b>Work</b> <small>what is planned, in progress and done here</small></button>
+  <section class="launch-sec"><h3>Folder</h3>
   <p id="launch-path" class="dim"></p>
   <p class="dim where-line"><span id="launch-folder"></span> <button id="launch-open-folder" type="button" title="Open this project's folder in your file manager">Open folder</button></p>
   <p id="launch-gitstate" class="dim" hidden></p>
-  <p id="launch-copy" class="dim" role="status" hidden></p>
-  <p id="launch-gate" class="dim" role="status" hidden></p>
-  <p id="launch-mockups" class="dim" role="status" hidden></p>
-  <div id="launch-rules" hidden></div>
-  <div id="launch-others" hidden></div>
+  <p id="launch-mockups" class="dim" role="status" hidden></p></section>
+  <section class="launch-sec"><h3>Private copy on GitHub</h3><p id="launch-copy" class="dim" role="status" hidden></p></section>
+  <section class="launch-sec"><h3>Checks</h3><p id="launch-gate" class="dim" role="status" hidden></p></section>
+  <section class="launch-sec"><h3>Set-up</h3><div id="launch-rules" hidden></div>
   <div id="launch-brain" hidden><p class="lb-text" id="launch-brain-text">This project is not set up yet: it has no place where sessions keep its status and lessons.</p>
     <p class="lb-opt"><label class="inline" id="launch-git-wrap"><input id="launch-git" type="checkbox"> also keep a history of its changes (git), so any change can be undone</label></p>
     <div id="launch-append-wrap" hidden><p class="dim">It already has its own instructions file (CLAUDE.md), which APAD never rewrites. To make sessions read the notes, this text can be <b>added at its end</b>:</p><pre id="launch-block"></pre><label class="inline"><input id="launch-append" type="checkbox" data-cov-except="only for a project that has its own CLAUDE.md but no notes folder yet"> add this text at the end</label></div>
     <div class="row"><button id="launch-addbrain" type="button">Set it up</button></div>
     <p id="launch-brain-msg" class="dim"></p></div>
-  <p class="dim" id="launch-integrate-wrap"><button id="launch-integrate" type="button">Set it up with the playbook…</button> a helper session sets this project up with the playbook (APAD's working rules for a project), step by step, with your approval.</p>
+  <div id="launch-integrate-wrap"><p class="dim">A helper session can set this project up with the playbook (APAD's working rules for a project), step by step, with your approval.</p><button id="launch-integrate" type="button">Set it up with the playbook…</button></div></section>
+  <section class="launch-sec"><h3>Sessions</h3><div id="launch-others" hidden></div>
   <details class="adv" id="launch-adv"><summary>Start a session with options</summary>
   <label>Name for the session <input id="launch-label" type="text" maxlength="80" placeholder="optional"></label>
   <label>Options for Claude Code <input id="launch-args" type="text" placeholder="for example --model sonnet" autocomplete="off" spellcheck="false"></label>
   <details><summary>Show details</summary><p class="dim cmd-label">How Claude Code is started in this project, with your options in it (a word without a leading <code>-</code> becomes the session's first message):</p>
   <pre id="launch-cmd"></pre></details>
-  <div class="row"><button id="launch-new" type="button">Start the session</button></div></details>
+  <div class="row"><button id="launch-new" type="button">Start the session</button></div></details></section>
   <p id="launch-err" class="err"></p>
   <div class="row end"><button id="launch-cancel" type="button">Close</button></div>
 </dialog>
@@ -286,7 +288,7 @@
     <div class="row" id="pbm-all"><button type="button" id="pbm-check">Check all now</button> <button type="button" id="pbm-undo" hidden>Undo all…</button> <span id="pbm-check-msg" class="dim" role="status"></span></div>
     <label class="choice"><input id="pbm-auto" type="checkbox"> <span>Update rules files by themselves<br><small id="pbm-auto-text">On: APAD makes the changes that cannot touch your own text, saves them in the project's history and offers Undo. What needs your choice waits for you. Off: APAD only tells you.</small></span></label>
     <p id="pbm-auto-msg" class="dim" role="status"></p>
-    <details class="adv" id="pbm-maint-fold"><summary>For the playbook's maintainers</summary>
+    <details class="adv" id="pbm-maint-fold"><summary>For the playbook's maintainers<span id="pbm-maint-left" class="notes-warn"></span></summary>
     <p id="pbm-state" class="m-state"></p>
     <div class="row"><button type="button" id="pbm-open">Open the playbook</button> <button type="button" id="pbm-sync">Collect new lessons now</button></div>
     <p class="dim" id="pbm-hint">Both open a session you can watch.</p>

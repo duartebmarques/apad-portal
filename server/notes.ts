@@ -78,7 +78,7 @@ export interface Outcome {
   state: "synced" | "waiting" | "held" | "busy" | "stopped"; trouble: Trouble | null;
   notes: number; bytes: number; sent: number; received: number; /** notes brought back after a cleanup */ back: number; /** it wrote files here: received, brought back, second ones, APAD's own */ wrote: boolean;
   /** recorded here and not on GitHub */ unsent: boolean; /** second files made, for notes changed on both sides */ both: string[];
-  left: Left[]; held: string[]; /** this device's and GitHub's commit */ here: string; other: string;
+  left: Left[]; held: string[]; /** those of them that the other device deleted */ heldGone?: string[]; /** this device's and GitHub's commit */ here: string; other: string;
 }
 export interface Result extends Outcome { ok: boolean; lines: string[] }
 const outcome = (): Outcome => ({ state: "stopped", trouble: null, notes: 0, bytes: 0, sent: 0, received: 0, back: 0, wrote: false, unsent: false, both: [], left: [], held: [], here: "", other: "" });
@@ -909,7 +909,7 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
       const dirs = added.filter((p) => stat(join(M, ...p.split("/")))?.isDirectory()), inside = leftOutOf(m, M, [...known].filter((f) => dirs.some((d) => f.startsWith(`${d}/`)))); if (typeof inside === "string") return no(inside); for (const f of [...inside.keys(), ...doubtful]) known.delete(f); }
     const own = pl.left.filter((l) => l.kind !== "listed" && l.kind !== "link" && (names.has(l.path) || [...names].some((p) => p.startsWith(l.path.endsWith("/") ? l.path : `${l.path}/`)))).map((l) => l.path);
     const held = [...new Set([...own, ...inTheWay(m, M, added, y, known)])];
-    if (held.length) { say(`notes: another device has a different version of a file that is left out here (${held.join(", ")}); nothing was overwritten and nothing was sent. Change, move or remove the file here, then sync again.`); return { end: done(false, { state: "held", held }) }; }
+    if (held.length) { say(`notes: another device has a different version of a file that is left out here (${held.join(", ")}); nothing was overwritten and nothing was sent. Change, move or remove the file here, then sync again.`); return { end: done(false, { state: "held", held, heldGone: held.filter((h) => { const of = ch.filter((e) => e.path === h || e.path.startsWith(h.endsWith("/") ? h : `${h}/`)); return of.length > 0 && of.every((e) => e.how === "D"); }) }) }; }
     let from = x; if (mine.length) {
       const kept = passedOf(M); for (const e of mine) if (!kept.has(e.path) && !e.path.includes("\ufffd")) kept.set(e.path, e.was); try { keepPassed(M, kept); } catch (e) { return no((e as Error).message); }
       const r = runGit(m, M, ["update-index", "-z", "--index-info"], { input: indexInput(mine, "0".repeat(y.length)) }); if (r.code !== 0) return no(r.why);

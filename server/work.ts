@@ -227,8 +227,9 @@ export class Work {
     const b: Board = { line: "", empty: false, noted: k.noted, waiting: [], planned: [], progress: [], done: [], notes: [...k.notes] }, waits = (group: Card[], c: Card) => { b.waiting.push(c); group.push(c); };
     const blank = { id: null, more: null, at: null, day: false, session: null, by: null, steps: null } satisfies Partial<Card>;
     const held = new Set(k.tasks.filter((it) => it.now.state === "waiting" || !it.below.length).map((it) => it.now.session?.id)); // the task's own card leads to it (that of one whose smaller ones wait leads to those)
+    b.notes = b.notes.map((n) => (n.left || n.fix ? n : { ...n, fix: BOARD_FIX })); const boxes = [BOARD_FIX, TWO_FIX].filter((k) => b.notes.some((n) => n.fix === k)); // the page shows each as one box, which leads to its session too
     for (const s of open) {
-      if (s.id !== null && held.has(s.id)) continue; const t = s.turn, c = { ...blank, kind: "session" as const, id: s.id, session: s.id, title: cut(k.hide(s.title)) || "Session", at: t?.at ?? s.startedAt };
+      if (s.id !== null && (held.has(s.id) || (s.task && boxes.includes(s.task)))) continue; const t = s.turn, c = { ...blank, kind: "session" as const, id: s.id, session: s.id, title: cut(k.hide(s.title)) || "Session", at: t?.at ?? s.startedAt };
       if (t?.s === "ask") waits(b.progress, { ...c, state: "waiting", text: ASKED[t.what ?? "question"] });
       else if (t?.s === "work") b.progress.push({ ...c, state: "working", text: "APAD is working." });
       else b.progress.push({ ...c, state: "open", text: s.id === null ? "Open elsewhere on this computer." : !t ? "Open." : t.what === "error" ? "The work stopped because of an error." : t.s === "done" ? "The session has finished its answer." : "Idle." });
@@ -245,8 +246,8 @@ export class Work {
     if (sorted.length > IDEAS_MAX) b.notes.push({ title: null, text: `${count(sorted.length - IDEAS_MAX, "more plan is", "more plans are")} not shown.`, left: true });
     const newest = (x: Card, y: Card) => (y.at ?? 0) - (x.at ?? 0); b.done.sort(newest);
     for (const l of [b.waiting, b.progress]) l.sort((x, y) => Number(y.kind === "session") - Number(x.kind === "session") || newest(x, y)); // a session waits or works at this moment
-    const first = firstLine(b), busy = b.waiting.length > 0 || b.progress.length > 0; if (k.away && busy) b.notes.push({ title: null, text: NOT_HERE, left: true });
-    return { ...b, notes: b.notes.map((n) => (n.left || n.fix ? n : { ...n, fix: BOARD_FIX })), ...first, ...(k.away && { empty: false, ...(!busy && { line: NOT_HERE }) }) };
+    const first = firstLine(b, boxes.map((k) => open.filter((s) => s.id !== null && s.task === k).reduce<Open | null>((a, s) => (a && (a.startedAt ?? 0) > (s.startedAt ?? 0) ? a : s), null)?.turn?.s === "work")), busy = b.waiting.length > 0 || b.progress.length > 0; if (k.away && busy) b.notes.push({ title: null, text: NOT_HERE, left: true });
+    return { ...b, ...first, ...(k.away && { empty: false, ...(!busy && { line: NOT_HERE }) }) };
   }
 
   /** One task's path; null = there is no such task, or its name is hidden and so not the only one of it. */
@@ -490,7 +491,7 @@ const there = (dir: string, rel: string) => { try { lstatSync(join(dir, ...rel.s
 /** Another version of a task, as read: its name, its text and what is told of it. */
 interface Second { name: string; t: Task | null; why: string; is: Version }
 const SAYS: Record<Says, string> = { waiting: "waits for you", done: "is done", off: "is off the list", progress: "is in progress", planned: "is not started" };
-const changedOnTwo = (more: string[]) => ["Changed on two devices.", ...more.filter(Boolean), "Both versions are kept."].join(" ");
+const changedOnTwo = (more: string[]) => ["Changed on two devices.", ...(more.some(Boolean) ? more.filter(Boolean) : ["The text differs."]), "Both versions are kept."].join(" ");
 /** The task that all its versions make: what any of them asks of the user, the parts of all, the newest line of a log; all else as in the first that could be read. */
 function oneOf(first: Task | null, more: Second[]): Task | null {
   const all = [...(first ? [{ t: first, on: "" }] : []), ...more.flatMap((v) => (v.t ? [{ t: v.t, on: v.is.device }] : []))], t = all[0]?.t; if (all.length < 2) return t ?? null;
@@ -583,9 +584,11 @@ async function landings(dir: string, now: Git, todo: (readonly [string, number])
   }
 }
 
-/** The page's first line: what waits for the user, then as many as the column In progress shows, else what there is instead. */
-function firstLine(b: Board): { line: string; empty: boolean } {
-  const waits = b.waiting.length, going = b.progress.filter((c) => c.state !== "waiting").length;
+/** The page's first line: what waits for the user, then as many as the column In progress shows, else what there is instead. `boxes`: each problem the
+ *  page has a box for, whether a session works on it; one that nobody works on needs the user as well. */
+function firstLine(b: Board, boxes: boolean[]): { line: string; empty: boolean } {
+  const shown = b.waiting.length + b.progress.length + b.planned.length + b.done.length > 0, needs = shown ? boxes.filter((works) => !works).length : 0, waits = b.waiting.length + needs, going = b.progress.filter((c) => c.state !== "waiting").length + (shown ? boxes.length - needs : 0);
+  if (needs) { const rest = firstLine({ ...b, waiting: [] }, boxes.filter((works) => works)).line; return { line: `${count(waits, "thing needs", "things need")} you.${/^Nothing here|finished lately/.test(rest) ? "" : ` ${rest}`}`, empty: false }; }
   if (waits || going) return { line: [waits && `${count(waits, "thing waits", "things wait")} for you.`, going && `${going} in progress.`].filter(Boolean).join(" "), empty: false };
   if (b.planned.length) return { line: `Nothing is in progress; ${b.planned.length} planned.`, empty: false };
   if (b.done.length) return { line: "Nothing is in progress. This was finished lately.", empty: false };

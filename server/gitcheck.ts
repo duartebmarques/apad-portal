@@ -12,6 +12,7 @@ import { maskUrls, redact } from "./redact";
 import { run as runProgram } from "./os";
 import { key } from "./paths";
 import { GIT_FIX } from "./say";
+import { halfDone, opProblem, type Problem } from "./problem";
 
 export type GitWord = "gone" | "up-to-date" | "behind" | "ahead" | "diverged" | "no-upstream" | "detached" | "no-remote" | "not-git" | "no-git" | "busy" | "unknown";
 export interface GitState {
@@ -33,7 +34,7 @@ export interface GitState {
   /** D98: the server's branch moved while a session was open here, and not by a push from this computer */
   movedElsewhere?: { count: number; author: string; subject: string; at: number } | null;
   text: string; short: string;
-  /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string;
+  /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string; /** what the page says of it, or of newer work that only has to be brought here */ problem?: Problem;
 }
 
 const LIMIT_MS = Number(process.env.APAD_GIT_TIMEOUT_MS) || limit(15_000); // tests: a shorter wait for a server that never answers
@@ -68,7 +69,7 @@ export interface Changes { conflicts: string[]; changed: string[]; staged: numbe
 
 /** The plain sentence and the chip's few characters for a state. */
 export function words(s: GitState): { text: string; short: string } {
-  const up = s.upstream ?? "its server", rem = up.split("/")[0], dirty = s.dirty ? ` ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet.` : "";
+  const up = s.upstream ?? "its server", rem = up.split("/")[0], dirty = s.dirty ? ` ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes that are not saved in the project's history yet.` : "";
   // R10-04, R10-07: when the server could not be asked, that comes first, in plain words, and what follows is
   // what was known before (never "checked just now")
   const why = !s.reach ? "" : s.reach.kind === "auth" ? `APAD could not ask ${rem} just now: it needs a sign-in that APAD never asks for in the background (for GitHub: APAD menu → Sign-in & secrets → GitHub token).`
@@ -79,21 +80,32 @@ export function words(s: GitState): { text: string; short: string } {
   const lead = why ? `${why} ${s.fetchedAt ? `As of the last time it answered (${ago(s.fetchedAt)}):` : "As of what this folder last knew of it:"} ` : "";
   const sub = s.submodules.length ? ` The sub-folder${s.submodules.length === 1 ? "" : "s"} ${s.submodules.join(", ")} (a submodule) ${s.submodules.length === 1 ? "is" : "are"} not at the version this project records.` : s.unasked ? ` APAD did not look at the sub-folders (submodules): ${s.unasked}.` : "";
   const latest = s.latest ? ` — the newest: "${s.latest.subject}" by ${s.latest.author}, ${ago(s.latest.at)}` : "";
-  const moved = s.movedElsewhere ? ` While this session was open, ${up} moved: ${plural(s.movedElsewhere.count, "new commit")} by ${s.movedElsewhere.author} (${ago(s.movedElsewhere.at)}), not pushed from this computer — another device or person is working on this project.` : "";
+  const moved = s.movedElsewhere ? ` While this session was open, ${plural(s.movedElsewhere.count, "new saved change")} by ${s.movedElsewhere.author} arrived on its server (${ago(s.movedElsewhere.at)}), not sent from this computer — another device or person is working on this project.` : "";
   switch (s.state) {
     case "not-git": return { text: "This folder has no version history (git).", short: "" };
     case "unknown": return { text: "APAD could not read this folder's git state just now (git did not answer as expected). It asks again at the next check.", short: "git ?" };
     case "no-git": return { text: "Git is not installed on this computer, so APAD cannot compare the project with its server.", short: "" };
     case "no-remote": return { text: `This project's history is only on this computer (no git server is set up for it).${dirty}${sub}`, short: "" };
-    case "detached": return { text: `Not on a branch (a fixed version is checked out), so APAD cannot compare it with a server.${dirty}${sub}`, short: "git ?" };
+    case "detached": return { text: `This folder shows one fixed version of the project, not its newest work, so APAD cannot compare it with a server.${dirty}${sub}`, short: "git ?" };
     case "no-upstream": return { text: `The branch ${s.branch} is not linked to a branch on a server, so APAD cannot compare it.${dirty}${sub}`, short: "git ?" };
-    case "busy": return { text: `${s.busy![0].toUpperCase()}${s.busy!.slice(1)} ${wrong(s) ? "was begun in this folder and is not finished yet." : "is in progress in this folder; APAD leaves it alone."}${dirty}`, short: "git …" };
+    case "busy": return { text: `${wrong(s) ? `${halfDone(s.busy!)}.` : "A search for the change that brought a fault is in progress in this folder; APAD leaves it alone."}${dirty}`, short: "git …" };
     case "gone": return { text: `The branch ${up.slice(rem.length + 1)} no longer exists on ${rem} (it was deleted there), so this folder's ${s.branch} has nothing to compare with.${dirty}${sub}`, short: "git ?" };
     case "up-to-date": return { text: `${lead}${lead ? "u" : "U"}p to date with ${up}${lead ? "" : ` (checked ${ago(s.fetchedAt ?? s.at)})`}.${dirty}${sub}${moved}`, short: s.reach ? "git ?" : "✓ git" };
-    case "behind": return { text: `${lead}${up} has ${plural(s.behind, "newer commit")} not in this folder${latest}.${dirty}${sub}${s.canUpdate ? "" : s.dirty ? " Get newer code is offered once the changes here are committed (or set aside)." : ""}${moved}`, short: `↓${s.behind}` };
-    case "ahead": return { text: `${lead}${plural(s.ahead, "commit")} here ${s.ahead === 1 ? "is" : "are"} not on ${up} yet. That is no problem: ${s.ahead === 1 ? "it is" : "they are"} saved on this computer until ${s.ahead === 1 ? "it is" : "they are"} sent there.${dirty}${sub}${moved}`, short: `↑${s.ahead}` };
-    case "diverged": return { text: `${lead}${lead ? "this" : "This"} folder and ${up} both have new commits (${s.ahead} here, ${s.behind} there${latest}): they need to be combined.${dirty}${sub}${moved}`, short: `↓${s.behind}↑${s.ahead}` };
+    case "behind": return { text: `${lead}${lead ? "its" : "Its"} server has ${plural(s.behind, "newer saved change")} that ${s.behind === 1 ? "is" : "are"} not in this folder${latest}.${dirty}${sub}${s.canUpdate ? "" : s.dirty ? " Get newer code is offered once the changes here are saved in the project's history." : ""}${moved}`, short: `↓${s.behind}` };
+    case "ahead": return { text: `${lead}${plural(s.ahead, "saved change")} here ${s.ahead === 1 ? "is" : "are"} not on the project's server yet. That is no problem: ${s.ahead === 1 ? "it stays" : "they stay"} on this computer until ${s.ahead === 1 ? "it is" : "they are"} sent there.${dirty}${sub}${moved}`, short: `↑${s.ahead}` };
+    case "diverged": return { text: `${lead}${lead ? "this" : "This"} project was changed here and on another device (${plural(s.ahead, "saved change")} here, ${s.behind} there${latest}). The two have to be put together.${dirty}${sub}${moved}`, short: `↓${s.behind}↑${s.ahead}` };
   }
+}
+
+/** What the page's block says: of a state that a press solves, and of newer work that only has to be brought here. */
+export function problemOf(s: GitState): Problem | undefined {
+  if (!wrong(s) && !s.canUpdate) return undefined;
+  const up = s.upstream ?? "its server", there = `${up} has ${plural(s.behind, "commit")} that ${s.behind === 1 ? "is" : "are"} not in this folder${s.latest ? `. The newest: "${s.latest.subject}" by ${s.latest.author}, ${ago(s.latest.at)}` : ""}.`, known = s.reach && s.fetchedAt ? ` The server did not answer just now; this is from ${ago(s.fetchedAt)}.` : s.reach ? " The server did not answer just now; this is what this folder last knew of it." : "";
+  const files = s.dirty ? ` ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes in no commit.` : "";
+  if (s.state === "busy") return { ...opProblem(s.busy!, "It stands half-way in this folder. Nothing is lost, but nothing newer can come in before it is finished or taken back."), detail: `Git calls this ${s.busy}.${files}` };
+  if (s.state === "diverged") return { title: "This project was changed here and on another device", text: "The two versions have to be put together. Both are kept until then.", left: "the two versions are still not put together", detail: `This folder has ${plural(s.ahead, "commit")} that ${s.ahead === 1 ? "is" : "are"} not on ${up}. ${there}${files}${known}` };
+  if (s.dirty) return { title: "A newer version cannot come in yet", text: `${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes that are not saved in the project's history, so APAD does not bring the newer version in over ${s.dirty === 1 ? "it" : "them"}.`, left: "the newer version is still not here", detail: `${there}${known}` };
+  return { title: "A newer version is on the project's server", text: "It was made on another device or by somebody else, and is not in this folder yet.", left: "it is still not here", detail: `${there}${known}` };
 }
 
 export class GitChecker {
@@ -110,7 +122,7 @@ export class GitChecker {
     const k = key(path), c = this.cache.get(k);
     if (c && o.maxAge !== undefined && Date.now() - c.at < o.maxAge) return Promise.resolve(c);
     const f = this.inflight.get(k); if (f) { const next = () => this.check(path, { ...o, anew: false }); return o.anew ? f.then(next, next) : f; }
-    const p = this.run(path, !!o.fetch).then((s) => { const prev = this.cache.get(k); if (prev?.movedElsewhere && s.movedElsewhere === undefined && s.behind > 0) s.movedElsewhere = prev.movedElsewhere; Object.assign(s, words(s)); if (wrong(s)) s.fix = GIT_FIX; this.cache.set(k, s); return s; })
+    const p = this.run(path, !!o.fetch).then((s) => { const prev = this.cache.get(k); if (prev?.movedElsewhere && s.movedElsewhere === undefined && s.behind > 0) s.movedElsewhere = prev.movedElsewhere; Object.assign(s, words(s)); s.problem = problemOf(s); if (wrong(s)) s.fix = GIT_FIX; this.cache.set(k, s); return s; })
       .finally(() => this.inflight.delete(k));
     this.inflight.set(k, p);
     return p;
@@ -125,7 +137,7 @@ export class GitChecker {
     const l = (await g("log", "-1", "--format=%an%x00%s%x00%ct", st.tip)).out.trim().split("\0");
     if (!n || l.length !== 3) return st;
     st.movedElsewhere = { count: n, author: l[0].slice(0, 60), subject: l[1].slice(0, 120), at: Number(l[2]) * 1000 };
-    Object.assign(st, words(st)); this.cache.set(key(st.path), st);
+    Object.assign(st, words(st)); st.problem = problemOf(st); this.cache.set(key(st.path), st);
     return st;
   }
 
@@ -217,7 +229,7 @@ export class GitChecker {
   async fastForward(path: string): Promise<string | null> {
     const s = await this.check(path);
     if (s.state !== "behind") return s.state === "up-to-date" ? "It is already up to date." : `Not offered: ${s.text}`;
-    if (!s.canUpdate) return `Not done: ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet, and APAD never risks them. It can be done once they are committed or set aside.`;
+    if (!s.canUpdate) return `Not done: ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes that are not saved in the project's history, and APAD never risks them. It can be done once they are saved there.`;
     const env = checkEnv(); // a fast-forward is local: no token
     const guard = await repoGuard(path, env, this.git, undefined, "outside"), inSync = await this.subs(path, env, " ");
     const m = await run(inFolder(this.git, guard, path, ["merge", "--ff-only", "--quiet", "@{u}"]), path, env, 60_000);

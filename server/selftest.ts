@@ -2664,7 +2664,7 @@ console.log("stand-in installer: claude placed");`);
     check("probe: a command that reaches nothing is missing, also when a Claude Code at a usual place does not answer in time, which is not offered; the same program as the configured command is slow", there.state === "missing" && there.path === null && !there.candidates.includes(at)
       && (there.candidates.length > 0 || (there.detail.startsWith("APAD is set to use `") && there.detail.includes(`which was not found. There is a Claude Code at ${at}, but it did not answer`))) && named.state === "hangs" && named.path === at, JSON.stringify([there.state, there.path, there.candidates, there.detail, named.state]));
   }
-  check("probe: broken Claude settings reported (never edited), missing login folder, Claude Code found off the server's PATH (R12)", /not valid JSON/.test(br.settingsIssue ?? "") && br.settingsFix?.fix === "apad:claude-settings" && br.usable
+  check("probe: broken Claude settings reported (never edited), missing login folder, Claude Code found off the server's PATH (R12)", /^Claude Code cannot read its own settings file/.test(br.settingsIssue ?? "") && br.settingsFix?.fix === "apad:claude-settings" && br.usable
     && /does not exist/.test(nd.configDirIssue ?? "") && !nd.usable && off.state === "missing" && off.candidates[0] === join(homeBin, CN) && /was found at/.test(off.detail), JSON.stringify([br.usable, br.state, br.signIn, nd.usable, off.state, off.candidates, off.detail]));
   if (!WINS) { // E2E-20: ending a session ends its own processes only — a program it merely launched (the browser that
     // `claude setup-token` opens via xdg-open; the launcher exits, so it is no longer a descendant) keeps running
@@ -3567,9 +3567,9 @@ async function gitCheckPhase() {
   writeFileSync(join(b, "h.txt"), "y\n"); G(b, "add", "-A"); G(b, "commit", "-qm", "theirs"); G(b, "pull", "-q", "--rebase"); G(b, "push", "-q");
   const s6 = await gc.check(a, { fetch: true });
   check("git check: up to date / behind 2 (with the newest commit, Get newer code offered) / changes here → not offered, fast-forward refused / clean → fast-forwarded / ahead 1 / diverged (D96)",
-    s1.state === "up-to-date" && s1.short === "✓ git" && s2.state === "behind" && s2.behind === 2 && s2.latest?.subject === "three: the newest" && s2.canUpdate && /2 newer commits/.test(s2.text)
+    s1.state === "up-to-date" && s1.short === "✓ git" && s2.state === "behind" && s2.behind === 2 && s2.latest?.subject === "three: the newest" && s2.canUpdate && /2 newer saved changes/.test(s2.text)
     && s3.dirty === 1 && !s3.canUpdate && !!refused && /never risks them/.test(refused) && s3.state === "behind" && kept
-    && done === null && s4.state === "up-to-date" && readFileSync(join(a, "f.txt"), "utf8") === "three: the newest\n" && s5.state === "ahead" && s5.ahead === 1 && s6.state === "diverged" && /need to be combined/.test(s6.text),
+    && done === null && s4.state === "up-to-date" && readFileSync(join(a, "f.txt"), "utf8") === "three: the newest\n" && s5.state === "ahead" && s5.ahead === 1 && s6.state === "diverged" && /have to be put together/.test(s6.text),
     JSON.stringify([s1.state, s1.short, s1.reach, s2.state, s2.behind, s2.canUpdate, s2.text, s3.dirty, refused, done, s4.state, s5.state, s5.ahead, s6.state, s6.text]));
   // R10-03: the server's branch deleted → said, not "up to date"
   const gb = join(d, "gone"); G(d, "clone", "-q", up, gb); G(gb, "config", "core.autocrlf", "false"); G(gb, "checkout", "-q", "-b", "feat"); G(gb, "push", "-q", "-u", "origin", "feat");
@@ -3588,7 +3588,7 @@ async function gitCheckPhase() {
   const [sp, sl, sd, sn, sb] = [await gc.check(plain), await gc.check(loc), await gc.check(det), await gc.check(b), await gc.check(a)];
   rmSync(join(busyGd, "MERGE_HEAD"));
   check("git check: not a git folder / history only here / not on a branch / a branch not linked to the server / a merge in progress — each said in plain words, only the last three with a chip (D96)",
-    sp.state === "not-git" && sp.short === "" && sl.state === "no-remote" && sl.short === "" && sd.state === "detached" && sn.state === "no-upstream" && /not linked/.test(sn.text) && sb.state === "busy" && /^A merge was begun in this folder and is not finished yet\./.test(sb.text) && !/alone/.test(sb.text),
+    sp.state === "not-git" && sp.short === "" && sl.state === "no-remote" && sl.short === "" && sd.state === "detached" && sn.state === "no-upstream" && /not linked/.test(sn.text) && sb.state === "busy" && /^Putting two versions together was started and not finished\./.test(sb.text) && !/alone/.test(sb.text),
     JSON.stringify([sp.state, sl.state, sd.state, sn.state, sb.state, sb.text]));
   // a server that cannot be reached: said, the counts as of the last fetch, never a prompt, back within the time limit
   G(b, "checkout", "-q", "main");
@@ -3677,7 +3677,7 @@ async function parallelPhase() {
   G(a, "merge", "-q", "--ff-only", "@{u}"); writeFileSync(join(a, "g"), "x"); G(a, "add", "-A"); G(a, "commit", "-qm", "mine"); G(a, "push", "-q");
   const s2pre = await gc.check(a, { fetch: true }), s2 = await gc.markMoved(s2pre, s1.tip!);
   check("parallel: the server's branch moved while a session was open and not by a push from this computer → said, with who and how many (D98); this computer's own push → nothing",
-    !!s1.movedElsewhere && s1.movedElsewhere.count === 1 && s1.movedElsewhere.subject === "from another device" && /not pushed from this computer — another device or person/.test(s1.text) && !s2.movedElsewhere && s2.state === "up-to-date",
+    !!s1.movedElsewhere && s1.movedElsewhere.count === 1 && s1.movedElsewhere.subject === "from another device" && /not sent from this computer — another device or person/.test(s1.text) && !s2.movedElsewhere && s2.state === "up-to-date",
     JSON.stringify([s1.movedElsewhere, s1.text, s2.movedElsewhere, s2.state]));
 }
 

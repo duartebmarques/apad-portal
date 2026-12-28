@@ -74,7 +74,7 @@ try {
 
     // the other device was faster: never forced; a public repository; another one of that name
     const dev = join(base, "device"); g(base, "clone", "-q", bare("more"), dev); commit(dev, "theirs"); g(dev, "push", "-q", "origin", "main"); const theirsNow = refs("more"); commit(more, "mine"); await e.round();
-    check("the copy has commits this folder lacks: it waits and says so, with what a press solves, and nothing is forced", e.v(more)?.state === "waits" && e.v(more)?.fix === GIT_FIX && !e.v(fresh)?.fix && /commits that this folder never had/.test(e.v(more)?.why ?? "") && refs("more") === theirsNow, e.v(more));
+    check("the copy has commits this folder lacks: it waits and says so, with what a press solves, and nothing is forced", e.v(more)?.state === "waits" && e.v(more)?.fix === GIT_FIX && !e.v(fresh)?.fix && /work that this folder never had/.test(e.v(more)?.why ?? "") && refs("more") === theirsNow, e.v(more));
     { // rewritten here: GitHub's branch is always the newest version, each older one stays under a name of its own
       const d = project("amended", { "a.txt": "1\n" }), am = engine([d]), at = (s: string) => new Date(am.now).toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-") + s; await am.round(); const v1 = head(d), t1 = at(""); writeFileSync(join(d, "a.txt"), "2\n"); g(d, "commit", "-qa", "--amend", "-m", "better"); await am.round(); const v2 = head(d), s2 = am.v(d), r2 = refs("amended"), up = g(d, "rev-parse", "--abbrev-ref", "@{u}").out;
       const v2b = commit(d); await am.round(); const r2b = refs("amended"); am.now += 60_000; const t3 = at(""); g(d, "commit", "-q", "--allow-empty", "--amend", "-m", "again"); await am.round(); const v3 = head(d);

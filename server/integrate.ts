@@ -2,6 +2,7 @@
 // user's uncommitted work, the playbook stamp (templates/README.md contract, adopt mode) and the playbook's own
 // adoption check. APAD defines no standard here: the playbook in the APAD folder is the only definition; this
 // module only prepares the folder and runs the playbook's tools. Both systems; argv arrays, never a shell.
+import { halfDone } from "./problem";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { killChild, pythonArgv, writeAtomic, run, WIN } from "./os";
@@ -139,7 +140,7 @@ const SAME_NAME = `This project already has a branch named ${ADOPT_BRANCH}; the 
 export async function protectWork(dir: string): Promise<Protect> {
   const w = await workState(dir);
   if (!w.git) return { ok: true, workDir: dir, branch: null, note: "This folder has no version history, so APAD changed nothing in it. The helper asks you before it starts one." };
-  if (w.busy) return { ok: false, workDir: dir, branch: w.branch, note: `${w.busy[0].toUpperCase()}${w.busy.slice(1)} is in progress in this project. Finish or cancel it first (for example in a normal session); APAD changed nothing.` };
+  if (w.busy) return { ok: false, workDir: dir, branch: w.branch, note: `${halfDone(w.busy)} in this project. That has to be finished or taken back first (for example in a normal session); APAD changed nothing.` };
   const exists = (await git(dir, "rev-parse", "--verify", "-q", `refs/heads/${ADOPT_BRANCH}`)).code === 0;
   if (w.dirty) {
     const wt = freeDest(dirname(dir), `${basename(dir)}-${ADOPT_BRANCH}`);
@@ -172,13 +173,13 @@ export async function undoProtect(p: Protect): Promise<string> {
 /** QJ-08: why the stamp failed, with the path and the next step, in plain words (never the raw error alone). */
 export function stampFailNote(r: { out: string; wrongKind?: WrongKind; failAt?: { path: string; code: string } }): string {
   const wk = r.wrongKind, fa = r.failAt;
-  if (wk?.want === "folder") return `In this project "${wk.path}" is a file, but the playbook needs a folder with that name. APAD wrote none of the playbook files. Rename or move that file, then integrate again.`;
-  if (wk?.want === "file") return `In this project "${wk.path}" is a folder, but the playbook needs a file with that name (Claude Code reads it). APAD wrote none of the playbook files. Rename or move that folder, then integrate again.`;
+  if (wk?.want === "folder") return `In this project "${wk.path}" is a file, but the playbook needs a folder with that name. APAD wrote none of the playbook files. Rename or move that file, then add the project again.`;
+  if (wk?.want === "file") return `In this project "${wk.path}" is a folder, but the playbook needs a file with that name (Claude Code reads it). APAD wrote none of the playbook files. Rename or move that folder, then add the project again.`;
   const wrote = /^new  /m.test(r.out) ? " The playbook files written before that stay in the project." : " APAD wrote none of the playbook files.";
-  if (fa && /^(EACCES|EPERM)$/.test(fa.code)) return `APAD may not change this project: writing "${fa.path}" was refused (no permission).${wrote} Allow your user to change the project folder (in the folder's properties), then integrate again.`;
-  if (fa?.code === "EROFS") return `The project is on a drive that cannot be written to ("${fa.path}").${wrote} Move the project to a drive that can be changed, then integrate again.`;
-  if (fa?.code === "ENOSPC") return `The drive of this project is full ("${fa.path}" could not be written).${wrote} Free some space, then integrate again.`;
-  return `The playbook stamp stopped at "${fa?.path ?? "."}"${fa?.code ? ` (${fa.code})` : ""}.${wrote} Check that the project folder can be changed, then integrate again.`;
+  if (fa && /^(EACCES|EPERM)$/.test(fa.code)) return `APAD may not change this project: writing "${fa.path}" was refused (no permission).${wrote} Allow your user to change the project folder (in the folder's properties), then add the project again.`;
+  if (fa?.code === "EROFS") return `The project is on a drive that cannot be written to ("${fa.path}").${wrote} Move the project to a drive that can be changed, then add the project again.`;
+  if (fa?.code === "ENOSPC") return `The drive of this project is full ("${fa.path}" could not be written).${wrote} Free some space, then add the project again.`;
+  return `The playbook stamp stopped at "${fa?.path ?? "."}"${fa?.code ? ` (${fa.code})` : ""}.${wrote} Check that the project folder can be changed, then add the project again.`;
 }
 
 /** The playbook's stamp in adopt mode, then one commit of only the stamped paths (no hooks run). A folder already set up
@@ -191,7 +192,7 @@ export async function stampAdopt(pb: string, dir: string, isGit: boolean, update
   const r = stamp(pb, dir, false, true);
   const ag = r.ok ? agentsAfterStamp(dir, pb) : []; // D104: the role agents of the playbook the project now points at
   if (ag.length) r.out = [r.out, ...stampLines(ag)].filter(Boolean).join("\n");
-  if (r.linkOut) return { ok: false, out: r.out, committed: false, note: `In this project "${r.linkOut}" is a link to a place outside the project folder, so the playbook files would land outside the project. APAD wrote none of them. Replace the link with a real folder or file inside the project, then integrate again.` };
+  if (r.linkOut) return { ok: false, out: r.out, committed: false, note: `In this project "${r.linkOut}" is a link to a place outside the project folder, so the playbook files would land outside the project. APAD wrote none of them. Replace the link with a real folder or file inside the project, then add the project again.` };
   if (!r.ok) return { ok: false, out: r.out, committed: false, note: stampFailNote(r), ...(r.wrongKind ? { wrongKind: r.wrongKind } : {}) };
   if (!isGit) return { ok: true, out: r.out, committed: false, note: "" };
   const changed = /^(new |merge|update |add  )/m.test(r.out) || ag.length > 0; // update/add: bin/update-project wrote it (a project set up already)

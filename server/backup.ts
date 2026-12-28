@@ -11,6 +11,7 @@
 // (gitsafe.ts); the GitHub token only in the Authorization header of the API and of the calls to the server (gitEnv).
 // One project at a time; a failure is said on the project's own line and tried again in the next round.
 import { GIT_FIX, HISTORY_FIX, type HistoryFacts } from "./say";
+import type { Problem } from "./problem";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { checkEnv, reachOf } from "./gitcheck";
@@ -40,7 +41,7 @@ const gitVars = (token?: string) => ({ ...checkEnv(token), GIT_NO_REPLACE_OBJECT
 /** What a project's settings say of its copy. `at`: when it was last found up to date; for one that is switched off or
  *  stopped, the last copy. `head`: the commit a find was made at. `needs`: nothing goes on without the user. `signin`: a
  *  GitHub sign-in is what is missing. */
-export interface CopyView { path: string; state: "ok" | "working" | "waits" | "found" | "stopped" | "off"; why?: string; needs?: boolean; /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string; signin?: boolean; at?: number; url?: string; head?: string; /** files too large to be searched for keys */ unsearched?: number; branch?: string }
+export interface CopyView { path: string; state: "ok" | "working" | "waits" | "found" | "stopped" | "off"; why?: string; needs?: boolean; /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string; /** what the page says of it */ problem?: Problem; signin?: boolean; at?: number; url?: string; head?: string; /** files too large to be searched for keys */ unsearched?: number; branch?: string }
 type View = Omit<CopyView, "path">;
 export interface BackupDeps {
   apadDir: string; token: () => string; /** this APAD's own secrets, searched by value */ secrets: () => string[]; /** the GitHub CLI (tests: a stand-in, null = none) */ gh?: string[] | null; /** why the sign-in there is is not used ("" = there is none) */ unused?: () => string;
@@ -69,6 +70,12 @@ interface Ready { dir: string; branch: string; head: string; remotes: string[]; 
 type Me = { a: Auth; login: string };
 interface Search { unsearched: number; found: string; own: string }
 /** Why a copy waits. `head`: it is a find at that commit; `refused`: GitHub took the whole push and said no. */
+/** What the page's block says where a press solves it. */
+const problemOf = (o: { way?: HistoryFacts; fix?: string }, why: string): Problem | undefined => {
+  const said = { title: "The private copy is not being sent", left: "the private copy is still not sent" };
+  if (o.way) return { ...said, text: { key: "Something in this project's history looks like a password or key, and APAD sends none.", own: "A key that APAD itself uses is in this project's history. It has to come out of there, and a new one has to take its place.", huge: "This project's history holds a file too large for GitHub (over 100 MB)." }[o.way.kind], detail: `Found: ${o.way.names}.` };
+  return o.fix ? { ...said, text: "The copy on GitHub holds work that this folder does not have. The two have to be put together.", detail: why } : undefined;
+};
 class Wait extends Error { constructor(why: string, readonly o: { head?: string; refused?: boolean; needs?: boolean; signin?: boolean; way?: HistoryFacts; fix?: string } = {}) { super(why); } }
 const USER = { needs: true }, BOTH = { fix: GIT_FIX }, SIGN = { needs: true, signin: true };
 
@@ -169,7 +176,7 @@ export class Backups {
       r = await this.ready(dir); if (!r) return this.set(dir, null);
       const url = await this.ours(r), [id, repo = ""] = r.mark.split(" "); if (url === null) return this.set(dir, null); // only a remote that is the copy made here
       if (r.off) return this.set(dir, await this.still(r));
-      if (!r.branch) throw new Wait("The project is not on a branch right now.");
+      if (!r.branch) throw new Wait("This folder shows one fixed version of the project, not its newest work.");
       const ok = (at: string, unsearched?: number) => ({ state: "ok" as const, at: this.now(), url: at, branch: r!.branch, unsearched: unsearched || was?.unsearched });
       const same = await this.same(r);
       if (same && this.now() - (this.seen.get(k) ?? -Infinity) < 24 * HOUR) return this.set(dir, ok(url)); // once a day GitHub is asked although nothing is new
@@ -184,7 +191,7 @@ export class Backups {
       this.seen.delete(k);
       if (r && e instanceof Wait && e.o.refused) { const h = this.held.get(k), token = signIn(this.d.token(), this.d.gh)?.token ?? "", tries = h && h.head === r.head && h.token === token ? h.tries + 1 : 1; this.held.set(k, { head: r.head, token, tries, next: this.now() + LATER[Math.min(tries, LATER.length) - 1] }); }
       way = e instanceof Wait ? e.o.way : undefined;
-      end = e instanceof Wait ? { state: e.o.head ? "found" : "waits", why: e.message, head: e.o.head, needs: e.o.needs || (e.o.refused && this.held.get(k)!.tries > 1) || undefined, signin: e.o.signin, fix: e.o.way ? HISTORY_FIX : e.o.fix } : { state: "waits", why: "Something went wrong (APAD menu → Show log has the reason)." };
+      end = e instanceof Wait ? { state: e.o.head ? "found" : "waits", why: e.message, head: e.o.head, needs: e.o.needs || (e.o.refused && this.held.get(k)!.tries > 1) || undefined, signin: e.o.signin, fix: e.o.way ? HISTORY_FIX : e.o.fix, problem: problemOf(e.o, e.message) } : { state: "waits", why: "Something went wrong (APAD menu → Show log has the reason)." };
     }
     if (way && r) this.ways.set(k, { ...way, head: r.head }); else this.ways.delete(k);
     this.set(dir, !this.d.on() ? null : r && await this.stopped(r) ? await this.still(r) : end); // all switched off is no stop of this project
@@ -372,7 +379,7 @@ async function contents(argv: string[], cwd: string, ids: string[], each: (id: s
 }
 
 const notPrivate = (repo: string) => `${repo} is not private on GitHub, so APAD sends nothing there. Make it private on GitHub; APAD then goes on by itself.`;
-const THEIRS = "The copy has commits that this folder never had, so APAD sends nothing until the two are combined.";
+const THEIRS = "The copy on GitHub holds work that this folder never had, so APAD sends nothing until the two are put together.";
 /** Why GitHub did not take or answer it, in one plain sentence (git's own words go to the log). */
 export function pushWhy(err: string, killed: boolean): { why: string; needs?: boolean; signin?: boolean; offline?: boolean } {
   if (/GH007|private email address/i.test(err)) return { needs: true, why: `GitHub refused it because your commits carry an e-mail address that you keep private there. Allow it on GitHub: Settings → Emails → "Block command line pushes that expose my email".` };
