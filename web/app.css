@@ -348,7 +348,7 @@ dialog#task-confirm, dialog#ask { width: min(480px, calc(100vw - 24px)); }
 
 #task-confirm h2 { margin: 0 0 8px; font-size: 16px; color: var(--fg); }
 #task-confirm p, #ask p { font-size: 13.5px; margin: 6px 0; }
-.ln-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; } .ln-acts .ask-line { flex-basis: 100%; } .ask-line small { margin-left: 6px; }
+.ln-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 /* the button of a problem, beside the line that names it (fixSpot in app.js) */
 .fix-at:empty { display: none; } .fix-at { margin-top: 8px; } .fix-at small { font-size: 13px; line-height: 18px; } .fix-part .row { display: flex; flex-wrap: wrap; gap: 8px; } .fix-part :is(.notes-act, .row) { margin: 0; } .fix-part .notes-act > button { display: block; } .fix-part .notes-problem { margin: 0 0 8px; } .fix-part .notes-calm { margin: 0 0 6px; } :is(#topnote, #rules-fail) > .fix-part { flex: 1 1 100%; }
 .set-lacks { grid-column: 1 / -1; margin-top: 6px; color: var(--warn); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -674,7 +674,7 @@ dialog#work[open] { display: flex; flex-direction: column; } dialog#work [hidden
 #work ul { list-style: none; margin: 0; padding: 0; } .work-plans { max-width: 70ch; } .work-plans li { padding: 8px 0; font-size: 14px; line-height: 1.4; } .work-plans b { font-weight: 600; }
 /* a question's button stands under it, for a long label and a long question */ #work .work-ask { flex-direction: column; align-items: stretch; gap: 0; } .work-ask > .work-open { align-self: flex-start; min-height: 34px; margin: 0 12px 12px; }
 .work-cols > div > section + section { margin-top: 28px; }
-.work-begin { margin-top: 12px; font-size: 14px; } .work-begin p { margin: 0 0 12px; } .work-begin .work-open, .work-lost .work-open { min-height: 34px; }
+.work-begin { margin-top: 12px; font-size: 14px; } .work-begin p { margin: 0 0 12px; } .work-begin .work-open { min-height: 34px; }
 #work .work-lost { margin: 12px 0 4px; max-width: 80ch; font-size: 14px; line-height: 1.45; } #work .work-lost ul { margin: 6px 0; } .work-lost p { margin: 0 0 10px; }
 body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: default; background: var(--panel); box-shadow: none; } body.offline #work :is(.work-open, [data-live]:hover .work-open) { background: none; color: var(--dim); font-weight: 400; box-shadow: none; }
 #work .work-notes { margin-top: 24px; color: var(--dim); font-size: 13px; } .work-notes li { padding: 2px 0; }
@@ -728,8 +728,8 @@ body.offline #work [data-live], body.offline #work [data-live]:hover { cursor: d
 :is(button, a):is(.primary, .s-link):hover, a.rep-pv-issue:hover, .banner-act:not(.quiet):hover, #gh-code #gh-code-go:hover, #login button:hover, button.work-card:hover .work-open.primary { background: var(--accent2); }
 button.danger.danger { background: var(--danger); color: var(--on-danger); } button.danger.danger:hover { background: var(--danger2); }
 /* one leading button on a screen: the first that waits; the usual one steps back where something must be put right first */
-.work-card ~ .work-card .work-open.primary, #getstarted .fix, #launch:has(.ask, .acc-choice, p .primary) #launch-new { background: var(--btn); color: var(--fg); }
-.work-card ~ .work-card .work-open.primary:hover, #getstarted .fix:hover, #launch:has(.ask, .acc-choice, p .primary) #launch-new:hover { background: var(--btn2); }
+.work-card ~ .work-card .work-open.primary, #getstarted .fix, #launch:has(.acc-choice, p .primary) #launch-new { background: var(--btn); color: var(--fg); }
+.work-card ~ .work-card .work-open.primary:hover, #getstarted .fix:hover, #launch:has(.acc-choice, p .primary) #launch-new:hover { background: var(--btn2); }
 #launch > :not([hidden]):has(.fix-part .primary, > .banner-act:not(.quiet)) ~ * .fix-part .primary, #launch:has(.fix-part .primary) #launch-new, #rules:has(:is(#rules-body, #rules-fail:not([hidden])) .fix-part .primary) #rules-go { background: var(--btn); color: var(--fg); }
 #launch > :not([hidden]):has(.fix-part .primary, > .banner-act:not(.quiet)) ~ * .fix-part .primary:hover, #launch:has(.fix-part .primary) #launch-new:hover, #rules:has(:is(#rules-body, #rules-fail:not([hidden])) .fix-part .primary) #rules-go:hover { background: var(--btn2); }
 #getstarted li:first-child .fix:first-of-type { background: var(--accent); color: var(--on-accent); } #getstarted li:first-child .fix:first-of-type:hover { background: var(--accent2); }

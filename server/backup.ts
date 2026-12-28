@@ -10,7 +10,7 @@
 // of this APAD itself never goes. `apad.backup-off` = the user stopped this project. Every git call goes through the guard
 // (gitsafe.ts); the GitHub token only in the Authorization header of the API and of the calls to the server (gitEnv).
 // One project at a time; a failure is said on the project's own line and tried again in the next round.
-import { GIT_FIX, HISTORY_FIX, takeOut, type HistoryFacts } from "./say";
+import { GIT_FIX, HISTORY_FIX, type HistoryFacts } from "./say";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { checkEnv, reachOf } from "./gitcheck";
@@ -40,7 +40,7 @@ const gitVars = (token?: string) => ({ ...checkEnv(token), GIT_NO_REPLACE_OBJECT
 /** What a project's settings say of its copy. `at`: when it was last found up to date; for one that is switched off or
  *  stopped, the last copy. `head`: the commit a find was made at. `needs`: nothing goes on without the user. `signin`: a
  *  GitHub sign-in is what is missing. */
-export interface CopyView { path: string; state: "ok" | "working" | "waits" | "found" | "stopped" | "off"; why?: string; needs?: boolean; /** a Claude session can take out what is in the way: what it is asked (server/say.ts) */ claude?: string; /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string; signin?: boolean; at?: number; url?: string; head?: string; /** files too large to be searched for keys */ unsearched?: number; branch?: string }
+export interface CopyView { path: string; state: "ok" | "working" | "waits" | "found" | "stopped" | "off"; why?: string; needs?: boolean; /** a problem a press solves: its kind (server/fixes.ts) */ fix?: string; signin?: boolean; at?: number; url?: string; head?: string; /** files too large to be searched for keys */ unsearched?: number; branch?: string }
 type View = Omit<CopyView, "path">;
 export interface BackupDeps {
   apadDir: string; token: () => string; /** this APAD's own secrets, searched by value */ secrets: () => string[]; /** the GitHub CLI (tests: a stand-in, null = none) */ gh?: string[] | null; /** why the sign-in there is is not used ("" = there is none) */ unused?: () => string;
@@ -184,7 +184,7 @@ export class Backups {
       this.seen.delete(k);
       if (r && e instanceof Wait && e.o.refused) { const h = this.held.get(k), token = signIn(this.d.token(), this.d.gh)?.token ?? "", tries = h && h.head === r.head && h.token === token ? h.tries + 1 : 1; this.held.set(k, { head: r.head, token, tries, next: this.now() + LATER[Math.min(tries, LATER.length) - 1] }); }
       way = e instanceof Wait ? e.o.way : undefined;
-      end = e instanceof Wait ? { state: e.o.head ? "found" : "waits", why: e.message, head: e.o.head, needs: e.o.needs || (e.o.refused && this.held.get(k)!.tries > 1) || undefined, signin: e.o.signin, claude: e.o.way && takeOut(e.o.way.kind, e.o.way.names), fix: e.o.way ? HISTORY_FIX : e.o.fix } : { state: "waits", why: "Something went wrong (APAD menu → Show log has the reason)." };
+      end = e instanceof Wait ? { state: e.o.head ? "found" : "waits", why: e.message, head: e.o.head, needs: e.o.needs || (e.o.refused && this.held.get(k)!.tries > 1) || undefined, signin: e.o.signin, fix: e.o.way ? HISTORY_FIX : e.o.fix } : { state: "waits", why: "Something went wrong (APAD menu → Show log has the reason)." };
     }
     if (way && r) this.ways.set(k, { ...way, head: r.head }); else this.ways.delete(k);
     this.set(dir, !this.d.on() ? null : r && await this.stopped(r) ? await this.still(r) : end); // all switched off is no stop of this project

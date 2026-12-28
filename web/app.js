@@ -615,10 +615,10 @@
   /** Project settings: the button of each line that names a problem (its `.fix-at`). Where several lines tell of the same one, the first has it, and the others say so */
   function launchFixes() {
     const p = launchProject; let git = ""; // what stands above for the project's git: "fix" or "update"
-    if (!p) return; const of = { "launch-gitstate": launchGitView, "launch-copy": launchCopy, "launch-rules": rulesOf(p.path) };
+    if (!p) return; const of = { "launch-gitstate": launchGitView, "launch-copy": launchCopy, "launch-gate": launchGate, "launch-rules": rulesOf(p.path) };
     for (const [id, v] of Object.entries(of)) {
       const at = $(id).querySelector(".fix-at"), on = at && !$(id).hidden && v && pkey(v.path) === pkey(p.path); if (!at) continue; at.replaceChildren(); if (!on) continue;
-      const kind = v.claude ? "" : v.fix, there = kind === GIT_FIX && (git === "fix" || (git && id === "launch-copy")), spot = there ? nEl("small", "", "The button above is for this too.") : fixSpot(id, p.path, kind);
+      const kind = v.fix, there = kind === GIT_FIX && (git === "fix" || (git && id === "launch-copy")), spot = there ? nEl("small", "", "The button above is for this too.") : fixSpot(id, p.path, kind);
       if (spot) at.append(spot); if (v.canUpdate) git = "update"; else if (kind === GIT_FIX) git = "fix"; // newer code brought here ends the copy's wait as well
     }
   }
@@ -639,9 +639,10 @@
   function setCopy(path, c) {
     const k = pkey(path), was = copies.get(k); if (c) copies.set(k, c); else copies.delete(k);
     if (!!(c && c.needs) !== !!(was && was.needs)) panel.draw();
-    if ($("launch").open && launchProject && pkey(launchProject.path) === k) renderCopy(c);
+    if ($("launch").open && launchProject && pkey(launchProject.path) === k) { copyNews++; renderCopy(c); }
   }
-  const loadCopy = (p) => api("/api/backup?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderCopy(r.copy); }).catch(() => {});
+  let copyNews = 0; // an answer asked for before the last news of it is older than what stands there
+  const loadCopy = (p) => { const n = ++copyNews; return api("/api/backup?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p && copyNews === n) renderCopy(r.copy); }).catch(() => {}); };
   function openCopy(p) { copyShow = true; openLaunch(p); }
   const signInGitHub = () => info.githubSaved ? btn("banner-act", USE_SIGN_IN, "Removes the saved GitHub token; APAD then uses your sign-in to GitHub", useSignIn) : btn("banner-act", "Sign in to GitHub…", "Opens the sign-in to GitHub", () => { if ($("launch").open) $("launch").close(); goGitHub(); });
   // a saved token that is refused, or lacks a right: the plain sign-in takes its place (another account: asked first)
@@ -719,7 +720,6 @@
     const act = (body) => async () => { try { const r = await api("/api/backup", { method: "POST", body: JSON.stringify({ path: c.path, ...body }) }); setCopy(c.path, r.copy); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } };
     if (c.url) { const a = document.createElement("a"); a.href = c.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = c.url.replace("https://", ""); el.append(" ", a); }
     if (c.signin) acts.append(" ", signInGitHub());
-    if (c.claude) acts.append(" ", askLine("what keeps the private copy back", c.claude));
     if (c.state === "found") acts.append(" ", btn("banner-act quiet", "These are only examples: send anyway", "The history goes to your private repository as it is", act({ do: "send", head: c.head })));
     if (c.state === "off") acts.append(" ", btn("banner-act quiet", c.at ? "Switch on again…" : "Keep a private copy…", "Says first what is made on GitHub; it counts for all your projects", async () => { const p = launchProject; if (await safeLater(["backup"]) && launchProject === p) loadCopy(p); }));
     if (c.state === "stopped") acts.append(" ", btn("banner-act quiet", "Start again", "APAD keeps the private copy current again", act({ do: "start" })));
@@ -727,22 +727,21 @@
     el.append(fixAt()); if (acts.children.length) el.append(" ", acts);
     if (copyShow) { copyShow = false; el.scrollIntoView({ block: "center" }); }
   }
-  // a button that hands the problem to Claude: a new session in the dialog's project, with these words as its first message
   const ASKS = "Opens a session in this project for this";
-  const fixes = (b, what) => { b.setAttribute("aria-label", `Fix it: ${what}`); return b; }; // several such buttons can stand on a page: spoken, each names its problem
-  const askLine = (what, say) => { const d = document.createElement("span"), t = document.createElement("small"); d.className = "ask-line"; t.textContent = "Opens a new session."; d.append(fixes(btn("banner-act ask", "Fix it", ASKS, () => askClaude(say)), what), " ", t); return d; };
-  const askClaude = (say) => { const p = launchProject; $("launch").close(); return startSession(p, { say }); };
   // D134: the project's guardrails and how its self-test stands: one line in its dialog, and the switch. A self-test that
   // failed is a tag on the project's row too
-  const loadGate = (p) => api("/api/gate?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderGate(r.gate); }).catch(() => {});
-  function renderGate(v) {
+  let launchGate = null, gateNews = 0; // as copyNews
+  const loadGate = (p) => { const n = ++gateNews; return api("/api/gate?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p && gateNews === n) renderGate(r.gate); }).catch(() => {}); };
+  function setGate(path, v) { if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(path)) { gateNews++; renderGate(v); } }
+  function renderGate(v) { keepFocus($("launch"), () => { launchGate = v; drawGate(v); launchFixes(); }); }
+  function drawGate(v) {
     const el = $("launch-gate"); el.hidden = !v; el.replaceChildren(); if (!v) return; const part = v.state === "partly", on = part || v.state === "on";
     const when = v.at ? clock(v.at, DAY) : "";
     const test = { passes: `passes (${when}).`, fails: `fails (${when}).`, changed: `passed on ${when}, but files changed since.`, never: "never run.", none: "none yet. Until there is one, the main branch takes any code." }[v.test];
     el.append(on ? `Self-test: ${test}${v.branch ? ` The latest work is on the branch ${v.branch}, not on ${v.main} yet.` : ""}${part ? ` ${partly(v.missing || [])}` : ""}` : v.state === "own" ? "Safety checks off: this project has checks of its own." : `Safety checks off: ${v.why || "changes are not checked"}.`); if (v.state === "own") return;
-    const acts = nEl("span", "ln-acts"); el.append(" ", acts); if (on && v.test === "fails") acts.append(askLine("the self-test that failed", "The last run of this project's self-test failed. Its command is in agent/TOOLS.md. Run it with git selftest, find the cause and fix it without making the test weaker. Run it again until it passes, save the work in the project's history, and tell me in plain words what was wrong."));
-    acts.append(acts.children.length ? " " : "", btn("banner-act quiet", on ? "Turn safety checks off" : "Turn on", on ? "Changes in this project are no longer checked for keys and untested code" : GUARDS, async () => {
-      const p = launchProject; try { const r = await api("/api/gate", { method: "POST", body: JSON.stringify({ path: v.path, on: !on }) }); if (launchProject === p) renderGate(r.gate); api("/api/projects").then(setProjects).catch(() => {}); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } }));
+    const acts = nEl("span", "ln-acts"); el.append(fixAt(), " ", acts);
+    acts.append(btn("banner-act quiet", on ? "Turn safety checks off" : "Turn on", on ? "Changes in this project are no longer checked for keys and untested code" : GUARDS, async () => {
+      const p = launchProject; try { const r = await api("/api/gate", { method: "POST", body: JSON.stringify({ path: v.path, on: !on }) }); setGate(p.path, r.gate); api("/api/projects").then(setProjects).catch(() => {}); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } }));
   }
   /** Another program put a hook of its own in place of one of ours: what still works, and what does not */
   function partly(missing) {
@@ -1371,7 +1370,7 @@
   const workLine = (e) => { e.tabIndex = -1; e.dataset.wk = "line"; return e; };
   function workOpen(w) {
     if (work) leaveTask();
-    workAway = null; work = w; w.drawn = ""; $("work-body").replaceChildren(); $("work-title").textContent = `Work in ${w.p.name}`;
+    workAway = null; work = w; w.drawn = ""; fixFresh("work", w.p.path); $("work-body").replaceChildren(); $("work-title").textContent = `Work in ${w.p.name}`;
     if (!$("work").open) $("work").showModal();
     workShown();
   }
@@ -1512,7 +1511,8 @@
       body.append(workLine(wEl("h3", "work-line", ...b.line.split(/(?<=\.) /).flatMap((s, i) => [...(i ? [" "] : []), wEl("span", "", s)])))); // a line breaks between two sentences first
       if (b.empty) body.append(wEl("div", "work-begin", wEl("p", "", "To begin, start a session and say what you would like to have."), act("Start a session", " primary", "", () => workStart())));
       if (lost.length) body.append(wEl("div", "art-note work-lost", wEl("b", "", `${plural(lost.length, "thing")} could not be shown`), wEl("ul", "", ...noteList(lost)),
-        wEl("p", "", `${b.planned.length || b.progress.length || b.done.length ? "Everything else is here. " : ""}A session can find out why and put it right with you.`), fixes(act("Fix it", "", ASKS, () => workStart(`On APAD's Work page some of this project's work could not be shown. It reads the files in ${stateDir()}/tasks/, the list ${stateDir()}/ideas/BACKLOG.md and the project's git history. Find out what is wrong (a file that is too large, not a text file, or a link to somewhere else), tell me in plain words what you would change, and change it only after I agree.`)), "what could not be shown")));
+        b.planned.length + b.progress.length + b.done.length > 0 && wEl("p", "", "Everything else is here."), fixSpot("work", w.p.path, (lost.find((n) => n.fix) || {}).fix)));
+      else { const said = fixSpot("work", w.p.path, ""); if (said) body.append(said); }
       if (b.waiting.length) body.append(wEl("section", "work-wait", wEl("h4", "", "Waiting for you"), workRows("waiting", b.waiting, 6, () => true, true)));
       const cols = [], counted = /; \d+ planned\.$/.test(b.line); // a number that the first line has said stands in no heading
       if (open(plans).length) { const l = open(plans).slice(0, WORK_PLANS), box = wEl("div", "work-rows", ...l.map((c) => workCard(c, false)));
@@ -1526,7 +1526,7 @@
       if (left.length) body.append(wEl("ul", "work-notes", ...noteList(left)));
     }
     workLive(); $("work-scroll").scrollTop = top;
-    if (had) workFocus([...body.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had));
+    if (had) workFocus([...body.querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === had) || (/^fix:/.test(had) && body.querySelector(".fix-part [data-k]")));
   }
   /** a line of the whole list: what it brings below its title; a task opens its page, a wish has none */
   const planRow = (c) => {
@@ -1801,7 +1801,7 @@
     renderMockups(null); loadMockups(p); // D135
     { const g = gitStates.get(pkey(p.path)); renderLaunchGit(g || null); // D96: what is known now, then a fresh answer (asked once a minute at most)
       if (p.git && info && info.gitCheck !== false) { if (!g) { $("launch-gitstate").hidden = false; $("launch-gitstate").textContent = "Git: checking the project against its server…"; }
-        api("/api/git?path=" + encodeURIComponent(p.path)).then((r) => { if (r.git) setGit(r.git); else if (r.moved && launchProject === p) { gitStates.delete(pkey(p.path)); $("launch-gitstate").textContent = "Git: checking the project against its server…"; } else if (!r.checking) renderLaunchGit(null); }).catch(() => { if (!g) renderLaunchGit(null); });
+        api("/api/git?path=" + encodeURIComponent(p.path)).then((r) => { const now = gitStates.get(pkey(p.path)); if (r.git) { if (!now || !(now.at > r.git.at)) setGit(r.git); } else if (r.moved && launchProject === p) { gitStates.delete(pkey(p.path)); $("launch-gitstate").textContent = "Git: checking the project against its server…"; } else if (!r.checking) renderLaunchGit(null); }).catch(() => { if (!g) renderLaunchGit(null); });
         // R10-05: the answer comes as an event; a server that never answers is said, not "checking…" forever
         setTimeout(() => { if ($("launch").open && launchProject === p && !gitStates.has(pkey(p.path))) $("launch-gitstate").textContent = "Git: its server has not answered yet; APAD keeps trying in the background."; }, 20000); } }
     $("launch-brain").hidden = !!p.brain; $("launch-addbrain").hidden = false; $("launch-brain-msg").textContent = "";
@@ -3505,12 +3505,12 @@
   }
   /** its session comes on the screen: what stands before it goes */
   function fixShow(s) {
-    if (work) workLeave(); for (const d of ["rules", "launch", "menu"]) if ($(d).open) $(d).close();
+    if (work) { if (workGone()) return; workLeave(); } for (const d of ["rules", "launch", "menu"]) if ($(d).open) $(d).close();
     if (actionNote && actionNote.git) { actionNote = null; setInfo(info); } attach(s);
   }
   // Every place but private notes: the element with the button beside the line that names the problem. It draws itself anew when a session of Fix it
   // begins, stops or ends; the place only says which problem is there. Each place of a project has its own words on what the last press came to
-  const GIT_FIX = "apad:git", FIX_WHAT = { [GIT_FIX]: "the project's git history" }; // spoken with the button: several can stand on a page
+  const GIT_FIX = "apad:git", FIX_WHAT = { [GIT_FIX]: "the project's git history", "apad:test": "the self-test that failed", "apad:history": "what keeps the private copy back", "apad:board": "what could not be shown" }; // spoken with the button: several can stand on a page
   const fixUis = new Map(), fixUi = (place, path) => { const k = `${place} ${pkey(path)}`; if (!fixUis.has(k)) fixUis.set(k, { busy: null, err: null }); return fixUis.get(k); };
   /** the place is opened: what an earlier press came to is not said again */
   const fixFresh = (place, path) => { fixUi(place, path).err = null; };
@@ -3518,14 +3518,15 @@
   function fixSpot(place, path, kind, once = false) {
     const ui = fixUi(place, path), calm = ui.err && ui.err.calm; if (kind && calm && ui.err.gone) ui.err = null; // the problem is back
     if (!kind && !calm) return null; if (!kind) ui.err.gone = true;
-    const e = nEl("div", "fix-part"); e._fix = { kind: kind || "", path, ui, once }; fillFix(e); return e;
+    const e = nEl("div", "fix-part"); e._fix = { kind: kind || "", path, ui, once, work: place === "work" }; fillFix(e); return e;
   }
   function fillFix(e) {
     const { kind, path, ui, once } = e._fix, solved = ui.err && ui.err.calm && (once || !kind);
     if (solved) { const p = nKey(nEl("p", "notes-calm", ui.err.text), "fix:said"); p.tabIndex = -1; e.replaceChildren(p); return; }
     e.replaceChildren(...fixPart({ kind, project: path, name: FIX_WHAT[kind] || "this problem", k: `fix:${kind}`, ui, redraw: drawFixes, says: "APAD solves it in a new session. It asks you before anything could be lost.",
       refused: async (x) => (x.body && x.body.solved ? { calm: true, text: "This is solved already." } : { text: x.message }) }).filter(Boolean));
-    for (const b of e.querySelectorAll("button")) b.classList.add("banner-act", ...(b.matches(".primary") ? [] : ["quiet"]));
+    for (const b of e.querySelectorAll("button")) { b.classList.add("banner-act", ...(b.matches(".primary") ? [] : ["quiet"])); if (e._fix.work) { b.dataset.wk = b.dataset.k; if (!ui.busy) b.dataset.live = ""; } } // the Work page keeps the focus by the one, and by the other nothing is pressed there while APAD does not answer
+    if (e._fix.work) workLive(e);
   }
   const drawFixes = () => { for (const e of document.querySelectorAll(".fix-part")) keepFocus(e, () => fillFix(e)); };
   /** draws a part anew; a button of Fix it that is in use keeps the focus, and where it is gone, what stands in its place has it */
@@ -4432,6 +4433,7 @@
       if (m.type === "hello") { setUsage(m.usage); setSessions(m.sessions); gitStates.clear(); for (const g of m.git || []) setGit(g); copies.clear(); for (const c of m.copies || []) copies.set(pkey(c.path), c); followJobs(m.jobs); panel.draw(); foreignSessions = m.foreign || []; renderParallel(); if (work || projOn) workShown(); if ($("launch").open && launchProject) loadMockups(launchProject); /* what was told of them before this connection */ }
       else if (m.type === "git") setGit(m.git);
       else if (m.type === "backup") setCopy(m.path, m.copy); // D132
+      else if (m.type === "gate") setGate(m.path, m.gate); // D134
       else if (m.type === "work") { if (work ? pkey(work.p.path) === pkey(m.path) : projOn && pkey(proj.path) === pkey(m.path)) askWork(); } // D139
       else if (m.type === "penpot") { if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(m.path)) renderMockups(m.mockups); } // D135
       else if (m.type === "parallel") { foreignSessions = m.foreign || []; renderParallel(); }

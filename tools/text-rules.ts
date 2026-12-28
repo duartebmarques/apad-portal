@@ -91,7 +91,7 @@ const SENDS: RegExp[] = [
 /** Does this text send the person to a session? Tags inside a sentence do not hide it. */
 export const sends = (text: string) => { const t = text.replace(/<\/?[a-z][^<>]*>/gi, ""); return SENDS.some((re) => re.test(t)); };
 /** What takes the place of such a text: a kind of server/fixes.ts, a session or an action that is there already ("playbook", "update"), APAD's own change of one line ("instructions"). */
-type Todo = "two" | "rules" | "board" | "notes-out" | "notes-folder" | "claude-settings" | "instructions" | "playbook" | "update";
+type Todo = "two" | "rules" | "notes-out" | "notes-folder" | "claude-settings" | "instructions" | "playbook" | "update";
 /** One place: its file and its words as they stand in the source. `todo`: it gets its button; `why`: it stays, for this reason. */
 export type Sent = { file: string; text: string } & ({ todo: Todo } | { why: string });
 /** Every text that sends the person to a session today. An entry covers one place and must match, so the list only gets shorter; at the end no `todo` is left. */
@@ -114,7 +114,6 @@ export const SENT: Sent[] = [
   { file: "web/app.js", text: "Open the playbook and ask the session to share them.", todo: "playbook" },
   { file: "web/app.js", text: "Open the playbook and ask the session to combine them.", todo: "playbook" },
   { file: "web/app.js", text: "a session can make that change for you", todo: "instructions" },
-  { file: "web/app.js", text: "A session can find out why and put it right with you.", todo: "board" }, // its button stands there, not yet of the shared way
   { file: "web/app.js", text: "To begin, start a session and say what you would like to have.", why: "no problem: a project without any work yet, and the button that starts the session stands beside it" },
   { file: "web/app.js", text: "A new session solves it.", why: "the words below the button Fix it itself" },
   { file: "web/index.html", text: "Open a session in the APAD folder", why: "a button's own words, in a development folder only" },
