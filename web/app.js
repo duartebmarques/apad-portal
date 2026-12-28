@@ -636,7 +636,7 @@
     put("launch-git", from && GIT_FIX, from && say(from.problem || {}));
     if (no && !newer && !from) out.push(probEl({ title: NO_NEWER, text: no }));
     put("launch-copy", c.fix === HISTORY_FIX && c.fix, c.problem);
-    put("launch-gate", v.fix, { title: "The project's own test fails", text: `The newest work does not count as finished before it passes.${v.branch ? ` That work is on the branch ${v.branch}, not on ${v.main} yet.` : ""}`, left: "the test still fails", detail: v.at ? `The self-test failed on ${clock(v.at, DAY)}.` : "" });
+    put("launch-gate", v.fix, { title: "The project's own test fails", text: "The newest work does not count as finished before it passes.", left: "the test still fails", detail: [v.at && `The self-test failed on ${clock(v.at, DAY)}.`, v.branch && `The newest work is on the branch ${v.branch}, not on ${v.main} yet.`].filter(Boolean).join(" ") });
     put(FIX_CHECKS, v.fixChecks, { title: "The safety checks work only in part", text: "Another program put its own check in the place of APAD's.", left: "they still work only in part", detail: partly(v.missing || []) });
     put("launch-rules", e.fix !== GIT_FIX && e.fix, e.problem);
     box.replaceChildren(...out);
