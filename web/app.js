@@ -2171,7 +2171,7 @@
     if (!kept) { $("integ-src-local").checked = true; $("integ-path").value = path || ""; $("integ-link").value = ""; $("integ-dest").textContent = ""; $("integ-untrusted").checked = false; integMode(); integSetUp(null); }
     $("integ-new").hidden = true;
     if (info.playbook === false) $("integ-error").textContent = "The folder with APAD's rules is missing. APAD menu → Check APAD shows how to get it back.";
-    if (!$("integ").open) $("integ").showModal();
+    if (!$("integ").open) { for (const [k, u] of fixUis) if (k.startsWith("integ ")) u.err = null; $("integ").showModal(); }
     loadInteg();
   }
   $("launch-integrate").onclick = () => { const p = launchProject; $("launch").close(); openInteg(p ? p.path : ""); };
@@ -2230,15 +2230,24 @@
     const go = !x.helper ? "Start the set-up helper" : x.helper.running ? "Open the helper" : x.helper.canResume ? "Continue the helper" : "New helper session";
     return `The set-up is not finished (${m[1]} of ${m[2]} checks pass). Press ${go}: a session does the rest, together with you.`;
   }
+  /** the names are free now: the project is added once more as it was, and the entry that stopped goes */
+  async function integAgain(x) {
+    try { fit.fit(); const r = await api("/api/integrate", { method: "POST", body: JSON.stringify({ source: "local", path: x.again, untrusted: !!x.untrusted, cols: term.cols, rows: term.rows }) }); $("integ").close(); attach(r.session); await api("/api/integrate/forget", { method: "POST", body: JSON.stringify({ id: x.id }) }); }
+    catch (e) { if (e.message !== "unauthorized") { $("integ-error").classList.remove("info"); $("integ-error").textContent = e.message; } }
+  }
+  let integGen = 0;
   async function loadInteg() {
-    let r; try { r = await api("/api/integrations"); } catch { return; }
+    const gen = ++integGen; let r; try { r = await api("/api/integrations"); } catch { return; } if (gen !== integGen) return; // a newer answer is on its way
     api("/api/projects").then(setProjects).catch(() => {}); // a downloaded project is listed now
+    keepFocus($("integ"), () => drawInteg(r));
+  }
+  function drawInteg(r) {
     const ul = $("integ-list"); ul.replaceChildren(); $("integ-list-h").hidden = ul.hidden = !r.integrations.length;
     for (const x of r.integrations) {
-      const l = li("integ"), s = x.steps || {};
+      const l = li("integ"), s = x.steps || {}, free = !!x.again && !x.fix && x.listed && !x.untrusted; // free: looked at just now, nothing stands in the way any more
       const state = x.done ? "done" : x.helper && x.helper.running ? "helper running" : x.state === "failed" ? "stopped" : x.state === "preparing" ? "preparing…" : x.setUp ? "set up" : "ready for the helper";
-      const lines = [s.clone && (s.clone.ok ? "downloaded" : s.clone.message), s.protect && s.protect.note, s.stamp && (s.stamp.ok ? `rules files added${s.stamp.committed ? " (a restore point was saved)" : ""}${s.stamp.note ? " — " + s.stamp.note : ""}` : s.stamp.note),
-        checkSaid(x), x.state === "failed" && x.error].filter(Boolean);
+      const lines = [s.clone && (s.clone.ok ? "downloaded" : s.clone.message), s.protect && s.protect.note, s.stamp && !(x.state === "failed" && x.error && (free || x.error.startsWith(s.stamp.note))) && (s.stamp.ok ? `rules files added${s.stamp.committed ? " (a restore point was saved)" : ""}${s.stamp.note ? " — " + s.stamp.note : ""}` : s.stamp.note),
+        checkSaid(x), x.state === "failed" && (free ? "What kept it from being set up is gone now." : x.fix ? x.error.replace(/ Rename or move that (file|folder), then integrate again\./, "") : x.error)].filter(Boolean);
       l.innerHTML = `<b>${esc(x.name)}</b> <span class="tag">${esc(state)}</span>${x.untrusted ? ' <span class="tag" title="its own Claude settings, hooks and tools stay switched off">untrusted</span>' : ""}<br><small class="dim">${esc(x.workDir)}</small>` + lines.map((t) => `<br><small>${esc(t)}</small>`).join("") + (s.check && (s.check.line || s.check.why) ? `<details class="int-own"><summary data-cov-except="only once a folder was added here and checked">Details</summary><small>${esc(s.check.line || s.check.why)}</small></details>` : "");
       const row = document.createElement("div"); row.className = "row";
       const add = (label, run, primary) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (primary) b.className = "primary"; b.onclick = run; row.append(b); return b; };
@@ -2247,8 +2256,9 @@
       else if (x.state === "ready" && x.helper && x.helper.canResume) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add("Continue the helper", () => integAct(`/api/sessions/${x.helper.id}/resume`, {}), !x.done));
       if (x.state === "ready" && !x.setUp && !(x.helper && x.helper.running)) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add(x.helper ? "New helper session" : "Start the set-up helper", () => integAct("/api/integrate/helper", { id: x.id }), !x.helper && !x.done));
       if (x.state === "ready") covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add("Check again", () => integAct("/api/integrate/check", { id: x.id })));
+      if (x.again && !x.fix) nKey(add("Add it again", () => integAgain(x), free), `fix:again:${x.id}`);
       if (!(x.task && x.task.running)) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add("Remove from this list", () => integAct("/api/integrate/forget", { id: x.id })));
-      l.append(row); ul.append(l);
+      const fix = fixSpot("integ", x.workDir, x.fix, false, x.name); if (fix) l.append(fix); l.append(row); ul.append(l);
     }
   }
 
@@ -4513,6 +4523,7 @@
       else if (m.type === "git") setGit(m.git);
       else if (m.type === "backup") setCopy(m.path, m.copy); // D132
       else if (m.type === "gate") setGate(m.path, m.gate); // D134
+      else if (m.type === "integrations") { if ($("integ").open) loadInteg(); }
       else if (m.type === "work") { if (work ? pkey(work.p.path) === pkey(m.path) : projOn && pkey(proj.path) === pkey(m.path)) askWork(); } // D139
       else if (m.type === "penpot") { if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(m.path)) renderMockups(m.mockups); } // D135
       else if (m.type === "parallel") { foreignSessions = m.foreign || []; renderParallel(); }

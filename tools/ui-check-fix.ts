@@ -1,11 +1,11 @@
-// "Fix it" for ./apad uicheck, also alone (`bun tools/ui-check-fix.ts [--git | --choice | --own | --line] [--shots DIR]`, ~90 s; --git, --choice, --own, --line: that part only): the page's one button (`fixPart` in web/app.js)
+// "Fix it" for ./apad uicheck, also alone (`bun tools/ui-check-fix.ts [--git | --choice | --own | --line | --bring] [--shots DIR]`, ~90 s; --git, --choice, --own, --line, --bring: that part only): the page's one button (`fixPart` in web/app.js)
 // against a real server (server/fixes.ts) with the stand-in Claude Code, at 1280, 390 and 360 px, in the place that has it so far, a project's
 // private notes: a press, a second one, "Start again" once the session has stopped, and which of several is opened; then the message of a session
 // that could not be given it, with Copy. That one is staged: it takes a script of one's own as the command on Windows. No network.
 // Then what notes leave out by choice, and a notes folder that APAD leaves alone (`fixChoiceChecks`).
 // Then a project's git (`fixGitChecks`): one press in each place that tells of it, Project settings, the open session's menu, the dialog of the rules
 // Then what belongs to no project (`fixOwnChecks`): a file of Claude Code's own that it cannot read, in Check APAD, on the start page and after a
-// start that failed; and the playbook's page, which leads to its session. Then the outdated line in the user's own instructions (`fixLineChecks`).
+// start that failed; and the playbook's page, which leads to its session. Then the outdated line in the user's own instructions (`fixLineChecks`), and projects that could not be brought in (`fixBringChecks`).
 // files and the page Rules; one button where three lines tell of one problem; a refused step; the line that goes once it is solved.
 import "./help";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -13,14 +13,14 @@ import { join } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
 import { notesFixture } from "./notes-fixture";
 import { turnFile } from "../server/turnmark";
-import { GIT_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, SETTINGS_FIX } from "../server/say";
+import { GIT_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, SETTINGS_FIX, STAMP_FIX } from "../server/say";
 import { pythonArgv } from "../server/os";
 import { NO_AGENTS } from "./suite";
 import { githubStandIn } from "./github-standin";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
 import { measure } from "./ui-check-notes";
-import { closeSmallMenu, connected, EVENTS_INIT, IN_REACH, menuButton, notesPlaced, openMenu, openMenuPage, openProjectSettings, panelAway, pressAct, pressPage, projectKnown, ruleOf, sessionById, smallMenu, smallMenuOpen } from "./ui-panel";
+import { closeSmallMenu, connected, EVENTS_INIT, IN_REACH, menuButton, notesPlaced, openMenu, openMenuPage, openProjectSettings, panelAway, pressAct, pressAddProject, pressPage, projectKnown, ruleOf, sessionById, smallMenu, smallMenuOpen } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify, SIZES = [["desktop", 1280, 800, false], ["phone", 390, 844, true], ["phone360", 360, 780, true]] as const;
@@ -239,7 +239,7 @@ async function stand(o: Part, name: string, kind: string, before: (at: { F: Retu
     const is = async (q: string, want: string, why: string) => { if (await p.waitFor(`(${part(q)})===${J(want)}`, 30000)) return true; bad.push(`${why}: wanted ${want}, there is ${await p.ev(part(q))}`); return false; };
     const press = (q: string, t: string) => p.ev(`(()=>{const e=[...document.querySelectorAll('${q} .fix-part button')].find((x)=>x.checkVisibility()&&x.textContent===${J(t)});if(!e)return 0;e.focus();e.click();return 1})()`);
     const shown = (id: string) => until(async () => (await p.ev(`!document.querySelector('dialog[open]')`)) === true && (await list()).filter((s) => s.viewers > 0).map((s) => s.id).join() === id, 20000);
-    const looks = async (id: string, at: string, name: string) => { for (const [s, w, h, mobile] of SIZES) { await p.viewport(w, h, mobile ? 2 : 1, mobile); await p.waitFor(`innerWidth===${w}`); if (id === "getstarted") await p.waitFor(notesPlaced); if (mobile && id !== "menu") await p.waitFor(panelAway); await p.ev(`document.querySelector(${J(at)})?.scrollIntoView({block:'center'});1`); const m = String(await p.ev(measure(id))).split(" ; ").filter((x) => x && !/^words: (command|git|address)$|^low control (42|26): (Show the \d+ checks that passed|Advanced|For the playbook's maintainers|Show details)$/.test(x) /* there before */).join(" ; "); if (m) bad.push(`${name}, ${s}: ${m}`); await shot(p, `${name}-${s}`); } await p.viewport(1280, 800, 1, false); await p.waitFor(`innerWidth===1280`); };
+    const looks = async (id: string, at: string, name: string) => { for (const [s, w, h, mobile] of SIZES) { await p.viewport(w, h, mobile ? 2 : 1, mobile); await p.waitFor(`innerWidth===${w}`); if (id === "getstarted") await p.waitFor(notesPlaced); if (mobile && id !== "menu") await p.waitFor(panelAway); await p.ev(`document.querySelector(${J(at)})?.scrollIntoView({block:'center'});1`); const m = String(await p.ev(measure(id))).split(" ; ").filter((x) => x && !/^words: (command|git|address)$|^low control (42|26|22): (A folder on this computer|A GitHub link|Show the \d+ checks that passed|Advanced|For the playbook's maintainers|Show details)$/.test(x) /* there before */).join(" ; "); if (m) bad.push(`${name}, ${s}: ${m}`); await shot(p, `${name}-${s}`); } await p.viewport(1280, 800, 1, false); await p.waitFor(`innerWidth===1280`); };
     const close = async () => { try { await p.close(); } catch {} await F.close(); }, post = async (u: string, x: unknown) => (await (await fetch(desk.s.base + u, { method: "POST", headers: head, body: J(x) })).json()) as any;
     return { F, bad, desk, home, stay, p, head, list, ours, says, ended, shut, page, part, is, press, shown, looks, close, post };
   } catch (e) { await F.close(); throw e; }
@@ -329,7 +329,33 @@ export async function fixLineChecks(o: Part) {
   check("The user's own instructions: at 1280, 390 and 360 px nothing is wider than the screen or over another control, every control is named and 44 px high on a phone, contrast 4.5:1, and one button is filled", !bad.length, bad.join("\n").slice(0, 3000));
 }
 
-// run on its own: bun tools/ui-check-fix.ts [--git | --choice | --own | --line] [--shots DIR]
+/** Projects that could not be brought in, as a file stands where the playbook needs a folder: `mine` and `shop` of the user's own, `theirs` from somebody else. The real steps, by APAD's own task */
+export async function fixBringChecks(o: Part) {
+  const { check } = o; if (!pythonArgv()) { check("Bringing in a project: Python 3 is there", false); return; }
+  const { F, bad, desk, p, head, list, ours, says, ended, shut, is, press, shown, looks, close, post } = await stand(o, "fix-bring", STAMP_FIX, (x) => { for (const n of ["mine", "shop", "theirs"]) { const d = x.F.project(x.root, n, null); x.F.put(d, { agent: "my own file\n" }); x.F.G(d, "add", "-A"); x.F.G(d, "commit", "-qm", "a file"); } });
+  const recs = async () => ((await (await fetch(`${desk.s.base}/api/integrations`, { headers: head })).json()) as any).integrations as any[], rec = async (n: string) => (await recs()).find((x) => x.name === n), li = (n: string) => `[...document.querySelectorAll('#integ-list li')].find((x)=>x.querySelector('b').textContent===${J(n)})`, acts = (n: string) => `[...(${li(n)}?.querySelectorAll(':scope > .row button')??[])].map((x)=>x.textContent).join()`;
+  const free = (n: string) => { const d = join(desk.root, n); F.G(d, "mv", "agent", "agent.txt"); return F.G(d, "commit", "-qm", "renamed").code === 0; };
+  try {
+    for (const n of ["theirs", "shop", "mine"]) { await post("/api/integrate", { source: "local", path: join(desk.root, n), untrusted: n === "theirs" }); await until(async () => (await rec(n))?.state === "failed", 60000); }
+    await p.ev(`${shut};${pressAddProject};1`); const FIX = `Fix it*|${CAPTION}`, QUIET = `Fix it|${CAPTION}`, first = await is("#integ-list", `${FIX} // ${QUIET}`, "two of one's own"), once = await p.ev(`[...document.querySelectorAll('#integ-list .fix-said > span')].filter((x)=>x.checkVisibility()).length`), whose = await p.ev(`JSON.stringify([!!${li("theirs")}.querySelector('.fix-part'),${acts("theirs")},${acts("mine")},${li("mine")}.textContent.split('"agent" is a file').length===2&&!/Rename or move/.test(${li("mine")}.textContent)&&/Rename or move that file/.test(${li("theirs")}.textContent),[...document.querySelectorAll('#integ-list .fix-part button')].map((x)=>x.getAttribute('aria-label')).join('|')])`); await looks("integ", "#integ-list .fix-part", "add-project-name-taken");
+    const top = String(await p.ev(`document.querySelector('#integ-list li b').textContent`)), other = top === "mine" ? "shop" : "mine", WHO = JSON.parse(String(whose)); await press("#integ-list", "Fix it"); await until(async () => (await ours()).length === 1, 30000); const a = (await ours())[0], up = !!a && await shown(a.id);
+    says(a.id, "work"); await p.ev(`${pressAddProject};1`); const works = await is("#integ-list", `Open the session*|${OPEN} // ${QUIET}`, "at work"); const cap = await p.ev(`[...document.querySelectorAll('#integ-list .fix-said > span')].filter((x)=>x.checkVisibility()).length`);
+    check("Bringing in a project: names that keep it from being set up have the button at the project's entry, only where it is the user's own; the press opens one session in that project", first && !WHO[0] && WHO[1] === "Add it again,Remove from this list" && WHO[2] === "Remove from this list" && WHO[3] && /^Fix it: the names that keep the project from being set up, (mine|shop)\|Fix it: /.test(WHO[4]) && up && a.path === join(desk.root, top) && works, J({ first, once, WHO, top, up, at: a?.path, works, cap, bad }));
+    // ---- solved: the entry says so and offers the next step ----
+    await p.ev(`document.querySelector('#integ-list .fix-part button').focus();1`); const moved = free(top); ended(a.id); const next = await p.waitFor(`(${acts(top)})==='Add it again,Remove from this list'&&!${li(top)}.querySelector('.fix-part')&&/What kept it from being set up is gone now\\./.test(${li(top)}.textContent)&&document.getElementById('integ').contains(document.activeElement)&&document.activeElement.tagName==='BUTTON'`, 40000), left = await is("#integ-list", QUIET, "the other one is left"); await looks("integ", "#integ-list li", "add-project-name-free");
+    // the other one, solved by the time of the press
+    const moved2 = free(other), n = (await list()).length; await press("#integ-list", "Fix it"); const calm = await p.waitFor(`${li(other)}.querySelector('.fix-part')?.innerText.trim()===${J(SOLVED)}&&(${acts(other)}).startsWith('Add it again')`, 30000) && (await list()).length === n;
+    // an older answer never replaces a newer one
+    await p.ev(`(()=>{const f=window.fetch;let k=0;window.fetch=async(u,q)=>{if(String(u)!=='/api/integrations')return f(u,q);if(++k===1){await new Promise((go)=>{window.__late=go});return new Response('{"integrations":[]}',{status:200})}return f(u,q)};window.__own=f;window.__events.onmessage({data:'{"type":"integrations"}'});window.__events.onmessage({data:'{"type":"integrations"}'});return 1})()`); await until(async () => !!(await p.ev(`!!window.__late`))); await Bun.sleep(1500); await p.ev(`window.__late();1`); await Bun.sleep(300); const newest = await p.ev(`document.querySelectorAll('#integ-list li').length===3`); await p.ev(`window.fetch=window.__own;1`);
+    await p.ev(`[...${li(top)}.querySelectorAll('button')].find((x)=>x.textContent==='Add it again').click();1`); const went = await until(async () => { const x = (await recs()).filter((r) => r.name === top); return x.length === 1 && x[0].state === "ready" && x[0].steps.stamp?.ok; }, 60000), closed = await p.ev(`!document.getElementById('integ').open`);
+    const was = (await rec("theirs")).id; await p.ev(`${pressAddProject};1`); await p.waitFor(`!!${li("theirs")}`); await p.ev(`[...${li("theirs")}.querySelectorAll('button')].find((x)=>x.textContent==='Add it again').click();1`); const theirs = await until(async () => { const x = (await recs()).filter((r) => r.name === "theirs"); return x.length === 1 && x[0].state === "failed" && x[0].untrusted === true && x[0].id !== was; }, 60000);
+    check("Bringing in a project: once the names are free, the entry says so at the end of the turn, with Add it again in place of the button and the focus in the dialog; solved by the time of the press, nothing starts; Add it again sets the project up and its old entry goes; one from somebody else stays that; an older answer changes nothing", moved && next && left && moved2 && calm && newest === true && went && closed === true && theirs, J({ moved, next, left, moved2, calm, newest, went, closed, theirs, recs: (await recs()).map((x) => [x.name, x.state, x.error, x.untrusted]), text: await p.ev(`document.getElementById('integ-list').innerText`), bad }));
+  } catch (e) { check("Bringing in a project: ran to the end", false, `${(e as Error).stack ?? e}\n${bad.join("\n")}`); }
+  finally { await close(); }
+  check("Bringing in a project: at 1280, 390 and 360 px nothing is wider than the screen or over another control, every control is named and 44 px high on a phone, contrast 4.5:1, and one button is filled", !bad.length, bad.join("\n").slice(0, 3000));
+}
+
+// run on its own: bun tools/ui-check-fix.ts [--git | --choice | --own | --line | --bring] [--shots DIR]
 if (import.meta.main) {
   const { launchBrowser } = await import("./ui-shot"), { quietNetSelf } = await import("../server/os"); await quietNetSelf();
   const { mkdtempSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
@@ -337,7 +363,7 @@ if (import.meta.main) {
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uifix-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null, b = await launchBrowser(join(tmp, "browser")); let bad = 0;
   try {
     const o = { b, tmp, check: (n: string, ok: boolean, d?: string) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p: Page, n: string) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } };
-    const only = ["--git", "--choice", "--own", "--line"].find((x) => process.argv.includes(x)); if (!only) await fixPageChecks(o); if (!only || only === "--choice") await fixChoiceChecks(o); if (!only || only === "--git") await fixGitChecks(o); if (!only || only === "--own") await fixOwnChecks(o); if (!only || only === "--line") await fixLineChecks(o);
+    const only = ["--git", "--choice", "--own", "--line", "--bring"].find((x) => process.argv.includes(x)); if (!only) await fixPageChecks(o); if (!only || only === "--choice") await fixChoiceChecks(o); if (!only || only === "--git") await fixGitChecks(o); if (!only || only === "--own") await fixOwnChecks(o); if (!only || only === "--line") await fixLineChecks(o); if (!only || only === "--bring") await fixBringChecks(o);
   } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
   process.exit(bad ? 1 : 0);
 }
