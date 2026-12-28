@@ -2295,7 +2295,7 @@
       else if (x.state === "ready" && x.helper && x.helper.canResume) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add("Continue the helper", () => integAct(`/api/sessions/${x.helper.id}/resume`, {}), !x.done));
       if (x.state === "ready" && !x.setUp && !(x.helper && x.helper.running)) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add(x.helper ? "New helper session" : "Start the set-up helper", () => integAct("/api/integrate/helper", { id: x.id }), !x.helper && !x.done));
       if (x.state === "ready") covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add("Check again", () => integAct("/api/integrate/check", { id: x.id })));
-      if (x.again && !x.fix) nKey(add("Add it again", () => integAgain(x), free), `fix:again:${x.id}`);
+      if (x.again && !x.fix) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", nKey(add("Add it again", () => integAgain(x), free), `fix:again:${x.id}`));
       if (!(x.task && x.task.running)) covExcept("only for a project brought in by the set-up helper (a record of a real helper run)", add("Remove from this list", () => integAct("/api/integrate/forget", { id: x.id })));
       if (fixed) l.append(fixed); l.append(row); ul.append(l);
     }
@@ -2448,7 +2448,7 @@
       t.innerHTML = `<span class="rd-chip rd-${k.cls}">Rules files: ${chipOf(e)}.</span>${c === "choice" || c === "undone" ? "" : ` ${esc(rulesWhy(e).replace(/^./, (x) => x.toUpperCase()))}`}`;
       if (c === "choice" || c === "off" || c === "undone") row.append(btn("lr-go", ROW_DO[c], "Shows what would change, and asks what needs your choice", () => openRules(p.path)));
       if (c === "unsaved") row.append(btn("lr-go", `${saveLabel(e)}…`, "Shows what it saves first, and asks once", () => openRules(p.path)));
-      const a = rulesAction(e); if (a) row.append(btn("lr-go", a.label, a.title, a.run));
+      const a = rulesAction(e); if (a) row.append(covExcept("only where the rules files could not be checked and no session can solve it (its folder is gone)", btn("lr-go", a.label, a.title, a.run)));
       if (c !== "updating") row.append(check("Check again"));
     }
     el.append(t);
@@ -2592,7 +2592,7 @@
     // a failure: its cause and what to do, the one action that fits, and Check again (the only thing that tries again)
     if (c === "error") {
       rulesButtons({ close: "Close", check: "Check again" }); const a = rulesAction(e); if (!e.fix) rulesOneFail(e.sentence || "APAD could not check this project's rules files.", "", null, a);
-      else if (a) body.append(nEl("div", "row", btn("", a.label, a.title, a.run))); return; }
+      else if (a) body.append(nEl("div", "row", covExcept("only where the rules files could not be checked and no session can solve it (its folder is gone)", btn("", a.label, a.title, a.run)))); return; }
     const G = r.groups || { change: [], kept: [], choice: [] };
     const choices = G.choice.filter((i) => i.action === "choice" && !i.dirty);
     if (G.change.length) {
@@ -2997,7 +2997,7 @@
   function pbSay(text, action) {
     const m = $("pbm-msg"); m.replaceChildren(); m.hidden = !text; if (!text) return;
     m.append(document.createTextNode(text));
-    if (action) m.append(" ", btn("banner-act quiet", action.label, action.label, action.run));
+    if (action) m.append(" ", covExcept("only after a step of the playbook was refused for a reason that has a button of its own", btn("banner-act quiet", action.label, action.label, action.run)));
     m.scrollIntoView({ block: "nearest" });
     if (!$("menu").open) banner(text, action); // started elsewhere (no page on screen): the page's own banner
   }
@@ -3680,7 +3680,7 @@
    *  kind: `fix` of the state · name: the project's, spoken with each button · says: what a press does, a line or several (`fixSays`) · blocked: a block, which says itself how the session stands · beside: more buttons, in a row of their own below what the press does · title: what the block is called, for the words above its new session · left: what is still so once a session has ended · ui: { busy, err, calm } of the place, as nUi · redraw(focus): draws the place anew ·
    *  k: its name for the focus · choice: the words of the first button where nothing is wrong and a press only asks what the user wants; it is a quiet one · refused(error, button): after the place has loaded its state anew, what to say of it beside the button, { text, calm }, or, with the button gone, where to go, { focus } */
   function fixPart({ kind, project, name, says, left, ui, redraw, refused, k = `fix:${project}`, choice = "", blocked = false, beside = [], title = "" }) {
-    const is = sessionOf(project, kind), show = fixShow, way = ui.err && ui.err.k === k && ui.err.check ? nBtn("Open Check APAD", { k: `${k}:check`, main: true }, toHealth) : null; // nothing starts before what it shows is put right: that button leads
+    const is = sessionOf(project, kind), show = fixShow, way = ui.err && ui.err.k === k && ui.err.check ? covExcept("only after a press while no session can start on this computer", nBtn("Open Check APAD", { k: `${k}:check`, main: true }, toHealth)) : null; // nothing starts before what it shows is put right: that button leads
     const press = (text, at, o, again) => nBtn(text, { k: at, ui, post: true, wait: "One moment…", label: `${text}: ${name}`, ...o }, async () => {
       ui.busy = at; ui.err = ui.calm = null; redraw(); let r = null, bad = null, why = null;
       try { fit.fit(); r = await api("/api/fix", { method: "POST", body: JSON.stringify({ kind, project, cols: term.cols, rows: term.rows, ...(again && { again }) }) }); } catch (e) { bad = e; }
@@ -4176,9 +4176,9 @@
         + (facts ? `<dl class="rep-facts${d.private ? " private" : ""}">${rows.map(([k, v], i) => { const b = oldRows && plain(oldRows[i][1]) !== plain(v) ? plain(oldRows[i][1]) : ""; return `<dt>${k}</dt><dd${b ? ` class="rep-other"` : ""}>${v}${b ? `<small>Before: ${esc(b)}</small>` : ""}</dd>`; }).join("")}</dl>` : barred || was || !to ? "" : `<p class="rep-pv-to">${esc(to)}</p>`)
         + ((sendable || self) && off ? `<p class="rep-pv-only">Only this one is ${verb}. Problem reports stay off.</p>` : "") + (how ? `<p class="rep-pv-how">${esc(how)}</p>` : "")
         + (sent && sent.body ? text({ title: sent.title, body: sent.body, ...(sent.what === "comment" ? { show: "comment", comment: { n: sent.n || 0 } } : {}) }, sent.what === "private" ? "What was sent" : "What was posted", "Word for word as APAD sent it; on GitHub it may have been changed since.")
-          : already || ex || nothing ? "" : barred && !self ? `<details class="rep-pv-fold"${p.fold ? " open" : ""}><summary>Show the text</summary>${text(d, "What the report holds")}</details>` : text(d, facts ? `What is ${verb}` : "What the report holds", facts ? `This is the complete message, in plain words. Nothing else is ${verb}.` : ""));
+          : already || ex || nothing ? "" : barred && !self ? `<details class="rep-pv-fold"${p.fold ? " open" : ""}><summary data-cov-except="only for a report that cannot be posted from this device, or not now">Show the text</summary>${text(d, "What the report holds")}</details>` : text(d, facts ? `What is ${verb}` : "What the report holds", facts ? `This is the complete message, in plain words. Nothing else is ${verb}.` : ""));
     }
-    const over = !!p.over && !ex; if (over) h += `<div class="row"><button type="button" class="rep-pv-ok"${busy}>OK</button></div>`; // nothing is to be done: read, and away
+    const over = !!p.over && !ex; if (over) h += `<div class="row"><button type="button" class="rep-pv-ok" data-cov-except="only when nothing is left to do for an opened report (sent or solved meanwhile)"${busy}>OK</button></div>`; // nothing is to be done: read, and away
     if (!top) h += says("");
     // the one that leads, in a row of its own
     const byHand = p.byHand ? "Open GitHub to send it privately" : "Copy the text and open GitHub"; // GitHub's private form cannot be filled in from here
