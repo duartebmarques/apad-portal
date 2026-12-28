@@ -5,6 +5,7 @@
 import { BOARD_FIX, CHECKS_FIX, fixBoard, fixChecks, fixFolder, fixGit, fixHistory, fixNotes, fixNotesOut, fixRulesFile, fixTest, fixTwo, GIT_FIX, HISTORY_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, RULES_FIX, SETTINGS_FIX, STAMP_FIX, TEST_FIX, TWO_FIX, fixSettings, fixStamp, type BoardFacts, type ChecksFacts, type FolderFacts, type GitFacts, type HistoryFacts, type NotesOutFacts, type Others, type RulesFacts, type SettingsFacts, type StampFacts, type TestFacts, type TwoFacts } from "./say";
 import type { NotesPortal } from "./notes-portal";
 import type { Session, SessionManager } from "./sessions";
+import type { Masked } from "./masked";
 import { samePath } from "./paths";
 
 export interface Place { path: string; name: string }
@@ -19,12 +20,16 @@ export interface Kind<F = any> {
   look(p: Place): Promise<F | null>;
   /** the first message (server/say.ts, at most SAY_MAX); `o`: the other sessions APAD knows of in this folder */
   say(f: F, o: Others): string;
-  /** Claude Code itself asks before each step, whatever the user's mode is: for what rewrites or could show what cannot be had back */
-  asks?: boolean;
+  /** Claude Code itself asks before each step, whatever the user's mode is: for what rewrites or could show what cannot be had back. The words say why, for the page to show before the press */
+  asks?: string;
   /** in no project: its session runs in APAD's work folder, as a special one of its own (mode `fix`), with these options of Claude Code */
   options?: string[];
   /** no session can solve it: APAD does it by itself and tells what; null = a session can, "" = nothing left */
   own?(f: F): Promise<string | null>;
+  /** right before its session starts, nothing awaited: what the session needs beside the facts, which may get more */
+  prepare?(p: Place, f: F): { facts: F; masked?: Masked; /** none could start */ undo?: () => void };
+  /** no session of the kind is left there: what `prepare` made goes */
+  over?(p: Place): void;
   /** a session was started with these facts */
   told?(p: Place, f: F): void;
   /** its session ended a turn (`turn`) or itself: look anew and give the page the state */
@@ -32,12 +37,13 @@ export interface Kind<F = any> {
 }
 /** Where a kind gets its facts, and who looks anew after its session. */
 interface Source<F> { look: (path: string) => Promise<F | null>; after: (path: string) => void }
-export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved" | "leftOut" | "folder" | "lookAgain">; /** a project of the user's list */ project: (at: string) => Place | null; git: Source<GitFacts>; test: Source<TestFacts>; history: Source<HistoryFacts>; board: Source<BoardFacts>; two: Source<TwoFacts>; rules: Source<RulesFacts>; checks: Source<ChecksFacts>; stamp: Source<StampFacts>; claude: { work: () => string; look: () => Promise<SettingsFacts | null>; own: () => Promise<string | null>; after: () => void } }
+export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved" | "leftOut" | "folder" | "lookAgain">; /** a project of the user's list */ project: (at: string) => Place | null; git: Source<GitFacts>; test: Source<TestFacts>; history: Source<Omit<HistoryFacts, "place">> & { place: (path: string) => string; over: (path: string) => void }; board: Source<BoardFacts>; two: Source<TwoFacts>; rules: Source<RulesFacts>; checks: Source<ChecksFacts>; stamp: Source<StampFacts>; claude: { work: () => string; look: () => Promise<SettingsFacts | null>; own: () => Promise<string | null>; after: () => void; twin: (file: string) => Masked & { state: string }; untwin: (m: Masked) => void } }
 /** Without it a session runs in the mode the user has, which can be one that asks nothing. */
 const ASKS = ["--permission-mode", "default"];
 type NotesFacts = NonNullable<Awaited<ReturnType<NotesPortal["problems"]>>>;
+const OFTEN = "Claude Code will ask you often in that session, before each command,";
 /** A problem of a project. Nothing left: whoever still shows it looks anew too. */
-const ofProject = <F>(d: Parts, id: string, label: string, of: Source<F>, say: Kind<F>["say"], asks?: boolean): Kind<F> => ({ id, label, say, asks, place: (at) => (at === null ? null : d.project(at)),
+const ofProject = <F>(d: Parts, id: string, label: string, of: Source<F>, say: Kind<F>["say"], more: Partial<Kind<F>> = {}): Kind<F> => ({ id, label, say, ...more, place: (at) => (at === null ? null : d.project(at)),
   look: async (p) => { const f = await of.look(p.path); if (!f) of.after(p.path); return f; }, after: (p) => of.after(p.path) });
 export const kinds = (d: Parts): Kind[] => [
   { id: NOTES_FIX, label: "Fix private notes", place: (at) => (at === null ? null : d.notes.home(at)), look: (p) => d.notes.problems(p), say: (f) => fixNotes(f.wrong), told: (p, f) => d.notes.mending(p.path, f), after: (p, turn) => d.notes.solved(p.path, turn) } satisfies Kind<NotesFacts>,
@@ -45,14 +51,16 @@ export const kinds = (d: Parts): Kind[] => [
   { id: NOTES_FOLDER, label: "Fix the notes folder", place: (at) => (at === null ? null : d.notes.home(at)), look: (p) => d.notes.folder(p), say: fixFolder, after: (p) => d.notes.lookAgain(p.path) } satisfies Kind<FolderFacts>,
   ofProject(d, GIT_FIX, "Fix the project's history", d.git, fixGit),
   ofProject(d, TEST_FIX, "Fix the self-test", d.test, fixTest),
-  ofProject(d, HISTORY_FIX, "Fix the private copy", d.history, fixHistory, true),
+  ofProject<HistoryFacts>(d, HISTORY_FIX, "Fix the private copy", d.history as Source<HistoryFacts>, fixHistory, { asks: `${OFTEN} because it changes the project's whole history, which cannot be undone without the safety copy.`,
+    prepare: (p, f) => ({ facts: { ...f, place: d.history.place(p.path) }, undo: () => d.history.over(p.path) }), over: (p) => d.history.over(p.path) }),
   ofProject(d, BOARD_FIX, "Fix the Work page", d.board, fixBoard),
   ofProject(d, TWO_FIX, "Join what two devices changed", d.two, fixTwo),
   ofProject(d, RULES_FIX, "Fix the project's rules files", d.rules, fixRulesFile),
   ofProject(d, CHECKS_FIX, "Fix the safety checks", d.checks, fixChecks),
   ofProject(d, STAMP_FIX, "Make room for the playbook", d.stamp, fixStamp),
   // without the user's own settings Claude Code does not stop at its question about them; and it asks before each step, as their file can hold keys
-  { id: SETTINGS_FIX, label: "Fix Claude Code's settings", place: (at) => (at === null ? { path: d.claude.work(), name: "Fix Claude Code's settings" } : null), look: async () => { const f = await d.claude.look(); if (!f) d.claude.after(); return f; }, say: fixSettings, asks: true,
+  { id: SETTINGS_FIX, label: "Fix Claude Code's settings", place: (at) => (at === null ? { path: d.claude.work(), name: "Fix Claude Code's settings" } : null), look: async () => { const f = await d.claude.look(); if (!f) d.claude.after(); return f; }, say: fixSettings, asks: `${OFTEN} because the settings file can hold passwords and keys.`,
+    prepare: (_p, f) => { if (f.what !== "json") return { facts: f }; const { state, ...masked } = d.claude.twin(f.file); return { facts: { ...f, twin: { folder: masked.folder, state } }, masked, undo: () => d.claude.untwin(masked) }; },
     options: ["--setting-sources", "project,local"], own: () => d.claude.own(), after: () => d.claude.after() } satisfies Kind<SettingsFacts>,
 ];
 
@@ -89,10 +97,14 @@ export class Fixes {
     const did = await k.own?.(f) ?? null; if (did !== null) { k.after?.(p, false); return did ? { status: 200, body: { done: did } } : solved; }
     // nothing is awaited from here to the start: two pages that press at once get one session
     const there = this.shown(k.id, p.path, b.again); if (there) return { status: 200, body: { session: there.info(), created: false } };
-    const say = this.message(k, f, this.d.sessions.others(p.path)), extra = k.asks ? ASKS : [];
-    const s = k.options ? this.d.sessions.special("fix", p.path, k.label, [say, "@SETTINGS", "--session-id", "@SESSION_ID", ...k.options, ...extra], b.cols, b.rows, k.id)[0] : this.d.sessions.create({ path: p.path, name: p.name, cols: b.cols, rows: b.rows, mode: "new", label: k.label, say, extra, workTask: k.id });
-    k.told?.(p, f); return { status: 201, body: { session: s.info(), created: true } };
+    const extra = k.asks ? ASKS : [], made = k.prepare?.(p, f), told = made?.facts ?? f; let s: Session;
+    try { const say = this.message(k, told, this.d.sessions.others(p.path));
+      s = k.options ? this.d.sessions.special("fix", p.path, k.label, [say, "@SETTINGS", "--session-id", "@SESSION_ID", ...k.options, ...extra], b.cols, b.rows, k.id, made?.masked)[0] : this.d.sessions.create({ path: p.path, name: p.name, cols: b.cols, rows: b.rows, mode: "new", label: k.label, say, extra, workTask: k.id });
+    } catch (e) { if (made?.masked || !this.at(k.id, p.path)) made?.undo?.(); throw e; }
+    k.told?.(p, told); return { status: 201, body: { session: s.info(), created: true } };
   }
   /** A session ended a turn (`turn`), or itself. */
-  ended(s: Session, turn: boolean) { this.byId.get(s.meta.workTask ?? "")?.after?.({ path: s.meta.path, name: s.meta.name ?? "" }, turn); }
+  ended(s: Session, turn: boolean) { const k = this.byId.get(s.meta.workTask ?? ""), p = { path: s.meta.path, name: s.meta.name ?? "" }; if (k && !turn && !this.at(k.id, p.path)) k.over?.(p); k?.after?.(p, turn); }
+  /** Which kinds have Claude Code ask before each command, and why: the page says it before the press. */
+  asks(): Record<string, string> { return Object.fromEntries(this.d.kinds.flatMap((k) => (k.asks ? [[k.id, k.asks]] : []))); }
 }

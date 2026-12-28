@@ -22,13 +22,15 @@ import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
 import { GitHubAccount } from "./ghaccount";
 import { living, machineSessions, projectOf, repoKey, sessionsAlive, type Foreign } from "./parallel";
 import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
-import { UsageStore } from "./usage";
+import { bunCommand, UsageStore } from "./usage";
 import { NotesPortal, type Listed } from "./notes-portal";
 import { Artifacts, COMMIT_RE, FOLDER_RE, LATEST, ViewKeys } from "./artifacts";
 import { NativeRunner } from "./usage-native";
 import * as integration from "./integration";
 import { endPortFilter } from "./portfilter";
 import { claudeJsonPath, endProbes, probeClaude, type Probe } from "./claude";
+import { Twins, type Masked } from "./masked";
+import { SafeCopies } from "./safecopy";
 import { byApad, claudeTrouble, parseClaude, setAside, troubleFix, troubleText } from "./claudefiles";
 import { addUserBin, askWindow, bornMark, dirKey, fileEnd, killTree, LOG_KEPT, machineId, openUrl, OS_NAME, protect, pythonArgv, run, runningWindow, spawnDetached, stillRuns, trimLog, WIN } from "./os";
 import { pythonAutoMarker } from "./python";
@@ -498,17 +500,21 @@ async function stampFacts(path: string) {
   const recs = pih.listRecs(STATE).filter((r) => samePath(r.workDir, path) || samePath(r.dir, path)); if (recs.some((r) => r.untrusted)) throw Object.assign(new Error("This project comes from someone else, so APAD opens no session in it for this. Rename or move the file or folder yourself, then add the project once more."), { status: 409 });
   if (recs[0]?.state !== "failed" || !recs[0].steps.stamp?.wrongKind) return null; const wrong = await stampBlocked(PLAYBOOK, path); return wrong.length ? { wrong } : null;
 }
+/** The masked twins of its settings file, and the folders for safety copies; what an earlier server left of either goes. */
+const twins = new Twins(join(STATE, "masked"), (id) => bunCommand(join(APAD_DIR, "server", "masked.ts"), [id])), safeCopies = new SafeCopies(() => projects.realRoots());
+if (!SAFE) { twins.sweep(); safeCopies.sweep(); }
+sessions.maskAgain = (m) => twins.again(m);
 /** Claude Code's own files as they are now, and who can put them right: a session, or only APAD (server/claudefiles.ts). */
 const claudeWrong = () => claudeTrouble(claudeDir(cfg), claudeJsonPath(cfg));
 const claudeKind = { work: () => ensureWork(sessions.work), look: async () => { const t = claudeWrong(); return t && { file: t.file, what: t.what, system: OS_NAME }; },
-  own: async () => { const t = claudeWrong(); return !t ? "" : byApad(t, sessions.caps, sessions.rejectsFlags) ? setAside(claudeWrong) : null; }, after: () => void (async () => { await probing; await reprobe(); })() }; // one that runs already may have looked before
+  own: async () => { const t = claudeWrong(); return !t ? "" : byApad(t, sessions.caps, sessions.rejectsFlags) ? setAside(claudeWrong) : null; }, after: () => void (async () => { await probing; await reprobe(); })(), twin: (file: string) => twins.make(file), untwin: (m: Masked) => twins.drop(m) }; // one that runs already may have looked before
 const fixes = new Fixes({ kinds: kinds({ notes, claude: claudeKind, project: (at) => projects.resolve(at),
   git: { look: (path) => gitFacts(path, { check: (p) => gitc.check(p, { fetch: cfg.gitCheck, anew: true }), changes: (p) => gitc.changes(p), rules: (p) => pu.entry(p), rulesNow, undoHeld: (p) => pu.undoHeld(p), copy: (p) => backups.view(p) }), after: gitAgain },
   test: { look: testFacts, after: (path) => { gateAgain(path); broadcast({ type: "projects" }); } },
   checks: { look: checksFacts, after: gateAgain },
   stamp: { look: stampFacts, after: () => broadcast({ type: "integrations" }) },
   rules: { look: rulesFacts, after: (path) => void rulesNow(path).catch((e) => console.error("apad: rules files:", (e as Error).message)) },
-  history: { look: (path) => backups.inTheWay(path), after: copyAgain },
+  history: { look: (path) => backups.inTheWay(path), after: copyAgain, place: (path) => safeCopies.prepare(path), over: (path) => safeCopies.over(path) },
   board: { look: boardFacts, after: (path) => broadcast({ type: "work", path }) },
   two: { look: async (path) => changedTwice(path), after: (path) => broadcast({ type: "work", path }) } }), sessions, safe: SAFE, hide: (t) => redact(t, logSecrets()), ready: freshRules });
 // D138: one yes for the four parts; each answer stands where its part keeps it
@@ -598,7 +604,7 @@ setInterval(() => { if (!reporter.outboxEmpty()) void reporter.tick({ outbox: tr
 // and by one slow timer for all sessions as the fallback (nothing to do while no session has a folder)
 const faultSeen = new Set<string>();
 function collectFaults(id: string) { if (collectFaultDir(join(usage.dir, `${id}.faults`), (rec) => noteFault(rec, id), () => faults.dropped(), faultSeen)) kickReports(); }
-sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); if (s.meta.exitCode === 0) void account.look(savedGithub(), true); void account.ready(); broadcast({ type: "config", info: configInfo() }); signInCounts(); } notes.sessionEnded(s.id); fixes.ended(s, false); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
+sessions.onEnded = (s) => { if (s.meta.taskId === "gh-login") { forgetSignIn(); if (s.meta.exitCode === 0) void account.look(savedGithub(), true); void account.ready(); broadcast({ type: "config", info: configInfo() }); signInCounts(); } notes.sessionEnded(s.id); if (s.meta.masked && ![...sessions.sessions.values()].some((x) => x.running && x.meta.masked?.id === s.meta.masked!.id)) twins.drop(s.meta.masked); fixes.ended(s, false); collectFaults(s.id); sessions.faultDirs.delete(s.id); };
 setInterval(() => { for (const id of sessions.faultDirs) collectFaults(id); }, Number(process.env.APAD_FAULT_POLL_MS) || 10_000).unref?.();
 // S10 (G8): at most 10 portal errors a minute are taken
 const clientFaults: number[] = [];
@@ -681,7 +687,7 @@ function configInfo() {
   const mig = migrationInfo();
   return { startedAt: SERVER_STARTED, pageCode: PAGE_CODE, devFolder: DEV, migration: mig?.lines.length ? mig.lines : null, safe: SAFE, address: `${cfg.bind}:${(() => { try { return server.port; } catch { return cfg.port; } })()}`, restartFailed, config: cfg.source ? shortPath(cfg.source) : "defaults", warnings: [...(movedTo ? [`The APAD folder was moved or renamed while APAD was running${movedTo !== "?" ? ` (it is now ${movedTo})` : ""}. APAD keeps its current settings until you use APAD menu → Restart.`] : []), ...(mig?.legacy ? [LEGACY_NOTE] : []), ...(DEV && hasSecrets() ? [DEV_SECRETS_NOTE] : []), ...cfg.warnings.filter((w) => !(claudeProbe && claudeProbe.state !== "missing" && /: command `[^`]*` not found/.test(w)))] /* E2E-11: no stale "not found" once it is found */, stateWarnings: sessions.stateWarnings(), configErrors: configState.errors,
     restartNeeded: configState.restart, firstLaunch: !cfg.source && !existsSync(SKIP_FILE), rcNotice: cfg.remoteControl && !existsSync(RC_SEEN), gitCheck: cfg.gitCheck, parallelCheck: cfg.parallelCheck, doneSound: cfg.doneSound, projectBackup: cfg.projectBackup === true, safety: SAFE ? null : safety.view(), notesRecord: notes.untold(), notesMemory: sessions.memoryKnown && notes.memoryAsks(), notesMemoryOut: notes.memoryOut(), ghCli: !!Bun.which("gh"), githubSaved: !!githubToken(), githubNote: account.note(), githubWaits: account.waits(), newProjectsRoots: cfg.newProjectsRoots,
-    playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), claude: claudeSummary(), update: updateNote(), releases };
+    playbook: existsSync(join(PLAYBOOK, "bin", "new-project")), fixAsks: fixes.asks(), claude: claudeSummary(), update: updateNote(), releases };
 }
 /** QG-04 / QG-17: the Settings helper and the Playbook sync run only WITH their safeguards (instructions file +
  *  allowed/denied tools). Without them, or without a working Claude Code, they do not start: a plain reason

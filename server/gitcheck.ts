@@ -68,7 +68,7 @@ export interface Changes { conflicts: string[]; changed: string[]; staged: numbe
 
 /** The plain sentence and the chip's few characters for a state. */
 export function words(s: GitState): { text: string; short: string } {
-  const up = s.upstream ?? "its server", rem = up.split("/")[0], dirty = s.dirty ? ` ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet.` : "";
+  const up = s.upstream ?? "its server", rem = up.split("/")[0], dirty = s.dirty ? ` ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet (new files are not counted).` : "";
   // R10-04, R10-07: when the server could not be asked, that comes first, in plain words, and what follows is
   // what was known before (never "checked just now")
   const why = !s.reach ? "" : s.reach.kind === "auth" ? `APAD could not ask ${rem} just now: it needs a sign-in that APAD never asks for in the background (for GitHub: APAD menu → Sign-in & secrets → GitHub token).`
@@ -217,7 +217,7 @@ export class GitChecker {
   async fastForward(path: string): Promise<string | null> {
     const s = await this.check(path);
     if (s.state !== "behind") return s.state === "up-to-date" ? "It is already up to date." : `Not offered: ${s.text}`;
-    if (!s.canUpdate) return `Not done: ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet, and APAD never risks them. It can be done once they are committed or set aside.`;
+    if (!s.canUpdate) return `Not done: ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes not committed yet (new files are not counted), and APAD never risks them. It can be done once they are committed or set aside.`;
     const env = checkEnv(); // a fast-forward is local: no token
     const guard = await repoGuard(path, env, this.git, undefined, "outside"), inSync = await this.subs(path, env, " ");
     const m = await run(inFolder(this.git, guard, path, ["merge", "--ff-only", "--quiet", "@{u}"]), path, env, 60_000);

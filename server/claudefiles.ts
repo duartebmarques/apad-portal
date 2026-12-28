@@ -5,6 +5,7 @@
 import { chmodSync, existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { APAD_DIR } from "./config";
+import { MAX } from "./masked";
 import { renameRetry, WIN } from "./os";
 import { inside, real } from "./paths";
 import { SETTINGS_FIX } from "./say";
@@ -24,9 +25,10 @@ export function claudeTrouble(dir: string, home: string): Trouble | null {
   const h = wrong(home), file = join(dir, "settings.json"), s = h === "json" ? null : wrong(file); // a `.claude.json` whose rights keep APAD out is not judged: Claude Code may read it
   return h === "json" ? { which: "home", file: home, what: h } : s ? { which: "settings", file, what: s } : null;
 }
+const large = (f: string) => { try { return statSync(f).size > MAX; } catch { return false; } };
 /** No session can put it right: it would not start, not start without this file, or may not touch it as it lies among APAD's own private files. */
 export const byApad = (t: Trouble, caps: { settingSources?: boolean; disallowedTools?: boolean }, rejects: boolean) =>
-  t.which === "home" || rejects || caps.settingSources === false || caps.disallowedTools === false || ["PERSONAL", "state"].some((d) => { const p = join(APAD_DIR, d); return inside(real(dirname(t.file)) ?? t.file, real(p) ?? p); });
+  t.which === "home" || (t.what === "json" && large(t.file)) || rejects || caps.settingSources === false || caps.disallowedTools === false || ["PERSONAL", "state"].some((d) => { const p = join(APAD_DIR, d); return inside(real(dirname(t.file)) ?? t.file, real(p) ?? p); });
 export const troubleText = (t: Trouble) => (t.which === "home" ? "Claude Code's own record file (.claude.json) is not valid JSON, so no session can start."
   : `Claude Code's own settings file ${t.what === "json" ? "is not valid JSON" : "cannot be read"}, so Claude Code uses nothing of it, your status line included, and asks about it at every start.`);
 /** What a page needs of it. `own`: a press opens no session, APAD sets the file aside. */
@@ -39,5 +41,5 @@ export async function setAside(look: () => Trouble | null): Promise<string> {
   for (let n = 1; !to || existsSync(to); n++) to = `${now.file}.apad-aside-${at}${n > 1 ? `-${n}` : ""}`;
   try { renameRetry(now.file, to); } catch (e) { throw Object.assign(new Error(`APAD could not set the file ${now.file} aside (${(e as any)?.code ?? "unknown reason"}). Nothing was changed.`), { status: 409 }); }
   if (!WIN) try { if (statSync(to).isFile()) chmodSync(to, 0o600); } catch {} // it can hold keys
-  return `APAD set the file aside: it is ${basename(to)} in ${dirname(to)} now, with everything in it. ${now.which === "home" ? "Claude Code makes a new one and asks its first questions again." : "Claude Code starts without your settings from it until you put them into a new one."}`;
+  return `APAD set the file aside: it is ${basename(to)} in ${dirname(to)} now, with everything in it. ${now.which === "home" ? "Claude Code makes a new one and asks its first questions again. The old one also held which folders you trust and your MCP servers (connections to other programs); once its fault is mended, it can be put back in the place of the new one." : "Claude Code starts without your settings from it until you put them into a new one."}`;
 }

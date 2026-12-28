@@ -86,6 +86,7 @@ function takeDisallowed(extra: string[]): { rest: string[]; own: string[] } {
   }
   return { rest, own };
 }
+import { maskedRules, type Masked } from "./masked";
 import { DISALLOWED, optionsOnly, SESSION_FLAGS, type Words } from "./options";
 import { isEarlierSession, titleIn, TITLE_TAIL, transcriptPath } from "./projects";
 import { shownTitle } from "./hide";
@@ -191,6 +192,8 @@ export interface Meta {
   say?: string;
   /** D139: the task of the Work page it was opened for, by its id there */
   workTask?: string;
+  /** the masked twin of a settings file that this session puts right (server/masked.ts): the file itself is kept from it */
+  masked?: Masked;
   /** D131: the newest result or error the user has seen of it, by its own time (epoch ms) */
   seenAt?: number;
 }
@@ -767,7 +770,9 @@ export class SessionManager {
     const p = real(meta.path) ?? meta.path;
     return this.denyDirs(meta.path).some((d) => { const r = real(d) ?? d; return key(p) === key(r) || inside(p, r) || inside(r, p); });
   }
-  private deny(meta: Meta): string[] { return personalDeny(this.denyDirs(meta.path)); }
+  private deny(meta: Meta): string[] { return [...personalDeny(this.denyDirs(meta.path)), ...(meta.masked ? maskedRules(meta.masked, permPath).deny : [])]; }
+  /** Such a session starts once more: its message names the twin, which went with the first one. */
+  maskAgain: (m: Masked) => void = () => {};
   private appendDrops = new WeakMap<Meta, string[]>();
   /** APAD's own instructions for every session (used when the file is there; tests point it elsewhere). */
   apadPrompt = join(APAD_DIR, "prompts", "artifact-copy.md");
@@ -794,7 +799,7 @@ export class SessionManager {
    *  their options as given, the rest left out (named in `dropped`). Without the file option → the text option; reduced
    *  mode → only the user's own. `write` false (the launch preview) names the file without writing it. */
   private appendArg(meta: Meta, helper: string | null, own: OwnAppend[], write = true): string[] {
-    const told = !helper && this.notesAt(meta).told;
+    const told = !helper && this.notesAt(meta).told && !(meta.workTask?.startsWith(OWN_TASK) && !existsSync(join(meta.path, "agent", "private"))); // a session of Fix it begins no notes in a project that has none
     const apad = [{ file: this.apadPrompt, label: "artifact copy instructions" }, ...(told ? [{ file: this.notesPrompt, label: "private notes instructions" }] : [])].filter((x) => existsSync(x.file)), asGiven = own.flatMap((o) => o.args);
     const lost = () => { this.appendDrops.set(meta, [...(helper ? ["helper instructions"] : []), ...apad.map((x) => x.label)]); return asGiven; };
     this.appendDrops.delete(meta);
@@ -847,7 +852,7 @@ export class SessionManager {
     // D101 (m): Claude's own memory lies in the project's private notes. Only at a real start that takes the settings: what the old folder holds is copied then
     const memory = start && this.memoryKnown && !meta.reduced && !this.rejectsFlags && this.caps.settings !== false ? notes.memory?.() : null;
     const dirs = notes.aside ?? (memory && !inside(memory, real(meta.path) ?? meta.path) ? dirname(memory) : null);
-    return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { allow: [`Read(${permPath(playbookDir())}/**)`], deny, ...(dirs ? { additionalDirectories: [dirs] } : {}) }, ...(memory ? { autoMemoryDirectory: memory } : {}) }); // the rules the project's CLAUDE.md leads to lie outside the project: read without a question. A denial, the user's own too, ranks above
+    return JSON.stringify({ ...j, ...hooks, enabledPlugins: plugins, permissions: { allow: [`Read(${permPath(playbookDir())}/**)`, ...(meta.masked ? maskedRules(meta.masked, permPath).allow : [])], deny, ...(dirs ? { additionalDirectories: [dirs] } : {}) }, ...(memory ? { autoMemoryDirectory: memory } : {}) }); // the rules the project's CLAUDE.md leads to lie outside the project: read without a question. A denial, the user's own too, ranks above
   }
 
   /** R12: the probe's sign-in answer (set with caps). */
@@ -995,7 +1000,7 @@ export class SessionManager {
     if (m.mode === "helper" || m.mode === "playbook" || m.mode === "sync" || m.mode === "fix" || m.mode === "apaddir" || m.integrate) {
       const meta: Meta = { ...m, id: crypto.randomUUID(), reduced: true, quickExit: false, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, exitSignal: null, state: "live", closedByUser: false, claudeSessionId: crypto.randomUUID() };
       const argv = this.buildArgv(meta); // refused (409) before the old entry goes: these always need the PERSONAL guard
-      void this.remove(id);
+      void this.remove(id); if (meta.masked) this.maskAgain(meta.masked);
       s = new Session(meta, this, CLAMP(cols, COLS[0], COLS[1], 120), CLAMP(rows, ROWS[0], ROWS[1], 32));
       s.spawn(argv, this.cfg); this.sessions.set(meta.id, s); this.changed();
     } else {
@@ -1020,7 +1025,7 @@ export class SessionManager {
       claudeSessionId: fresh ? crypto.randomUUID() : m.claudeSessionId, transcriptPath: fresh ? null : m.transcriptPath };
     const argv = this.buildArgv(meta);
     const s = new Session(meta, this, old.cols, old.rows);
-    void this.remove(id);
+    void this.remove(id); if (meta.masked) this.maskAgain(meta.masked);
     s.spawn(argv, this.cfg); this.sessions.set(meta.id, s); this.changed();
     // it runs without the option → this Claude Code refuses it: later sessions of this run leave it out at once
     setTimeout(() => { if (s.running) this.rcRefused = true; }, (WIN ? 8000 : 4000) + 500);
@@ -1036,11 +1041,11 @@ export class SessionManager {
    *  one live per kind (a second call returns the live one), old entries of that kind replaced.
    *  `argv` (after the command; "@SETTINGS" = the status-line injection) overrides the default.
    *  `fix`: what it solves (server/fixes.ts, which has looked for a running one): always a new one, its message first in `argv`. */
-  special(kind: Mode, path: string, name: string, argv: string[] | null, cols?: unknown, rows?: unknown, fix?: string): [Session, boolean] {
+  special(kind: Mode, path: string, name: string, argv: string[] | null, cols?: unknown, rows?: unknown, fix?: string, masked?: Masked): [Session, boolean] {
     const same = (s: Session) => s.meta.mode === kind && (!fix || (s.meta.workTask === fix && !s.running)), live = [...this.sessions.values()].find((s) => same(s) && s.running);
     if (live) return [live, false];
     const meta: Meta = { id: crypto.randomUUID(), path, name, label: "", mode: kind, resumeId: null, extra: [],
-      claudeSessionId: crypto.randomUUID(), transcriptPath: null, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", ...(fix ? { workTask: fix, say: argv![0] } : {}) };
+      claudeSessionId: crypto.randomUUID(), transcriptPath: null, startedAt: new Date().toISOString(), endedAt: null, exitCode: null, state: "live", ...(fix ? { workTask: fix, say: argv![0] } : {}), ...(masked ? { masked } : {}) };
     if (argv) meta.argvOverride = argv.map((a) => (a === "@SESSION_ID" ? meta.claudeSessionId! : a));
     else if (kind !== "helper") meta.argvOverride = ["@SETTINGS", "--session-id", meta.claudeSessionId!];
     const full = this.buildArgv(meta); // may refuse (409) — before the old entry of this kind goes

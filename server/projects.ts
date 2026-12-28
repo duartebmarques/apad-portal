@@ -11,6 +11,7 @@ import { claudeDir } from "./usage";
 import { inFolder, repoGuard } from "./gitsafe";
 import { gitEnv } from "./integrate";
 import { findGitDir } from "./place";
+import { copyOf } from "./safecopy";
 import { run } from "./os";
 import { lastRun } from "./projectgate";
 import type { Colours, ProjectLooks } from "./projectlook";
@@ -82,7 +83,7 @@ export class Projects {
       for (const name of names.sort((a, b) => a.localeCompare(b))) {
         if (name.startsWith(".")) continue;
         const link = join(root, name), real = this.inRoots(link);
-        if (real) out.push({ name, link, path: real, root });
+        if (real && !copyOf(real)) out.push({ name, link, path: real, root }); // the safety copy of another project is none
       }
     }
     return out;
