@@ -7,7 +7,7 @@
 //           on a phone, without the words of a lost connection, gone by itself with the first answer.
 import "./help";
 import { NO_AGENTS } from "./suite";
-import { until } from "./wait";
+import { never, until } from "./wait";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { launchBrowser, Page } from "./ui-shot";
@@ -81,6 +81,13 @@ process.stdout.write("> The watering plan for next week, please\\r\\n"); setInte
     await wide.ev(`document.querySelector('#rep-list .rep-line').click();1`); await wide.waitFor(`document.querySelector('#rep-list .rep-pv-ask')`, 8000); await shot(wide, "a-real-hang-looked-at-1280"); await wide.ev(`document.querySelector('#rep-list .rep-pv-ask').click();1`); const shown = await wide.waitFor(`document.querySelector('#reports-sec .rep-read')`, 15000);
     const hang = JSON.parse(String(await wide.ev(`(()=>{const l=document.querySelector('#reports-sec .rep-read').closest('li'),of=(k)=>{const d=[...l.querySelectorAll('.rep-read > div')].find((x)=>x.querySelector('dt').textContent===k);return d?[...d.querySelectorAll('dd > span')].map((x)=>x.textContent):[]};for(const d of l.querySelectorAll('.rep-pv-fold'))d.open=true;return JSON.stringify({title:l.querySelector('.rep-t').textContent,says:l.querySelector('.rep-pv-first').textContent,flow:of('What APAD was doing'),steps:of('Its last steps, oldest first'),sign:of('How it showed'),body:l.querySelector('.rep-pv-body').textContent})})()`))); await shot(wide, "a-real-hang-its-report-1280");
     check("the report of that hang: the entry's title and summary and the message name the same flow, step and sign, those of the loop that was planted", shown && row.count === 1 && row.about.flow === "notes-round" && hang.title === "APAD got stuck" && /What it was doing: syncing private notes\./.test(hang.says) && hang.flow.join() === "Syncing private notes" && /^Syncing private notes: sync, /.test(hang.steps.at(-1)) && hang.sign.join() === "One step repeats without end" && /\| flow \| notes-round \|/.test(hang.body), J({ row, hang }));
+    const again: unknown[] = []; await wide.send("Network.enable");
+    for (const f of ["app.js", "app.css"]) {
+      await wide.send("Network.setBlockedURLs", { urls: [`*/${f}`] }); const lost = await wide.reload(); await wide.ev("window.__old=1");
+      await wide.send("Network.setBlockedURLs", { urls: [] }); again.push(lost && await wide.waitFor(`!window.__old&&window.apad&&!document.body.classList.contains('locked')`));
+    }
+    await wide.send("Network.setBlockedURLs", { urls: ["*/addon-webgl.js"] }); await wide.reload("window.apad?.up"); await wide.ev("window.__old=1"); const stays = await never(async () => (await wide.ev("window.__old")) !== 1, 4000);
+    check("a page that did not get its styles, or a script it needs, loads itself again; one that started without a script it can do without stays", again.every(Boolean) && stays, J([again, stays]));
   } catch (e) { check("an APAD that does not answer: the checks ran to the end", false, String((e as Error).stack ?? e)); }
   finally { rmSync(hold, { force: true }); for (const p of pages) await p.close().catch(() => {}); const pr = proc as Bun.Subprocess | null; if (pr) { pr.kill("SIGTERM"); await until(() => pr.exitCode !== null || pr.signalCode !== null); if (pr.exitCode === null && pr.signalCode === null) pr.kill("SIGKILL"); } }
 }

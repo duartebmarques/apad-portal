@@ -5168,4 +5168,5 @@
   setInterval(() => { if (!document.hidden) { panel.draw(); renderUsage(); if (work) workAges(); } }, 30000); // the times it shows
   if (workAt && !workWas) workTrail(); // loaded again while the panel stood open on a phone: it is shut now
   refresh();
+  window.apad.up = true; // the whole of this file ran (again.js)
 })();

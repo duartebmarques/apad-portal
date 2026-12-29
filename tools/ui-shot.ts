@@ -85,17 +85,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[]; pictu
       await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
       let id = 0;
       const pend = new Map<number, (d: any) => void>();
-      // Chromium drops what it is loading when an address of the computer changes, 127.0.0.1 too (net::ERR_NETWORK_CHANGED): a page
-      // without one of its scripts stays as it is for good. Its first load is then done again, once it has ended; any other failure stands.
-      let cut = "", first = false, opened = false; // first: from when the page stands in the place of the empty one until it has loaded
-      const loads = (d: any) => {
-        if (d.method === "Page.frameNavigated" && !d.params.frame.parentId && d.params.frame.url !== "about:blank" && !opened) opened = first = true;
-        if (d.method === "Network.loadingFailed" && d.params.errorText === "net::ERR_NETWORK_CHANGED" && /^(Document|Script|Stylesheet)$/.test(d.params.type)) cut = d.params.type;
-        if (d.method !== "Page.loadEventFired" || !first) return;
-        if (cut) { console.log(`browser: the network changed while the page loaded (${cut}); loaded again`); cut = ""; void send("Page.navigate", { url }); }
-        else { first = false; void send("Network.disable"); }
-      };
-      ws.onmessage = (m) => { const d = JSON.parse(m.data as string); if (d.method) loads(d); if (d.id && pend.has(d.id)) { pend.get(d.id)!(d); pend.delete(d.id); } };
+      ws.onmessage = (m) => { const d = JSON.parse(m.data as string); if (d.id && pend.has(d.id)) { pend.get(d.id)!(d); pend.delete(d.id); } };
       const send = (method: string, params: any = {}) => new Promise<any>((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
       const ev = async (expr: string) => { const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); return r.result?.result?.value ?? r.result?.exceptionDetails?.exception?.description ?? null; };
       const key: Page["key"] = async (k, o = {}) => {
@@ -118,7 +108,6 @@ export async function launchBrowser(scratch: string, o: { read?: string[]; pictu
       await send("Page.enable"); await send("Runtime.enable");
       await p.viewport(1280, 800);
       if (init) await send("Page.addScriptToEvaluateOnNewDocument", { source: init });
-      await send("Network.enable");
       await send("Page.navigate", { url });
       pages.push(p);
       return p;

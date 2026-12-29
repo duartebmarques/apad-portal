@@ -6,6 +6,7 @@ A problem report you open while the list is still loading now stays as it is.
 
 ### Fixed
 - **Problem reports:** a report you open while the list is still loading stays as it is, and the keyboard keeps its place in the list.
+- **An empty page:** when the network changes while APAD's page is loading, the page now loads itself again instead of staying empty.
 
 ### After updating
 Nothing to do.

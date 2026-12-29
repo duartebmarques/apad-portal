@@ -689,8 +689,8 @@ for await (const line of console) {
   // projects: git branch (instant) + dirty (async) + brain/CLAUDE.md flags
   const p1 = (await get("/api/projects")).projects.find((p: any) => p.name === "proj1");
   check("projects: branch, brain, CLAUDE.md", gitOk && p1?.git?.branch === "trunk" && p1.brain === true && p1.claudeMd === true, JSON.stringify(p1));
-  const dirtyPushed = await until(() => ev.msgs.some((m) => m.type === "projects"), 5000);
-  const p1b = (await get("/api/projects")).projects.find((p: any) => p.name === "proj1");
+  let p1b: any; await until(async () => { p1b = (await get("/api/projects")).projects.find((p: any) => p.name === "proj1"); return p1b?.git?.dirty === true; }); // the push alone may tell of something else
+  const dirtyPushed = await until(() => ev.msgs.some((m) => m.type === "projects"));
   const p2 = (await get("/api/projects")).projects.find((p: any) => p.name === "proj2");
   check("projects: dirty marker computed in background + pushed", dirtyPushed && p1b?.git?.dirty === true && p2?.git === null, JSON.stringify(p1b?.git));
 
