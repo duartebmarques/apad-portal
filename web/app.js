@@ -3980,7 +3980,7 @@
     return () => {
       const l = sig ? [...$("reports-sec").querySelectorAll(".rep-row")].find((x) => x.dataset.sig === sig) : null;
       const t = l ? (cls && l.querySelector(`.${cls}`)) || l.querySelector(".rep-line") : href ? [...$("reports-sec").querySelectorAll(".rep-row a")].find((x) => x.href === href) : null;
-      if (t) t.focus({ preventScroll: true });
+      if (t) { if (t.closest("#rep-rest")) $("rep-rest").open = true; t.focus({ preventScroll: true }); }
     };
   }
   /** the user can press this one to its yes now; `repWaits`: and asked for it, so it stands first on the page. These are what is counted, there as in the menu and the line */
@@ -4025,7 +4025,7 @@
     }
     $("rep-sent-h").textContent = r.sent.length ? `Sent from this computer (${r.sent.length})` : "Sent from this computer";
     rqDraw();
-    if (repLate && !repPv && !repBusy && $("rep-form").hidden) { repLate = null; loadReports(focus); return; } // came while a report was open here
+    if (repLate && !repPv && !repBusy && $("rep-form").hidden) { rep = repLate; repLate = null; renderReports(focus); loadReports(); return; } // came while a report was open here: drawn at once, then asked anew
     if (focus) { const row = rqMay() ? repRowOf(focus.sig) : null, t = row && (row.querySelector(focus.sel) || row.querySelector(".rep-line")); if (t) { if (row.closest("#rep-rest")) $("rep-rest").open = true; t.focus(); } else if (focus.el) focus.el.focus(); }
   }
   let repTwice = new Set(); // titles that more than one entry has: those say the error's message too
@@ -4209,7 +4209,7 @@
   async function repForm(p) { p.refused = true; try { const d = await repLook(p.sig, true); p.data = d; p.form = d.linkUrl || ""; } catch { p.form = ""; } }
   // `dock`: in the panel beside the session (a report that is open there stays there); `quiet`: it opened by itself, so it never takes the keyboard
   async function repPreview(sig, send, link, dock = !!repPv && repPv.sig === sig && !!repPv.dock, quiet = false) {
-    const has = (r) => !!r && r.rows.some((x) => x.sig === sig); if (has(repLate) && !has(rep)) { rep = repLate; repLate = null; } // only the list held back knows it
+    const has = (r) => !!r && r.rows.some((x) => x.sig === sig); if (repLate && (has(repLate) || !has(rep))) { rep = repLate; repLate = null; } // it opens from the newest list that knows it
     const me = { sig, data: null, send, link: !!link, dock, quiet, at: 0, msg: send ? "Preparing the report… The first one can take a few seconds." : "Loading…" }; repPv = me; repNote = null;
     const row = send || dock ? repJoined(sig, dock) : null; if (row) { me.q = row; me.msg = ""; me.at = performance.now(); renderReports(); repShow(sig); return; } // first the question
     renderReports(); let data = null, msg = "", err = false;
