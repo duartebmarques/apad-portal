@@ -809,6 +809,7 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
       }
       check("2,000 pairs of such indexes made at random: the same bytes whoever is first, joined again nothing changes, and under each heading and item every line of both, none lost, none twice", !wrong.length && one > 500 && one < 1900, `${one} joined; ${wrong.join("\n")}`); wrong = []; }
     is("moved under another heading, a line added", "## Now\n- ship it\n- b\n\n## Done\n- a\n", "## Now\n- ship it\n- b\n- new\n\n## Done\n- a\n", "## Now\n- b\n\n## Done\n- a\n- ship it\n", null);
+    is("an item written once more, open, and the first ticked; ticked on the other too", "- a\n- [ ] b\n", "- [ ] b\n- a\n- [x] b\n- g\n", "- a\n- [x] b\n- [ ] h\n", "- [ ] b\n- a\n- [x] b\n- [ ] h\n- g\n"); is("the same, ticked only on the other", "- a\n- [ ] b\n", "- [ ] b\n- a\n- [ ] b\n", "- a\n- [x] b\n", null); is("written once more on one, removed on the other", "- k\n- a\n", "- a\n- k\n- a\n", "- k\n", null);
     is("a log's line a second time, another line", "Log:\n- tests passed\n- fix\n", "Log:\n- tests passed\n- fix\n- more\n", "Log:\n- tests passed\n- fix\n- tests passed\n", "Log:\n- tests passed\n- fix\n- more\n- tests passed\n");
     is("another order, a line added", "- a\n- b\n- c\n", "- a\n- b\n- c\n- d\n", "- c\n- a\n- b\n", null);
     { const D = "Log:\n- 2026-12-01 a\n", d = (n: string, w: string) => `- 2026-12-${n} ${w}\n`;
@@ -859,7 +860,9 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
       for (const m of [nG, nH]) { const gone = new Set([...nW.keys()].filter((l) => of(m, l) < of(nW, l) && !(l.includes("[ ]") && m.has(l.replace("[ ]", "[x]")))).map(words)); if ([...m.keys()].some((l) => of(m, l) > of(nW, l) && gone.has(words(l)))) moved = true; }
       if (j(w, h, g) !== r) fail("the other order gives other bytes"); if (clean && !wild && !few) { count.plain++; if (r === null) fail("plain and not joined"); } if (r === null) { count.two++; continue; }
       count.joined++; if (moved) fail("joined though a line moved"); if (j(w, r, g) !== r || j(w, r, h) !== r) fail("joined again it is another");
-      const R_ = lines(r), nR = times(R_), want = (l: string) => { const [b, c, d] = [of(nW, l), of(nG, l), of(nH, l)]; return c === d || d === b ? c : c === b ? d : c > b && d > b ? Math.max(c, d) : NaN; };
+      // an item the note had, written once more on one side: to copy it open and tick the first leaves as many open ones as before, so a count of
+      // the open ones alone reads as "left alone". The item is counted with its tick aside, and the side that has more of it says how each stands (where the other still has it: removed there, it is not plain)
+      const R_ = lines(r), nR = times(R_), [aW, aG, aH] = [W_, G_, H_].map((ls) => times(ls.map((l) => l.replace("[x]", "[ ]")))), want = (l: string) => { const k = l.replace("[x]", "[ ]"), [b, c, d] = [of(nW, l), of(nG, l), of(nH, l)], [B_, C, D] = [of(aW, k), of(aG, k), of(aH, k)]; if (B_ && C !== D && Math.min(C, D) >= B_) return C > D ? c : d; return c === d || d === b ? c : c === b ? d : c > b && d > b ? Math.max(c, d) : NaN; };
       for (const l of new Set([...W_, ...G_, ...H_, ...R_])) if (of(nR, l) !== want(l)) fail(`${J(l)} is there ${of(nR, l)} times, not ${want(l)}`);
       for (const S of [G_, H_]) if (!inOrder(S.filter((l) => nR.has(l)), R_)) fail("another order than on a side"); if (r.includes("\r\n") && /[^\r]\n/.test(r)) fail("two kinds of line ends");
     }
