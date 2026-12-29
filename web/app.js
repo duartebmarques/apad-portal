@@ -3958,7 +3958,7 @@
   /** nothing on the page can be pressed while no APAD answers, but what stands in the notice */
   const repRest = (on) => { for (const e of $("reports-sec").children) if (e.id !== "rep-err") e.inert = on; };
   async function loadReports(focus) {
-    const gen = ++repGen, n = ++repAsked;
+    const gen = ++repGen, n = ++repAsked, pv = repPv;
     if (!repDrawn) { $("rep-loading").hidden = false; $("reports-sec").classList.add("rep-loading"); }
     let r;
     try { [r] = await Promise.all([api("/api/reports"), repChoices || api("/api/reports/choices").then((c) => { repChoices = c; }, () => {})]); } catch (e) { // (without the words a row has its general title)
@@ -3968,7 +3968,21 @@
       repStale = true; $("reports-sec").classList.add("rep-stale"); repRest(dead); $("rep-loading").hidden = true; return;
     }
     if (gen !== repGen) return;
-    repTook(n, r); repStale = false; repRest(false); $("reports-sec").classList.remove("rep-stale", "rep-loading"); $("rep-loading").hidden = true; $("rep-err").hidden = true; renderReports(focus);
+    // a report was opened while this loaded: nothing moves under it, the list follows once it is closed; but what the user chose (on or off, agreed or not) is never shown as it was before
+    const chose = (x) => JSON.stringify([x.mode, x.consent]), held = !!repPv && repPv !== pv && !!rep && chose(r) === chose(rep);
+    repTook(n, r, held); repStale = false; repRest(false); $("reports-sec").classList.remove("rep-stale", "rep-loading"); $("rep-loading").hidden = true; $("rep-err").hidden = true;
+    if (held) { rqDraw(true); return; }
+    const back = focus ? null : repStood(); renderReports(focus); if (back) back();
+  }
+  /** the keyboard's place in the list, to be taken again in the list drawn anew: the same control of the same entry, else the entry */
+  function repStood() {
+    const e = document.activeElement, row = e && e.closest("#reports-sec .rep-row"); if (!row) return null;
+    const sig = row.dataset.sig, cls = e.classList[0], href = e.href;
+    return () => {
+      const l = sig ? [...$("reports-sec").querySelectorAll(".rep-row")].find((x) => x.dataset.sig === sig) : null;
+      const t = l ? (cls && l.querySelector(`.${cls}`)) || l.querySelector(".rep-line") : href ? [...$("reports-sec").querySelectorAll(".rep-row a")].find((x) => x.href === href) : null;
+      if (t) { if (t.closest("#rep-rest")) $("rep-rest").open = true; t.focus({ preventScroll: true }); }
+    };
   }
   /** the user can press this one to its yes now; `repWaits`: and asked for it, so it stands first on the page. These are what is counted, there as in the menu and the line */
   const repSends = (x, r) => x.canSend && r.eligible !== false && (x.asked || x.again || (r.mode === "ask" && !repNotOurs(x)));
@@ -4012,7 +4026,7 @@
     }
     $("rep-sent-h").textContent = r.sent.length ? `Sent from this computer (${r.sent.length})` : "Sent from this computer";
     rqDraw();
-    if (repLate && !repPv && !repBusy && $("rep-form").hidden) { repLate = null; loadReports(focus); return; } // came while a report was open here
+    if (repLate && !repPv && !repBusy && $("rep-form").hidden) { rep = repLate; repLate = null; renderReports(focus); loadReports(); return; } // came while a report was open here: drawn at once, then asked anew
     if (focus) { const row = rqMay() ? repRowOf(focus.sig) : null, t = row && (row.querySelector(focus.sel) || row.querySelector(".rep-line")); if (t) { if (row.closest("#rep-rest")) $("rep-rest").open = true; t.focus(); } else if (focus.el) focus.el.focus(); }
   }
   let repTwice = new Set(); // titles that more than one entry has: those say the error's message too
@@ -4196,6 +4210,7 @@
   async function repForm(p) { p.refused = true; try { const d = await repLook(p.sig, true); p.data = d; p.form = d.linkUrl || ""; } catch { p.form = ""; } }
   // `dock`: in the panel beside the session (a report that is open there stays there); `quiet`: it opened by itself, so it never takes the keyboard
   async function repPreview(sig, send, link, dock = !!repPv && repPv.sig === sig && !!repPv.dock, quiet = false) {
+    const has = (r) => !!r && r.rows.some((x) => x.sig === sig); if (repLate && (has(repLate) || !has(rep))) { rep = repLate; repLate = null; } // it opens from the newest list that knows it
     const me = { sig, data: null, send, link: !!link, dock, quiet, at: 0, msg: send ? "Preparing the report… The first one can take a few seconds." : "Loading…" }; repPv = me; repNote = null;
     const row = send || dock ? repJoined(sig, dock) : null; if (row) { me.q = row; me.msg = ""; me.at = performance.now(); renderReports(); repShow(sig); return; } // first the question
     renderReports(); let data = null, msg = "", err = false;
