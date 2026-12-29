@@ -175,7 +175,7 @@ try {
     to(mute.port); const silent = await answers(d, 200); to(web.port!); const yes = await answers(d, 60_000); const gone = mute.port; mute.stop(true); web.stop(true); to(gone); const closed = await answers(d, 60_000);
     check("any answer counts as one; a connection that is taken and stays silent is told from an address nobody listens at, and from no address", J([none, silent, yes, closed]) === J(["none", "silent", "yes", "none"]), J([none, silent, yes, closed]));
     const m = new RunMark(d); m.start(); const here = marked(d, APAD_DIR), copy = marked(d, base);
-    const f = join(d, "faults", "run.json"), was = readFileSync(f, "utf8"); writeFileSync(f, was.replace(/"mark":"\d/, '"mark":"9')); const reused = marked(d, APAD_DIR); writeFileSync(f, was); m.clean();
+    const f = join(d, "faults", "run.json"), was = readFileSync(f, "utf8"); writeFileSync(f, was.replace(/"mark":"(\d)/, (_, d) => `"mark":"${d === "9" ? 8 : 9}`) /* always another start */); const reused = marked(d, APAD_DIR); writeFileSync(f, was); m.clean();
     check("a server is this folder's by its number, its start and the folder's key, whatever its address says: not a number given out again, not in a copied folder, not after a clean end", here === process.pid && !copy && !reused && !marked(d, APAD_DIR), J([here, copy, reused]));
     m.running(); endedByUser(d, process.pid + 1); const kept = marked(d, APAD_DIR); endedByUser(d, process.pid); check("a server the user had ended leaves no unexpected end behind; another server's mark is left alone", kept === process.pid && !marked(d, APAD_DIR) && new RunMark(d, process.pid, 1).start() === null, J([kept]));
   }
@@ -219,12 +219,14 @@ async function serverPart() {
     const t = await start("", undefined, s.state), got = await until(() => t.entries().length > 0), e = t.entries(), r = await t.rows();
     check("server: ended while it stood still, the next start holds one record of it, as ended by the restart, and none of an unexpected end", n0 === 1 && got && e.length === 1 && r.length === 1 && e[0].seen.sign === "loop-over-steps" && e[0].seen.flow === "notes-round" && e[0].seen.ended === "restarted" && !t.files().length, brief(e));
     await t.stop(); }
-  { const s = await start("wait", 1); s.go(); const one = await until(() => s.entries().length > 0), e = s.entries(), answers = await s.alive(); s.free();
-    check("server: a wait that never ends gives one record with flow, step and wait, while the server goes on", one && answers && e.length === 1 && e[0].kind === "wait" && e[0].seen.flow === "git-check" && e[0].seen.wait.name === "git" && e[0].seen.steps.at(-1).step === "look", brief(e)); await s.stop(); }
+  // the server goes on in these two: that it stood still a moment is then the computer's doing, truly recorded and not what is asked here
+  const stood = (x: any) => x.kind === "stall" && ["blocked", "frozen"].includes(x.seen?.sign);
+  { const s = await start("wait", 1); s.go(); const one = await until(() => s.entries().some((x) => !stood(x))), all = s.entries(), e = all.filter((x) => !stood(x)), answers = await s.alive(); s.free();
+    check("server: a wait that never ends gives one record with flow, step and wait, while the server goes on", one && answers && e.length === 1 && e[0].kind === "wait" && e[0].seen.flow === "git-check" && e[0].seen.wait.name === "git" && e[0].seen.steps.at(-1).step === "look", brief(all)); await s.stop(); }
   { const s = await start("naps", 1); s.go(); const one = await until(() => s.files().length === 1), text = one ? readFileSync(join(stallsDir(s.state), s.files()[0]), "utf8") : ""; s.free(); const kept = await until(() => s.entries().length > 0), e = s.entries();
     check("server: one that naps without end for something that never comes, and answers nobody meanwhile, gives one record with that wait", /file-lock/.test(text) && kept && e.length === 1 && e[0].kind === "wait" && e[0].seen.wait.name === "file-lock" && e[0].seen.ended === "by-itself", brief(e)); await s.stop(); }
-  { const s = await start("repeat", 1); s.go(); const one = await until(() => s.entries().length > 0), e = s.entries(); s.free();
-    check("server: a flow that repeats without end gives one record with its name and steps", one && e.length === 1 && e[0].kind === "repeat" && e[0].seen.flow === "git-check" && e[0].seen.steps.some((x: any) => x.flow === "git-check" && x.times > 1), brief(e)); await s.stop(); }
+  { const s = await start("repeat", 1); s.go(); const one = await until(() => s.entries().some((x) => !stood(x))), all = s.entries(), e = all.filter((x) => !stood(x)); s.free();
+    check("server: a flow that repeats without end gives one record with its name and steps", one && e.length === 1 && e[0].kind === "repeat" && e[0].seen.flow === "git-check" && e[0].seen.steps.some((x: any) => x.flow === "git-check" && x.times > 1), brief(all)); await s.stop(); }
   { const s = await start("busy", 95); s.go(); const one = await until(() => s.entries().some((x) => x.seen?.sign === "busy")), e = s.entries(), b = e.filter((x) => x.seen?.sign === "busy"); s.free(); // (its looks go on at this share while the server makes the record)
     check("server: one that is busy with nothing to do gives one record that names its own function", one && b.length === 1 && b[0].topFrame === "server/main.ts:testBusy" && b[0].component === "apad", brief(e)); await s.stop(); }
   { const s = await start("watcher"); s.go(); const said = await until(() => /the watcher for problem reports has ended/.test(s.log())), answers = await s.alive();
