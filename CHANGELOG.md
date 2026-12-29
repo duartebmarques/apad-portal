@@ -2,8 +2,13 @@
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
 ## APAD next
+A problem report you open while the list is still loading now stays as it is.
+
 ### Fixed
 - **Problem reports:** a report you open while the list is still loading stays as it is, and the keyboard keeps its place in the list.
+
+### After updating
+Nothing to do.
 
 ## APAD 1.8.1 (2026-12-28 14:32 UTC)
 A report about APAD is now posted only after you have seen it and pressed the button for it.
