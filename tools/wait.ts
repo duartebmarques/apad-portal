@@ -47,3 +47,14 @@ export class OwnPids {
   /** `group`: its process group too (Linux) */
   end(signal: NodeJS.Signals = "SIGKILL", group = false): void { for (const p of this.running()) for (const x of group ? [-p, p] : [p]) try { process.kill(x, signal); } catch {} }
 }
+
+/** Test tools (name → source) that decide by a wait of their own: `file:line`. By a process number alone (waitExit), a counted loop that gives up
+ *  before a hang would, or a race whose sleep gives the verdict. Clean-up that tries again, or waits before it ends a program, decides nothing. */
+export function ownWaits(files: Record<string, string>): string[] {
+  const out: string[] = [], num = (s: string) => Number(s.replace(/_/g, ""));
+  for (const [name, src] of Object.entries(files)) for (const [i, l] of src.split("\n").entries()) {
+    const loop = [...l.matchAll(/for \(let \w+ = 0; \w+ < (\d+)\b([^)]*)\)(.{0,400}?)Bun\.sleep\((\d+)\)/g)].some((m) => num(m[1]) >= 10 && num(m[1]) * num(m[4]) < 90_000 && /&& !|\bbreak\b|\breturn\b/.test(m[2] + m[3]) && !/rmSync|restoreRuntime/.test(m[3]));
+    if (/\bwaitExit\(/.test(l) || loop || [...l.matchAll(/Promise\.race\(.{0,300}?Bun\.sleep\(([\d_]+)\)\.then\(/g)].some((m) => num(m[1]) < 90_000)) out.push(`${name}:${i + 1}`);
+  }
+  return out;
+}

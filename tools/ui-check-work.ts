@@ -365,7 +365,7 @@ async function taskChecks({ close, pg, check, shot, open, press, size, every, se
   const stage = async (t: object) => { await pg.ev(`window.__task=${J(t)}; 1`); }, back = async () => { await pg.ev(`for(let i=0;i<9&&document.querySelector('.work-where');i++)document.getElementById('work-back').click(); 1`); };
   /** a task's page, opened from its card; the answer for it is `t` */
   const task = async (t: object, fly = false) => { await back(); await stage(t); await press(card("watering-reminders")); if (!await pg.waitFor(`document.querySelector('.work-where')&&document.querySelector('.work-where').textContent`, 8000)) throw new Error("the task's page did not open"); if (!fly) await still(); return look(); };
-  await size(0); await open("garden-planner"); await motion("reduce"); let T = workTasks();
+  await size(0); await open("garden-planner"); await motion("reduce"); const T = new Proxy({} as ReturnType<typeof workTasks>, { get: (_, k) => (workTasks() as any)[k] }); // made when it is read: "for 30 min" is 31 a minute later
   /** too little contrast on the page or in the drawing, smoke under a label or an arrow's head */
   const faint: string[] = [], dim = async (at: string) => { for (const m of [CONTRAST, GROUNDS, PATH]) { const x = await pg.ev(m); for (const y of Array.isArray(x) ? x : [`not measured: ${x}`]) faint.push(`${at}: ${y}`); } };
   const wrong: string[] = [], fits = async (name: string) => { const bad = await every(name); for (const [i, [z]] of SIZES.entries()) { await size(i); await pg.waitFor(`document.getElementById('work-orbit')===null||document.getElementById('work-orbit').classList.contains('tall')===${i > 0}`, 3000); const l = JSON.parse(String(await pg.ev(LABELS))) as string[]; if (l.length) bad.push(`${z}: ${l.join("; ")}`); await dim(`${name} ${z}`); } await size(0); if (bad.length) wrong.push(`${name}: ${bad.join(" | ")}`); };
@@ -474,7 +474,7 @@ async function taskChecks({ close, pg, check, shot, open, press, size, every, se
   check("Task: nothing is cut, covered, too small or wider than the screen in any state at 1280, 390 and 360 px", !wrong.length, wrong.join("\n"));
 
   // ---- it moves ----
-  T = workTasks(); const t0 = await pg.ev(`performance.now()`) as number; const calm = await task(T.twice, true), calmMs = await pg.ev(`performance.now()`) as number - t0, anim = await pg.ev(`document.getAnimations().filter((a)=>a.effect.target.closest&&a.effect.target.closest('#work-orbit')).length`);
+  const t0 = await pg.ev(`performance.now()`) as number; const calm = await task(T.twice, true), calmMs = await pg.ev(`performance.now()`) as number - t0, anim = await pg.ev(`document.getAnimations().filter((a)=>a.effect.target.closest&&a.effect.target.closest('#work-orbit')).length`);
   check("Task: with motion switched off the final picture stands at once and nothing moves", !calm.flying && calm.nodes.frontend[0] === "node cur" && anim === 0 && (await pg.ev(`!document.querySelector('.work-again')`)) === true, J([calm.flying, calm.nodes.frontend, anim, Math.round(calmMs)]));
   await motion("no-preference"); const start = await task(T.twice, true); const landed = await pg.waitFor(`!document.querySelector('#work-orbit.flying')`, 9500), after = await look(), same = J(after.ways) === J(two.ways);
   check("Task: opened, the way flies in, in at most 9 s, and ends as the still picture", start.flying && landed && same && after.rockets[0].on, J([start.flying, landed, same]));

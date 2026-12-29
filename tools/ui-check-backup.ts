@@ -33,7 +33,7 @@ export async function backupPageChecks(o: { b: Awaited<ReturnType<typeof launchB
   writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- project_gate: new\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n## GitHub\n- artifact_copies: no\n- token: ${["fake", "backup", "page", "token", "0123456789"].join("-")}\n`);
   const gh = githubStandIn(); gh.setLogin("sample-user"); const bare = (n: string) => join(GB, "sample-user", `${n}.git`); gh.onCreate((r) => { const d = bare(r.name); mkdirSync(d, { recursive: true }); g(d, "init", "-q", "--bare"); });
   // what the session that was opened last was started with: its folder, then its arguments
-  const started = async () => { for (let i = 0; i < 100; i++) { try { return JSON.parse(readFileSync(join(S, "argv.json"), "utf8")) as string[]; } catch { await Bun.sleep(100); } } return []; };
+  const started = async () => { let a: string[] = []; await until(() => { a = JSON.parse(readFileSync(join(S, "argv.json"), "utf8")); return true; }, 0, 100, "the stand-in was started"); return a; };
   let proc: Bun.Subprocess | null = null, p: Page | null = null;
   try {
     mkdirSync(join(S, "notes"), { recursive: true }); writeFileSync(join(S, "notes", "portal.json"), J({ v: 1, on: false, declined: true, projects: {}, results: {} })); // answered already: private notes

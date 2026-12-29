@@ -1167,7 +1167,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   await p1.ev(`document.getElementById('ask-yes').click(); 0`);
   const stoppedPage = await p1.waitFor(`!document.getElementById('stopped').hidden && /double-click/.test(document.getElementById('stopped').textContent)`, 5000);
   const tStop = Date.now();
-  const exited = await Promise.race([srv.proc.exited.then(() => true), Bun.sleep(8000).then(() => false)]);
+  const exited = await until(() => srv.proc.exitCode !== null || srv.proc.signalCode !== null);
   await shot(p1, "stopped");
   check("APAD menu: Stop → server exits, page explains how to start again (double-click APAD)", stoppedPage && exited, stoppedPage && exited ? `exit ${Date.now() - tStop} ms` : JSON.stringify({ stoppedPage, exited, stopped: await p1.ev(`document.getElementById('stopped').hidden + ' ' + document.getElementById('stopped').textContent.slice(0, 120)`), live: await fetch(`${srv.base}/api/alive`).then((r) => r.status, () => "down") }));
 } catch (e) { fatal = (e as Error).message; }

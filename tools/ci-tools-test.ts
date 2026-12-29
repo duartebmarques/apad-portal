@@ -7,8 +7,8 @@ import { checker, checkLine, endLeftPrograms, GitAnswer, programsNaming, suiteRu
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { quietNetSelf, waitExit } from "../server/os";
-import { until } from "./wait";
+import { quietNetSelf } from "../server/os";
+import { CAP_MS, OwnPids, ownWaits, until } from "./wait";
 import { keepTree } from "./keep-tree";
 import { handMadeServerStarts, startTestServer, TestServerError } from "./test-server";
 import { parseArgs as repeatArgs, repeat } from "./repeat-run";
@@ -113,11 +113,11 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
   check("repeat: a selection the selftest refuses stops at once with its words, exit 2 (not counted as runs)", rc2 === 2 && readFileSync(count, "utf8") === "1" && /refused the selection: apad selftest: --only needs phase names/.test(lr.join("\n")), JSON.stringify([rc2, lr]));
   { // a hung iteration whose grandchild holds the pipes: ended with its tree, counted, the loop goes on, no process left
     const lh: string[] = [], rh = repeatArgs(["--only", "hang", "-n", "1", "--iteration-s", "2", "--out", join(base, "rep3"), "--selftest", fake]);
-    const th = Date.now(), rch = typeof rh === "string" ? -1 : await repeat(rh, (l) => lh.push(l)), secs = (Date.now() - th) / 1000;
-    const pids = (existsSync(join(base, "hang-pids.txt")) ? readFileSync(join(base, "hang-pids.txt"), "utf8") : "").split(" ").map(Number).filter(Boolean);
-    const gone = await Promise.all(pids.map((p) => waitExit(p, 10000)));
+    const th = Date.now(), hung = new OwnPids(), pidsNow = () => (existsSync(join(base, "hang-pids.txt")) ? readFileSync(join(base, "hang-pids.txt"), "utf8") : "").split(" ").map(Number).filter(Boolean), known = until(() => { const l = pidsNow(); for (const p of l) hung.add(p); return l.length === 2; }), rch = typeof rh === "string" ? -1 : await repeat(rh, (l) => lh.push(l)), secs = (Date.now() - th) / 1000;
+    await known; const pids = pidsNow();
+    const gone = await until(() => !hung.running().length);
     check("repeat: a hung iteration (its grandchild holding the output pipes) is ended with everything it started, counted as timed out, its temp folder kept; the loop finishes; no process left",
-      rch === 1 && secs < 30 && pids.length === 2 && gone.every(Boolean) && /iteration 1: FAIL \(timed out after 2 s, \d+ s\) — hang: never ends/.test(lh.join("\n")) && lh[lh.length - 1] === "repeat: 1/1 failed — --only hang"
+      rch === 1 && secs < CAP_MS / 1000 && pids.length === 2 && gone && /iteration 1: FAIL \(timed out after 2 s, \d+ s\) — hang: never ends/.test(lh.join("\n")) && lh[lh.length - 1] === "repeat: 1/1 failed — --only hang"
       && existsSync(join(base, "rep3", "iter-01", "kept", "selftest-temp", "hang.log")), JSON.stringify({ rch, secs, pids, gone, lh }));
     for (const p of pids) try { process.kill(p, "SIGKILL"); } catch {}
   }
@@ -151,6 +151,10 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
   check("test server: every test tool starts server/main.ts through startTestServer (an address is there, or a named error), none by hand", hand.length === 0 && JSON.stringify(planted) === JSON.stringify(["x.ts:2", "y.ts:1"]), JSON.stringify([hand, planted]));
   const again = (files: Record<string, string>) => Object.entries(files).filter(([n, src]) => n !== "ui-shot.ts" && /location\s*\.\s*reload\s*\(|["']Page\.reload["']/.test(src)).map(([n]) => n), RE = "reload()";
   check("test pages: a page is loaded anew through Page.reload (tools/ui-shot.ts), which never takes the old page for the new one", !again(tools).length && JSON.stringify(again({ "x.ts": `ev("location.${RE}")`, "ui-shot.ts": `location.${RE}` })) === '["x.ts"]', JSON.stringify(again(tools)));
+  // D128: a wait of its own with a short limit is red on a slow computer, and one by a process number alone waits for whoever has that number now
+  const decides = Object.entries({ ...tools, "selftest.ts": readFileSync(join(APAD_DIR, "server", "selftest.ts"), "utf8") }).filter(([n]) => /^(.*-test|ui-check.*|selftest)\.ts$/.test(n) && !/-real-test\.ts$|^real-/.test(n)), byTime = ownWaits(Object.fromEntries(decides));
+  const W = "wait" + "Exit", FOR = "for (let i = 0; i <", RACE = "Promise." + "race";
+  check("tests: what decides waits through tools/wait.ts, none with a short limit of its own or by a process number alone", !byTime.length && JSON.stringify(ownWaits({ "a-test.ts": `const g = await ${W}(p, 10000);\n${FOR} 50; i++) { if (ok()) break; await Bun.sleep(100); }\n${RACE}([p.exited.then(() => true), Bun.sleep(8000).then(() => false)]);\n${FOR} 900; i++) { if (ok()) break; await Bun.sleep(100); }\n${FOR} 10; i++) { try { rmSync(b); break; } catch { await Bun.sleep(300); } }\nawait ${RACE}([p.exited, Bun.sleep(6000)]); p.kill();` })) === '["a-test.ts:1","a-test.ts:2","a-test.ts:3"]', byTime.join(", "));
   // a comment put into the middle of a line takes the rest of it along: the page then lacks that step without a word
   const lost = (src: string) => src.split("\n").flatMap((l, i) => (/\/\/ .*\$\("[a-z0-9-]+"\)\.[a-zA-Z.]+(\(.*\)| = .*);/.test(l) ? [i + 1] : [])), web = readdirSync(join(APAD_DIR, "web")).filter((n) => n.endsWith(".js")).flatMap((n) => lost(readFileSync(join(APAD_DIR, "web", n), "utf8")).map((i) => `${n}:${i}`));
   check("the page's code: no comment holds a step that was meant to run", !web.length && lost('a = 1; // why $("x-y").hidden = b;\n$("x").hidden = b; // why\n// say $("x") = the box').join() === "1", web.join(", "));
@@ -159,16 +163,16 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
 if (how === "ends") { console.error("planted: cannot listen"); process.exit(4); }
 if (how === "late") setTimeout(() => require("node:fs").writeFileSync(require("node:path").join(st, "url"), "http://127.0.0.1:9/?token=a%20b\\n"), 1500);
 setTimeout(() => {}, 3600_000);`);
-  const go = async (how: string, o: object = {}) => { const st = join(base, "st-" + how); mkdirSync(st, { recursive: true }); writeFileSync(join(st, "url"), "http://127.0.0.1:1/?token=old\n"); let pid = 0;
-    try { const s = await startTestServer({ apad: A, config: "none", state: st, env: { ...process.env, HOW: how }, onProc: (p) => { pid = p.pid; }, ...o }); s.proc.kill("SIGKILL"); return { s, err: null as Error | null, pid }; } catch (e) { return { s: null, err: e as Error, pid }; } };
+  const its = new OwnPids(), go = async (how: string, o: object = {}) => { const st = join(base, "st-" + how); mkdirSync(st, { recursive: true }); writeFileSync(join(st, "url"), "http://127.0.0.1:1/?token=old\n"); let pid = 0;
+    try { const s = await startTestServer({ apad: A, config: "none", state: st, env: { ...process.env, HOW: how }, onProc: (p) => { pid = p.pid; its.add(pid); }, ...o }); s.proc.kill("SIGKILL"); return { s, err: null as Error | null, pid }; } catch (e) { return { s: null, err: e as Error, pid }; } };
   const late = await go("late"), ends = await go("ends"), may = await go("ends", { mayEnd: true }), never = await go("never", { ms: 800 });
   const t1 = Date.now(), held = go("late", { ms: 4000 }); await Bun.sleep(50);
   { const url = join(base, "st-late", "url"); while (Date.now() - t1 < 5000 || !/a%20b/.test(readFileSync(url, "utf8"))) Bun.sleepSync(50); } // this process frozen for longer than the limit, and until the address is there
-  const stalled = await held;
+  const stalled = await held, left = !(await until(() => !its.running().length, 0, 50, "the stand-in servers have ended")); // by their marks: Windows gives a number out again soon
   check("test server: a late address is waited for (an earlier server's file is not taken for it); one that ends or never answers is a named error with its output, and is stopped; a stall of the test process itself does not use up the limit",
     late.s?.base === "http://127.0.0.1:9" && late.s.token === "a b" && ends.err instanceof TestServerError && /ended with code 4 .*planted: cannot listen/s.test(ends.err.message) && may.s?.up === false
-    && never.err instanceof TestServerError && /gave no address in time /.test(never.err.message) && await waitExit(never.pid, 10000) && stalled.s?.up === true,
-    JSON.stringify([late.err?.message, late.s?.base, ends.err?.message, may.err?.message, never.err?.message, stalled.err?.message]));
+    && never.err instanceof TestServerError && /gave no address in time /.test(never.err.message) && !left && stalled.s?.up === true,
+    JSON.stringify([late.err?.message, late.s?.base, ends.err?.message, may.err?.message, never.err?.message, stalled.err?.message, { token: late.s?.token, mayEnd: may.s?.up, stalled: stalled.s?.up, left }]));
   // ---- what the suites share (tools/suite.ts) ----
   const thrown = (f: () => unknown) => { try { f(); return ""; } catch (e) { return (e as Error).message; } }, R = join(base, "git repo"), G = (...a: string[]) => testGit(["-C", R, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", ...a]);
   mkdirSync(R); G("init", "-q"); const none = G("rev-parse", "--verify", "HEAD").out; writeFileSync(join(R, "a.txt"), "a\n"); G("add", "-A"); G("commit", "-qm", "one");
@@ -177,12 +181,12 @@ setTimeout(() => {}, 3600_000);`);
   check("a test's own git: what git says is not there reads as empty; a read that failed is an error with git's reason, never an empty text", absent.every((x) => x === "") && /git -C .* log -1 --format=%s` failed \(exit 128\): fatal: not a git repository/.test(broken) && /ended by SIGKILL/.test(cut), JSON.stringify([absent, broken, cut]));
   const long = checkLine("x", false, `${"a".repeat(9000)}\nend`, "l"); check("a failed check's detail is one line and whole, whatever its length", long === `FAIL l: x — ${"a".repeat(9000)}\\nend`, long.slice(-60));
   const hang = join(base, "hangs.ts"), pidFile = join(base, "hang-child"); writeFileSync(hang, `const c = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 3600000)"], { stdout: "inherit" }); console.log("ok   l: first"); require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setTimeout(() => {}, 3600_000);`);
-  const hr = await suiteRun(hang, [], process.env, until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "")); check("a suite that hangs is ended with the programs it started, what it said is kept, and the reason is named", /^it hung/.test(hr.hung) && /ok   l: first/.test(hr.out) && existsSync(pidFile) && await waitExit(Number(readFileSync(pidFile, "utf8")), 10000), JSON.stringify(hr));
+  const kid = new OwnPids(), hr = await suiteRun(hang, [], process.env, until(() => { const p = existsSync(pidFile) && Number(readFileSync(pidFile, "utf8")); if (p) kid.add(p); return !!p; })); check("a suite that hangs is ended with the programs it started, what it said is kept, and the reason is named", /^it hung/.test(hr.hung) && /ok   l: first/.test(hr.out) && existsSync(pidFile) && await until(() => !kid.running().length), JSON.stringify(hr));
   const slow = join(base, "slow.ts"); writeFileSync(slow, `for (let i = 0; i < 8; i++) { console.log("ok   l: " + i); await Bun.sleep(400); }`); writeFileSync(hang, `console.log("ok   l: first"); setTimeout(() => {}, 3600_000);`);
   const sl = await suiteRun(slow, [], process.env, undefined, 2500), mute = await suiteRun(hang, [], process.env, undefined, 2500); check("a suite that takes long but says one check after the other is no hang; one that says nothing any more is", !sl.hung && sl.code === 0 && /l: 7/.test(sl.out) && /^it hung: .* without a word/.test(mute.hung) && /l: first/.test(mute.out), JSON.stringify([sl, mute]));
   const mark = basename(base), stays = join(base, "stays.ts"); writeFileSync(stays, "setInterval(() => {}, 1000);\n");
   const run1 = Bun.spawn([process.execPath, stays], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true } as any); await until(() => programsNaming(mark).some((p) => p.pid === run1.pid));
-  const named = await endLeftPrograms(mark, async (f) => f()), ended = await waitExit(run1.pid, 10000), none2 = await endLeftPrograms(mark, async (f) => f()), alone = await endLeftPrograms(`${mark}-of-nobody`, async (f) => f());
+  const named = await endLeftPrograms(mark, async (f) => f()), ended = await until(() => run1.exitCode !== null || run1.signalCode !== null), none2 = await endLeftPrograms(mark, async (f) => f()), alone = await endLeftPrograms(`${mark}-of-nobody`, async (f) => f());
   check("a program still running from a run's temp folder is named and ended; without one nothing is named", named.length === 1 && named[0].startsWith(`${run1.pid}: `) && named[0].includes("stays.ts") && ended && !none2.length && !alone.length, JSON.stringify([named, ended, none2, alone]));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 rmSync(base, { recursive: true, force: true });

@@ -62,7 +62,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const askIs = (re: string) => `document.getElementById('ask').open && ${re}.test((document.getElementById('ask-title').textContent+' '+document.getElementById('ask-text').textContent))`;
     const form = (p: Page) => p.ev(`(()=>{const m=document.getElementById('menu');if(!m.open)${openMenu};${openMenuPage("update")};document.getElementById('upd-adv').open=true;document.getElementById('upd-folder').click();return 1})()`);
     const ready = async (p: Page, re: string) => { await form(p); await p.waitFor(`!document.getElementById('updf-ready').hidden && ${re}.test(document.getElementById('updf-ready-text').textContent)`, 8000); return text(p, "updf-ready-text"); };
-    const looked = async () => { for (let i = 0; i < 100; i++) { const c = await (await fetch(s.base + "/api/claude", { headers: { authorization: `Bearer ${s.token}` } })).json().catch(() => ({})) as any; if (c.version) break; await Bun.sleep(200); } }; // the server's look at Claude Code has ended
+    const looked = () => until(async () => !!((await (await fetch(s.base + "/api/claude", { headers: { authorization: `Bearer ${s.token}` } })).json()) as any).version, 0, 200); // the server's look at Claude Code has ended
     const p = await open(); // the look at Claude Code after a start ends with a message to every page, which would carry the result too: after it
     await looked();
     await Bun.sleep(2500);
@@ -98,7 +98,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     const waits = await p.waitFor(noteIs("/Updating APAD.*version 2026-01-11 ccccccc in place.*comes back by itself/"), 4000); await shot(p, "update-waiting");
     const failed = await p.waitFor(noteIs("/Update not installed/"), 60000); await p.waitFor(noteIs("/2 sessions were paused/"), 8000); const first = await seen(p);
     const topSays = `document.getElementById('topnote').getClientRects().length && /settings have errors/.test(document.getElementById('topnote').textContent)`, listUp = `document.getElementById('getstarted').getClientRects().length`;
-    writeFileSync(cfg, settings.replace(/- port: \d+/, "- port: not-a-port")); for (let i = 0; i < 75; i++) { const x = await (await fetch(s.base + "/api/info", { headers: { authorization: `Bearer ${s.token}` } })).json() as any; if (x.configErrors?.length) break; await Bun.sleep(200); } // another notice that stays: a mistake in the settings
+    writeFileSync(cfg, settings.replace(/- port: \d+/, "- port: not-a-port")); await until(async () => !!((await (await fetch(s.base + "/api/info", { headers: { authorization: `Bearer ${s.token}` } })).json()) as any).configErrors?.length, 0, 200); // another notice that stays: a mistake in the settings
     await looked(); await Bun.sleep(1000); const with2 = await seen(p), q = await open(); await q.waitFor(noteIs("/Update not installed/"), 10000); await Bun.sleep(1000);
     const later = await seen(q); await shot(q, "update-failed-first");
     const WHY = `${whyNot("2026-01-10 aaaaaaa", new Locked(HELD, join(A, "web", "index.html")))} 2 sessions were paused; 1 of them can be resumed from the list of sessions.`;

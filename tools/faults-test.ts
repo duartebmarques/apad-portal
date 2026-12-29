@@ -4,7 +4,7 @@
 // a restart, and the run mark that tells an unexpected end. One line per check; selftest phase `faults` reads them.
 import "./help";
 import { checker } from "./suite";
-import { until } from "./wait";
+import { HANG_MS, until } from "./wait";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -308,12 +308,12 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
   });
   const within = <T,>(p: Promise<T>, ms: number) => Promise.race([p, Bun.sleep(ms).then(() => null)]);
   await until(async () => !(!((await s6.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === ses?.id && x.hasScreen)));
-  const w1 = await connect(), c1 = await within(w1.closed, 5000);
+  const w1 = await connect(), c1 = await within(w1.closed, HANG_MS);
   await Bun.sleep(200);
   const v1 = ((await s6.call("GET", "/api/sessions")).j?.sessions ?? []).find((x: any) => x.id === ses?.id)?.viewers;
   const w2 = await connect(); await until(async () => !(!w2.text().includes("replayed")));
   require("node:fs").writeFileSync(sayNow, ""); // the stand-in prints a line (ConPTY echoes no input to a program that does not read it)
-  const c2 = await within(w2.closed, 5000);
+  const c2 = await within(w2.closed, HANG_MS);
   const w3 = await connect(); await until(async () => !(!w3.text().includes("replayed")));
   const replay = w3.text(); w3.ws.close();
   await Bun.sleep(300);

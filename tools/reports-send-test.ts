@@ -997,7 +997,7 @@ setInterval(() => {}, 1000);
     await until(async () => !(recs() < 3)); // the stand-in wrote its two, the hook its one
     const before = ((await call("GET", "/api/faults")).j?.faults ?? []).filter((r: any) => r.kind === "hook" || r.kind === "tool-crash").length; // not read yet: no fast timer
     if (ses) await call("POST", `/api/sessions/${ses.id}/kill`); // its end collects the folder
-    let rows: any[] = []; for (let i = 0; i < 50; i++) { rows = (await call("GET", "/api/faults")).j?.faults ?? []; if (rows.some((r) => r.kind === "hook") && rows.some((r) => r.kind === "tool-crash")) break; await Bun.sleep(100); }
+    let rows: any[] = []; await until(async () => { rows = (await call("GET", "/api/faults")).j?.faults ?? []; return rows.some((r) => r.kind === "hook") && rows.some((r) => r.kind === "tool-crash"); });
     const dropped = (await call("GET", "/api/faults")).j?.dropped;
     const hook = rows.find((r) => r.kind === "hook"), tool = rows.find((r) => r.kind === "tool-crash");
     if (ses) await call("DELETE", `/api/sessions/${ses.id}`);
