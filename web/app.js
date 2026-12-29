@@ -3968,7 +3968,8 @@
       repStale = true; $("reports-sec").classList.add("rep-stale"); repRest(dead); $("rep-loading").hidden = true; return;
     }
     if (gen !== repGen) return;
-    const held = !!repPv && repPv !== pv; // a report was opened while this loaded: nothing moves under it, the list follows once it is closed
+    // a report was opened while this loaded: nothing moves under it, the list follows once it is closed; but what the user chose (on or off, agreed or not) is never shown as it was before
+    const chose = (x) => JSON.stringify([x.mode, x.consent]), held = !!repPv && repPv !== pv && !!rep && chose(r) === chose(rep);
     repTook(n, r, held); repStale = false; repRest(false); $("reports-sec").classList.remove("rep-stale", "rep-loading"); $("rep-loading").hidden = true; $("rep-err").hidden = true;
     if (held) { rqDraw(true); return; }
     const back = focus ? null : repStood(); renderReports(focus); if (back) back();
