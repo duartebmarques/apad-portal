@@ -5,6 +5,7 @@
 // every tool prints its usage and starts nothing. Without a Chromium-family browser only the last part runs. One line
 // per check; exit 1 on a failure. Leaves no temp folder and no program.
 import "./help";
+import { gitBash } from "./session-guards";
 import { checker, programsNaming } from "./suite";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +21,9 @@ const results: boolean[] = [], check = checker("orphans", results);
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-orphans-")));
 /** A temp folder of its own for what runs, as the system's: its guards and their sweep see nothing else. */
 const place = (n: string) => { const d = join(base, n); mkdirSync(d, { recursive: true }); return d; };
-const envOf = (t: string) => { const { APAD_SELFTEST_TMP: _, ...e } = process.env; return { ...e, TMPDIR: t, TEMP: t, TMP: t, APAD_TEST: "1", APAD_TEST_NO_OPEN: "1" }; };
+const envOf = (t: string) => { const { APAD_SELFTEST_TMP: _, ...e } = process.env; return { ...e, TMPDIR: t, TEMP: t, TMP: t, APAD_TEST: "1", APAD_TEST_NO_OPEN: "1", APAD_TEST_SH: SH }; };
+/** The shell a stand-in server starts a script with (Windows: Git Bash, "" = there is none). */
+const SH = WIN ? gitBash(process.env, resolve(import.meta.dir, "..")) ?? "" : "/bin/sh";
 /** The stand-ins run until they are ended, or until this test is gone. */
 const STAY = `setInterval(() => { try { process.kill(${process.pid}, 0); } catch { process.exit(); } }, 1000);`;
 const own: Bun.Subprocess[] = [];
@@ -50,7 +53,7 @@ try {
   if (!findBrowser(base)) console.log("ok   orphans: skipped: no Chromium-family browser on this computer, so nothing it leaves can be tested");
   else {
     const A = place("stand-in apad"); mkdirSync(join(A, "server")); // a server with a program of its own
-    writeFileSync(join(A, "server", "main.ts"), `const st = process.argv[process.argv.indexOf("--state") + 1]; const own = require("node:path").join(st, "stand-in.ts"); require("node:fs").writeFileSync(own, ${J(STAY)}); Bun.spawn([process.execPath, own], { stdio: ["ignore", "ignore", "ignore"], windowsHide: true });\nrequire("node:fs").writeFileSync(require("node:path").join(st, "url"), "http://127.0.0.1:9/?token=a\\n"); ${STAY}`);
+    writeFileSync(join(A, "server", "main.ts"), `const st = process.argv[process.argv.indexOf("--state") + 1]; const own = require("node:path").join(st, "stand-in.ts"); require("node:fs").writeFileSync(own, ${J(STAY)}); Bun.spawn([process.execPath, own], { stdio: ["ignore", "ignore", "ignore"], windowsHide: true }); if (process.env.APAD_TEST_SH) { const sh = require("node:path").join(st, "stay.sh"); require("node:fs").writeFileSync(sh, "i=0; while [ $i -lt 300 ]; do sleep 1; i=$((i+1)); done\\n"); Bun.spawn([process.env.APAD_TEST_SH, sh], { stdio: ["ignore", "ignore", "ignore"], windowsHide: true }); } // a shell too: once its starter is gone it descends from nothing\nrequire("node:fs").writeFileSync(require("node:path").join(st, "url"), "http://127.0.0.1:9/?token=a\\n"); ${STAY}`);
     const holder = join(base, "holder.ts"), old = join(base, "old.ts"), idle = join(base, "idle.ts");
     writeFileSync(holder, `import { launchBrowser } from ${J(join(TOOLS, "ui-shot.ts"))}; import { startTestServer } from ${J(join(TOOLS, "test-server.ts"))}; import { mkdirSync, writeFileSync } from "node:fs"; import { join } from "node:path";
 const d = process.argv[2]; mkdirSync(join(d, "state"), { recursive: true }); const b = await launchBrowser(join(d, "browser")); await b.page("about:blank");

@@ -39,8 +39,12 @@ export function tie(kind: "browser" | "server", path: string): void {
 }
 
 const same = (s: string) => (WIN ? s.toLowerCase().replace(/\//g, "\\") : s);
+/** A shell that runs a script of this folder: one whose starter ended before it descends from nothing any more. The lines
+ *  come without quotes (`programs`), so on Windows the shell's own path may hold spaces (C:\Program Files\Git). */
+const SHELL = WIN ? /^(?:[^"]*?[\\/])?(?:ba|da)?sh\.exe\s+/ : /^(?:\S*\/)?(?:ba|da)?sh\s+/;
+const shellRuns = (line: string, path: string): boolean => { const l = same(line).replace(/"/g, ""), m = SHELL.exec(l); return !!m && l.slice(m[0].length).startsWith(same(`${path}${sep}`)); };
 /** Does this command line give `path` to a browser as its profile, or to APAD's server as its state folder? */
-const names = (line: string, t: Tied): boolean => t.kind === "browser" ? browserIn(line, t.path) : t.kind === "folder" ? same(line).startsWith(same(`${process.execPath} ${t.path}${sep}`)) : /[\\/]main\.ts /.test(line) && `${same(line).trimEnd()} `.includes(same(`--state ${t.path} `));
+const names = (line: string, t: Tied): boolean => t.kind === "browser" ? browserIn(line, t.path) : t.kind === "folder" ? same(line).startsWith(same(`${process.execPath} ${t.path}${sep}`)) || shellRuns(line, t.path) : /[\\/]main\.ts /.test(line) && `${same(line).trimEnd()} `.includes(same(`--state ${t.path} `));
 /** Ends every program that names one of these, and what it started. */
 export const endNaming = async (tied: Tied[]): Promise<void> => { if (tied.length) await endPrograms((line) => tied.some((t) => names(line, t))); };
 async function drop(profile: string): Promise<void> { if (PROFILE.test(basename(profile))) await until(() => { rmSync(profile, { recursive: true, force: true }); return !existsSync(profile); }, 0, 500); } // Windows: once nothing holds its files any more
