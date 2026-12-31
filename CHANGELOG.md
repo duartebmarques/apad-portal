@@ -1,7 +1,7 @@
 # Changelog
 What changed for people who use APAD, newest version first; earlier versions are on this repository's Releases page.
 
-## APAD next
+## APAD 1.8.2 (2026-12-31 12:59 UTC)
 A problem report you open while the list is still loading now stays as it is.
 
 ### Fixed
