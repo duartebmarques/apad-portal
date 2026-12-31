@@ -22,3 +22,4 @@ Log:
 - 2026-12-29 `ui-check-backup` hung now and then: the browser had dropped `app.js` because the computer's address changed (KNOWN_ISSUES). The test browser loads such a page again and says so; with an address changed on purpose the old helper left the page dead, the new one went on; a script answered with 500 still fails.
 - 2026-12-29 uicheck, the task page: "for 30 min" read 31, as the sample tasks were made once at the start of a part that takes minutes; each is now made when it is read. The whole uicheck was otherwise green (603 of 604), the part alone green after it.
 - 2026-12-29 the page itself loads again when one of its scripts did not come (`web/again.js`); the reload in the test browser is gone, so the tests see what a user gets.
+- 2026-12-31 in work: the runtime upgrade that failed once in launch-test on hosted Windows 2022 (KNOWN_ISSUES); next: read the swap in the server and the launchers, then stage a held `bun.exe` on a real Windows.
