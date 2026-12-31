@@ -782,7 +782,8 @@
   }
   const GUARDS = "Every change that a session saves in the project's history is checked: no keys or passwords get in, and the main branch takes only code that passed the project's self-test. Unfinished work is saved on another branch";
   // D135: the project's mockups in the user's Penpot: how many, the way there, and why one waits
-  const loadMockups = (p) => api("/api/penpot?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p) renderMockups(r.mockups); }).catch(() => {});
+  let penNews = 0; // as copyNews
+  const loadMockups = (p) => { const n = ++penNews; return api("/api/penpot?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p && penNews === n) renderMockups(r.mockups); }).catch(() => {}); };
   function renderMockups(m) {
     const el = $("launch-mockups"); el.hidden = !m; if (!m) return; el.replaceChildren(`Mockups in Penpot: ${m.n || (m.state === "ok" ? "none yet" : "none")}`);
     if (m.n && m.url) { const a = document.createElement("a"); a.href = m.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = "open"; el.append(", ", a); }
@@ -5095,7 +5096,7 @@
       else if (m.type === "gate") setGate(m.path, m.gate); // D134
       else if (m.type === "integrations") { if ($("integ").open) loadInteg(); }
       else if (m.type === "work") { if (work ? pkey(work.p.path) === pkey(m.path) : projOn && pkey(proj.path) === pkey(m.path)) askWork(); } // D139
-      else if (m.type === "penpot") { if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(m.path)) renderMockups(m.mockups); } // D135
+      else if (m.type === "penpot") { if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(m.path)) { penNews++; renderMockups(m.mockups); } } // D135
       else if (m.type === "parallel") { foreignSessions = m.foreign || []; renderParallel(); }
       else if (m.type === "sessions") { setSessions(m.sessions); if ($("integ").open) { clearTimeout(integTimer); integTimer = setTimeout(loadInteg, 300); } }
       else if (m.type === "usage") setUsage(m.usage);
