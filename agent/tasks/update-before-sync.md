@@ -8,5 +8,17 @@ Done-when:
 - offline or with a check that hangs, sync still starts (by the end of the check, which has its own limit)
 - a test shows each case, and fails without the change; the spec says the order
 
+Design (settled; decision D144):
+- Cause: `scanPlaybook` (server/main.ts) opens the sync 0.3 s after the start (`autoDue` → `openSync`); GitHub is asked for a release only when a page asks (`GET /api/update?auto=1`).
+- `server/updatefirst.ts`, class `UpdateFirst(opened: () => void)`, no I/O of its own: `waits: "" | "asking" | "offered"`; `start(ask, capMs = 30_000)` = the check at the start, over at its answer, its failure or the cap (an answer after the cap still counts); `heard({state, version})` = any answer of GitHub's, `available` → offered, `error` changes nothing; `later(version)` = put off until the next start (in memory); `isOff(version)`. `opened` is called each time `waits` turns to "".
+- server/main.ts: the automatic open needs `!updateFirst.waits`, and `lastAuto` is not written while it waits. `opened` → wait for a scan under way, then `scanPlaybook(false)`. Every `checkKept` of `/api/update` goes through one helper that calls `heard`; a page that opens while the start's check runs shares its promise.
+- The start's check runs only with `playbook_sync: auto`, not in safe mode, not in a checkout (`.git`), not without `installed().repo`, and with `APAD_NO_FETCH` only against `APAD_TEST_GITHUB_API`.
+- `POST /api/update/later {version}` (400 without one); the answer of `/api/update` carries `release.later: true` for a version put off, and the page then does not offer it in the top note (the Update page still shows it).
+- web/app.js: a quiet button *Later* in the three top notes of an offer (available; downloaded and checked; after a download): posts, then takes the note away; a failure says why. A few lines beside `releaseAuto` and `releaseNote`.
+- Unchanged: a sync the user starts by hand never waits; `notify` mode; a staged copy from a folder holds nothing.
+- Tests: the class in the selftest (each state, the cap, an error, later, a newer version after later); a new part `first` of tools/update-test.ts with an install of its own, registered like `after`: `playbook_sync: auto`, one project with agent/STATUS.md, the stand-in GitHub: (1) a newer release → GitHub asked without a page, no sync session after a finished scan; Later → it opens; (2) nothing newer → it opens; (3) GitHub fails → it opens. Waits by the event, never by time (RU12). Show that (1) fails without the gate.
+- Docs: `docs/spec/D144.md` + its line in docs/SPEC.md, D30 and D118 amended; agent/tools/suites.md; CHANGELOG only at the release.
+
 Log:
 - 2026-12-31 begun, nothing built yet. Next: read how server/main.ts starts sync sessions (server/playbook.ts, server/sessions.ts) and when the update check runs; settle the design; then build.
+- 2026-12-31 design settled; building goes to the backend agent, then review and landing by bin/land.
