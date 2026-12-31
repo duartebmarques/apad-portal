@@ -19,6 +19,10 @@ Design (settled; decision D144):
 - Tests: the class in the selftest (each state, the cap, an error, later, a newer version after later); a new part `first` of tools/update-test.ts with an install of its own, registered like `after`: `playbook_sync: auto`, one project with agent/STATUS.md, the stand-in GitHub: (1) a newer release → GitHub asked without a page, no sync session after a finished scan; Later → it opens; (2) nothing newer → it opens; (3) GitHub fails → it opens. Waits by the event, never by time (RU12). Show that (1) fails without the gate.
 - Docs: `docs/spec/D144.md` + its line in docs/SPEC.md, D30 and D118 amended; agent/tools/suites.md; CHANGELOG only at the release.
 
+Step: the whole "Design" above except web/app.js, which the coordinator adds afterwards; the docs it names belong to the step. Each coherent part is committed as `wip:` on fix/update-before-sync and pushed at once; no landing, no release, no whole selftest (the landing runs it), no further agents, short output.
+Base: a86a8b3
+Start from: server/main.ts (`scanPlaybook`, `openSync`, `/api/update`, `/api/update/seen`, `SERVER_STARTED`, `SAFE`); server/release.ts `checkKept`; server/playbook.ts `autoDue`, `fingerprint`; server/selftest.ts (the checks of `autoDue`); tools/update-test.ts lines 1-135, 208-240, 495-512; tools/github-standin.ts; where the phase `update-after` is registered.
+
 Log:
 - 2026-12-31 begun, nothing built yet. Next: read how server/main.ts starts sync sessions (server/playbook.ts, server/sessions.ts) and when the update check runs; settle the design; then build.
 - 2026-12-31 design settled; building goes to the backend agent, then review and landing by bin/land.
