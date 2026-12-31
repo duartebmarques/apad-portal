@@ -1,7 +1,7 @@
 # Task: Fix it wherever APAD names a problem
 Goal: no place in APAD names a problem and leaves the person to describe it to a session: one press solves it or opens a session that knows it.
 Owner: main
-State: open
+State: done
 Constraints: the button of private notes (notes-fix-button.md, D101) is the pattern, one shared way and no copy per place; a session asks before anything could be lost; where a plain action of APAD solves it, that action and no session; no text tells the user to run a command. Decided: a press lets APAD change the one outdated line in the user's own instructions file: the change is shown first, a copy is kept, Undo is there; nothing else in that file is ever changed.
 Done-when:
 - each place that names a problem without a button is listed, with what its button does or why it has none
@@ -61,3 +61,4 @@ Done-when:
 - Answer: kept, what a press did stays one text whose second line is folded; two fields when that part is next touched (frontend).
 - the short Windows 10 check: the stand-in of the notes' suites did not run a hook that has `args`, so its session ended at once and the page had none to open; a link to an empty folder names nothing for git on Windows, so the check has a file in it; the check of the private copies held older words of the first message (on every system). All three were the checks' fault. `ui-check-fix` (each part), `-notes`, `-backup` pass on Windows 10.
 - released in v1.8.0 (c492895): the selftest, code-review (PASS), the hosted checks on the branch and on main, the short Windows 10 check, the download against its checksums.
+- 2026-12-31 closed: each item is met by the steps above and the release checks of v1.8.0; what was put off stands in BACKLOG. A text that sends the user to a session without a button fails the phase `fix` (`SENT`, `OWED` in tools/fix-test.ts).

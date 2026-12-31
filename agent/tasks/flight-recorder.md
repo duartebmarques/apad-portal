@@ -1,7 +1,7 @@
 # Task: a problem report explains a broken flow, and a user who asks for a report gets one
 Goal: when APAD loops without end, uses the whole processor, or waits for something that never comes, its report says which mechanism, which steps and which wait, well enough to find the cause, with nothing of the user's in it. When a user tells any session that APAD has a problem and asks to report it, APAD itself prepares the report, shows every word of what will be posted, and posts only after the user's explicit yes to exactly that text.
 Owner: coordinator
-State: open
+State: done
 Constraints: the rules of D123 hold: public reports, enumerated values only, no free text, nothing that names a person, computer, project or session; the consent text says what is new before it is sent, and an earlier consent does not cover it silently; Linux and Windows; no cost that a person notices while nothing is wrong; built beside fix-it-everywhere.md, whose files are server/fixes.ts, server/say.ts, tools/text-rules.ts and the start of sessions in server/main.ts: touch those as little as possible
 Start from: docs/spec/D123.md, server/report-schema.ts, server/faults.ts, server/reports.ts, server/main.ts, server/os.ts, tools/report-test.ts, tools/faults-test.ts
 Done-when:
@@ -74,3 +74,4 @@ Done-when:
 - Answer: kept for later, an OK for a report that somebody else made meanwhile; it stands in BACKLOG (frontend).
 - The two suites that failed in the short Windows 10 check: the checks were at fault, not the program. Three stand-ins of Claude Code started APAD's hooks by the line alone, though on Windows these have `args` (D123 (o)), so no hook ran: no line after a likely request, no session that stays. `hookArgv` in `tools/suite.ts` is the one place that says how a hook is started. The selftest's screen text left the backspace that a Windows console puts before a line break of its own once it scrolls; the longer command line of a session makes it scroll now. Suites on Windows 10, each alone: phase-1 with phase-m2m3, `ui-check-asked`, `-reports`, `-alive`, `-fix`, `-notes`, `-gate`, `-backup`, `-work`, `-rules`, `-panel`, `-plain`. Not run: the whole browser check in one go, whose parts now take longer together than before.
 - released in v1.8.0 (c492895): the selftest, code-review (PASS), the hosted checks on the branch and on main, the short Windows 10 check, the download against its checksums.
+- 2026-12-31 closed: each item is met by the steps above and the release checks of v1.8.0; what was put off stands in BACKLOG, a real post on GitHub from Windows stays under Not verified in agent/STATUS.md.
