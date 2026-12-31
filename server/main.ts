@@ -1202,7 +1202,8 @@ let lastPbFetch = Date.now(), pbAsked = 0;
 const PB_SCAN = Number(process.env.APAD_PB_SCAN_MS) || 60_000;
 setInterval(/* flow: playbook-scan */ () => { const f = !process.env.APAD_NO_FETCH && Date.now() - lastPbFetch > 15 * 60_000; if (f) lastPbFetch = Date.now(); if (f || Date.now() - pbAsked < PB_SCAN / 2 || Date.now() - (pbCache.at ?? 0) > PB_SCAN * 0.9) void scanPlaybook(f); }, PB_SCAN / 2).unref?.();
 
-async function openSync(cols?: unknown, rows?: unknown) {
+/** `finds`: the user pressed Fix it on what may be private in a suggestion; a session that is open already is not told */
+async function openSync(cols?: unknown, rows?: unknown, finds = false) {
   const live = [...sessions.sessions.values()].find((x) => x.meta.mode === "sync" && x.running);
   if (live) return { s: live, created: false };
   const changed = await changedProjects(cfg, loadSync(STATE));
@@ -1223,8 +1224,9 @@ async function openSync(cols?: unknown, rows?: unknown) {
   const local = st.ahead || st.dirty ? ` The playbook itself has ${st.ahead ?? 0} local commit(s) not on GitHub and ${st.dirty} uncommitted change(s): review them as the prompt's "Local changes" says.` : "";
   const leftNote = leftWords(await playbookLeft(pb));
   const behindNote = st.behind && (st.ahead || st.dirty) ? ` GitHub has ${st.behind} newer version(s) that could not be combined with them by APAD: combine them first as the prompt says.` : "";
+  const findNote = finds ? await SG.findsTold(pb, await privateHere()) : "";
   const pushNote = right === "yes" ? " This computer may push to the playbook's GitHub repository." : right === "no" ? " This computer may NOT push to the playbook's GitHub repository: commit, never push; APAD then offers the user to send the local commits as one suggestion (a pull request)." : " Whether this computer may push is not known: push once; if GitHub refuses, leave the commits and say that APAD offers to send them as a suggestion.";
-  const opening = `Playbook sync run ${runId}. Digest: ${digest} . ${changed.length} project(s) changed.${local}${leftNote}${behindNote}${pushNote} When done, create the file ${doneFile} (Write tool) with a one-line summary.`
+  const opening = `Playbook sync run ${runId}. Digest: ${digest} . ${changed.length} project(s) changed.${findNote}${local}${leftNote}${behindNote}${pushNote} When done, create the file ${doneFile} (Write tool) with a one-line summary.`
     + (st.identity === false ? ` Git identity is MISSING in the playbook repo: do not commit and do not set one; tell the user to set a name and e-mail in the portal's APAD menu → Check APAD (Set name + e-mail).` : "");
   // permission rules: //path = absolute; on Windows Claude Code matches POSIX-form paths (C:\x → //c/x)
   const abs = permPath;
@@ -1847,12 +1849,17 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = (await body(req)) ?? {}; if (typeof b.title !== "string" || typeof b.body !== "string") return json({ error: "title and body (strings) are required" }, 400);
     return json(await (await import("./suggest")).checkText(pbDir(), b.title, b.body, await privateHere()));
   }
+  // a file that is no text (a picture), as it would be sent: the page shows it or saves it
+  if (p === "/api/playbook/suggest/file" && req.method === "GET") {
+    const got = await (await import("./suggest")).bytesOf(pbDir(), url.searchParams.get("tree") ?? "", url.searchParams.get("path") ?? "");
+    return got ? new Response(got as Uint8Array<ArrayBuffer>, { headers: { ...SEC_HEADERS, "content-type": "application/octet-stream", "content-disposition": "attachment", "cache-control": "no-store" } }) : json({ error: "This file is not there any more. Close this and open it again." }, 404);
+  }
   if (p === "/api/playbook/suggest" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     if (typeof b.title !== "string" || typeof (b.body ?? "") !== "string") return json({ error: "title (string) is required" }, 400);
     return startJob("suggest", async () => {
       const SG = await import("./suggest"), R = await import("./release");
-      const r = await SG.send(pbDir(), R.auth(githubToken()), STATE, { title: b.title, body: b.body ?? "", seen: typeof b.seen === "string" ? b.seen : undefined, asked: b.asked === true }, await privateHere());
+      const r = await SG.send(pbDir(), R.auth(githubToken()), STATE, { title: b.title, body: b.body ?? "", seen: typeof b.seen === "string" ? b.seen : undefined, asked: Array.isArray(b.asked) ? b.asked.filter((x: unknown) => typeof x === "string") : undefined }, await privateHere());
       if (r.ok) console.log(`playbook: suggestion ${r.updated ? "updated" : "opened"}: ${r.url}`);
       void scanPlaybook(false);
       return json(r, r.ok ? 200 : 409);
@@ -1890,7 +1897,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = (await body(req)) ?? {};
     if (!existsSync(join(pbDir(), "README.md"))) return json({ error: playbookMissingMsg() }, 409);
     const why = await safeguardsMissing("sync"); if (why) return json({ error: why, fix: "task:install-claude" }, 409);
-    try { const { s, created } = await openSync(b.cols, b.rows); pbDue = false; pbHeldTell(); return json({ session: s.info(), created }, created ? 201 : 200); }
+    try { const { s, created } = await openSync(b.cols, b.rows, b.finds === true); pbDue = false; pbHeldTell(); return json({ session: s.info(), created }, created ? 201 : 200); }
     catch (e) { return startError(e); }
   }
   if (p.startsWith("/api/integrat")) { const r = await integrateApi(req, p); if (r) return r; }

@@ -3032,41 +3032,199 @@
   const pbBlock = (title, text, run) => { const b = nBtn("Fix it", { k: "fix:playbook", ui: insUi, main: true, label: "Fix it: the playbook" }, run); b.classList.add("banner-act"); return probEl({ title, text }, [], nEl("div", "prob-act", nAct(b, fixSaid()))); };
   /** What the block on the page Rules says of the playbook's own state: [title, text, the same as a second sentence] */
   const PB_WRONG = { left: ["Work on the playbook is not finished", "It was begun or set aside.", "Work on it was begun or set aside, and is not finished."], uncommitted: ["New lessons are not saved", "They are in the playbook's files on this computer, and not in its history yet.", "New lessons are not saved either."], unpushed: ["Lessons are not shared", "They are saved on this computer, and not on GitHub yet.", "Saved lessons are not shared either."] };
-  const suggestStop = (text) => { $("suggest-dirty").replaceChildren(pbBlock("This cannot be sent yet", text, () => { $("suggest").close(); openPbSync(); })); $("suggest-dirty").hidden = false; };
-  let suggestHead = "";
-  async function openSuggest() {
-    const go = $("suggest-go"), msg = $("suggest-msg"), ul = $("suggest-commits");
-    ul.replaceChildren(); $("suggest-hashes").replaceChildren(); $("suggest-stat").textContent = ""; msg.textContent = "checking…"; msg.className = "dim";
-    go.disabled = true; go.hidden = false; go.textContent = "Send"; $("suggest-cancel").textContent = "Close";
-    for (const id of ["suggest-dirty", "suggest-open", "suggest-public", "suggest-done"]) $(id).hidden = true;
-    $("suggest-form").hidden = false; $("suggest-more").open = false;
-    if (!$("suggest").open) $("suggest").showModal();
-    let r;
-    try { r = await api("/api/playbook/suggest"); } catch (e) { msg.textContent = (e.body && e.body.error) || e.message; return; }
-    suggestHead = r.head;
-    for (const c of r.commits) { const li = document.createElement("li"); li.textContent = c.subject; ul.append(li); const h = document.createElement("li"); h.textContent = `${c.hash} ${c.subject}`; $("suggest-hashes").append(h); }
-    $("suggest-stat").textContent = r.stat || "";
-    if (r.authors && r.authors.length) { $("suggest-public").textContent = `Public on GitHub: these changes show the name and e-mail they were saved with — ${r.authors.join(", ")}.`; $("suggest-public").hidden = false; }
-    if (r.dirty) suggestStop(`The playbook also has ${plural(r.dirty, "change")} that ${r.dirty === 1 ? "is not saved. It has" : "are not saved. They have"} to be saved first.`);
-    if (r.open) { const p = $("suggest-open"); p.replaceChildren(); const a = document.createElement("a"); a.href = r.open; a.target = "_blank"; a.rel = "noopener"; a.textContent = "your open suggestion"; p.append("You already sent a suggestion: ", a, ". Sending again updates it; the title and text below replace the earlier ones."); p.hidden = false; go.textContent = "Send the update"; }
-    if (!$("suggest-title-in").value) $("suggest-title-in").value = r.commits.length === 1 ? r.commits[0].subject : "Playbook suggestions";
-    if (!$("suggest-body").value) $("suggest-body").value = r.commits.map((c) => "- " + c.subject).join("\n");
-    const can = r.signedIn && r.right !== "yes" && r.commits.length > 0 && !r.dirty;
-    msg.textContent = !r.commits.length ? "There are no changes saved here but not shared yet to suggest." : !r.signedIn ? "Send is off: sending needs a GitHub sign-in. Sign in to GitHub in APAD menu → Sign-in & secrets." : r.right === "yes" ? "This computer may change the playbook on GitHub itself: the playbook sync session sends these changes there." : r.dirty ? "" : `Check the title and text, then press ${go.textContent}.`;
-    go.disabled = !can;
+  // ---- D145: what leaves this computer for others to read. A part of its own for every place that sends such a thing (first: a suggestion to the playbook):
+  // what in it may be private (server/outgoing.ts finds it), the list of its files, the whole text of one. Each is drawn from what it is given; none keeps, asks or sends anything ----
+  const OUT_WHAT = { key: "A key", email: "An e-mail address", folder: "A folder of this computer", project: "The name of one of your projects", word: "A word on your private list" };
+  const OUT_LOOKS = "keys, e-mail addresses, folders of this computer, the names of your projects and the words on your private list";
+  const OUT_KIND = { new: "New", changed: "Changed", removed: "Removed", renamed: "Renamed" }, OUT_FORM = { file: "a plain file", program: "a program that can be started", link: "a link: its text is the place it leads to", repository: "a pointer to another repository" };
+  const outPlaces = (finds) => finds.reduce((n, f) => n + f.places.length, 0), outSize = (n) => (n < 1024 ? plural(n, "byte") : n < 1024 ** 2 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
+  const outAt = (p) => (p.in === "title" ? "In the title" : p.in === "text" ? `In your text, line ${p.line}` : p.line ? `${p.path}, line ${p.line}` : `In the name of ${p.path}`);
+  /** the last part of a path stands out; it breaks only where it must */
+  const outPath = (tag, cls, path) => { const i = path.lastIndexOf("/") + 1; return nEl(tag, cls, i ? nEl("span", "out-dir", path.slice(0, i)) : null, path.slice(i)); };
+  /** Finds of one kind and value are one row, also when one stands in the title and one in a file. */
+  function outRows(finds) {
+    const rows = new Map(); for (const f of finds) { const k = `${f.what}\0${f.what === "key" || f.what === "folder" ? f.value : f.value.toLowerCase()}`, had = rows.get(k); if (had) had.places = [...had.places, ...f.places]; else rows.set(k, { ...f, k }); }
+    return [...rows.values()].sort((a, b) => Number(b.what === "key") - Number(a.what === "key"));
   }
-  $("suggest-cancel").onclick = () => $("suggest").close();
-  $("suggest-go").onclick = async () => {
-    const go = $("suggest-go"), msg = $("suggest-msg");
-    go.disabled = true; msg.className = "dim"; msg.textContent = "Sending… (making your copy on GitHub can take a minute)";
-    try {
-      const r = await api("/api/playbook/suggest", { method: "POST", body: JSON.stringify({ title: $("suggest-title-in").value, body: $("suggest-body").value, head: suggestHead }) });
-      $("suggest-form").hidden = true; go.hidden = true; msg.textContent = "";
-      $("suggest-done-h").textContent = r.updated ? "Suggestion updated" : "Suggestion sent";
-      $("suggest-done-text").textContent = "The playbook's maintainers can now see it. Your changes stay in this playbook until they take them, and it keeps updating itself meanwhile.";
-      $("suggest-done-link").href = r.url; $("suggest-done").hidden = false;
-    } catch (e) { const why = (e.body && (e.body.why || e.body.error)) || e.message, save = !!(e.body && e.body.sync); go.disabled = save; msg.className = save ? "dim" : "err"; msg.textContent = save ? "" : why; if (save) suggestStop(why); }
-  };
+  /** Each find with the way to its place; one with several places unfolds them. `unfolded`: a Set that the caller keeps; `go(place)`. */
+  function outFinds(finds, { unfolded, go }) {
+    const to = (p, label, ...kids) => { const b = nBtn("", { k: `out:${label}`, cls: "out-row" }, () => go(p)); b.append(...kids); return b; };
+    return nEl("ul", "out-finds", ...outRows(finds).map((f) => {
+      const what = [`${OUT_WHAT[f.what] || "Maybe private"}: `, nEl("code", "", f.value)], at = new Map(); for (const p of f.places) { const l = outAt(p), had = at.get(l); if (had) had.n++; else at.set(l, { p, n: 1 }); }
+      const say = ([l, x]) => (x.n > 1 ? `${l}, ${x.n} times` : l), spots = [...at];
+      if (spots.length === 1) return nEl("li", "", to(spots[0][1].p, `${f.k}:0`, nEl("span", "", ...what), nEl("small", "", say(spots[0]))));
+      const d = nEl("details", "", nKey(nEl("summary", "", nEl("span", "", ...what, `, in ${f.places.length} places`)), `out:${f.k}`), nEl("ul", "", ...spots.map((x, i) => nEl("li", "", to(x[1].p, `${f.k}:${i}`, nEl("span", "", say(x)))))));
+      d.open = unfolded.has(f.k); d.ontoggle = () => { if (d.isConnected) unfolded[d.open ? "add" : "delete"](f.k); }; return nEl("li", "", d);
+    }));
+  }
+  function outCount(f) {
+    if (!f.text) return `${outSize(f.bytes)}${f.kind === "removed" ? ", taken out" : ", no text"}`;
+    const a = f.lines.filter((l) => l.sign === "+").length, d = f.lines.filter((l) => l.sign === "-").length;
+    if (f.kind === "new") return a ? plural(a, "line") : "empty"; if (f.kind === "removed") return d ? `all ${plural(d, "line")} taken out` : "was empty";
+    return [a && `${plural(a, "line")} added`, d && `${d} taken out`].filter(Boolean).join(", ") || (f.kind === "renamed" ? "only its name" : "only its kind");
+  }
+  /** Every file, each opens as a whole. `seen`: the paths opened already; `marks`: false once it is sent. */
+  function outFiles(files, finds, { seen, marks, go }) {
+    return nEl("ul", "out-files", ...files.map((f) => {
+      const mine = finds.flatMap((x) => x.places.filter((p) => p.in === "file" && p.path === f.path).map(() => x.what)), key = mine.includes("key");
+      const b = nBtn("", { k: `file:${f.path}`, cls: "out-row" }, () => go(f.path));
+      b.append(nEl("span", "out-kind", OUT_KIND[f.kind]), outPath("span", "out-path", f.path), marks && mine.length ? nEl("small", key ? "out-bad" : "out-warn", key ? "a key in it" : `${plural(mine.length, "place")} to check`) : nEl("small", "", `${outCount(f)}${seen.has(f.path) ? ", opened" : ""}`)); return nEl("li", "", b);
+    }));
+  }
+  /** Signs that cannot be seen, or that turn the order of the text round: shown by their number, so that nothing goes unseen. */
+  const OUT_UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu;
+  function outText(t) { const out = []; let at = 0; for (const m of t.matchAll(OUT_UNSEEN)) { out.push(t.slice(at, m.index), nEl("span", "out-unseen", `[U+${m[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`)); at = m.index + m[0].length; } out.push(t.slice(at)); return out; }
+  const outMarked = (t, marks) => { const out = []; let at = 0; for (const m of [...marks].sort((a, b) => a.from - b.from)) { if (m.from < at) continue; out.push(...outText(t.slice(at, m.from)), nEl("mark", m.what === "key" ? "out-bad" : "", ...outText(t.slice(m.from, m.to)))); at = m.to; } out.push(...outText(t.slice(at))); return out; };
+  /** One file as a whole: [head, its text, foot]. `at`: the place to show (a find's), else its first change; `picture(element)` fills in what a file without text shows; `next(path)`, `back()`. */
+  function outFile(files, path, finds, { at, marks, back, backText, next, picture }) {
+    const i = files.findIndex((f) => f.path === path), f = files[i], mine = marks ? finds.flatMap((x) => x.places.filter((p) => p.in === "file" && p.path === path).map((p) => ({ ...p, what: x.what }))) : [];
+    const why = (what) => nEl("p", `out-why${what === "key" ? " out-bad" : ""}`, what === "key" ? "A key. APAD hides most of it here and does not send it." : `${OUT_WHAT[what] || "Maybe private"}. Everyone could read it.`), whys = (l) => [...new Set(l.map((x) => x.what))].map(why);
+    const home = nBtn("", { k: "out:back", cls: "back" }, back); home.innerHTML = ic("back"); home.append(backText); const inName = mine.filter((p) => !p.line), form = f.form || {};
+    const rows = [], starts = [], body = nEl("div", "out-code"); body.tabIndex = 0; body.setAttribute("role", "region"); body.setAttribute("aria-label", `The text of ${path}`);
+    const same = (s) => f.lines.filter((l) => l.sign === s).map((l) => l.t.replace(/\r$/, "")).join("\n"), ends = f.text && f.kind !== "new" && f.kind !== "removed" && f.lines.some((l) => l.sign === "+") && same("+") === same("-"); // only how its lines end differs
+    if (f.text) f.lines.forEach((l, n) => {
+      if (l.sign !== " " && (!n || f.lines[n - 1].sign === " ")) starts.push(n);
+      const here = l.sign === "-" ? [] : mine.filter((p) => p.line === l.n), r = nEl("div", `out-line${l.sign === "+" ? " add" : l.sign === "-" ? " del" : ""}`, nEl("span", "", String(l.n)), nEl("b", "", l.sign === "+" ? "+" : l.sign === "-" ? "−" : ""), nEl("pre", "", ...outMarked(l.t.replace(/\r$/, ""), here), l.noEnd ? nEl("i", "", " (no line end after this)") : null));
+      rows.push(r); body.append(r, ...whys(here));
+    });
+    if (!f.text) picture(body, f); else if (!f.lines.length) body.append(nEl("p", "out-plain", "This file is empty: only its name is sent."));
+    const show = (n, group) => { for (const r of rows) r.classList.remove("now"); for (let m = n; m < rows.length && (m === n || (group && f.lines[m].sign !== " ")); m++) rows[m].classList.add("now"); body.scrollTop = rows[n].offsetTop - body.offsetTop - body.clientHeight / 4; };
+    const target = at && at.line ? f.lines.findIndex((l) => l.sign !== "-" && l.n === at.line) : -1; let now = target < 0 ? 0 : Math.max(0, starts.findLastIndex((n) => n <= target));
+    const label = () => `Next change (${now + 1} of ${starts.length})`, step = starts.length > 1 && nBtn(label(), { k: "out:next" }, () => { now = (now + 1) % starts.length; show(starts[now], true); step.textContent = label(); });
+    const key = !f.text ? "" : ends ? "Only the way the lines end changes: each of these lines stands here twice and reads the same." : f.kind === "new" ? (f.lines.length ? "The whole file is new: every line is sent." : "") : f.kind === "removed" ? "This text is public already. It is taken out." : "+ added, − taken out. Grey lines stay as they are and are public already.";
+    const kind = form.is && form.is !== "file" ? `It is ${OUT_FORM[form.is]}.` : form.was && form.is ? `It was ${OUT_FORM[form.was]} and becomes a plain file.` : "", title = outPath("h2", "", path); title.id = "out-name"; if (inName.length) title.replaceChildren(...outMarked(path, inName));
+    const say = nEl("p", "", `File ${i + 1} of ${files.length}`), by = (text, d) => { const b = nBtn(text, { k: `out:${text}` }, () => next(files[i + d].path)); b.disabled = !files[i + d]; return b; };
+    return { parts: [nEl("div", "out-head", home, title, nEl("p", "dim", `${OUT_KIND[f.kind]}${f.from ? ` from ${f.from}` : ""}, ${outCount(f)}`), ...whys(inName), kind || key || step ? nEl("div", "out-key", nEl("p", "", [kind, key].filter(Boolean).join(" ")), step || null) : null), body, nEl("div", "out-foot", say, by("Previous file", -1), by("Next file", 1))],
+      shown: () => { if (target >= 0) show(target); else if (starts.length > 1 || f.kind === "changed" || f.kind === "renamed") { if (starts.length) show(starts[0], true); } home.focus({ preventScroll: true }); } };
+  }
+
+  // ---- D108 (d), D145: the suggestion to the playbook's maintainers. Its views: the list of all that is sent, and one file. sug = null: it was never opened ----
+  // r: the server's answer · title, body: as they stand in the fields · words: the finds in these two, `of` the texts they were looked for in · asking: the one question stands · failed: { title, text } · said: a line above, after a new look
+  // sending · sent: { url, updated, at } · at: the open file, { path, place } · seen, unfolded: what was opened
+  let sug = null, sugGen = 0, sugKept = null; // sugKept: the title and the text that the user wrote, over closing it
+  const sugFinds = () => [...sug.words.finds, ...sug.r.finds], sugOf = () => JSON.stringify([sug.title, sug.body]), sugIsKey = (f) => f.what === "key";
+  const sugLink = (text, url) => { const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener"; a.textContent = text; return a; };
+  const sugShow = (...kids) => $("suggest").replaceChildren(...kids);
+  async function openSuggest() {
+    if (sug && sug.sending) { if (!$("suggest").open) $("suggest").showModal(); sugList(); return; }
+    await sugLoad();
+  }
+  async function sugLoad(said = "") {
+    const gen = ++sugGen; sug = { r: null, err: "", title: "", body: "", words: { of: "", finds: [], asks: [], why: "" }, asking: false, failed: null, said, sending: false, sent: null, at: null, seen: new Set(), unfolded: new Set() };
+    if (!$("suggest").open) $("suggest").showModal(); sugList();
+    let r = null, err = ""; try { r = await api("/api/playbook/suggest"); } catch (e) { err = e.message; } if (gen !== sugGen) return;
+    sug.err = err; sug.r = r; if (r) { sug.title = sugKept ? sugKept.title : r.commits.length === 1 ? r.commits[0].subject : "Playbook suggestions"; sug.body = sugKept ? sugKept.body : r.commits.map((c) => `- ${c.subject}`).join("\n"); await sugCheck(); if (gen !== sugGen) return; }
+    sugList();
+  }
+  // the title and the text are searched while they are typed. An answer counts only for the texts it was asked about
+  let sugTimer = 0;
+  async function sugCheck() {
+    clearTimeout(sugTimer); const s = sug, of = sugOf(); if (s.words.of === of && !s.words.lost) return;
+    let w; try { w = await api("/api/playbook/suggest/check", { method: "POST", body: JSON.stringify({ title: s.title, body: s.body }) }); } catch { w = { finds: [], asks: [], why: null, lost: true }; }
+    if (s === sug && of === sugOf()) s.words = { ...w, of };
+  }
+  function sugTyped() { sugKept = { title: sug.title, body: sug.body }; sug.asking = false; clearTimeout(sugTimer); sugTimer = setTimeout(async () => { const s = sug; await sugCheck(); if (s === sug) sugNote(); }, 350); sugNote(); }
+  const sugGo = (p) => { if (p.in === "file") return sugFile(p.path, p); const e = $(p.in === "title" ? "suggest-title-in" : "suggest-body"), start = p.in === "title" ? 0 : e.value.split("\n").slice(0, p.line - 1).reduce((n, l) => n + l.length + 1, 0); e.focus(); e.setSelectionRange(start + p.from, start + p.to); e.scrollIntoView({ block: "center" }); };
+  const sugFix = () => { $("suggest").close(); void openPbSync(true); }, sugClose = () => $("suggest").close();
+  /** What the search found, and the foot: drawn anew while the user types, so nothing else of the view moves. */
+  function sugNote() {
+    const box = $("suggest-finds"); if (!box || !sug.r) return; const finds = sugFinds(), r = sug.r, key = finds.some(sugIsKey), n = outPlaces(finds);
+    const names = r.unsearched, skip = names.length ? ` APAD could not search ${names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more files, which are` : `${nNames(names)}, which ${names.length === 1 ? "is" : "are"}`} no text.` : "", lost = sug.words.lost ? " The title and the text could not be searched just now." : "";
+    if (changed("sugFinds", { finds, names, lost, own: sugGen })) keepFocus(box, () => box.replaceChildren(!n
+      ? nBox("notes-good", nEl("b", "", "Searched before sending"), nEl("p", "", `APAD looked in everything that is new here for ${OUT_LOOKS}. It found none of these.${skip}${lost} It cannot know what else is private to you: open whatever you are unsure about.`))
+      : nBox(key ? "art-bad" : "", nEl("b", "", key ? `This cannot be sent: there ${finds.filter(sugIsKey).length > 1 ? "are keys" : "is a key"} in it` : n === 1 ? "One place may be private" : `${n} places may be private`), nEl("p", "", key ? "Whoever reads a key can use it, so APAD never sends one. Take it out first; everything stays on this computer until then." : "Everyone could read them. Press one to see it where it stands."), outFinds(finds, { unfolded: sug.unfolded, go: sugGo }), nEl("p", "dim", `APAD searched for ${OUT_LOOKS}.${skip}${lost} It cannot know what else is private to you.`))));
+    sugFoot();
+  }
+  /** What stands below: one sentence and the buttons, the leading one last. */
+  function sugNow() {
+    const s = sug, r = s.r, close = ["Close", sugClose], fix = ["Fix it", sugFix, true];
+    if (s.sent) return ["", close]; if (!r) return s.err ? ["", close, ["Try again", () => sugLoad(), true]] : ["", close];
+    if (s.sending) return ["Sending… Making the copy in your account can take a minute.", close];
+    const finds = sugFinds(), n = outPlaces(finds), code = r.stop && r.stop.code, own = finds.flatMap((f) => f.places).find((p) => p.in !== "file"), keys = finds.filter(sugIsKey), inFiles = (l) => l.some((f) => f.places.some((p) => p.in === "file"));
+    if (code === "none") return ["", close]; if (r.stop && r.stop.sync) return [code === "unsaved" ? "Sending is off until the changes are saved." : "Sending is off until then.", close, fix];
+    // what stands in the user's own title and text no session can change: the button leads there
+    const here = (l) => ["Fix it", () => sugGo(l.flatMap((f) => f.places).find((p) => p.in !== "file")), true], mine = own ? " Your title and text you change here." : "";
+    if (keys.length) return inFiles(keys) ? [`Fix it opens a session that takes ${keys.length > 1 ? "the keys" : "the key"} out together with you.${mine}`, close, fix] : ["Fix it shows you the place in your title or text.", close, here(keys)];
+    if (code === "no-sign-in") return ["Signing in sends none of this. Open this again afterwards, then press Send.", close, ["Sign in to GitHub…", () => { sugClose(); void goGitHub(); }, true]];
+    if (code === "no-answer") return ["Sending is off until GitHub answers.", close, ["Try again", () => sugLoad(), true]]; if (r.stop) return ["Sending is off.", close];
+    if (r.right === "yes") return ["This computer may change the shared playbook itself: the Playbook sync sends these changes there.", close];
+    const send = s.failed ? "Try again" : r.open ? "Send the update" : "Send"; if (!s.title.trim() || s.words.why) return [s.words.why || "Give the suggestion a title.", close, [send, null, true]];
+    if (s.asking && n) return [`${n === 1 ? "The marked place becomes" : `The ${n} marked places become`} public too. Send as it is?`, ["Go back", () => { s.asking = false; sugFoot(); $("suggest").querySelector('.out-foot [data-k="sug:Send…"]').focus(); }], ["Send as it is", sugSend]];
+    if (n) return [inFiles(finds) ? `Fix it opens a session that takes them out with you.${mine}` : "Fix it shows you the place in your title or text.", close, ["Send…", () => { s.asking = true; sugFoot(); $("suggest").querySelector('.out-foot [data-k="sug:Go back"]').focus(); }], inFiles(finds) ? fix : here(finds)];
+    return ["Sending makes this public. You can withdraw it later, but copies others made stay.", close, [send, sugSend, true]];
+  }
+  function sugFoot() {
+    const foot = $("suggest").querySelector(".out-foot"); if (!foot || sug.at) return; const [say, ...btns] = sugNow();
+    foot._go = btns.map((b) => b[1]); const now = JSON.stringify([say, btns.map(([t, go, main]) => [t, !!go, !!main])]); if (foot._now === now) return; foot._now = now;
+    const p = foot.querySelector("p"); if (p.textContent !== say) p.textContent = say;
+    const had = foot.contains(document.activeElement); keepFocus(foot, () => foot.replaceChildren(p, ...btns.map(([t, go, main], i) => { const b = nBtn(t, { k: `sug:${t}`, main }, () => foot._go[i]()); b.disabled = !go; return b; })));
+    if (had && !foot.contains(document.activeElement)) foot.querySelector("button")?.focus({ preventScroll: true });
+  }
+  /** The view of all that is sent. `from`: the file whose view was closed */
+  function sugList(from = "") {
+    const s = sug, r = s.r; s.at = null; shownAs.sugFinds = ""; const h = nEl("h2", "", s.sent ? (s.sent.updated ? "Suggestion updated" : "Suggestion sent") : "Suggest your changes to the playbook"); h.id = "suggest-title"; h.tabIndex = -1; $("suggest").setAttribute("aria-labelledby", h.id);
+    const foot = nEl("div", "out-foot", nEl("p", "")); foot.firstChild.setAttribute("role", "status"); const view = nEl("div", "out-view", h), none = !!r && r.stop && r.stop.code === "none"; $("suggest").classList.toggle("out-short", !r || none);
+    const lead = (...kids) => view.append(nEl("p", "out-lead", ...kids)), note = (cls, title, ...kids) => view.append(nBox(cls, nEl("b", "", title), nEl("p", "", ...kids)));
+    if (!r && !s.err) lead("Looking at everything that would be sent…"); else if (!r) note("art-bad", "This could not be shown", s.err);
+    else if (none) lead("There is nothing to suggest: everything in your playbook is already in the shared one. New lessons can be suggested here.");
+    if (r && !none) {
+      const files = plural(r.files.length, "file"), who = r.who, toFiles = nBtn(files, { k: "sug:files", cls: "out-link" }, () => { $("suggest-files").scrollIntoView(); view.querySelector(".out-files button")?.focus({ preventScroll: true }); });
+      if (s.sent) { lead("The playbook's maintainers can see it now and decide whether to take it. Until then your changes go on working here as before."); lead(sugLink("Open it on GitHub", s.sent.url), " to read an answer, or to withdraw it."); }
+      else lead(nEl("b", "", "The title, the text and ", toFiles, " are published on GitHub, where anyone can read them"), who ? `, under your account name ${who.name}.` : ", under the name of your GitHub account.", " The playbook's maintainers then decide whether to take it. Nothing is sent until you press Send.");
+      if (!s.sent) {
+        if (s.said) note("", "Look at it again", s.said); if (s.failed) note("art-bad suggest-failed", s.failed.title, s.failed.text);
+        if (r.stop && r.stop.code === "unsaved") note("", `${plural(r.dirty, "change")} ${r.dirty === 1 ? "is" : "are"} not saved yet`, `${r.dirty === 1 ? "It is missing from this list. It has" : "They are missing from this list. They have"} to be saved before anything can be sent.`); else if (r.stop && r.stop.code !== "no-sign-in") note(r.stop.code === "no-answer" ? "art-bad" : "", "This cannot be sent yet", r.stop.why);
+        if (r.open) note("notes-good", r.openAt ? `This replaces the suggestion you sent on ${new Date(r.openAt).toLocaleDateString(undefined, { day: "numeric", month: "long", ...(new Date(r.openAt).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })}` : "This replaces the suggestion that is open", "Its title, text and files become what you see here. ", sugLink("The earlier one", r.open), " can still be found in its history on GitHub.");
+        const box = nEl("div", ""); box.id = "suggest-finds"; view.append(box);
+      }
+      view.append(nEl("h3", "", s.sent ? "What was sent: title and text" : "Title and text"));
+      if (s.sent) view.append(nEl("p", "out-said", nEl("b", "", s.title.trim())), nEl("p", "out-said", s.body.trimEnd()));
+      else for (const [id, k, text, tag] of [["suggest-title-in", "title", "Title", "input"], ["suggest-body", "body", "What it changes and why", "textarea"]]) {
+        const l = nEl("label", "", text), e = document.createElement(tag); l.htmlFor = e.id = id; if (tag === "input") { e.type = "text"; e.autocomplete = "off"; } e.value = s[k]; e.readOnly = s.sending; e.oninput = () => { s[k] = e.value; sugTyped(); }; view.append(l, e);
+      }
+      const head = nEl("h3", "", files); head.id = "suggest-files"; view.append(head, nEl("p", "dim", "Press a file to read all of it, with every line that is added or taken out."), outFiles(r.files, s.sent ? [] : r.finds, { seen: s.seen, marks: !s.sent, go: (path) => sugFile(path) }));
+      const facts = nEl("dl", "out-facts"), fact = (k, v, more) => facts.append(nEl("dt", "", k), nEl("dd", "", v, nEl("small", "", more))), web = (u) => u.replace(/^https:\/\//, ""), there = s.sent || (r.copy && r.copy.there);
+      fact("Your name", who ? who.name : "Your GitHub account's name", "The name of your GitHub account. Its page may show more about you."); fact("Address", who ? who.address : "An address that GitHub makes for your account", "GitHub makes it so that your own e-mail address is not shown.");
+      fact("Time", s.sent ? `${new Date(s.sent.at).toLocaleString(undefined, { timeZone: "UTC", dateStyle: "long", timeStyle: "short" })}, world time` : "The moment you press Send", "In world time (UTC), so it does not show where you are.");
+      fact("Goes to", r.to ? sugLink(web(r.to.url), r.to.url) : "Not known", "The page of the playbook's maintainers."); fact("Copy in your account", !r.copy ? "A copy of the playbook, in your account" : there ? sugLink(web(r.copy.url), r.copy.url) : web(r.copy.url), `${there ? "A" : "Made when you press Send: a"} public copy of the whole playbook with these changes. GitHub needs it to pass them on.`);
+      view.append(nEl("h3", "", "What else is public"), facts, nEl("p", "out-all", nEl("b", "", s.sent ? "Nothing else was sent." : "Nothing else is sent."), " No conversation, no file of your projects, no earlier version of these changes."));
+    }
+    sugShow(view, foot); sugNote(); sugFoot();
+    const row = from && [...view.querySelectorAll(".out-files button")].find((b) => b.dataset.k === `file:${from}`); if (row) { row.focus({ preventScroll: true }); row.scrollIntoView({ block: "center" }); } else h.focus({ preventScroll: true });
+  }
+  function sugFile(path, place) {
+    const s = sug; s.at = { path }; s.seen.add(path); $("suggest").classList.remove("out-short");
+    const v = outFile(s.r.files, path, s.r.finds, { at: place, marks: !s.sent, back: () => sugList(path), backText: s.sent ? "Everything that was sent" : "Everything that is sent", next: (p) => sugFile(p), picture: sugPicture });
+    sugShow(...v.parts); $("suggest").setAttribute("aria-labelledby", "out-name"); v.shown();
+  }
+  /** A file without text: the picture as it is sent; any other one can be saved and looked at. */
+  async function sugPicture(box, f) {
+    const say = (...kids) => box.replaceChildren(nEl("p", "out-plain", ...kids)); if (sug.r.left.includes(f.path)) return say(`This file is too large to be shown whole (${outSize(f.bytes)}). Nothing is sent while it is among the changes.`);
+    if (f.kind === "removed") return say(`This is no text (${outSize(f.bytes)}). It is public already, and it is taken out.`);
+    const image = { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp", avif: "avif", bmp: "bmp", ico: "x-icon" }[f.path.split(".").at(-1).toLowerCase()], what = `This is ${image ? "a picture" : "no text"} (${outSize(f.bytes)}). APAD could not search it: look for anything private in it yourself.`; say(what);
+    let b; try { const a = await fetch(`/api/playbook/suggest/file?${new URLSearchParams({ tree: sug.r.tree, path: f.path })}`, { headers: { authorization: `Bearer ${token}` } }); if (!a.ok) throw new Error((await a.json()).error); b = await a.blob(); } catch (e) { say(what, ` It could not be read just now. ${e instanceof TypeError ? NOT_ANSWERING : e.message}`); return; }
+    const save = () => { const u = URL.createObjectURL(b), a = document.createElement("a"); a.href = u; a.download = f.path.split("/").at(-1); a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
+    const keep = nEl("div", "out-plain", nBtn("Save it to look at it", { k: "out:save" }, save)); if (!image) { box.append(keep); return; }
+    const rd = new FileReader(); rd.onload = () => { const img = nEl("img", "out-picture"); img.alt = `The picture ${f.path}, as it is sent`; img.onerror = () => img.replaceWith(keep); img.src = rd.result; box.append(img); }; rd.readAsDataURL(new Blob([b], { type: `image/${image}` }));
+  }
+  async function sugSend() {
+    const s = sug; if (s.sending) return; s.sending = true; s.failed = null; s.said = ""; $("suggest").querySelector(".suggest-failed")?.remove(); for (const id of ["suggest-title-in", "suggest-body"]) $(id).readOnly = true; sugFoot();
+    // what was typed last is searched before it is sent; the server searches it again, and sends nothing that was not asked about
+    const asked = s.asking; await sugCheck(); const over = () => { s.sending = false; s.asking = false; };
+    if (s.words.why || (!asked && sugFinds().length)) { over(); s.asking = !s.words.why; sugList(); return; }
+    let r = null, e = null; try { r = await api("/api/playbook/suggest", { method: "POST", body: JSON.stringify({ title: s.title, body: s.body, seen: s.r.seen, asked: [...s.r.asks, ...s.words.asks] }) }); } catch (x) { e = x; }
+    over(); if (e && e.message === "unauthorized") { sugList(); return; } const b = (e && e.body) || {}, code = b.code, why = b.why || (e && e.message), open = $("suggest").open;
+    if (r) { s.sent = { ...r, at: Date.now() }; sugKept = null; if (!open) pbSay(r.updated ? "Suggestion updated." : "Suggestion sent."); }
+    else if (code === "ask" || code === "key") { const mine = (f) => f.places[0].in === "file"; s.r.finds = b.finds.filter(mine); s.r.asks = b.asks || []; s.words = { of: sugOf(), finds: b.finds.filter((f) => !mine(f)), asks: [], why: "" }; s.asking = code === "ask"; }
+    else if (code === "not-sent" || code === "no-answer" || code === "text") s.failed = { title: "It was not sent", text: `${why} Your title and text are still here.` };
+    else if (code === "part") s.failed = { title: "It is only half done", text: `${why} The files are public already. Your title and text are still here: try again.` };
+    else if (code) { if (open) void sugLoad(code === "changed" ? why : ""); else sug = null; if (!open) pbSay(why); return; } // something else is so than was shown: all of it is shown anew
+    else s.failed = { title: "APAD does not know whether it was sent", text: `${why} Your title and text are still here. Look on GitHub before you try again.` };
+    if (!open && !r) pbSay(s.failed ? `${s.failed.title}. ${why}` : why); const file = s.at; if (file && !s.sent) return; sugList();
+    if (s.asking) $("suggest").querySelector('.out-foot [data-k="sug:Go back"]')?.focus();
+  }
+  // back out of a file is the step before closing, also by the Escape key or a phone's own Back
+  { const step = (e) => { if (sug && sug.at) { e.preventDefault(); sugList(sug.at.path); } }; $("suggest").addEventListener("cancel", step); $("suggest").addEventListener("keydown", (e) => { if (e.key === "Escape") step(e); }); } // the key by itself: a browser heeds a refused "cancel" only after a press on the page
   async function openRepoint(adopt) {
     repointAdopt = adopt === true;
     $("repoint-why").hidden = false; $("repoint-why").textContent = repointAdopt ? "These files use the rules of another APAD folder (that works as it is). Switching makes them use this folder's rules instead." : "These files look for the rules in an old place.";
@@ -3100,12 +3258,13 @@
     } catch (e) { $("repoint-msg").textContent = e.message; }
   };
   $("repoint-cancel").onclick = () => $("repoint").close();
-  const openSpecial = (path) => async () => {
-    try { fit.fit(); const r = await api(path, { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows }) }); attach(r.session); }
+  const openSpecial = (path, more) => async () => {
+    try { fit.fit(); const r = await api(path, { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows, ...more }) }); attach(r.session);
+      if (more && more.finds && !r.created) actionTopnote("This Playbook sync was open already, so it does not know the marked places. End it, then press Fix it again.", []); }
     catch (e) { if (e.message === "unauthorized") return; if (e.body && /^task:/.test(e.body.fix || "")) { if (await ask(`${e.message} Update Claude Code?`, "Update Claude Code…")) confirmTask(e.body.fix.slice(5)); } else alert(e.message); }
   };
   /** the session that is told what is not saved, shared or finished in the playbook, and solves it with the person */
-  const openPbSync = () => { if ($("menu").open) $("menu").close(); return openSpecial("/api/playbook/sync")(); };
+  const openPbSync = (finds) => { if ($("menu").open) $("menu").close(); return openSpecial("/api/playbook/sync", finds === true ? { finds: true } : null)(); }; // `finds`: it is told of what may be private in a suggestion too
   // D76: the page Rules says the state in plain words; sessions only on a button press
   const PB_WORDS = { clean: "Up to date: every lesson is saved and shared.", uncommitted: "Has new lessons that are not saved yet.",
     unpushed: "Has saved lessons that are not shared yet (not on GitHub).", behind: "A newer version exists; APAD brings it in by itself when nothing of yours is in the way.",

@@ -110,7 +110,7 @@ try {
   const homeHere = join(base, "home", "ana"), roots = join(base, "work space"), OWN_KEY = `own-${"k".repeat(20)}`; for (const d of [homeHere, join(roots, "harbour-ledger"), join(roots, "playbook")]) mkdirSync(d, { recursive: true });
   writeFileSync(join(base, "words.txt"), "# private words\nBlue Heron\nre:ticket-\\d+\n"); process.env.PLAYBOOK_PRIVATE_TERMS = join(base, "words.txt");
   const known = OUT.knownHere({ pb, folders: [roots, homeHere], projects: ["harbour-ledger", "playbook"].map((name) => ({ name, path: join(roots, name) })), secrets: [TOKEN, OWN_KEY] });
-  const see = (as: typeof A | null = A) => SG.preview(pb, as, sstate, known), send = (text: { title: string; body: string; seen?: string; asked?: boolean }, as: typeof A | null = A) => SG.send(pb, as, sstate, text, known);
+  const see = (as: typeof A | null = A) => SG.preview(pb, as, sstate, known), send = (text: { title: string; body: string; seen?: string; asked?: string[] }, as: typeof A | null = A) => SG.send(pb, as, sstate, text, known);
   const whole = (f: any, not: string) => f.lines.filter((l: any) => l.sign !== not).map((l: any) => l.t + (l.noEnd ? "" : "\n")).join("");
   const raw = (dir: string, ...a: string[]) => Buffer.from(Bun.spawnSync(["git", "-C", dir, ...a], { env: process.env as any, windowsHide: true } as any).stdout), objects = (dir: string) => new Map(raw(dir, "cat-file", "--batch-all-objects", "--batch-check", "--unordered").toString().split("\n").filter(Boolean).map((l) => l.split(" ") as [string, string]));
 
@@ -139,6 +139,8 @@ try {
     check("each file as a whole: new, changed, removed; Windows line ends, a missing last one, spaces and other letters in the name, an empty file; a picture by its size, named as not searched",
       p.files.map((x) => `${x.path}:${x.kind}:${x.text}`).sort().join() === ["notes.md:removed:true", "empty.md:new:true", "lesson.md:new:true", "picture.png:new:false", "rules.md:changed:true", `with space/${odd}:new:true`].sort().join()
       && whole(f(`with space/${odd}`), "-") === "erste Zeile\r\nzweite Zeile\r\nohne Ende" && whole(f("rules.md"), "-") === read(join(pb, "rules.md")) && whole(f("rules.md"), "+") === g(pb, "show", `${p.base}:rules.md`).out + "\n" && whole(f("lesson.md"), "-") === "- L1 WHEN x -> y. Why: z.\n" && f("rules.md").lines.filter((l: any) => l.sign !== " ").length === 3 && f("notes.md").lines[0].sign === "-" && f("empty.md").lines.length === 0 && f("picture.png").bytes === 6 && p.unsearched.join() === "picture.png", J(p));
+    const pic = await SG.bytesOf(pb, p.tree!, "picture.png"), none = [await SG.bytesOf(pb, p.tree!, "rules.md"), await SG.bytesOf(pb, p.tree!, "gone.png"), await SG.bytesOf(pb, "HEAD", "picture.png")];
+    check("a file that is no text can be had as it would be sent; a text, a name that is not there and any other version are refused", !!pic && Buffer.from(pic).equals(Buffer.from([0x89, 0x50, 0, 1, 2, 255])) && none.every((x) => x === null), J([pic, none]));
     gh.onFork((from, to) => { const d = join(hub, to.owner.login); mkdirSync(d, { recursive: true }); g(base, "clone", "-q", "--bare", bare, join(d, `${to.name}.git`)); });
     const n0 = gh.seen.length, had = objects(bare), title = "Eine Lehre — a generic lesson", body = "- what and why\n\n# not a comment\nZoë", s = await send({ title, body, seen: p.seen });
     const now = objects(fork), fresh = [...now].filter(([id]) => !had.has(id)), of = (t: string) => fresh.filter(([, x]) => x === t).map(([id]) => id), [commit] = of("commit"), text = raw(fork, "cat-file", "commit", commit).toString(), time = /^author .* (\d+) \+0000$/m.exec(text)?.[1];
@@ -166,13 +168,17 @@ try {
       at("email").join() === `jonas@mail.invalid@rules.md:${last - 2}+rules.md:${last - 2}` && at("folder").join() === `${home}/notes/a.md@rules.md:${last - 1}` && at("project").join().toLowerCase() === `harbour-ledger@harbour-ledger.md:0+rules.md:${last - 1}` && at("word").sort().join() === `blue heron@rules.md:${last},ticket-42@rules.md:${last}` && !at("key").length && exact && p.stop === null, J(p.finds));
     const typed = await SG.checkText(pb, "About Harbour-Ledger", `one\n\nmail eva@mail.invalid and ${KEY}`, known);
     check("title and text alone, while they are typed: by their lines, a key mostly hidden", typed.why === null && typed.finds.map((x) => `${x.what}:${x.places[0].in}:${x.places[0].line}`).join() === "key:text:3,project:title:1,email:text:3" && !J(typed).includes(KEY.slice(0, 12)) && typed.finds[0].value.startsWith("ghp_A1") && (await SG.checkText(pb, "x".repeat(201), "", known)).why !== null, J(typed));
-    const ask = await send({ title: "t", body: "b", seen: p.seen }), key = await send({ title: "t", body: KEY, seen: p.seen, asked: true });
+    const ask = await send({ title: "t", body: "b", seen: p.seen }), key = await send({ title: "t", body: KEY, seen: p.seen, asked: p.asks });
     check("not sent before the one question; a key refuses it, asked or not; nothing reached GitHub", !ask.ok && ask.code === "ask" && ask.finds?.length === p.finds.length && !key.ok && key.code === "key" && key.finds?.[0].what === "key" && !J(key).includes(KEY) && g(fork, "rev-parse", SG.SUGGEST_BRANCH).out === tipBefore && gh.pulls.length === n, J({ ask, key }));
+    const other = await send({ title: "ask eva@mail.invalid", body: "", seen: p.seen, asked: p.asks });
+    check("the one yes is for the finds that were shown: with another one in the title it is asked again, with the marks of all", !other.ok && other.code === "ask" && other.finds?.length === p.finds.length + 1 && other.asks?.length === 2 && other.asks.includes(p.asks[0]) && (await SG.checkText(pb, "ask eva@mail.invalid", "", known)).asks[0] === other.asks[0] && gh.pulls.length === n, J(other));
+    const told = await SG.findsTold(pb, known);
+    check("the session that takes them out is told each place, and no value", told.includes(`an e-mail address: "rules.md", line ${last - 2}`) && told.includes('the name of one of the user\'s projects: "harbour-ledger.md", its name') && !/jonas|heron|notes\/a\.md/i.test(told), told);
     writeFileSync(join(pb, "deploy.md"), `Ex: GH_TOKEN=${KEY} left it\nand ${OWN_KEY}\n-----BEGIN ${"PRIVATE"} KEY-----\nMIIBODYBODY\n-----END ${"PRIVATE"} KEY-----\n`); writeFileSync(join(pb, ".env"), "A=1\n"); g(pb, "add", "-A", "-f"); g(pb, "commit", "-qm", "docs: a key");
-    const k = await see(), ks = k.finds.filter((x) => x.what === "key"), kf = k.files.find((x) => x.path === "deploy.md") as any, r = await send({ title: "t", body: "", seen: k.seen, asked: true });
+    const k = await see(), ks = k.finds.filter((x) => x.what === "key"), kf = k.files.find((x) => x.path === "deploy.md") as any, r = await send({ title: "t", body: "", seen: k.seen, asked: k.asks });
     check("a key in a file: refused; by its form, by this computer's own, a private key, a file that holds keys by its name; the answer has none of them", !r.ok && r.code === "key" && ks.map((x) => `${x.places[0].path}:${x.places[0].line}`).sort().join() === ".env:0,deploy.md:1,deploy.md:2,deploy.md:3" && !J([k, r]).includes(KEY) && !J([k, r]).includes(OWN_KEY) && !J(k).includes("MIIBODY") && kf.lines[0].t.startsWith("Ex: GH_TOKEN=ghp_A1•") && kf.lines[0].t.length === `Ex: GH_TOKEN=${KEY} left it`.length, J(k.finds));
     g(pb, "reset", "-q", "--hard", "HEAD~1");
-    const gone = await see(), pr1 = gh.pulls[0], s2 = await send({ title: "A sharper lesson", body: "now sharper", seen: gone.seen, asked: true });
+    const gone = await see(), pr1 = gh.pulls[0], s2 = await send({ title: "A sharper lesson", body: "now sharper", seen: gone.seen, asked: gone.asks });
     check("taken out again, though a commit between had it: no key is found; asked once, it goes and replaces the open suggestion (same pull request, new title and text), and the answer says which",
       !gone.finds.some((x) => x.what === "key") && gone.open === pr1.html_url && !!gone.openAt && gone.copy?.there === true && s2.ok && s2.updated && s2.replaces?.url === pr1.html_url && s2.url === pr1.html_url && gh.pulls.length === 1 && pr1.title === "A sharper lesson" && pr1.body === "now sharper" && g(fork, "rev-parse", `${SG.SUGGEST_BRANCH}^{tree}`).out === g(pb, "rev-parse", "HEAD^{tree}").out && g(fork, "rev-list", "--count", `${gone.base}..${SG.SUGGEST_BRANCH}`).out === "1" && ![...objects(fork).keys()].some((id) => raw(fork, "cat-file", "-p", id).includes(KEY)), J({ gone: gone.finds, s2 }));
     // sent from another computer of the same account: known from GitHub, not from this one's note
@@ -183,13 +189,13 @@ try {
   }
   { // too large to be shown whole: named, and not sent
     writeFileSync(join(pb, "huge.md"), "a line of a large file\n".repeat(100_000)); g(pb, "add", "-A"); g(pb, "commit", "-qm", "docs: huge");
-    const p = await see(), s = await send({ title: "t", body: "", seen: p.seen, asked: true }), f = p.files.find((x) => x.path === "huge.md") as any;
+    const p = await see(), s = await send({ title: "t", body: "", seen: p.seen, asked: p.asks }), f = p.files.find((x) => x.path === "huge.md") as any;
     check("a file too large to be shown whole is named, with its size, and nothing is sent", p.left.join() === "huge.md" && f.text === false && f.bytes === 2_300_000 && p.stop?.code === "too-much" && !s.ok && s.code === "too-much" && /huge\.md/.test(s.why), J([p.stop, s])); g(pb, "reset", "-q", "--hard", "HEAD~1");
   }
   { // the account's copy: another repository has its name; and a copy whose name GitHub alone knows
     const st2 = join(base, "state2"), look = () => SG.preview(pb, A, st2, known); mkdirSync(st2);
     gh.setLogin("other-user"); gh.repo("other-user", "apad-playbook", { private: false }); const a = await look();
-    gh.repo("other-user", "my-rules", { private: false, fork: true, parent: { full_name: "keeper/apad-playbook" } }); const s = await SG.send(pb, A, st2, { title: "t", body: "", seen: a.seen, asked: true }, known), b = await look();
+    gh.repo("other-user", "my-rules", { private: false, fork: true, parent: { full_name: "keeper/apad-playbook" } }); const s = await SG.send(pb, A, st2, { title: "t", body: "", seen: a.seen, asked: a.asks }, known), b = await look();
     check("the copy is shown by the name it will have, and nothing goes to one with another name than was shown: that one is shown next", a.copy?.name === "apad-playbook-1" && !a.copy.there && !s.ok && s.code === "changed" && s.why.includes("github.com/other-user/my-rules") && b.copy?.name === "my-rules" && b.copy.there && gh.pulls.length === 1, J({ a: a.copy, s, b: b.copy })); gh.setLogin("helper-user");
   }
   { // what the page asks, through a real server
@@ -197,7 +203,7 @@ try {
     const srv = await startTestServer({ config: cfg, state: ss, env: { ...process.env, APAD_PLAYBOOK_DIR: pb, APAD_TEST_GH: "none", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
     try {
       const headers = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, ask = async (path: string, b?: unknown) => finished(await fetch(`${srv.base}/api/playbook/suggest${path}`, { headers, ...(b ? { method: "POST", body: J(b) } : {}) }), headers);
-      const p = await ask(""), c = await ask("/check", { title: "harbour-ledger", body: `${roots}` }), no = await ask("/check", { title: 1 }), s = await ask("", { title: "t", body: "", seen: p.j.seen, asked: "yes" });
+      const p = await ask(""), c = await ask("/check", { title: "harbour-ledger", body: `${roots}` }), no = await ask("/check", { title: 1 }), s = await ask("", { title: "t", body: "", seen: p.j.seen, asked: true });
       check("the server gives the preview, the finds in what is typed (with the projects and folders of its own settings), and refuses a sending with its reason", p.status === 200 && p.j.files.length > 3 && p.j.stop?.code === "no-sign-in" && p.j.finds.some((x: any) => x.what === "project") && c.status === 200 && c.j.finds.map((x: any) => x.what).sort().join() === "folder,project" && no.status === 400 && s.status === 409 && s.j.code === "no-sign-in", J([p.j.stop, p.j.finds, c, no, s]));
     } finally { srv.proc.kill(); await srv.proc.exited; }
   }

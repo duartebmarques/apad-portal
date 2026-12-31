@@ -186,28 +186,7 @@
   <p id="repoint-msg" class="dim"></p>
   <div class="row end"><button id="repoint-cancel" type="button">Close</button> <button id="repoint-go" type="button" class="primary" data-cov-except="only when project files point to an old playbook location that APAD can change">Repoint</button></div>
 </dialog>
-<dialog id="suggest" aria-labelledby="suggest-title">
-  <h2 id="suggest-title">Suggest your playbook changes</h2>
-  <div id="suggest-form">
-  <ul class="s-intro">
-    <li>This computer cannot change the shared playbook on GitHub, so changes saved here stay here until the playbook's maintainers take them.</li>
-    <li>APAD sends them to the maintainers as one suggestion from your GitHub account (it makes a copy of the playbook there for it).</li>
-    <li>Nothing is sent until you press Send.</li>
-  </ul>
-  <p id="suggest-open" hidden></p>
-  <p class="m-label">What will be sent</p>
-  <ul id="suggest-commits"></ul>
-  <details id="suggest-more"><summary>Show details</summary><ul id="suggest-hashes"></ul><pre id="suggest-stat"></pre></details>
-  <p id="suggest-public" class="s-public" hidden></p>
-  <div id="suggest-dirty" hidden></div>
-  <label for="suggest-title-in">Title</label> <input id="suggest-title-in" type="text" maxlength="200" autocomplete="off">
-  <label for="suggest-body">What it changes and why (the maintainers read this; leave out anything private, such as the names of your projects or customers)</label>
-  <textarea id="suggest-body" rows="6" maxlength="20000"></textarea>
-  </div>
-  <div id="suggest-done" hidden><p class="s-done-h" id="suggest-done-h">Suggestion sent</p><p id="suggest-done-text"></p><p><a id="suggest-done-link" class="s-link" target="_blank" rel="noopener">Open it on GitHub</a></p></div>
-  <p id="suggest-msg" role="status"></p>
-  <div class="row end"><button id="suggest-cancel" type="button">Close</button> <button id="suggest-go" type="button" class="primary">Send</button></div>
-</dialog>
+<dialog id="suggest" aria-labelledby="suggest-title"></dialog>
 <dialog id="menu" aria-labelledby="menu-title">
   <div class="m-top"><button type="button" id="menu-back" class="m-back back" aria-label="Back to the list"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg>Back</button><h2 id="menu-title">APAD</h2><span id="menu-where"></span><button type="button" id="menu-close" class="m-x" aria-label="Close the APAD menu"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
   <div class="m-body">

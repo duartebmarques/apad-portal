@@ -178,17 +178,17 @@ export interface Stop { code: "no-github" | "no-base" | "unsaved" | "none" | "to
 export interface Preview {
   /** names all that is shown: `send` gets it back and sends nothing when it is no longer true */ seen: string;
   /** the content alone */ base: string | null; tree: string | null;
-  files: File[]; /** files too large to be shown whole: nothing is sent */ left: string[]; /** files that are no text, so not searched */ unsearched: string[]; finds: Find[];
+  files: File[]; /** the mark of `finds`: `send` gets the marks of all that the user was asked about */ asks: string[]; /** files too large to be shown whole: nothing is sent */ left: string[]; /** files that are no text, so not searched */ unsearched: string[]; finds: Find[];
   who: { name: string; address: string; zone: string } | null; to: { name: string; url: string } | null; copy: Copy | null;
   open: string | null; /** when that one was sent */ openAt: number | null;
   /** to fill in a title and a text; not sent */ commits: { hash: string; subject: string }[];
   dirty: number; signedIn: boolean; right: Right; why: string; stop: Stop | null;
 }
 const ZONE = "+0000";
-interface Looked { shown: Preview; up: Upstream | null; login: string; number: number }
-async function look(pb: string, a: Auth | null, state: string, known: Known): Promise<Looked> {
-  const up = await upstreamOf(pb), sides = up ? await sidesOf(pb) : null, dirty = (await g(pb, ["status", "--porcelain"])).out.split("\n").filter(Boolean).length;
-  const commits = sides ? (await must(pb, ["log", "--no-color", "--no-show-signature", "--format=%h%x09%s", `${sides.base}..${sides.head}`])).out.split("\n").filter(Boolean).map((l) => { const i = l.indexOf("\t"); return { hash: l.slice(0, i), subject: l.slice(i + 1) }; }) : [];
+/** Names exactly these finds, with all their places: the user's one yes is for them and for no other. */
+const marks = (finds: Find[]) => (finds.length ? [createHash("sha256").update(JSON.stringify(finds)).digest("hex")] : []);
+/** The files that would go and what in them may be private; asks nobody but git. */
+async function contentOf(pb: string, sides: Sides | null, known: Known): Promise<{ files: File[]; left: string[]; finds: Find[] }> {
   const { files, left } = sides ? await filesOf(pb, sides) : { files: [], left: [] };
   // searched: what is new here. A line taken out, a line that stays and the name of a file that was there are public already
   const lines = new Map<Part, Line>(), parts: Part[] = [];
@@ -197,6 +197,25 @@ async function look(pb: string, a: Auth | null, state: string, known: Known): Pr
     if (f.text) for (const l of f.lines) if (l.sign === "+") { const p: Part = { in: "file", path: f.path, line: l.n, t: l.t }; parts.push(p); lines.set(p, l); }
   }
   const { finds, shown: hidden } = await searchIn(pb, sides?.base ?? null, known, parts); for (const [p, t] of hidden) { const l = lines.get(p); if (l) l.t = t; }
+  return { files, left, finds };
+}
+const NOUN: Record<Find["what"], string> = { key: "a key", email: "an e-mail address", folder: "a folder of this computer", project: "the name of one of the user's projects", word: "a word on the user's private list" };
+/** The finds in the files, for the session that takes them out: by their place, never by their value. */
+export async function findsTold(pb: string, known: Known): Promise<string> {
+  const up = await upstreamOf(pb), { finds } = await contentOf(pb, up ? await sidesOf(pb) : null, known), all = finds.flatMap((f) => f.places.map((p) => `${NOUN[f.what]}: ${JSON.stringify(p.path)}, ${p.line ? `line ${p.line}` : "its name"}`)), MOST = 60;
+  return all.length ? ` The user is about to send the saved changes as a suggestion, and APAD found ${all.length} place(s) in them that may be private (as of the last commit): ${all.slice(0, MOST).join("; ")}${all.length > MOST ? `; and ${all.length - MOST} more, mostly like these` : ""}. Do this before anything else: show the user each place, ask what shall stand there instead, change it and commit. Never repeat a key in your words.` : "";
+}
+/** The bytes of a file that is no text, as they would be sent; null = `tree` does not hold it. */
+export async function bytesOf(pb: string, tree: string, path: string): Promise<Uint8Array | null> {
+  if (!/^[0-9a-f]{40,64}$/.test(tree) || !path || /[\0\n]/.test(path)) return null;
+  const size = await own(pb, ["cat-file", "-s", `${tree}:${path}`]); if (size.code !== 0 || Number(size.out) > MAX.bytes) return null;
+  const r = await own(pb, ["cat-file", "blob", `${tree}:${path}`]); return r.code === 0 && asText(Buffer.from(r.raw)) === null ? r.raw : null; // a text is shown by its lines, with a key in it hidden
+}
+interface Looked { shown: Preview; up: Upstream | null; login: string; number: number }
+async function look(pb: string, a: Auth | null, state: string, known: Known): Promise<Looked> {
+  const up = await upstreamOf(pb), sides = up ? await sidesOf(pb) : null, dirty = (await g(pb, ["status", "--porcelain"])).out.split("\n").filter(Boolean).length;
+  const commits = sides ? (await must(pb, ["log", "--no-color", "--no-show-signature", "--format=%h%x09%s", `${sides.base}..${sides.head}`])).out.split("\n").filter(Boolean).map((l) => { const i = l.indexOf("\t"); return { hash: l.slice(0, i), subject: l.slice(i + 1) }; }) : [];
+  const { files, left, finds } = await contentOf(pb, sides, known);
   let who: Preview["who"] = null, copy: Copy | null = null, login = "", silent = "";
   if (a && up) {
     const me = await whoami(a);
@@ -212,7 +231,7 @@ async function look(pb: string, a: Auth | null, state: string, known: Known): Pr
     : !a ? { code: "no-sign-in", why: "Sending a suggestion needs a GitHub sign-in: enter a GitHub token in APAD menu → Sign-in & secrets." }
     : silent ? { code: "no-answer", why: silent } : null;
   const seen = createHash("sha256").update(JSON.stringify([sides?.base, sides?.tree, who, to, copy?.url, open?.url])).digest("hex");
-  return { up, login, number: open?.number ?? 0, shown: { seen, base: sides?.base ?? null, tree: sides?.tree ?? null, files, left, unsearched: files.filter((f) => !f.text && f.kind !== "removed").map((f) => f.path), finds, who, to, copy,
+  return { up, login, number: open?.number ?? 0, shown: { seen, base: sides?.base ?? null, tree: sides?.tree ?? null, files, left, unsearched: files.filter((f) => !f.text && f.kind !== "removed").map((f) => f.path), finds, asks: marks(finds), who, to, copy,
     open: open?.url ?? null, openAt: open?.at ?? null, commits, dirty, signedIn: !!a, right: pr.right, why: pr.why, stop } };
 }
 /** All that a suggestion would send but its title and text, and what of it may be private. Changes nothing. */
@@ -226,10 +245,11 @@ function textProblem(title: string, body: string): string | null {
   return /\0/.test(title + body) ? "The title or the text holds a character that GitHub does not take." : null;
 }
 /** The finds in the title and the text alone, while they are typed. */
-export async function checkText(pb: string, title: string, body: string, known: Known): Promise<{ finds: Find[]; why: string | null }> {
-  const why = textProblem(title, body); if (why) return { finds: [], why };
+export async function checkText(pb: string, title: string, body: string, known: Known): Promise<{ finds: Find[]; asks: string[]; why: string | null }> {
+  const why = textProblem(title, body); if (why) return { finds: [], asks: [], why };
   const m = await own(pb, ["merge-base", "@{u}", "HEAD"]);
-  return { finds: (await searchIn(pb, m.code === 0 ? m.out.trim() : null, known, wordParts(title, body))).finds, why: null };
+  const { finds } = await searchIn(pb, m.code === 0 ? m.out.trim() : null, known, wordParts(title, body));
+  return { finds, asks: marks(finds), why: null };
 }
 
 /** The one commit that goes: the end state on top of what GitHub has, under the account's name and GitHub's address for
@@ -239,9 +259,9 @@ export async function build(pb: string, s: { base: string; tree: string }, who: 
   return (await must(pb, ["commit-tree", "--no-gpg-sign", s.tree, "-p", s.base, "-F", "-"], { input: message, env: { GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.address, GIT_AUTHOR_DATE: date, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.address, GIT_COMMITTER_DATE: date } })).out.trim();
 }
 
-export interface Text { title: string; body: string; /** of the preview the user looked at */ seen?: string; /** the user was asked about the finds and wants them sent */ asked?: boolean }
+export interface Text { title: string; body: string; /** of the preview the user looked at */ seen?: string; /** the marks (`asks`) of the finds the user was asked about and wants sent */ asked?: string[] }
 export type Sent = { ok: true; url: string; updated: boolean; /** the open suggestion that this one took the place of; it stays readable in its history on GitHub */ replaces: { url: string; at: number | null } | null }
-  | { ok: false; why: string; /** `key`: refused, `ask`: send again with `asked` · `part`: the files are on GitHub already, the rest failed */ code: Stop["code"] | "text" | "changed" | "key" | "ask" | "not-sent" | "part"; sync?: true; finds?: Find[] };
+  | { ok: false; why: string; /** `key`: refused, `ask`: send again with `asked` · `part`: the files are on GitHub already, the rest failed */ code: Stop["code"] | "text" | "changed" | "key" | "ask" | "not-sent" | "part"; sync?: true; finds?: Find[]; asks?: string[] };
 /** Make the commit, the fork (once), push that commit alone to the fork's suggestion branch, open the pull request or
  *  update the open one. Only what the user saw (`seen`), and what is found in it only when the user was asked. */
 export async function send(pb: string, a: Auth | null, state: string, text: Text, known: Known): Promise<Sent> {
@@ -249,9 +269,9 @@ export async function send(pb: string, a: Auth | null, state: string, text: Text
   const { shown: s, up, login, number } = await look(pb, a, state, known); if (s.stop) return { ok: false, ...s.stop };
   if (!a || !up || !s.who || !s.copy || !s.base || !s.tree) return { ok: false, code: "not-sent", why: "APAD could not find out what would be sent. Nothing was sent." };
   if (text.seen !== s.seen) return { ok: false, code: "changed", why: "What would be sent changed since it was shown. Look at it again, then press Send." };
-  const finds = [...(await searchIn(pb, s.base, known, wordParts(text.title, text.body))).finds, ...s.finds].sort((x, y) => Number(y.what === "key") - Number(x.what === "key"));
+  const words = (await searchIn(pb, s.base, known, wordParts(text.title, text.body))).finds, asks = [...marks(words), ...s.asks], finds = [...words, ...s.finds].sort((x, y) => Number(y.what === "key") - Number(x.what === "key"));
   if (finds.some((f) => f.what === "key")) return { ok: false, code: "key", why: "There is a key in it. Whoever reads a key can use it, so APAD never sends one. Nothing was sent.", finds };
-  if (finds.length && text.asked !== true) return { ok: false, code: "ask", why: "Some of it may be private. Nothing was sent.", finds };
+  if (asks.some((x) => !text.asked?.includes(x))) return { ok: false, code: "ask", why: "Some of it may be private. Nothing was sent.", finds, asks }; // also when others are found by now than the user was asked about
   const commit = await build(pb, { base: s.base, tree: s.tree }, s.who, `${title}\n${body ? `\n${body}\n` : ""}`);
   // the fork: GitHub answers 202 and makes it in the background; an existing fork is returned as it is
   const f = await api("POST", `/repos/${up.owner}/${up.repo}/forks`, a, { name: s.copy.name, default_branch_only: true });

@@ -160,28 +160,15 @@ dialog#newproj { width: min(440px, calc(100vw - 24px)); }
 #launch label.inline { display: inline; margin: 0; }
 #launch label.inline input { display: inline; width: auto; margin: 0 3px 0 6px; }
 #launch-addbrain { padding: 2px 8px; color: var(--fg); }
-dialog#repoint, dialog#suggest { width: min(640px, calc(100vw - 24px)); }
+dialog#repoint { width: min(640px, calc(100vw - 24px)); }
 
-#repoint h2, #suggest h2 { margin: 0 0 6px; font-size: 16px; color: var(--fg); }
-#repoint .dim, #suggest .dim { color: var(--dim); font-size: 12px; }
-#repoint ul, #suggest ul { list-style: none; margin: 6px 0; padding: 6px; max-height: 40vh; overflow: auto; font: 12px ui-monospace, monospace; overflow-wrap: anywhere; }
-#repoint .row, #suggest .row { display: flex; gap: 8px; justify-content: flex-end; }
-#repoint .row button, #suggest .row button { padding: 6px 10px; }
+#repoint h2 { margin: 0 0 6px; font-size: 16px; color: var(--fg); }
+#repoint .dim { color: var(--dim); font-size: 12px; }
+#repoint ul { list-style: none; margin: 6px 0; padding: 6px; max-height: 40vh; overflow: auto; font: 12px ui-monospace, monospace; overflow-wrap: anywhere; }
+#repoint .row { display: flex; gap: 8px; justify-content: flex-end; }
+#repoint .row button { padding: 6px 10px; }
 
-#suggest label { display: block; margin: 8px 0 2px; font-size: 12px; }
-#suggest input, #suggest textarea { width: 100%; box-sizing: border-box; padding: 6px; font: inherit; }
-#suggest pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20vh; overflow: auto; font-size: 11px; margin: 0; color: var(--dim); }
 
-#suggest ul.s-intro { list-style: disc; padding: 0 0 0 18px; font: 13px/1.4 inherit; font-family: inherit; max-height: none; }
-#suggest ul.s-intro li { margin: 2px 0; }
-#suggest #suggest-commits { font-family: inherit; font-size: 13px; }
-#suggest details { margin: 4px 0; font-size: 12px; color: var(--dim); } #suggest details summary { cursor: pointer; padding: 4px 0; }
-#suggest .s-public { padding: 6px 8px; margin: 8px 0; background: var(--bg); font-size: 13px; overflow-wrap: anywhere; }
-#suggest .s-warn { padding: 8px; margin: 8px 0; } #suggest .s-warn p { margin: 0 0 6px; color: var(--warn); }
-#suggest .s-warn button { padding: 6px 10px; min-height: 36px; }
-#suggest .s-done-h { font-size: 15px; font-weight: 600; color: var(--ok); margin: 8px 0 4px; }
-#suggest a.s-link { display: inline-block; padding: 8px 12px; text-decoration: none; }
-#suggest #suggest-msg.err { color: var(--bad); }
 
 /* ---- touch targets ---- */
 li.more .item { color: var(--dim); font-size: 12px; }
@@ -453,7 +440,7 @@ dialog#browse h2 { margin: 0 0 6px; font-size: 15px; color: var(--fg); }
 #launch-others .warn-line { color: var(--warn); margin: 4px 0; }
 #launch-others .open-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; overflow-wrap: anywhere; } #launch-others .open-line button { flex: none; } #launch-others:has(.open-line) { margin-bottom: 16px; }
 
-#integ [hidden], #suggest [hidden] { display: none !important; }
+#integ [hidden] { display: none !important; }
 /* ---- Artifacts: the list in the APAD menu and the rendered view (the page fills the screen under the portal's bar) ---- */
 #art-list li.art { padding: 0; }
 #art-list .art-row { display: block; width: 100%; text-align: left; padding: 9px 4px; color: var(--fg); background: none; min-width: 0; }
@@ -897,13 +884,13 @@ body.offline #banner { display: none; } /* the one notice says it */
 .n-warn .un-h { color: var(--warn); } .n-bad .un-h, .art-bad .un-h { color: var(--bad); } .art-note > .un-h { display: block; margin-bottom: 8px; }
     .n-fix { margin-top: 8px; }
 .m-warn, .art-note, .s-warn, .s-public, #copy-msg:not(:empty), #rules-result, #rules-fail, #upd-why, .m-out.err, .m-err { border-radius: var(--r-m); padding: 12px 14px; } .art-note.notes-good, .s-public, #copy-msg:not(:empty, .err), #rules-result { background: var(--raised); }
-.art-note.notes-good { box-shadow: none; } /* good news needs nobody */ #suggest .s-warn p { color: var(--fg); } .safe-moved { color: var(--fg); }
+.art-note.notes-good { box-shadow: none; } /* good news needs nobody */ .safe-moved { color: var(--fg); }
 #getstarted li { padding: 6px 0; } #getstarted .gs-ok span { color: var(--dim); } #gh-code { border-radius: var(--r-l); padding: 24px; box-shadow: var(--lift); } #getstarted > .act { min-width: 32px; min-height: 32px; } @media (max-width: 720px), (pointer: coarse) { #getstarted > .act { min-width: 44px; min-height: 44px; } }
 
 /* ---- dialogs: a title, the words, the buttons at the right, the leading one last ---- */
 dialog { border: 0; border-radius: var(--r-l); background: var(--panel); color: var(--fg); box-shadow: var(--lift); padding: 20px 24px; font-size: 14px; line-height: 20px; } dialog::backdrop { background: var(--behind); }
 :root:has(dialog[open]:is(#menu, #launch, #integ, #newproj, #rules, #work)) :is(#ask, #task-confirm, #browse, #safe) { background: var(--raised); } /* above another dialog: one step lighter */
-dialog h2, #launch h2, #newproj h2, #rules h2, #repoint h2, #suggest h2, #task-confirm h2, #browse h2 { font-size: 18px; line-height: 24px; font-weight: 700; margin: 0 0 8px; } dialog :is(h3, .notes-g), #launch h3, #menu .notes-g { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dim); }
+dialog h2, #launch h2, #newproj h2, #rules h2, #repoint h2, #task-confirm h2, #browse h2 { font-size: 18px; line-height: 24px; font-weight: 700; margin: 0 0 8px; } dialog :is(h3, .notes-g), #launch h3, #menu .notes-g { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dim); }
 dialog :is(p, .dim, small, label, summary, li) { font-size: 13px; line-height: 18px; } dialog :is(.dim, small, label, summary) { color: var(--fg2); } :is(#ask, #task-confirm, #safe) :is(p:not(.dim), li) { font-size: 14px; line-height: 20px; }
 dialog .row.end { margin-top: 20px; } dialog ul { border: 0; } dialog :is(b, strong) { font-weight: 600; }
 @media (max-width: 720px) { dialog { padding: 20px; } :is(#ask, #task-confirm, #safe, #newproj, #browse) .row.end > button { flex: 1 1 0; min-width: fit-content; } #safe .row.end:has(> #safe-back:not([hidden])) { flex-direction: column; align-items: stretch; } #safe .row.end:has(> #safe-back:not([hidden])) > button { flex: none; } } /* three long labels stand one below the other */
@@ -1078,3 +1065,33 @@ dialog#artview .av-msg { box-sizing: border-box; flex: 1; margin: 0 8px 8px; wid
 .prob .fix-row .prob-act { margin-top: 0; } .prob .undone-rows { margin-bottom: 0; } .fix-row .prob-act .notes-act { display: flex; flex-direction: column; align-items: flex-end; } .fix-row .prob-act .row { justify-content: flex-end; } .fix-row .notes-act > span { max-width: 32ch; text-align: right; } @media (max-width: 720px) { .fix-row .prob-act .notes-act { align-items: flex-start; } .fix-row .prob-act .row { justify-content: flex-start; } .fix-row .notes-act > span { text-align: left; } }
 /* Project settings: what is wrong on top, all else in groups */
 .launch-sec { margin-top: 20px; } #launch .launch-sec > h3 { margin: 0 0 4px; } #launch #launch-brain-text { margin: 0 0 8px; color: var(--fg2); } #launch-integrate-wrap { margin-top: 16px; } #launch-integrate-wrap[hidden] { display: none; } .launch-sec:not(:has(> :not(h3, [hidden]))) { display: none; } .launch-sec > details.adv:first-of-type { margin-top: 4px; }
+
+/* ---- D145: what leaves this computer for others to read (app.js out…): the finds, the files, the whole text of one. The dialog that shows it: a view that scrolls over a foot that stays ---- */
+dialog#suggest { width: min(840px, calc(100vw - 24px)); height: min(760px, calc(100dvh - 24px)); padding: 0; overflow: hidden; } dialog#suggest[open] { display: flex; flex-direction: column; } dialog#suggest.out-short { height: auto; }
+dialog .out-view { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 24px 28px 16px; position: relative; } dialog .out-view > h2:focus { outline: none; } dialog .out-view > h3 { margin: 24px 0 4px; font-size: 15px; line-height: 20px; color: var(--fg); }
+dialog .out-lead { margin: 0 0 4px; max-width: 66ch; font-size: 14px; line-height: 21px; color: var(--fg2); text-wrap: pretty; } dialog .out-lead b { color: var(--fg); } dialog button.out-link { display: inline; min-height: 0; padding: 0; border-radius: 4px; background: none; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+dialog .out-view .art-note { margin: 16px 0 0; padding: 14px 16px; font-size: 14px; } dialog .out-view .art-note > :is(b, p) { display: block; font-size: 14px; line-height: 21px; } dialog .out-view .art-note > p { color: var(--fg2); text-wrap: pretty; } dialog .out-view .art-note > p.dim { margin-top: 8px; font-size: 13px; line-height: 18px; }
+dialog .out-view > label { margin: 12px 0 4px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--fg); } dialog .out-view > :is(input, textarea) { display: block; box-sizing: border-box; width: 100%; min-height: 44px; margin: 0; padding: 10px 12px; font: 14px/21px var(--sans); }
+dialog .out-view > textarea { min-height: 112px; max-height: 320px; field-sizing: content; resize: vertical; } dialog .out-view > :is(input, textarea):read-only { color: var(--fg2); } dialog .out-said { margin: 0 0 4px; font-size: 14px; line-height: 21px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* a row that opens something: its words, an arrow at the right */
+dialog ul:where(.out-finds, .out-files, .out-finds ul) { list-style: none; margin: 0; padding: 0; } dialog button.out-row { position: relative; display: grid; align-items: center; gap: 0 12px; width: 100%; min-height: 44px; padding: 7px 36px 7px 12px; border-radius: var(--r-s); background: none; font-size: 14px; line-height: 20px; font-weight: 400; text-align: left; } dialog button.out-row:hover { background: var(--btn); }
+dialog button.out-row:active { transform: none; } dialog button.out-row::after { content: ""; position: absolute; right: 8px; top: calc(50% - 10px); width: 20px; height: 20px; background: var(--dim); mask: var(--s-go) center / contain no-repeat; } dialog .out-row > span, dialog .out-finds summary > span { min-width: 0; overflow-wrap: anywhere; }
+dialog .out-finds { margin: 8px -12px 0; } dialog .out-finds code { padding: 0; background: none; font: 13px/20px ui-monospace, "Cascadia Code", monospace; } dialog .out-finds small { color: var(--fg2); overflow-wrap: anywhere; } dialog .out-finds summary { display: flex; align-items: center; min-height: 44px; padding: 7px 8px 7px 12px; border-radius: var(--r-s); font-size: 14px; line-height: 20px; color: var(--fg); } dialog .out-finds summary:hover { background: var(--btn); }
+dialog .out-finds summary::before { order: 2; flex: none; width: 20px; height: 20px; margin: 0 0 0 auto; background: var(--dim); } dialog .out-finds details ul { padding-left: 16px; }
+dialog .out-files { margin: 6px -12px 0; } dialog .out-files .out-row { grid-template-columns: 74px minmax(0, 1fr) auto; } dialog .out-files .out-row:hover { background: var(--raised); } dialog .out-kind { font-weight: 600; } dialog .out-dir { color: var(--dim); } dialog .out-files small { color: var(--fg2); font-variant-numeric: tabular-nums; } dialog small.out-warn { color: var(--warn); } dialog small.out-bad { color: var(--bad); }
+dialog .out-facts { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 12px 16px; margin: 10px 0 0; font-size: 14px; line-height: 20px; } dialog .out-facts dt { color: var(--fg2); } dialog .out-facts dd { margin: 0; overflow-wrap: anywhere; } dialog .out-facts small { display: block; } dialog .out-all { margin: 24px 0 8px; font-size: 14px; line-height: 21px; color: var(--fg2); } dialog .out-all b { display: block; color: var(--fg); }
+dialog .out-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 10px 12px; padding: 14px 28px 18px; box-shadow: 0 -10px 18px -8px #0009; position: relative; } dialog .out-foot p { flex: 1; min-width: 0; margin: 0; color: var(--fg2); text-wrap: pretty; } dialog .out-foot button { min-height: 40px; }
+/* one file: grey is there already, a brighter ground with a bar and + is added, struck through with − is taken out; amber or red marks a find, with its reason below the line */
+dialog .out-head { flex: none; padding: 14px 28px 12px; } dialog .out-head .back { margin-left: -8px; background: none; color: var(--fg); font-weight: 600; } dialog .out-head .back:hover { background: var(--btn); } dialog .out-head h2 { margin: 4px 0 2px; overflow-wrap: anywhere; } dialog .out-head .out-dir { font-weight: 400; } dialog .out-head > p.dim { margin: 0; } dialog .out-key { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; } dialog .out-key p { flex: 1; min-width: 180px; margin: 0; color: var(--fg2); }
+dialog .out-code { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 10px 0 24px; background: var(--bg); font: 13px/20px ui-monospace, "Cascadia Code", monospace; position: relative; } dialog .out-code:focus-visible { outline-offset: -3px; }
+dialog .out-line { display: grid; grid-template-columns: 52px 26px minmax(0, 1fr); padding: 1px 20px 1px 0; color: var(--dim); } dialog .out-line > span { text-align: right; user-select: none; } dialog .out-line > b { text-align: center; font-weight: 700; user-select: none; } dialog .out-line pre { margin: 0; padding: 0; min-height: 20px; border-radius: 0; background: none; color: inherit; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; } dialog .out-line i { font: italic 12px/20px var(--sans); }
+dialog .out-line.add { background: var(--sel); color: var(--fg); box-shadow: inset 3px 0 var(--fg); } dialog .out-line.add > span { color: var(--dim); } dialog .out-line.del { box-shadow: inset 3px 0 var(--field); } dialog .out-line.del pre { text-decoration: line-through; text-decoration-color: var(--field); } dialog .out-line.now { background: var(--picked); } dialog .out-line.now:not(.add), dialog .out-line.now > span { color: var(--fg2); }
+dialog mark { background: none; color: var(--warn); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; } dialog mark.out-bad { color: var(--fg); text-decoration: underline 2px var(--bad); } dialog .out-unseen { color: var(--warn); font-size: 11px; }
+dialog p.out-why { margin: 4px 20px 10px 78px; padding: 8px 12px; border-radius: var(--r-s); background: var(--raised); color: var(--fg); font: 13px/18px var(--sans); box-shadow: var(--warn-edge); } dialog p.out-why.out-bad { box-shadow: var(--bad-edge); } dialog .out-head p.out-why { margin: 8px 0 0; } dialog .out-plain { margin: 0; padding: 14px 28px; max-width: 66ch; font: 14px/21px var(--sans); color: var(--fg2); } dialog .out-picture { display: block; max-width: calc(100% - 56px); margin: 0 28px; }
+@media (max-width: 720px) {
+  dialog#suggest, dialog#suggest.out-short { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; } dialog .out-view { padding: 18px 16px 12px; } dialog .out-view > :is(input, textarea) { font-size: 16px; }
+  dialog .out-files .out-row { grid-template-columns: minmax(0, 1fr); padding-block: 9px; } dialog .out-kind { font-size: 13px; line-height: 18px; } dialog .out-files .out-path { font-size: 15px; } dialog .out-facts { grid-template-columns: minmax(0, 1fr); gap: 0; } dialog .out-facts dd { margin-bottom: 12px; }
+  dialog .out-foot { flex-wrap: wrap; padding: 12px 16px 14px; } dialog .out-foot p:not(:empty) { flex: 1 0 100%; } dialog .out-foot button { flex: 1 1 auto; min-height: 44px; }
+  dialog .out-head { padding: 8px 16px 10px; } dialog .out-line { grid-template-columns: 34px 20px minmax(0, 1fr); padding-right: 12px; } dialog p.out-why { margin: 4px 12px 10px 54px; } dialog .out-plain { padding-inline: 16px; } dialog .out-picture { max-width: calc(100% - 32px); margin-inline: 16px; }
+}
+@media (pointer: coarse) { dialog .out-foot button { min-height: 44px; } }
