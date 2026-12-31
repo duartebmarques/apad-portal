@@ -39,7 +39,7 @@
    "id": "CO20",
    "tool": "^Bash$",
    "action": "hold",
-   "pattern": "(sed -i|open\\([^)\\n]*['\\\"]w|write_text\\()[\\s\\S]*\\b(server|web|tools)/[\\w./-]+\\.(ts|js|css|html)\\b|\\b(server|web|tools)/[\\w./-]+\\.(ts|js|css|html)\\b[\\s\\S]*(open\\([^)\\n]*['\\\"]w|write_text\\()",
+   "pattern": "\\bsed -i[^\\n]*\\s['\"]?[^'\"\\s]*\\b(?:server|web|tools)/[\\w./-]+\\.(?:ts|js|css|html)|(?:=\\s*|\\()['\"][^'\"\\s]*\\b(?:server|web|tools)/[\\w./-]+\\.(?:ts|js|css|html)['\"][\\s\\S]*(?:open\\([^)\\n]*['\"]w|write_text\\()|(?:open\\([^)\\n]*['\"]w|write_text\\()[\\s\\S]*(?:=\\s*|\\()['\"][^'\"\\s]*\\b(?:server|web|tools)/[\\w./-]+\\.(?:ts|js|css|html)['\"]",
    "say": "A script that changes code counts as editing it: more than a few lines go to the role agent (server and tools: backend, web: frontend), then to the reviewer.",
    "miss": [
     {
@@ -63,6 +63,49 @@
     {
      "tool": "Bash",
      "text": "sed -n 1,9p tools/swap.ts"
+    },
+    {
+     "tool": "Bash",
+     "text": "python3 - <<'E'\np='agent/STATUS.md'; s=open(p).read()\nopen(p,'w').write(s)\nE\ncat > msg.txt <<'E'\nthe cases in tools/dumb-agent-test.ts fail\nE"
+    }
+   ]
+  },
+  {
+   "id": "CO6",
+   "tool": "^Bash$",
+   "action": "deny",
+   "pattern": "\\brm\\s+(?:-\\S+\\s+)*[^\\n;&|]*/scratchpad(?:/?[\"']?(?=[\\s;&|)]|$)|/[\"']?\\*)",
+   "say": "Name the files you made yourself: the scratch folder is shared by the session and all its helpers. Make a folder of your own in it and delete only that.",
+   "miss": [
+    {
+     "tool": "Bash",
+     "text": "rm -f /tmp/claude-1000/s/1/scratchpad/*"
+    },
+    {
+     "tool": "Bash",
+     "text": "rm /tmp/s/1/scratchpad/*"
+    },
+    {
+     "tool": "Bash",
+     "text": "rm -rf /tmp/s/1/scratchpad; mkdir -p /tmp/s/1/scratchpad"
+    },
+    {
+     "tool": "Bash",
+     "text": "(rm -rf \"/tmp/s/1/scratchpad/\")"
+    }
+   ],
+   "fine": [
+    {
+     "tool": "Bash",
+     "text": "rm -rf /tmp/s/1/scratchpad/mine"
+    },
+    {
+     "tool": "Bash",
+     "text": "rm -f /tmp/s/1/scratchpad/a.log"
+    },
+    {
+     "tool": "Bash",
+     "text": "ls /tmp/s/1/scratchpad/*"
     }
    ]
   }

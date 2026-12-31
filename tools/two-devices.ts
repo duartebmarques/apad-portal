@@ -20,7 +20,7 @@ import { createServer, type Server } from "node:http";
 import { join, resolve } from "node:path";
 import { notesFixture, type Dev } from "./notes-fixture";
 import { endNaming } from "./test-guard";
-import { bornMark, quietNetSelf, stillRuns } from "../server/os";
+import { bornMark, quietNetSelf, stillRuns, stopIfInstalled } from "../server/os";
 
 const WIN = process.platform === "win32", NAMES = ["Laptop", "Phone"], USAGE = "Usage: bun tools/two-devices.ts --dir <folder> [--step … | --killed … | --offline … | --files | --clock <minutes>]; --help says more.";
 interface Stage { pid: number; born: string; github: string; devices: Record<string, { root: string; project: string; /** its file in Claude Code's list of living sessions */ session: string }> }
@@ -30,6 +30,7 @@ const stop = (why: string): never => { console.error(`two-devices: ${why}`); pro
 const argv = process.argv.slice(2);
 if (argv[0] !== "--dir" || !argv[1] || argv[1].startsWith("--")) stop(USAGE);
 const DIR = resolve(argv[1]), STAGE = join(DIR, "stage.json"), [cmd, ...rest] = argv.slice(2);
+await stopIfInstalled(DIR); // D126
 
 // ---- a command on a stage that runs ----
 function running(): Stage {

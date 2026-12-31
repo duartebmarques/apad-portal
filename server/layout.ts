@@ -34,7 +34,7 @@ export function stamp(d = new Date()): string {
   return `${p(d.getFullYear() % 100)}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+export const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 const isFile = (p: string) => { try { return statSync(p).isFile(); } catch { return false; } };
 const lexists = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
 

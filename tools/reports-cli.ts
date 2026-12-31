@@ -4,7 +4,7 @@
 // 2 on a usage error. Every argument it does not know is refused before anything is asked of GitHub.
 import * as D from "./reports-dev";
 import { quietNetSelf } from "../server/os";
-await quietNetSelf({ internet: true }); // D109: started directly, it moves into the private test network itself
+await quietNetSelf({ internet: true, anywhere: true }); // D109: started directly, it moves into the private test network itself; an installed APAD gets its own refusal
 
 const USAGE = "usage: ./apad reports list | show <ref> | label <ref> confirmed|cannot-reproduce|not-apad|withdrawn [--close] [--reason TEXT] | close <ref> --commit <sha> | comment <ref> --text-file <file> [--yes <code>]   (ref: 12, apad#12 or playbook#12)";
 const a = process.argv.slice(2), cmd = a[0];

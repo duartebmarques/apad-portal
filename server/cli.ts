@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
-import { alive, askWindow, bornMark, BUN_NAME, bunAsset, gui, killTree, lockWord, noexecAt, notify, notifyAside, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, stillRuns, tryLock, WIN } from "./os";
+import { alive, askWindow, bornMark, BUN_NAME, bunAsset, gui, killTree, lockWord, noexecAt, notify, notifyAside, openUrl, OS_NAME, procIsServerIn, quietNetArgv, runQuiet, samePath, spawnDetached, stillRuns, stopIfInstalled, tryLock, WIN } from "./os";
 import { APAD_DIR, ensurePersonal, kind, PERSONAL_NAME, where } from "./layout";
 import { migrateLegacy } from "./migrate";
 import { shownTail, startReason } from "./redact";
@@ -494,7 +494,7 @@ export async function main(argv: string[]): Promise<number> {
     case "notes": return sub("server/notes-cli.ts", a); // D101 private notes (developer command)
     case "reports": return testSub("tools/reports-cli.ts", a, true); // D123 g problem reports on GitHub (developer command)
     case "agents": return sub("server/agents-cli.ts", a); // D104 the playbook's roles as agent types (developer command)
-    case "sticktest": return WIN ? sub("tools/stick-test.ts", a) : Bun.spawn(quietNetArgv(["bash", join(APAD_DIR, "tools", "stick-test.sh"), ...a]), { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_BUN: BUN } }).exited;
+    case "sticktest": await stopIfInstalled(APAD_DIR); return WIN ? sub("tools/stick-test.ts", a) : Bun.spawn(quietNetArgv(["bash", join(APAD_DIR, "tools", "stick-test.sh"), ...a]), { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_BUN: BUN } }).exited;
     case "uicheck": return testSub("tools/ui-check.ts", a);
     case "ui-tour": return testSub("tools/ui-tour.ts", a);
     case "launchtest": return testSub("tools/launch-test.ts", a);

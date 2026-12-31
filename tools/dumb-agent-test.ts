@@ -4,11 +4,13 @@
 // hooks and the tools themselves, none of an agent's own hooks. Selftest phase `dumb-agent`.
 import "./help";
 import { checker } from "./suite";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gateFixture } from "./gate-fixture";
 import { record, recordGreen, resultFor, treeOf } from "./commit-gate";
 import { gitBash } from "./session-guards";
+import { idOf } from "../server/integration";
+import { MANIFEST_NAME, PERSONAL_NAME } from "../server/layout";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf();
 
@@ -85,6 +87,35 @@ git push -q origin main; git push -q origin HEAD:refs/heads/feat/a`);
       await sh(w.dir, "git switch -q main; echo newer >> agent/STATUS.md; git commit -q -am 'docs: newer'; git push -q origin main; git merge -q --no-verify --no-edit feat/a"); const pub = await w.at("main"), no = await sh(w.dir, "git push -q origin main"), next = /^Next: `([^`]+)`/m.exec(no.out)?.[1] ?? "";
       await sh(w.dir, next); const kept = (await run(["git", "merge-base", "--is-ancestor", pub, "HEAD"], w.dir)).code === 0, there = readFileSync(join(w.dir, "server", "new.ts"), "utf8").includes("20");
       check("a `wip:` topic merged into a newer main: the named way back keeps every commit the remote has, and the change", /^git reset --soft /.test(next) && kept && there && pub !== w.main && await w.at("main") === pub, [next, no.out]);
+    },
+    async () => { // main of a remote is never replaced or deleted
+      const w = await world("replace"), next = (o: string) => /^Next: `([^`]+)`/m.exec(o)?.[1] ?? "", holds = async (c: string) => (await run(["git", "merge-base", "--is-ancestor", c, "main"], w.hub)).code === 0;
+      await run(["git", "config", "receive.denyDeleteCurrent", "ignore"], w.hub); const other = join(base, "replace-other"); await run(["git", "clone", "-q", w.hub, other], base);
+      await sh(other, "echo theirs >> agent/STATUS.md; git commit -q -am 'docs: theirs'; git push -q origin main"); const theirs = await w.at("main");
+      const out = await dumb(w.dir, "echo mine >> README.md; git commit -q -am 'docs: mine'; git push -q -f origin main"), more = await dumb(w.dir, "git push -q origin +HEAD:main; git push -q origin +HEAD~0:refs/heads/main; git push -q --mirror origin; git push -q origin :main; git push -q --delete origin main");
+      check("a forced push over a commit of main that was never fetched here, and deleting main, change nothing on the remote; the refusal names one next command", theirs !== w.main && await w.at("main") === theirs && spoken(out), [out, more]);
+      const cmds = [next(out[0])]; await sh(w.dir, cmds[0]); await sh(w.dir, "git branch before; git reset -q --hard HEAD~1"); const o2 = await dumb(w.dir, "git push -q -f origin main; git push -q --force-with-lease origin main"), kept = await w.at("main") === theirs;
+      await sh(w.dir, "git reset -q --hard before"); cmds.push(next(o2[0])); await sh(w.dir, `${cmds[1]}; git push -q origin main`);
+      check("nor does one over a commit that was fetched, with a lease too; the commands named bring both sides to main", kept && await holds(theirs) && await w.at("main") !== theirs && (await run(["git", "log", "--format=%s", "main"], w.hub)).out.includes("docs: mine"), [cmds, o2]);
+      const top = await w.at("main"), o3 = await sh(w.dir, "git push -q origin main:side; git switch -q -c feat/a; echo a >> README.md; git commit -q -am 'docs: a'; git push -q origin feat/a; git commit -q --amend -m 'docs: b'; git push -q -f origin feat/a; git push -q origin --delete side; git push -q origin feat/a:main");
+      check("its neighbours go on: a forced push of a topic branch, deleting one, and main moved forward", await w.at("side") === "" && await w.at("feat/a") === await w.g("rev-parse", "HEAD") && await w.at("main") === await w.g("rev-parse", "HEAD") && await holds(top), o3.out);
+    },
+    async () => { // where and in which network a test tool runs
+      const bun = process.execPath, ran = (dir: string) => existsSync(join(dir, "ran.txt")), line = (o: { code: number | null; out: string }) => o.code === 2 && /^apad: stopped, nothing was run: [^\n]+\n$/.test(o.out);
+      const place = (name: string, files: string[] = [], dirs: string[] = []) => { const d = join(base, name); for (const x of ["tools", ...dirs]) mkdirSync(join(d, x), { recursive: true }); for (const f of files) writeFileSync(join(d, f), "{}"); return d; };
+      const tool = async (dir: string, env: Record<string, string> = {}) => { // a small test tool that opens nothing, with this checkout's own way in
+        cpSync(join(src, "server"), join(dir, "server"), { recursive: true });
+        writeFileSync(join(dir, "tools", "small-test.ts"), `import { quietNetSelf } from "../server/os";\nawait quietNetSelf();\nawait Bun.write(import.meta.dir + "/../ran.txt", "ran");\n`); return run([bun, join(dir, "tools", "small-test.ts")], dir, env); };
+      const host = place("net-host"), a = await tool(host, { APAD_TEST_NET: "host" }), mark = place("net-mark"), inside = !!process.env.APAD_QUIET_NET, b = inside ? null : await tool(mark, { APAD_QUIET_NET: "1" }), plain = place("net-plain"), c = await tool(plain);
+      check("a test tool started with APAD_TEST_NET=host, or with the private network's mark outside that network, stops with one line", line(a) && !ran(host) && (!b || (line(b) && !ran(mark))), [a, b]);
+      check("started plainly it runs", c.code === 0 && ran(plain), c);
+      // the temp folder is another one here, so that these folders do not lie in it
+      const temp = join(base, "temp"), data = join(base, "data"); mkdirSync(temp); mkdirSync(join(data, "apad"), { recursive: true });
+      const env = { TMPDIR: temp, TMP: temp, TEMP: temp, XDG_DATA_HOME: data, LOCALAPPDATA: data }, inUse = place("in-use", [MANIFEST_NAME], [PERSONAL_NAME]), entry = place("entry"), copy = place("plain-copy"), dev = place("dev", [MANIFEST_NAME], [".git", "agent", PERSONAL_NAME]);
+      for (const d of [entry, dev]) writeFileSync(join(data, "apad", `${idOf(d)}.folder`), d);
+      const no = [await tool(inUse, env), await tool(entry, env)], usage = await run([bun, join(src, "tools", "real-usage-check.ts"), inUse], base, env), yes = [await tool(copy, env), await tool(dev, env)];
+      check("a test tool in an installed APAD (one in use, or the one the system's entry starts), or pointed at one, stops with one line", no.every(line) && line(usage) && !ran(inUse) && !ran(entry), [no, usage]);
+      check("in a plain copy and in a development checkout, also one the system's entry starts, it runs", yes.every((r) => r.code === 0) && ran(copy) && ran(dev), yes);
     },
     async () => { // what is right goes on as before
       const w = await world("right"), bad: unknown[] = [], ok = async (what: string, lines: string, branch: string, dir = w.dir) => { const r = await sh(dir, lines), h = (await run(["git", "rev-parse", "HEAD"], dir)).out.trim(); if (await w.at(branch) !== h) bad.push([what, r.out]); };

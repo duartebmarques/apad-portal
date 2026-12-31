@@ -308,10 +308,22 @@ const undo = (dir: string, first: string) => {
   return at ? `\`git reset --soft ${at.slice(0, 12)}\` on that branch, which undoes these commits and keeps their changes; solve what is named above and commit them as one` : null;
 };
 const mainsOf = (dir: string) => need(dir, ["for-each-ref", "--format=%(objectname)", "refs/remotes/*/main", "refs/remotes/*/master"]).split("\n").filter(Boolean);
+/** Why this push would take commits off a remote's main, or null: it deletes it, or puts something in its place that does not
+ *  stand on what the remote says it holds (git tells the hook, so also when that was never fetched here). */
+function replaces(dir: string, { lref, lsha, rref, rsha }: Line): No | null {
+  if (/^0*$/.test(rsha)) return null; // the remote has none yet
+  const main = rref.replace("refs/heads/", ""), at = rsha.slice(0, 12);
+  if (/^0*$/.test(lsha)) return { why: `Refused (CO6): this push would delete ${main} on the remote. Leave it there.`, next: "`git status`, and go on without that push" };
+  if (!git(dir, ["cat-file", "-e", `${rsha}^{commit}`]).ok) return { why: `Refused (CO6): the remote's ${main} holds ${at}, which is not here, so this push would take it off.`, next: "`git fetch --all`, then push again without force" };
+  if (git(dir, ["merge-base", "--is-ancestor", rsha, lsha]).ok) return null;
+  const branch = lref.startsWith("refs/heads/") ? lref.slice(11) : "", here = git(dir, ["rev-parse", "HEAD"]).out.trim() === lsha;
+  return { why: `Refused (CO6): this push would take commits off the remote's ${main}, which holds ${at}. To undo one of them, commit its reversal (\`git revert\`).`,
+    next: branch || here ? `\`git rebase ${at}${branch ? ` ${branch}` : ""}\`, which puts your commits on top of it, then push again without force` : `\`git log --oneline ${lsha.slice(0, 12)}..${at}\` to see what it would take off, and go on without that push` };
+}
 /** Why these commits may not reach main: what the gate asks at a commit, asked again, as `--no-verify` passes it there.
  *  Commits that this main, or a main of any remote, holds already are not asked. */
 function mainProblem(dir: string, { lsha, rsha }: Line): No | null {
-  const known = !/^0*$/.test(rsha) && git(dir, ["cat-file", "-e", rsha]).ok; // else a new main, or one not fetched: the whole history
+  const known = !/^0*$/.test(rsha); // else a new main: the whole history
   const again = (first: string) => undo(dir, first) ?? "`git log --oneline origin/main..HEAD` to see these commits, then join them into one tested commit";
   const wip = need(dir, ["log", "--format=%h %s", known ? `${rsha}..${lsha}` : lsha]).split("\n").filter((l) => /^\S+ wip:/i.test(l));
   if (wip.length) return { why: `Refused: main takes no unfinished commit (${wip.slice(0, 3).join("; ").slice(0, 300)}). Reword or squash it into a tested one, then push again.`, next: again(wip.at(-1)!.split(" ")[0]) };
@@ -341,9 +353,11 @@ if (import.meta.main) {
   let no: No | null = null;
   try {
     if (push) {
-      const lines = (await Bun.stdin.text()).split("\n").map((l) => l.trim().split(" ")).filter((l) => l.length === 4).map(([lref, lsha, rref, rsha]) => ({ lref, lsha, rref, rsha })).filter((l) => !/^0*$/.test(l.lsha)); // a deleted branch carries nothing
+      const all = (await Bun.stdin.text()).split("\n").map((l) => l.trim().split(" ")).filter((l) => l.length === 4).map(([lref, lsha, rref, rsha]) => ({ lref, lsha, rref, rsha })), lines = all.filter((l) => !/^0*$/.test(l.lsha)); // a deleted branch carries nothing
+      const toMain = (l: Line) => /^refs\/heads\/(main|master)$/.test(l.rref);
       no = heldBy(dir, lines);
-      for (const l of lines) if (!no && /^refs\/heads\/(main|master)$/.test(l.rref)) no = mainProblem(dir, l);
+      for (const l of all) if (!no && toMain(l)) no = replaces(dir, l);
+      for (const l of lines) if (!no && toMain(l)) no = mainProblem(dir, l);
       if (!no && a.includes("--leaked")) { const own = need(dir, ["rev-list", "--reverse", "--topo-order", ...lines.map((l) => l.lsha), "--not", "--remotes"]).split("\n")[0]; no = { why: "Refused: the leak check above found what may not leave this computer.", next: (own && undo(dir, own)) || "take what it names out, then `git commit --amend` and push again" }; }
       if (!no) rmSync(refusedFile(dir, "push"), { force: true });
     } else no = refused ? { why: "Refused: the leak check above found what may not be committed.", next: "take what it names out of the file or the message, then `git add` that file and commit again" } : refusal(dir, readFileSync(resolve(dir, msg!), "utf8"));

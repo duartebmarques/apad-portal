@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gitTrace } from "./git-trace";
 import { githubStandIn } from "./github-standin";
-import { bornMark, quietNetSelf } from "../server/os";
+import { bornMark, quietNetSelf, stopIfInstalled } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch.ts) are honoured here and in the servers it starts
 
@@ -29,6 +29,7 @@ const PARTS = ["sync", "guards", "both", "ended"], PART = process.argv.includes(
 if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
 if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
 const older = process.argv.includes("--older") ? resolve(process.argv[process.argv.indexOf("--older") + 1]) : "";
+if (older) await stopIfInstalled(older); // D126
 const results: boolean[] = [];
 const check = checker("notes", results);
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };

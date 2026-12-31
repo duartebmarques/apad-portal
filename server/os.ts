@@ -929,25 +929,34 @@ function quietWay(): Quiet {
   const offline = (a: string[]) => ["unshare", "-rn", "sh", "-c", `ip link set lo up && ${LOW_PORTS} || exit 97\n${BACK_TO_USER}`, "sh", String(u), String(g), "offline", ...a];
   return (quiet = Bun.which("pasta") && !process.env.APAD_TEST_NO_PASTA && ok(viaPasta) ? { wrap: viaPasta, internet: true } : ok(offline) ? { wrap: offline, internet: false } : null);
 }
-export const HOST_NET_LINE = "apad: private test network is off (APAD_TEST_NET=host): the phone will be asked to forward this run's ports";
-/** The line a run on Android's Linux terminal prints when APAD_TEST_NET=host turns the private test network off (once
- *  per process: `said` is that process's record), else null. Inside the private network already: null. */
-export function hostNetNotice(env: Record<string, string | undefined>, android: boolean, said: { done: boolean }): string | null {
-  if (!android || env.APAD_QUIET_NET || env.APAD_TEST_NET !== "host" || said.done) return null;
-  said.done = true; return HOST_NET_LINE;
+const STOP = "apad: stopped, nothing was run: ";
+/** Why no test may start with this environment, or null (D109): `APAD_TEST_NET=host` would open the run's ports to the
+ *  phone, and `APAD_QUIET_NET` is the private network's own mark, which only a process inside it has (`inside`). */
+export function testNetProblem(env: Record<string, string | undefined>, inside: () => boolean): string | null {
+  if (env.APAD_TEST_NET === "host") return `${STOP}APAD_TEST_NET=host switches the private test network off. Unset it and run the same command again`;
+  if (env.APAD_QUIET_NET && !inside()) return `${STOP}APAD_QUIET_NET is set, but this is not the private test network, which sets it itself. Unset it and run the same command again`;
+  return null;
 }
-const hostNetSaid = { done: false };
+/** The private network lets every user open any port; nothing outside it does so on Android's Linux terminal. */
+const inQuietNet = () => { try { return ANDROID_VM && readFileSync("/proc/sys/net/ipv4/ip_unprivileged_port_start", "utf8").trim() === "0"; } catch { return false; } };
+/** Ends a test tool, with one line, whose target folder is an installed APAD. */
+export async function stopIfInstalled(dir: string): Promise<void> {
+  if (!(await import("./integration")).isInstalled(dir)) return;
+  console.error(`${STOP}${dir} is an installed APAD, and tests run only in a development checkout or a copy in the temp folder`); process.exit(2);
+}
 /** The argv that runs `argv` in the private test network where one is needed and can be made; else `argv` itself.
  *  `internet`: the command needs it — run as it is when the private network would have none. */
 export function quietNetArgv(argv: string[], o: { internet?: boolean } = {}): string[] {
-  const notice = hostNetNotice(process.env, ANDROID_VM, hostNetSaid); if (notice) console.error(notice);
-  if (!ANDROID_VM || process.env.APAD_QUIET_NET || process.env.APAD_TEST_NET === "host") return argv;
+  const no = testNetProblem(process.env, inQuietNet); if (no) { console.error(no); process.exit(2); }
+  if (!ANDROID_VM || process.env.APAD_QUIET_NET) return argv;
   const q = quietWay();
   return q && (q.internet || !o.internet) ? q.wrap(argv) : argv;
 }
 /** A developer tool started directly (`bun tools/<x>.ts`) moves itself into the private test network where one is
- *  needed: it runs again there and this process ends with its exit code. Already inside, or not needed: returns. */
-export async function quietNetSelf(o: { internet?: boolean } = {}): Promise<void> {
+ *  needed: it runs again there and this process ends with its exit code. Already inside, or not needed: returns.
+ *  In an installed APAD it stops, except a tool that is no test (`anywhere`). */
+export async function quietNetSelf(o: { internet?: boolean; anywhere?: boolean } = {}): Promise<void> {
+  if (!o.anywhere) await stopIfInstalled(join(import.meta.dir, ".."));
   const argv = [process.execPath, ...process.argv.slice(1)];
   const w = quietNetArgv(argv, o);
   if (w === argv) return;

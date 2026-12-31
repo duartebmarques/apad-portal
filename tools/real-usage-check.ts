@@ -8,12 +8,13 @@ import "./help";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { quietNetSelf } from "../server/os";
+import { quietNetSelf, stopIfInstalled } from "../server/os";
 import { startTestServer } from "./test-server";
 await quietNetSelf({ internet: true }); // D109: started directly, it moves into the private test network itself
 
 const WIN = process.platform === "win32";
 const dir = resolve(process.argv[2] ?? join(import.meta.dir, ".."));
+await stopIfInstalled(dir); // D126
 const base = mkdtempSync(join(tmpdir(), "apad-usage-check-"));
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 const free = () => { const s = Bun.serve({ port: 0, fetch: () => new Response("") }); const p = s.port; s.stop(true); return p; };

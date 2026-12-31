@@ -12,12 +12,12 @@
 import { limit } from "./testswitch";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { hostname, homedir } from "node:os";
+import { hostname, homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { APAD_DIR } from "./config";
-import { checkWrite, where } from "./layout";
+import { checkWrite, isDir, kind, MANIFEST_NAME, PERSONAL_NAME, where } from "./layout";
 import { machineId, runQuiet, WIN } from "./os";
-import { samePath } from "./paths";
+import { inside, real, samePath } from "./paths";
 
 type Feature = "autostart" | "menu";
 interface Rec { kind?: "systemd" | "xdg" | "startup"; files: string[]; unit?: string; at: string }
@@ -29,6 +29,12 @@ const dataHome = () => WIN ? (process.env.LOCALAPPDATA || join(HOME(), "AppData"
 const apadData = () => join(dataHome(), "apad");
 export const machine = machineId;
 export const idOf = (dir = APAD_DIR) => createHash("sha1").update(WIN ? dir.toLowerCase() : dir).digest("hex").slice(0, 8);
+/** Is `dir` an APAD someone uses, which no test may touch: no development checkout, no copy in the temp folder, and either
+ *  started by this system's APAD entry or holding a program manifest and its owner's folder (seen to be there, not read). */
+export function isInstalled(dir: string): boolean {
+  const d = real(dir); if (!d || kind(d) === "dev" || inside(d, real(tmpdir()) ?? tmpdir())) return false;
+  return existsSync(join(apadData(), `${idOf(d)}.folder`)) || (existsSync(join(d, MANIFEST_NAME)) && isDir(join(d, PERSONAL_NAME)));
+}
 // Windows folders (per user)
 const winPrograms = () => join(process.env.APPDATA || join(HOME(), "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs");
 const winStartup = () => join(winPrograms(), "Startup");
