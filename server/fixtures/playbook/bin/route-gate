@@ -47,6 +47,13 @@ that was held back; after an error or no answer in time the next end of a turn l
 without an answer in time. Not looked for there: a server that a script starts, its name in no command, and one that
 comes up after that look, until the next such call. Other systems: no look.
 
+A step the agent program itself refused (event PermissionDenied: its auto mode said no): the tool's name and the reason are
+kept, one line without control characters and cut off where it quotes what looks like a key (KEY of bin/record), never the call. The next call of the same session or
+helper carries them as a note, once per refusal, with how to find what the reason means and how to go on (REFUSAL). It lets
+nothing pass: the event is never answered, so with no retry, and the note holds no decision. A refusal without a verdict
+(the judge gave no answer) is not told: the program says itself whether to try again. Beside a question of a guard row the
+note waits for the next call.
+
 Guard rows: a rule that a command can break is a row of data, checked on every call of the coordinator and of each
 helper alike (a route is told once, a guard row acts every time). A row holds the rule's id and name, a pattern, an
 exception, an action and three texts. Actions: `deny` refuses the call; `ask` hands it to the user's permission prompt
@@ -181,7 +188,9 @@ This file gone or moved while the settings still name it: Python then ends with 
 the harness takes that as a missing script and the helper or the turn ends; on PreToolUse it blocks every tool call until a person
 corrects or removes the entry. No plain command avoids it on every system: take the entry out before moving the playbook.
 Run it as the project's pre-tool hook command, in git-ignored settings: `--install` adds it to the folder's
-.claude/settings.local.json for PreToolUse, SubagentStop and Stop (keeping what is there and the file's mode, dropping a byte
+.claude/settings.local.json for PreToolUse, SubagentStop and Stop, and for PermissionDenied where the agent program's `--version` says
+2.1.89 or later (an earlier one may ignore the whole file for an event it does not know) and no hook here runs an older copy of this script, which
+would take that event for a tool call (keeping what is there and the file's mode, dropping a byte
 order mark; a hook that is set stays, and each missing one gets its command
 where that is only a Python with this script, else a new one: work of the user's own beside it is not run twice) and lists that file in the repository's info/exclude unless git already ignores it.
 Exit 0 installed or already there; 2 = bad folder or unusable settings, naming what is wrong (nothing written).
@@ -1592,6 +1601,8 @@ def plain_gate(hook):
 def install(folder):
     import shutil
     import subprocess
+    shared = load_tool("adoption-check")
+    events = EVENTS + ((shared.REFUSED_EVENT,) if shared.takes_refusals() else ())
     if not os.path.isdir(folder):
         print(f"route-gate: no folder {folder}", file=sys.stderr)
         return 2
@@ -1608,16 +1619,20 @@ def install(folder):
         if not wrong and not isinstance(cfg.get("hooks", {}), dict):
             wrong = 'is not usable: "hooks" is not an object'
         elif not wrong:
-            wrong = next((f'is not usable: "{e}" in "hooks" is not a list' for e in EVENTS if not isinstance(cfg.get("hooks", {}).get(e, []), list)), "")
+            wrong = next((f'is not usable: "{e}" in "hooks" is not a list' for e in events if not isinstance(cfg.get("hooks", {}).get(e, []), list)), "")
         if wrong:
             print(f"route-gate: {path} {wrong}: fix it first; nothing written", file=sys.stderr)
             return 2
     hooks = cfg.setdefault("hooks", {})
     own = {event: next((h for e in hooks.get(event, []) if isinstance(e, dict) and isinstance(e.get("hooks"), list) for h in e["hooks"]
-                        if isinstance(h, dict) and "route-gate" in str(h.get("command", ""))), None) for event in EVENTS}
-    odd = next((f'"hooks" of entry {n} in "{event}" is not a list' for event in EVENTS for n, e in enumerate(hooks.get(event, []), 1)
+                        if isinstance(h, dict) and "route-gate" in str(h.get("command", ""))), None) for event in events}
+    odd = next((f'"hooks" of entry {n} in "{event}" is not a list' for event in events for n, e in enumerate(hooks.get(event, []), 1)
                 if isinstance(e, dict) and not isinstance(e.get("hooks", []), list)), "")
-    on = all(own.values())
+    older = "" if odd or len(events) == len(EVENTS) or own[shared.REFUSED_EVENT] else shared.older_gate(json.dumps(cfg), folder)
+    if older:
+        events = EVENTS
+        print(f"route-gate: a step the agent program refuses is not told here: the hook runs {older}, which does not know that event")
+    on = all(own[event] for event in events)
     if not on and odd:
         print(f'route-gate: {path} is not usable: {odd}: fix it first; nothing written', file=sys.stderr)
         return 2
@@ -1649,7 +1664,7 @@ def install(folder):
         script = os.path.abspath(__file__).replace("\\", "/")
         new = {"type": "command", "command": f'"{sys.executable}" "{script}"'.replace("\\", "/")}
         there = next((h for h in own.values() if h and plain_gate(h)), new)  # all events run the same copy of this file
-        for event in EVENTS:
+        for event in events:
             if not own[event]:
                 hooks.setdefault(event, []).append({"matcher": "*", "hooks": [{k: there[k] for k in ("type", "command", "args", "shell", "timeout") if k in there}]})
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1716,6 +1731,12 @@ def main():
             fault_record(e)
         return 0
     tool, inp = str(call.get("tool_name", "")), call.get("tool_input") or {}
+    if call.get("hook_event_name") == "PermissionDenied":  # never an answer: a word here could offer the step again
+        try:
+            keep_refusal(call, tool)
+        except Exception as e:
+            fault_record(e)
+        return 0
     if os.name == "nt" or os.environ.get("PLAYBOOK_STRAYS_TABLE"):
         try:
             note_starter(call, inp)
@@ -1742,14 +1763,19 @@ def main():
             load_record().hook(call, project_root(str(call.get("cwd") or "")), not (code or asks or told))
         except Exception as e:
             fault_record(e)
-    if told:
-        print(told, file=sys.stderr)
-        return 2
-    if code and learnt:
-        print(learnt, file=sys.stderr)
-        return code
-    if learnt:
-        noted = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": learnt}}
+    refused = ""
+    try:
+        refused = "" if asks else refusals(call)
+    except Exception as e:
+        fault_record(e)
+    if code or told:
+        said = [t for t in (told or learnt, refused) if t]  # none: a guard row has printed its own
+        if said:
+            print("\n".join(said), file=sys.stderr)
+        return code or 2
+    if learnt or refused:
+        said = learnt or (noted["hookSpecificOutput"]["additionalContext"] if noted else "")
+        noted = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n".join(t for t in (said, refused) if t)}}
     if noted:
         print(json.dumps(noted))
     return code
@@ -1770,11 +1796,14 @@ def state_file(call, aid=""):
 
 
 def read_state(path):
-    try:
-        with open(path) as f:
-            return json.load(f)
-    except Exception:
-        return {"read": [], "told": []}
+    for left in range(50, -1, -1):
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except Exception as e:   # refused for a moment: Windows, while another call replaces it; taken for empty, all is told once more
+            if not left or not isinstance(e, PermissionError):
+                return {"read": [], "told": []}
+            time.sleep(0.01)
 
 
 def keep_state(path, st):
@@ -1792,6 +1821,44 @@ def keep_state(path, st):
         prune(os.path.dirname(path))  # a new session: drop the state of sessions long gone
 
 
+REFUSAL = ("Auto mode refused your last step (%s): %s. Before you go on: 1. list what that step would have changed or read, part by "
+           "part; 2. name the part the reason fits; 3. is your own step at fault? then mend that; 4. go on with parts the reason "
+           "does not touch, never reach the refused effect another way; 5. ask the user for what is left, naming the part and "
+           "the reason.")
+NO_VERDICT = r"(?i)classifier unavailable|auto mode could not evaluate"
+
+
+def helper_id(call):
+    return re.sub(r"[^A-Za-z0-9_-]", "", str(call.get("agent_id") or ""))[:60]
+
+
+def keep_refusal(call, tool):
+    """Keep why the agent program refused this call, in a file of its own: refusals of one moment do not meet."""
+    line = lambda text, size: " ".join("".join(c if c.isprintable() else " " for c in str(text)).split())[:size]
+    reason = line(call.get("reason") or "no reason given", 4000)
+    key = re.search(load_record().KEY, reason)  # it may quote the call; before the cut, where half a key looks like none
+    if key:
+        reason = re.sub(r"\S*$", "", reason[:key.start()])[:350] + "(left out from here: it holds what looks like a key)"
+    reason = reason[:400].rstrip(".")
+    if not re.match(NO_VERDICT, reason):
+        one = re.sub(r"[^A-Za-z0-9_-]", "", str(call.get("tool_use_id") or time.time_ns()))[:60]
+        keep_state(state_file(call, f"{helper_id(call)}.refused-{one}"), {"tool": line(tool, 80), "reason": reason})
+
+
+def refusals(call):
+    """The notes on refused steps this session or helper has not been told yet; '' for none."""
+    folder, start = os.path.split(state_file(call, f"{helper_id(call)}.refused-")[:-len(".json")])
+    said = []
+    for name in sorted(n for n in os.listdir(folder) if n.startswith(start) and n.endswith(".json")):
+        kept = read_state(os.path.join(folder, name))
+        try:
+            os.remove(os.path.join(folder, name))
+        except FileNotFoundError:   # another call of this moment tells it
+            continue
+        said.append(REFUSAL % (kept.get("tool", "?"), kept.get("reason", "no reason given")))
+    return "\n".join(said)
+
+
 def note_starter(call, inp):
     """Remember for the end of the turn that this session, or a helper of it, named a tool that starts its own server."""
     cmd = inp.get("command")
@@ -1803,7 +1870,7 @@ def note_starter(call, inp):
 
 def untold(call, tool, inp, lines, fault):
     """What this session or helper has to be told once before this step, '' for nothing."""
-    path = state_file(call, re.sub(r"[^A-Za-z0-9_-]", "", str(call.get("agent_id") or ""))[:60])  # a helper keeps its own
+    path = state_file(call, helper_id(call))  # a helper keeps its own
     st = read_state(path)
     blob = json.dumps(inp).replace("\\\\", "/")  # a path with backslashes counts like one with slashes
     for m in re.finditer(r"patterns/([a-z-]+)\.md|(CONTRIBUTING)\.md", blob):

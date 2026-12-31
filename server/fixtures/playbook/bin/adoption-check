@@ -138,6 +138,7 @@ def claude_skips_agents(root):
 
 
 HOOK_EVENTS = ("PreToolUse", "SubagentStop", "Stop")  # what bin/route-gate --install sets (its EVENTS)
+REFUSED_EVENT = "PermissionDenied"  # set by it too, but only where takes_refusals(); a project without it is adopted all the same
 
 
 def hook_state(text, event="PreToolUse"):
@@ -155,6 +156,47 @@ def hook_state(text, event="PreToolUse"):
     entries = hooks.get(event) if isinstance(hooks.get(event), list) else []
     return any("route-gate" in str(h.get("command", "")) for e in entries if isinstance(e, dict)
                for h in (e.get("hooks") if isinstance(e.get("hooks"), list) else []) if isinstance(h, dict))
+
+
+def takes_refusals():
+    """Whether the agent program here has the event REFUSED_EVENT: from version 2.1.89 on. One before 2.1.101 ignores a
+    whole settings file that names an event it does not know, a later one warns at each start: so never set it unasked."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "code-review"), encoding="utf-8") as f:  # it alone names the program
+            env, name = re.search(r'(?m)^BIN_ENV, BIN_DEFAULT = "(\w+)", "(\w+)"$', f.read()).groups()
+        exe = shutil.which(os.environ.get(env) or name)
+        said = subprocess.run([exe, "--version"], capture_output=True, encoding="utf-8", errors="replace", timeout=20,
+                              stdin=subprocess.DEVNULL).stdout if exe else ""
+    except (OSError, subprocess.SubprocessError):
+        return False
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", said.strip())
+    return bool(m) and tuple(map(int, m.groups())) >= (2, 1, 89)
+
+
+def older_gate(text, root):
+    """The copy of bin/route-gate a hook in this settings text runs that does not know REFUSED_EVENT, or cannot be read, else
+    "". Such a copy takes the event for a tool call: the rule file that step needs counts as told, and nobody saw it."""
+    import json
+    import shlex
+    hooks = json.loads(text.lstrip("\ufeff") or "{}").get("hooks", {})
+    for h in (h for event in HOOK_EVENTS for e in hooks.get(event, []) if isinstance(e, dict) for h in e.get("hooks", []) if isinstance(h, dict)):
+        command, args = str(h.get("command", "")), h.get("args")
+        if "route-gate" not in command:
+            continue
+        try:
+            words = [command, *map(str, args)] if isinstance(args, list) else shlex.split(command)
+        except ValueError:
+            words = []
+        path = next((w for w in words if re.search(r"(^|[\\/])route-gate$", w)), "")
+        path = os.path.join(root, re.sub(r"\$\{?CLAUDE_PROJECT_DIR\}?", lambda _: root, path))
+        try:
+            with open(path, encoding="utf-8") as f:
+                if REFUSED_EVENT in f.read():
+                    continue
+        except (OSError, ValueError):
+            pass
+        return path if path != os.path.join(root, "") else command
+    return ""
 
 
 def is_heading(line):

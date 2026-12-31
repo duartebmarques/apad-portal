@@ -187,12 +187,20 @@ export function completeRerun(dir: string, tree: string, r: Rerun): string | nul
 /** An APAD development checkout: the gate's own repository, never the playbook's or another one sharing the hooks. */
 export const gated = (dir: string) => existsSync(join(dir, "server", "selftest.ts")) && existsSync(join(dir, "PROGRAM.files")) && existsSync(join(dir, "agent"));
 
+/** `git apad <command>` and `git selftest`: one spelling that runs in every shell of both systems, for the playbook's
+ *  bin/land and agent/land.json. Bun is found as the hooks find it; git's own variables, which would point the tests'
+ *  repositories at this one, are taken out. */
+const alias = (args: string) => `!f() { here="$PWD/tools/githooks"; . "$here/find-bun.sh" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX "$BUN" server/cli.ts ${args}"$@"; }; f`;
+const SET = { "core.hooksPath": "tools/githooks", "alias.apad": alias(""), "alias.selftest": alias("selftest ") };
+/** Does the text of a git config name each of them? */
+export const hooksSet = (config: string) => Object.keys(SET).every((k) => new RegExp(`^\\s*${k.split(".")[1]}\\s*=`, "mi").test(config));
+
 /** The commits and pushes of the checkout `dir` is in (its top or any folder below it) pass APAD's hooks: set where no
- *  hooks folder is configured (a fresh clone). */
+ *  hooks folder is configured (a fresh clone); and `git apad` and `git selftest` run there. */
 export function ensureHooks(dir: string): void {
   const r = git(dir, ["rev-parse", "--show-toplevel"]), top = r.ok ? r.out.trim() : "";
   if (!top || !gated(top) || !existsSync(join(top, "tools", "githooks"))) return;
-  if (!git(top, ["config", "--get", "core.hooksPath"]).ok) git(top, ["config", "core.hooksPath", "tools/githooks"]);
+  for (const [key, value] of Object.entries(SET)) if (!git(top, ["config", "--get", key]).ok) git(top, ["config", key, value]);
 }
 
 const { GIT_DIR: _d, GIT_WORK_TREE: _w, GIT_INDEX_FILE: _i, GIT_PREFIX: _p, ...PLAIN } = process.env; // git's own, set in a hook for the outer repository

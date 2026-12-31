@@ -47,7 +47,7 @@ Each item has a plain reason, a level (3 = sessions here do not load the core ru
 use is off or missing, 1 = wording only), `safe` and `for_you`. Safe: it cannot lose or change the user's text and
 needs no judgement (add, replace and remove above, the hook when the settings file is a JSON object: bin/route-gate
 keeps the entries there). Not safe: a choice, a keep, an item on a file with uncommitted git changes (untracked
-included). for_you: what only the user can settle: a choice not taken, a change to a file with uncommitted changes, a
+included, but for .claude/settings.local.json, this computer's own file unless git tracks it). for_you: what only the user can settle: a choice not taken, a change to a file with uncommitted changes, a
 second block line with other text, a settings file that is not JSON, a link, and a precondition (kind
 "precondition": an unfinished merge, rebase, cherry-pick or revert; another update running; a backup folder that is
 a link): while one holds, nothing is safe to do now and apply is refused.
@@ -136,7 +136,8 @@ class Refused(Exception):
 
 # ---------------------------------------------------------------- shared code: one definition, in its owner
 FINGERPRINTS = ("norm_text", "norm_line", "fp", "label_of", "read_templates", "load_history")  # bin/stamp-history
-ADOPTION = ("instruction_file", "outside_fences", "hook_state", "HOOK_EVENTS", "claude_skips_agents")  # bin/adoption-check
+ADOPTION = ("instruction_file", "outside_fences", "hook_state", "HOOK_EVENTS", "REFUSED_EVENT", "takes_refusals", "older_gate",
+            "claude_skips_agents")  # bin/adoption-check
 LOCKS = None  # bin/lock, for the per-project lock
 
 
@@ -231,7 +232,9 @@ def git_dirty(root, rels):
             continue
         if entry[0] in "RC":
             i += 1  # the rename's source path follows
-        out.add(os.path.relpath(os.path.join(top, entry[3:]), real_root).replace(os.sep, "/"))
+        rel = os.path.relpath(os.path.join(top, entry[3:]), real_root).replace(os.sep, "/")
+        if entry[:2] != "??" or rel != HOOK:  # untracked, that one is this computer's own file and no work to commit
+            out.add(rel)
     return out
 
 
@@ -290,7 +293,7 @@ def hook_misfit(data):
     hooks = json.loads(data.decode("utf-8-sig")).get("hooks", {}) if data is not None else {}
     if not isinstance(hooks, dict):
         return '"hooks" is not an object'
-    events = [(e, hooks.get(e, [])) for e in HOOK_EVENTS]
+    events = [(e, hooks.get(e, [])) for e in (*HOOK_EVENTS, REFUSED_EVENT)]
     return next(('"%s" in "hooks" is not a list' % e for e, entries in events if not isinstance(entries, list)), "") or \
         next(('"hooks" of entry %d in "%s" is not a list' % (n, e) for e, entries in events for n, entry in enumerate(entries, 1)
               if isinstance(entry, dict) and not isinstance(entry.get("hooks", []), list)), "")
@@ -670,6 +673,9 @@ class Plan:
             missing = [e for e in HOOK_EVENTS if data is None or not hook_state(data.decode("utf-8"), e)]
         except UnicodeDecodeError:
             state, missing = None, HOOK_EVENTS
+        if state and not hook_state(data.decode("utf-8"), REFUSED_EVENT) and not hook_misfit(data) and \
+                not older_gate(data.decode("utf-8"), self.root) and takes_refusals():
+            missing.append(REFUSED_EVENT)
         if not missing:
             self.item(HOOK, "hook", "same", 0, "current", id=iid, have=sha(data))
             return
@@ -680,7 +686,8 @@ class Plan:
             return
         gaps = [(end, loss) for event, end, loss in (
             ("SubagentStop", "a helper end", "its step would stay open in the record of stages (bin/record)"),
-            ("Stop", "the end of a turn", "a server a session leaves running is not told to it (bin/strays)")) if event in missing]
+            ("Stop", "the end of a turn", "a server a session leaves running is not told to it (bin/strays)"),
+            (REFUSED_EVENT, "a step the agent program refused", "the session is not told how to go on from it")) if event in missing]
         unseen = "the routing hook does not see " + " or ".join(end for end, _ in gaps)
         wrong = hook_misfit(data)
         if wrong:

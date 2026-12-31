@@ -472,8 +472,8 @@ async function cmdGuard(): Promise<number> {
 
 export async function main(argv: string[]): Promise<number> {
   const [cmd = "", ...a] = argv;
-  // D126: any command run in a development checkout sets its git hooks when none are (a fresh clone has none)
-  if (cmd !== "__guard" && !/hookspath/i.test(read(join(APAD_DIR, ".git", "config")))) { try { if (existsSync(join(APAD_DIR, ".git"))) (await import("../tools/commit-gate")).ensureHooks(APAD_DIR); } catch {} }
+  // D126: any command run in a development checkout sets its git hooks, `git apad` and `git selftest` where they are not set (a fresh clone has none)
+  if (cmd !== "__guard" && existsSync(join(APAD_DIR, ".git"))) { try { const g = await import("../tools/commit-gate"); if (!g.hooksSet(read(join(APAD_DIR, ".git", "config")))) g.ensureHooks(APAD_DIR); } catch {} }
   switch (cmd) {
     case "open": return cmdOpen();
     case "start": return cmdStart(a);
