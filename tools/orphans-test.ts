@@ -24,8 +24,11 @@ const envOf = (t: string) => { const { APAD_SELFTEST_TMP: _, ...e } = process.en
 /** The stand-ins run until they are ended, or until this test is gone. */
 const STAY = `setInterval(() => { try { process.kill(${process.pid}, 0); } catch { process.exit(); } }, 1000);`;
 const own: Bun.Subprocess[] = [];
+const saidBy = (n: number) => join(base, `said-${n}.txt`);
 /** On Linux in a process group of its own, as a terminal gives one to a command. */
-const start = (file: string, args: string[], t: string) => { const p = Bun.spawn([...(WIN ? [] : ["setsid"]), process.execPath, file, ...args], { env: envOf(t), stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true } as any); own.push(p); return p; };
+const start = (file: string, args: string[], t: string) => { const p = Bun.spawn([...(WIN ? [] : ["setsid"]), process.execPath, file, ...args], { env: envOf(t), stdin: "ignore", stdout: "ignore", stderr: Bun.file(saidBy(own.length)), windowsHide: true } as any); own.push(p); return p; };
+/** What a program this test started wrote before it ended: the reason, when it ended too early. */
+const said = (p: Bun.Subprocess) => { try { return `exit ${p.exitCode ?? p.signalCode}: ${readFileSync(saidBy(own.indexOf(p)), "utf8").slice(-600)}`; } catch { return ""; } };
 const named = (mark: string) => programsNaming(mark), show = (l: { pid: number; line: string }[]) => l.map((p) => `${p.pid} ${p.line.slice(0, 120)}`);
 /** The programs that name this folder, and all they started, each with its mark. */
 const allOf = (mark: string, not: number) => [...new Set(named(mark).flatMap((p) => [p.pid, ...descendants(p.pid)]))].filter((p) => p !== not).map((pid) => ({ pid, mark: bornMark(pid) }));
@@ -34,10 +37,10 @@ const profiles = (d: string): string[] => { try { return readdirSync(d, { recurs
 
 /** Once `up`, `end` the program; then all that names its temp folder must end by itself, with all of that's own programs. */
 async function endsWith(what: string, file: string, args: string[], t: string, up: () => boolean, end: (p: Bun.Subprocess) => unknown) {
-  const mark = t, p = start(file, args, t), ready = await until(() => up() || p.exitCode !== null) && p.exitCode === null; await Bun.sleep(500);
+  const mark = t, p = start(file, args, t), ready = await until(() => up() || p.exitCode !== null) && p.exitCode === null, early = ready ? "" : said(p); await Bun.sleep(500);
   const before = allOf(mark, p.pid), t0 = Date.now(); await end(p); await p.exited;
   const quiet = await until(() => !named(mark).length && !before.some((b) => sameProcess(b.pid, b.mark))), ms = Date.now() - t0, left = named(mark), clean = await until(() => !profiles(t).length && !guards(t).length);
-  check(what, ready && before.length > 1 && quiet && clean, J({ ready, programs: before.length, ms, left: show(left), profiles: profiles(t), guards: guards(t) }));
+  check(what, ready && before.length > 1 && quiet && clean, J({ ready, ...(early ? { early } : {}), programs: before.length, ms, left: show(left), profiles: profiles(t), guards: guards(t) }));
 }
 const kill = (p: Bun.Subprocess) => p.kill("SIGKILL");
 /** While this test runs, no other test's sweep ends what it plants (a selftest started beside it, or within it: phase `gate`). */
