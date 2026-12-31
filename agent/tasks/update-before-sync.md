@@ -1,7 +1,7 @@
 # Task: the update of APAD is offered before playbook sync sessions start
 Goal: at start APAD first looks for its own update and offers it; only then may it start playbook sync sessions, which otherwise keep the user from restarting APAD for the update.
 Owner: coordinator
-State: open
+State: done
 Done-when:
 - at start no playbook sync session starts before the update check has ended (found, none, failed or offline)
 - while an update is offered and not answered, no sync session starts by itself; after "later", or without an update, they start as before
@@ -27,9 +27,16 @@ Screens: the top note of an update offer (available, downloaded, download failed
 Sizes: phone (390 wide) and desktop, light and dark; Linux and Windows, Chromium.
 Start from: web/app.js (`actionNoteButtons`, `actionTopnote`, `updateCoreGo`, `releaseNote`, `releaseAuto`, `renderPbPage`, the events channel `m.type`); server/main.ts (`updateFirst`, `pbCache`, `/api/update/later`); server/updatefirst.ts; tools/ui-check-update.ts; part `first` of tools/update-test.ts for an install with a due sync; docs/spec/D144.md.
 
+Answers to what the roles disagreed with:
+- Answer: changed, the page Rules says what the lessons wait for (an offer held the sync and nothing said so).
+- Answer: changed, *Later* is told to every open page (a second page kept its note).
+- Answer: kept, because the note stays at the top until it is answered, and collecting lessons means nothing to most people (the held line stands on the page Rules only).
+- Answer: kept, because after an update that did not finish APAD must be restarted, which a sync session would hinder (the sync stays held in that state).
+
 Log:
 - 2026-12-31 begun, nothing built yet. Next: read how server/main.ts starts sync sessions (server/playbook.ts, server/sessions.ts) and when the update check runs; settle the design; then build.
 - 2026-12-31 design settled; building goes to the backend agent, then review and landing by bin/land.
 - 2026-12-31 server side, tests and docs built (`server/updatefirst.ts`, `askRelease` in server/main.ts, update-test part `first`, D144; D118 moved to a file of its own, its line had passed the limit). Observed on Linux: part `first` 8/8, with the gate taken out 2/8; phases m6, update, update-first, release, rules green. Not run: the whole selftest, Windows. No outside library used. Next: *Later* in web/app.js, then reviewer, QA, landing.
 - 2026-12-31 server side built (001192d, e83d84f): part `first` 8/8, 2/8 without the gate. The page showed that a second way to dismiss (*Hide*) would hold the sync without end: the Design names one answer, *Later*. Next: the page (frontend), then landing.
 - 2026-12-31 the page built: the offer is a note of its own in web/app.js (`offer`), *Later* on every page (`update-later`), `held` in the playbook's state and the line on the page Rules; `offerPageChecks` in tools/ui-check-update.ts, a part of uicheck. Added to the Design: *Try again* in the note of a failed download, *Check for updates* offers too, a page asks again after a lost connection or a new start of APAD, a finished download sets the offered version on the server. The page has a dark look only, so no light pictures. Observed on Linux: the update part of uicheck 24/24, the jobs part, phases m6, update-first, rules. Not run: the whole selftest, Windows. No outside library used. Next: ux, reviewer, landing.
+- 2026-12-31 both parts built; review, QA and the landing on this commit.
