@@ -231,7 +231,7 @@ export async function offerPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     const press = (p: Page, label: string) => p.ev(`(()=>{const x=[...${N}.querySelectorAll('button')].find((e)=>e.textContent==='${label}');if(x)x.click();return !!x})()`);
     const closeMenu = (p: Page) => p.ev(`document.getElementById('menu').close(),1`), J = JSON.stringify, is = (x: unknown, y: unknown) => J(x) === J(y);
     const rules = (p: Page) => p.ev(`(()=>{const m=document.getElementById('menu');if(!m.open)${openMenu};${openMenuPage("playbook")};document.getElementById('pbm-maint-fold').open=true;document.getElementById('pbm-state').scrollIntoView({block:'center'});return 1})()`);
-    const HELD_LINE = `APAD collects them by itself after you answer the offer of version ${V}: update to it, or choose Later.`, line = (p: Page) => p.ev(`document.getElementById('pbm-state').textContent`).then(String);
+    const HELD_LINE = "5 projects have new lessons. APAD collects them after you update or choose Later. The button below collects them now.", line = (p: Page) => p.ev(`document.getElementById('pbm-state').textContent`).then(String);
     // a picture shows what moves at its end; a page behind another never gets there by itself
     const pic = async (x: Page, n: string) => { await x.ev(`document.getAnimations().forEach((a)=>{if(a.effect.getTiming().iterations!==Infinity)a.finish()}),1`); await shot(x, n); };
     const both = async (n: string) => { await pic(p, `${n}-desktop`); await pic(q, `${n}-phone`); };
@@ -244,13 +244,13 @@ export async function offerPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     await press(p, "What is new"); const news = await p.waitFor(`document.getElementById('menu').open&&document.getElementById('update-sec').getClientRects().length>0`, 8000), under = await note(p); await closeMenu(p); const kept = await note(p);
     check("offer: a newer version is offered with Later and no Hide, on a wide screen and a phone; What is new shows the news and leaves the offer there (D144)", first.every((x) => is(x, AVAIL)) && news && is(under, AVAIL) && is(kept, AVAIL), J({ first, news, under, kept }));
 
-    await rules(p); await rules(q); const told = await p.waitFor(`document.getElementById('pbm-state').textContent.endsWith(${J(HELD_LINE)})`, 20000) && await q.waitFor(`document.getElementById('pbm-state').textContent.endsWith(${J(HELD_LINE)})`, 20000), said = await line(p); await both("rules-lessons-held");
-    check("offer: while nobody answers it no sync session opens, and the page Rules says at the lessons what they wait for (D144)", told && said.startsWith("5 projects have new lessons to collect") && await syncs() === 0, J({ told, said, syncs: await syncs() }));
+    await rules(p); await rules(q); const told = await p.waitFor(`document.getElementById('pbm-state').textContent===${J(HELD_LINE)}`, 20000) && await q.waitFor(`document.getElementById('pbm-state').textContent===${J(HELD_LINE)}`, 20000), said = await line(p); await both("rules-lessons-held");
+    check("offer: while nobody answers it no sync session opens, and the page Rules says at the lessons what they wait for (D144)", told && said === HELD_LINE && await syncs() === 0, J({ told, said, syncs: await syncs() }));
     await closeMenu(p); await closeMenu(q);
 
     // the same offer through a download that fails, one that works, and a question answered with no; the other page keeps its own
     await press(p, "Download"); const fails = await says(p, "/Try again/"), bad = await note(p); await pic(p, "update-offer-download-failed-desktop"); await p.viewport(390, 844, 2, true); await pic(p, "update-offer-download-failed-phone"); await p.viewport(1280, 800);
-    check("offer: a download that failed says why, with Try again and Later and no Hide (D144)", fails && bad[0].startsWith(`Version ${V} was not downloaded. The downloaded package does not match`) && is(bad.slice(1), ["Try again", "Later"]), J(bad));
+    check("offer: a download that failed says why, with Try again and Later and no Hide (D144)", fails && bad[0].startsWith(`Getting version ${V} did not work. The downloaded package does not match`) && is(bad.slice(1), ["Try again", "Later"]), J(bad));
     publish(createHash("sha256").update(pkg).digest("hex")); await press(p, "Try again"); const READY = [`Version ${V} is ready. Restart to update.`, "Restart to update", "Later"], ready = await says(p, "/is ready/"), got = await note(p);
     await pic(p, "update-offer-downloaded-desktop"); await p.viewport(390, 844, 2, true); await pic(p, "update-offer-downloaded-phone"); await p.viewport(1280, 800);
     await press(p, "Restart to update"); const asked = await p.waitFor(`document.getElementById('ask').open`, 8000); await p.click("#ask-no"); await p.waitFor(`!document.getElementById('ask').open`, 8000); const after = await note(p);
@@ -262,12 +262,12 @@ export async function offerPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
 
     // Later without an answer from APAD: said, and the offer stays
     await q.ev(`(()=>{const f=window.fetch;window.__f=f;window.fetch=(u,x)=>String(u).includes('/api/update/later')?Promise.reject(new TypeError('Failed to fetch')):f(u,x);return 1})()`);
-    await press(q, "Later"); const why = await says(q, "/could not be put off/"), refused = await note(q); await pic(q, "update-offer-later-failed-phone"); await q.ev(`window.fetch=window.__f,1`);
-    check("offer: a Later that APAD did not hear says why and keeps the offer (D144)", why && is(refused, [`${AVAIL[0]} This version could not be put off. APAD is not answering. If it is restarting, try again in a moment.`, ...AVAIL.slice(1)]) && await syncs() === 0, J(refused));
+    await press(q, "Later"); const why = await says(q, "/Later did not work/"), refused = await note(q); await pic(q, "update-offer-later-failed-phone"); await q.ev(`window.fetch=window.__f,1`);
+    check("offer: a Later that APAD did not hear says why and keeps the offer (D144)", why && is(refused, [`${AVAIL[0]} Later did not work. APAD is not answering. If it is restarting, try again in a moment.`, ...AVAIL.slice(1)]) && await syncs() === 0, J(refused));
 
     // a page whose answer about the release is older than the Later, which it gets only afterwards
     const r = await open(`(()=>{const f=window.fetch;let n=0;window.fetch=async(u,x)=>{const a=await f(u,x);if(String(u).includes('/api/update?auto=1')&&!n++){window.__old=1;await new Promise((go)=>{window.__go=go})}return a}})();`); await r.waitFor(`window.__old===1`, 20000);
-    await rules(p); await p.waitFor(`document.getElementById('pbm-state').textContent.endsWith(${J(HELD_LINE)})`, 8000);
+    await rules(p); await p.waitFor(`document.getElementById('pbm-state').textContent===${J(HELD_LINE)}`, 8000);
     await press(q, "Later"); const gone = [await unoffered(q), await unoffered(p)], opens = await until(async () => await syncs() === 1), free = await p.waitFor(`!document.getElementById('pbm-state').textContent.includes('Later')&&/new lessons to collect/.test(document.getElementById('pbm-state').textContent)`, 20000); await pic(p, "rules-lessons-answered-desktop");
     check("offer: Later on one page takes the offer away on the other too, the sync session opens by itself, and the page Rules no longer says that the lessons wait (D144)", gone.every(Boolean) && opens && free, J({ gone, notes: [await note(p), await note(q)], opens, free, line: await line(p) }));
     // the page has worked the answer in: the menu's line for the update says so
@@ -293,7 +293,7 @@ export async function offerPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     const stuck = (await api("/api/playbook/rescan", {})).held ?? "", u = await open(), U = `document.getElementById('updnote')`, shown = await u.waitFor(`${U}.getClientRects().length>0&&/did not finish/.test(${U}.textContent)`, 20000);
     await pic(u, "update-unfinished-desktop"); await rules(u); await u.waitFor(`/new lessons to collect/.test(document.getElementById('pbm-state').textContent)`, 20000); const plain = await line(u); await pic(u, "rules-lessons-unfinished-desktop");
     await u.viewport(390, 844, 2, true); await rules(u); await pic(u, "rules-lessons-unfinished-phone"); await closeMenu(u); await pic(u, "update-unfinished-phone");
-    check("offer: after an update that did not finish the sync still waits, and neither the server nor the page Rules names an offer that the page does not show (D144)", heldBy === V2 && !stuck && shown && !offers(await note(u)) && !/after you answer/.test(plain) && await syncs() === 0, J({ heldBy, stuck, shown, note: await note(u), plain, syncs: await syncs() }));
+    check("offer: after an update that did not finish the sync still waits, and neither the server nor the page Rules names an offer that the page does not show (D144)", heldBy === V2 && !stuck && shown && !offers(await note(u)) && !/after you update/.test(plain) && await syncs() === 0, J({ heldBy, stuck, shown, note: await note(u), plain, syncs: await syncs() }));
     const pressed = await u.ev(`(()=>{const x=[...${U}.querySelectorAll('button')].find((e)=>e.textContent==='Later');if(x)x.click();return !!x})()`), let2 = await until(async () => await syncs() === 1, 20000), away = await u.waitFor(`!${U}.getClientRects().length`, 8000); await pic(u, "update-unfinished-later-phone");
     gh.publish("v2099.03.03-abcdef3", "- Newer still.", []); const next = (await api("/api/update")).release; // found after the Later: with no offer on the page it must not hold either
     check("offer: Later on the note of an unfinished update lets the sync session open, and a version found after it holds none (D144)", pressed === true && let2 && away && next.state === "available" && next.later === true, J({ pressed, let2, away, next: { state: next.state, later: next.later } }));

@@ -1901,7 +1901,7 @@
   async function offerLater() {
     const o = offer; if (!o) return;
     try { await api("/api/update/later", { method: "POST", body: JSON.stringify({ version: o.later }) }); dropOffer(o.later); }
-    catch (e) { if (e.message !== "unauthorized" && offer === o) { o.why = `This version could not be put off. ${e.message}`; setInfo(info); } }
+    catch (e) { if (e.message !== "unauthorized" && offer === o) { o.why = `Later did not work. ${e.message}`; setInfo(info); } }
   }
   function topnote(html, actions, kind, head) { keepFocus($("topnote"), () => note($("topnote"), html, actions, kind, head)); }
   function note(n, html, actions, kind, head) { // kind: "bad" (it failed) or "warn" (the person is needed) sets the ground, `head` says what it is (D3a)
@@ -3125,10 +3125,10 @@
     const left = !!pb.sync && (st === "clean" || st === "behind"), only = st === "unpushed" && pb.push && pb.push.right === "no", lead = !!pb.sync && !only; // left: a step begun or work set aside, which the counts do not show · only: from this computer it goes out as a suggestion, whose button stands below
     const wrong = lead ? PB_WRONG[left ? "left" : st] : null, words = wrong ? "" : PB_WORDS[st] || (st === "…" || st === "?" ? "Checking…" : `State: ${st}.`);
     const canCollect = st !== "no-git" && st !== "missing", own = st === "uncommitted" || st === "unpushed" || left; // its own work comes first
-    const held = n && pb.held ? ` APAD collects them by itself after you answer the offer of version ${pb.held}: update to it, or choose Later.` : ""; // D144
+    const held = n && pb.held ? " APAD collects them after you update or choose Later." : ""; // D144
     const many = `${n} project${n > 1 ? "s have" : " has"} new lessons`;
     $("pbm-state").textContent = !canCollect ? words
-      : n && st === "clean" && !left ? `${many} to collect (button below). Everything else is saved in the playbook and shared with your other projects.${held}`
+      : n && st === "clean" && !left ? (held ? `${many}.${held} The button below collects them now.` : `${many} to collect (button below). Everything else is saved in the playbook and shared with your other projects.`)
       : n && own ? `${words} ${many} to collect as well.${held}`.trim() : n ? `${words} ${many} to collect.${held}` : words;
     $("pbm-state").className = "m-state " + (st === "clean" && !n && !left ? "h-sum-ok" : st === "missing" ? "h-sum-bad" : own && words ? "h-sum-warn" : ""); // lessons to collect are no problem
     $("pbm-maint-left").textContent = left ? " · work not finished" : st === "uncommitted" ? " · new lessons are not saved" : st === "unpushed" ? " · lessons are not shared" : ""; // seen without opening the fold
@@ -4968,7 +4968,7 @@
       if (x.staged && updNext && x.staged.version !== updNext.version) { updNext = null; try { setNext(next = await api("/api/update")); } catch {} } }
     catch (e) { over(); if (e.message === "unauthorized") offer = before; else {
       if (!updNext) try { setNext(await api("/api/update?auto=1")); } catch {} // a page opened during the download may not know its version yet
-      if (updNext) setOffer(updNext.version, `Version ${esc(updNext.version)} was not downloaded. ${esc(e.message)}`, [{ label: "Try again", run: () => releaseNote() }], true); else actionTopnote(esc(e.message), []);
+      if (updNext) setOffer(updNext.version, `Getting version ${esc(updNext.version)} did not work. ${esc(e.message)}`, [{ label: "Try again", run: () => releaseNote() }], true); else actionTopnote(esc(e.message), []);
       updTrouble = { load: true, offline: !!(e.body && e.body.offline), text: e.message }; } }
     await loadUpdateCore(); releaseRuns = false; drawUpd(); if (next) offerRelease(next);
   }
