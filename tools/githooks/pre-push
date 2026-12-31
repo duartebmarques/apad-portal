@@ -6,10 +6,14 @@ here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/find-bun.sh" || exit 1
 top="$(git rev-parse --show-toplevel)"
 z=0000000000000000000000000000000000000000
-status=0
+status=0 leaked=""
+refs="$(cat)"
 while read -r lref lsha rref rsha; do
-  [ "$lsha" = "$z" ] && continue # a deleted branch carries nothing
-  "$BUN" "$here/../leak-check.ts" -C "$top" --push --remote-url "$2" --range "$rsha..$lsha" || status=1
-  case "$rref" in refs/heads/main|refs/heads/master) "$BUN" "$here/../commit-gate.ts" -C "$top" --pushed-wip "$rsha..$lsha" || status=1 ;; esac # D126
-done
+  { [ -z "$lsha" ] || [ "$lsha" = "$z" ]; } && continue # a deleted branch carries nothing
+  "$BUN" "$here/../leak-check.ts" -C "$top" --push --remote-url "$2" --range "$rsha..$lsha" || { status=1; leaked=--leaked; }
+done <<EOF
+$refs
+EOF
+# D126: no older state after a refused commit, and on main no unfinished or untested commit
+printf '%s\n' "$refs" | "$BUN" "$here/../commit-gate.ts" -C "$top" --push $leaked || status=1
 exit $status

@@ -12,13 +12,18 @@
 // the playbook's pointer (its submodule is `ignore = all`) and the role files generated from it. So a commit passes
 // when the same code passed, also with other documents (the newest result for that code decides), or when its code is
 // HEAD's; what the selftest asks of documents (docProblems) is asked of the commit's own.
-// `--pushed-wip A..B` (run by the pre-push hook for main): exit 1 when the range holds a `wip:` commit.
+// Results and green records carry a seal (server/devrecord.ts): one written or changed by hand counts for nothing.
+// `--refused` (run by the commit hooks after the leak guard refused): writes the refusal down, as the gate does with its own.
+// `--push [--leaked]` (run by the pre-push hook, git's lines on stdin): refuses a push while a refused commit's changes still
+// lie there (heldBy), and one that takes to main a `wip:` commit, or whose newest commit the gate would have refused (mainProblem).
+// `<this worktree's git folder>/apad-refused-commit`, `-push` = the last refusal of each and how often it was given in a row;
+// the first ends once none of the refused changes lies there uncommitted (heldBy), the second with a push.
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, resolve, join } from "node:path";
 import { renameOver, writeAtomic } from "../server/atomic";
-import { FIXTURE, type FirstFailure, firstFailure, greenFile, inFixture } from "../server/devrecord";
+import { FIXTURE, type FirstFailure, firstFailure, greenFile, inFixture, seal, unseal } from "../server/devrecord";
 import { redact } from "../server/redact";
 import { pinHint, pinnedHere } from "../server/runtimes";
 import { docProblems, isDoc, PRIVATE_RULES } from "./doc-limits";
@@ -63,15 +68,15 @@ export const storeOf = (dir: string) => join(gitPath(dir, "--git-common-dir"), "
 /** The green record (server/devrecord.ts). `.git/apad-green` is written too: an installed APAD up to 1.0.0
  *  reads only that when it takes an update from this folder. `first`: what failed before a rerun completed the run. */
 export function recordGreen(dir: string, tree: string, first?: FirstFailure): void {
-  const f = greenFile(gitPath(dir, "--git-common-dir"), tree), d = dirname(f); mkdirSync(d, { recursive: true }); writeFileSync(f, first ? JSON.stringify({ failed: first.failed, log: first.log }) + "\n" : "");
+  const f = greenFile(gitPath(dir, "--git-common-dir"), tree), d = dirname(f); mkdirSync(d, { recursive: true }); writeFileSync(f, seal(tree, first ? { failed: first.failed, log: first.log } : {}) + "\n");
   for (const n of newestFirst(d, /^[0-9a-f]+$/).slice(KEEP_RESULTS)) rmSync(join(d, n), { force: true });
   writeFileSync(join(gitPath(dir, "--absolute-git-dir"), "apad-green"), tree + "\n");
 }
 const newestFirst = (dir: string, re: RegExp) => { try { return readdirSync(dir).filter((n) => re.test(n)).map((n) => ({ n, t: statSync(join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t || (a.n < b.n ? 1 : -1)).map((x) => x.n); } catch { return []; } };
 
 const RESULT_FILE = /^[0-9a-f]{40}\.json$/;
-const parseResult = (text: string): Result | null => { try { const j = JSON.parse(text); return j?.result === "pass" || j?.result === "fail" ? j : null; } catch { return null; } };
-const readResult = (file: string): Result | null => { try { return parseResult(readFileSync(file, "utf8")); } catch { return null; } };
+const parseResult = (key: string, text: string): Result | null => { const j = unseal(key, text); return j?.result === "pass" || j?.result === "fail" ? j : null; };
+const readResult = (file: string): Result | null => { try { return parseResult(basename(file, ".json"), readFileSync(file, "utf8")); } catch { return null; } };
 /** The output of the failure a result speaks of; of a completed run, its first failure's. */
 const logOf = (r: Result | null) => r?.log ?? r?.rerun?.log ?? null;
 /** A failed run's output, secrets hidden, the middle left out past the size cap. The newest KEEP_LOGS stay, and those
@@ -105,7 +110,7 @@ export function record(dir: string, tree: string, result: Result["result"], fail
   if (result === "fail" && docProblems(judged).length) return;
   const d = storeOf(dir), key = codeKey(dir, tree), f = join(d, `${key}.json`), was = readResult(f); mkdirSync(d, { recursive: true });
   const before = result === "fail" && was?.result === "fail" ? was.phases?.failed : undefined;
-  writeAtomic(f, JSON.stringify({ result, tree, at: new Date().toISOString(), failed, log, ...(phases ? { phases, system: SYSTEM, pinned: !pinHint(dir) } : {}), ...(before ? { before } : {}) } satisfies Result) + "\n");
+  writeAtomic(f, seal(key, { result, tree, at: new Date().toISOString(), failed, log, ...(phases ? { phases, system: SYSTEM, pinned: !pinHint(dir) } : {}), ...(before ? { before } : {}) } satisfies Result) + "\n");
   for (const m of begunOn(dir, key)) if (m === mark || !mark || begunAt(m) < begunAt(mark)) rmSync(m, { force: true }); // a run that began later stays in the way of a rerun
   if (result === "pass") rmSync(claimOf(dir, tree), { force: true }); // a whole run that failed again leaves it: the code had its rerun
   for (const n of newestFirst(join(d, "rerun"), /^[0-9a-f]{40}$/).slice(KEEP_RESULTS)) if (!existsSync(join(d, `${n}.json`))) rmSync(join(d, "rerun", n), { force: true });
@@ -121,7 +126,7 @@ export interface Rerun { first: Result; raw: string }
  *  the run left on record decides; `beginRerun` also asks what holds now. */
 export function rerunOf(dir: string, tree: string): Rerun | { why: string } {
   let raw = ""; try { raw = readFileSync(join(storeOf(dir), `${codeKey(dir, tree)}.json`), "utf8"); } catch {}
-  const first = parseResult(raw), p = first?.phases;
+  const first = parseResult(codeKey(dir, tree), raw), p = first?.phases;
   if (!first) return { why: "no failed whole run of this code is on record" };
   if (first.result === "pass") return { why: "the newest whole selftest of this code passed, so there is nothing to complete" };
   if (first.tree !== tree) return { why: "the documents are not those of the run that failed" };
@@ -167,7 +172,7 @@ export function completeRerun(dir: string, tree: string, r: Rerun): string | nul
     if (read(away) !== r.raw) return other;
     const { at, failed, log, phases } = r.first;
     wrote = true; recordGreen(dir, tree, r.first);
-    done = put(JSON.stringify({ result: "pass", tree, at: new Date().toISOString(), failed: [], log: null, rerun: { at, phases: phases!.failed, failed, log } } satisfies Result) + "\n");
+    done = put(seal(key, { result: "pass", tree, at: new Date().toISOString(), failed: [], log: null, rerun: { at, phases: phases!.failed, failed, log } } satisfies Result) + "\n");
     return done ? null : other;
   } finally {
     if (!done) {
@@ -224,43 +229,125 @@ function branchOf(dir: string): string {
 const isMain = (branch: string) => /^(main|master)$/.test(branch);
 export const RUN = process.platform === "win32" ? "apad.cmd selftest" : "./apad selftest";
 
+/** Why something is refused, and the one command to run next. */
+interface No { why: string; next: string }
+const isWip = (subject: string) => /^wip:/i.test(subject);
+const toTopic = () => `\`git switch -c unfinished-${new Date().toISOString().replace(/\D/g, "").slice(0, 14)}\`, then commit again`;
+
 /** Why the commit under way is refused, or null. */
-export function refusal(dir: string, message: string): string | null {
-  const main = isMain(branchOf(dir)), isWip = (subject: string) => /^wip:/i.test(subject);
-  if (isWip(message.split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#")) ?? "")) return main ? `Refused (D126): on main unfinished work is never committed. Run \`git switch -c <topic branch>\` and commit there: the change, staged or not, comes along, and the \`wip:\` subject passes.` : null;
+export function refusal(dir: string, message: string): No | null {
+  const main = isMain(branchOf(dir));
+  if (isWip(message.split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#")) ?? "")) return main ? { why: `Refused (D126): on main unfinished work is never committed. Run \`git switch -c <topic branch>\` and commit there: the change, staged or not, comes along, and the \`wip:\` subject passes.`, next: toTopic() } : null;
   const tree = treeOf(dir, false), r = resultFor(dir, tree), head = git(dir, ["log", "-1", "--format=%s", "HEAD"]), onWip = head.ok && isWip(head.out);
-  const fixture = fixtureProblem(dir, tree); if (fixture) return `Refused: ${fixture}. Run \`${RUN.replace("selftest", "playbook bump")}\`: it copies the files and stages both`;
+  const fixture = fixtureProblem(dir, tree); if (fixture) return { why: `Refused: ${fixture}. Run \`${BUMP}\`: it copies the files and stages both`, next: `\`${BUMP}\`, then commit again` };
   // no code differs from HEAD (documents, the playbook's pointer): HEAD's code was judged when it was committed. Not so
   // when HEAD is a `wip:` commit: a commit on it, or an amend of it, under a normal subject would pass its code as tested
   const sameAsHead = r?.result !== "pass" && head.ok && codeKey(dir, tree) === codeKey(dir, "HEAD^{tree}");
   if (r?.result === "pass" || (sameAsHead && !onWip)) { // the documents were not part of a run: what the selftest asks of them is asked here
     const docs = docProblems(inTree(dir, tree));
-    return docs.length ? `Refused (D126): ${docs.slice(0, 3).join("; ").slice(0, 600)}. Solve that, then commit again.` : null;
+    return docs.length ? { why: `Refused (D126): ${said(docs)}. Solve that, then commit again.`, next: "solve that in the file named, then `git add` that file and commit again" } : null;
   }
-  const failed = r ? `${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${!r.log ? "" : existsSync(r.log) ? `; output: ${r.log}` : "; its output is no longer kept"}` : "";
+  const failed = r ? failedIn(r) : "", next = `${r ? "solve what failed, then " : ""}\`${RUN}\`, and commit again when it passed`;
   const hint = pinHint(dir), bun = hint && !pinnedHere(dir) ? `${hint[0].toUpperCase()}${hint.slice(1)}. ` : ""; // the run takes a pinned Bun that is there, or fetches it, unless it cannot
   if (sameAsHead && !main) { // the cause is the commit below, not this change: say so, and both ways on
     const h = need(dir, ["log", "-1", "--format=%h", "HEAD"]);
-    return `Refused (CO13): this change adds no code, but the code it stands on, the \`wip:\` commit ${h}, ${r ? `failed its newest selftest (${failed})` : "never passed a whole selftest"}. ${bun}Either start this subject with \`wip:\` too, or ${r ? "fix that code, " : ""}run \`${RUN}\` once and commit again.`;
+    return { next, why: `Refused (CO13): this change adds no code, but the code it stands on, the \`wip:\` commit ${h}, ${r ? `failed its newest selftest (${failed})` : "never passed a whole selftest"}. ${bun}Either start this subject with \`wip:\` too, or ${r ? "fix that code, " : ""}run \`${RUN}\` once and commit again.` };
   }
   const why = r ? `the newest selftest of this code failed (${failed})` : "no whole selftest has passed on the code of this commit";
   const todo = r ? `Fix it, run \`${RUN}\` and commit again${"first" in rerunOf(dir, tree) ? `; if the code is right and only the test slipped, \`${RUN} --failed\` runs just the failed phases again, once` : ""}` : `Run \`${RUN}\` in a checkout holding exactly this change, then commit again`;
-  return `Refused (CO13): ${why}. ${bun}${todo}${main ? "; unfinished work goes on a topic branch (`git switch -c <topic branch>`), with a subject that starts with `wip:`" : "; unfinished work on this branch may be committed with a subject that starts with `wip:`"}.`;
+  return { next, why: `Refused (CO13): ${why}. ${bun}${todo}${main ? "; unfinished work goes on a topic branch (`git switch -c <topic branch>`), with a subject that starts with `wip:`" : "; unfinished work on this branch may be committed with a subject that starts with `wip:`"}.` };
+}
+const BUMP = RUN.replace("selftest", "playbook bump"), said = (docs: string[]) => docs.slice(0, 3).join("; ").slice(0, 600);
+const failedIn = (r: Result) => `${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${!r.log ? "" : existsSync(r.log) ? `; output: ${r.log}` : "; its output is no longer kept"}`;
+
+// ---- what was refused, and the push after it ----
+/** `changes`: what the refused commit held (path -> mode and content); `files`: it was not (all) in the index itself, as
+ *  with `commit -a` or named files, which git puts back when a hook refuses. */
+interface Held extends No { branch: string; changes: Record<string, string>; files: boolean }
+type Kind = "commit" | "push";
+const refusedFile = (dir: string, kind: Kind) => join(gitPath(dir, "--absolute-git-dir"), `apad-refused-${kind}`); // of this worktree alone
+const lastRefusal = (dir: string, kind: Kind): { why?: string; n?: number; held?: Held } => { try { return JSON.parse(readFileSync(refusedFile(dir, kind), "utf8")) ?? {}; } catch { return {}; } };
+const changes = (dir: string, from: string, to: string) => {
+  const f = need(dir, ["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", from, to]).split("\0"), out: Record<string, string> = {};
+  for (let i = 0; i + 1 < f.length; i += 2) { const [, mode, , blob] = f[i].split(" "); out[f[i + 1]] = `${mode} ${blob}`; }
+  return out;
+};
+/** Says a refusal and writes it down. The same one for the third time in a row: trying again is no way on. */
+function refuse(dir: string, kind: Kind, no: No): never {
+  let n = 1;
+  try {
+    const was = lastRefusal(dir, kind); n = was.why === no.why ? (was.n ?? 0) + 1 : 1; let held: Held | undefined;
+    if (kind === "commit" && git(dir, ["rev-parse", "-q", "--verify", "HEAD"]).ok) {
+      const tree = treeOf(dir, false), { GIT_INDEX_FILE: own } = process.env; delete process.env.GIT_INDEX_FILE; // the index that stays, not the one git made for this commit
+      try { held = { ...no, branch: branchOf(dir), changes: changes(dir, "HEAD", tree), files: treeOf(dir, false) !== tree }; } finally { if (own !== undefined) process.env.GIT_INDEX_FILE = own; }
+    }
+    writeAtomic(refusedFile(dir, kind), JSON.stringify({ why: no.why, n, held }) + "\n");
+  } catch (e) { console.error(`apad commit gate: this refusal could not be written down (${(e as Error).message})`); }
+  console.error(`apad commit gate: ${no.why}\n${n < 3 ? `Next: ${no.next}.` : `Stop: this is the same refusal ${n} times in a row. Do not try it again: report it, with the text above, to whoever gave you this task.`}`);
+  process.exit(1);
+}
+interface Line { lref: string; lsha: string; rref: string; rsha: string }
+/** The refused commit of this worktree whose changes still lie there uncommitted, when this push sends the branch it was
+ *  meant for: it would send an older state in its place. Ended when they are committed, changed or gone: a commit of
+ *  something else leaves them lying, and would go out alone. */
+function heldBy(dir: string, lines: Line[]): No | null {
+  const h = lastRefusal(dir, "commit").held; if (!h) return null;
+  const head = need(dir, ["rev-parse", "HEAD"]), here = branchOf(dir) === h.branch;
+  const sends = ({ lref, lsha }: Line) => lref.startsWith("refs/heads/") ? lref === `refs/heads/${h.branch}` : lref.startsWith("refs/") ? git(dir, ["rev-parse", `${lsha}^{commit}`]).out.trim() === head : here; // a branch, a tag on this very commit, HEAD or a bare commit
+  if (!lines.some(sends)) return null;
+  const now = changes(dir, "HEAD", treeOf(dir, h.files));
+  if (Object.entries(h.changes).some(([path, x]) => now[path] === x)) return { why: `Refused: the last commit on ${h.branch || "this checkout"} was refused, and its changes still lie here uncommitted, so this push would send an older state without them. To send only that, first ${git(dir, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok ? "end the merge (`git merge --abort`)" : h.files ? "put them aside (stash)" : "take them out of the index"}. The refusal was: ${h.why}`, next: h.next };
+  rmSync(refusedFile(dir, "commit"), { force: true }); return null;
+}
+/** The way back from commits not sent yet, `first` the oldest of them: to its parent, or, where that would also take off what
+ *  a remote's main holds (a topic merged into a newer main), to where this branch left main; null = no such place. */
+const undo = (dir: string, first: string) => {
+  const mains = mainsOf(dir), count = (at: string, ...not: string[]) => git(dir, ["rev-list", "--count", `${at}..HEAD`, ...(not.length ? ["--not", ...not] : [])]).out.trim();
+  const places = [git(dir, ["rev-parse", "-q", "--verify", "--short", `${first}~1`]), ...mains.map((m) => git(dir, ["merge-base", "HEAD", m]))].filter((x) => x.ok).map((x) => x.out.trim());
+  const at = places.find((x) => { const all = count(x); return all && all !== "0" && all === count(x, ...mains); });
+  return at ? `\`git reset --soft ${at.slice(0, 12)}\` on that branch, which undoes these commits and keeps their changes; solve what is named above and commit them as one` : null;
+};
+const mainsOf = (dir: string) => need(dir, ["for-each-ref", "--format=%(objectname)", "refs/remotes/*/main", "refs/remotes/*/master"]).split("\n").filter(Boolean);
+/** Why these commits may not reach main: what the gate asks at a commit, asked again, as `--no-verify` passes it there.
+ *  Commits that this main, or a main of any remote, holds already are not asked. */
+function mainProblem(dir: string, { lsha, rsha }: Line): No | null {
+  const known = !/^0*$/.test(rsha) && git(dir, ["cat-file", "-e", rsha]).ok; // else a new main, or one not fetched: the whole history
+  const again = (first: string) => undo(dir, first) ?? "`git log --oneline origin/main..HEAD` to see these commits, then join them into one tested commit";
+  const wip = need(dir, ["log", "--format=%h %s", known ? `${rsha}..${lsha}` : lsha]).split("\n").filter((l) => /^\S+ wip:/i.test(l));
+  if (wip.length) return { why: `Refused: main takes no unfinished commit (${wip.slice(0, 3).join("; ").slice(0, 300)}). Reword or squash it into a tested one, then push again.`, next: again(wip.at(-1)!.split(" ")[0]) };
+  const mains = mainsOf(dir);
+  const fresh = need(dir, ["rev-list", "--reverse", "--topo-order", lsha, "--not", ...(known ? [rsha] : []), ...mains]).split("\n").filter(Boolean);
+  const documents = (tree: string) => need(dir, ["ls-tree", "-r", tree]).split("\n").filter((l) => isDoc(l.slice(l.indexOf("\t") + 1))).join("\n");
+  // the newest commit's code stands for the rest: a tested series that was rebased has no result for each step (`wip:` is asked of every one, above)
+  const there = new Set([...(known ? [rsha] : []), ...mains].map((m) => codeKey(dir, `${m}^{tree}`)));
+  for (const c of fresh.slice(-1)) {
+    const tree = need(dir, ["rev-parse", `${c}^{tree}`]), up = git(dir, ["rev-parse", "-q", "--verify", `${known ? rsha : mains[0] ?? "none"}^{tree}`]), key = codeKey(dir, tree), r = resultFor(dir, tree), name = need(dir, ["log", "-1", "--format=%h %s", c]).slice(0, 100);
+    if (r?.result !== "pass" && !there.has(key)) { // the same code as a main has: that was asked
+      const why = `Refused (CO13): ${r ? `the newest selftest of the code of ${name} failed (${failedIn(r)})` : `no whole selftest has passed on the code of ${name}`}, and main takes tested code only.`;
+      return { why, next: `${r ? "solve what failed, then " : ""}\`${RUN}\`, and push again when it passed` };
+    }
+    const fixture = fixtureProblem(dir, tree); if (fixture) return { why: `Refused: in ${name} ${fixture}.`, next: `\`${BUMP}\`, then commit and push again` };
+    const docs = up.ok && documents(up.out.trim()) === documents(tree) ? [] : docProblems(inTree(dir, tree));
+    if (docs.length) return { why: `Refused (D126): in ${name}: ${said(docs)}.`, next: again(c) };
+  }
+  return null;
 }
 
 if (import.meta.main) {
   const a = process.argv.slice(2), opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
-  const dir = resolve(opt("-C") ?? process.cwd()), msg = opt("--message"), range = opt("--pushed-wip");
-  if (!msg === !range) { console.error("usage: bun tools/commit-gate.ts [-C DIR] --message FILE | --pushed-wip A..B"); process.exit(2); }
+  const dir = resolve(opt("-C") ?? process.cwd()), msg = opt("--message"), push = a.includes("--push"), refused = a.includes("--refused");
+  if (Number(!!msg) + Number(push) + Number(refused) !== 1) { console.error("usage: bun tools/commit-gate.ts [-C DIR] --message FILE | --refused | --push [--leaked]"); process.exit(2); }
   if (!gated(dir)) process.exit(0);
+  let no: No | null = null;
   try {
-    if (range) {
-      const [from, to] = range.split(".."), known = !/^0*$/.test(from) && git(dir, ["cat-file", "-e", from]).ok; // a new main, or one not fetched: the whole history
-      const wip = need(dir, ["log", "--format=%h %s", known ? `${from}..${to}` : to]).split("\n").filter((l) => /^\S+ wip:/i.test(l));
-      if (wip.length) { console.error(`apad commit gate: Refused: main takes no unfinished commit (${wip.slice(0, 3).join("; ").slice(0, 300)}). Reword or squash it into a tested one, then push again.`); process.exit(1); }
-    } else {
-      const no = refusal(dir, readFileSync(resolve(dir, msg!), "utf8"));
-      if (no) { console.error(`apad commit gate: ${no}`); process.exit(1); }
-    }
-  } catch (e) { console.error(`apad commit gate: Refused: the commit could not be checked (${(e as Error).message}). Solve that, then try again.`); process.exit(1); }
+    if (push) {
+      const lines = (await Bun.stdin.text()).split("\n").map((l) => l.trim().split(" ")).filter((l) => l.length === 4).map(([lref, lsha, rref, rsha]) => ({ lref, lsha, rref, rsha })).filter((l) => !/^0*$/.test(l.lsha)); // a deleted branch carries nothing
+      no = heldBy(dir, lines);
+      for (const l of lines) if (!no && /^refs\/heads\/(main|master)$/.test(l.rref)) no = mainProblem(dir, l);
+      if (!no && a.includes("--leaked")) { const own = need(dir, ["rev-list", "--reverse", "--topo-order", ...lines.map((l) => l.lsha), "--not", "--remotes"]).split("\n")[0]; no = { why: "Refused: the leak check above found what may not leave this computer.", next: (own && undo(dir, own)) || "take what it names out, then `git commit --amend` and push again" }; }
+      if (!no) rmSync(refusedFile(dir, "push"), { force: true });
+    } else no = refused ? { why: "Refused: the leak check above found what may not be committed.", next: "take what it names out of the file or the message, then `git add` that file and commit again" } : refusal(dir, readFileSync(resolve(dir, msg!), "utf8"));
+  } catch (e) { no = { why: `Refused: the ${push ? "push" : "commit"} could not be checked (${(e as Error).message}).`, next: "solve that (`git status` shows this checkout), then try again" }; }
+  if (no) refuse(dir, push ? "push" : "commit", no);
+  if (msg) { const { held } = lastRefusal(dir, "commit"); if (held) writeAtomic(refusedFile(dir, "commit"), JSON.stringify({ held }) + "\n"); } // one that passes ends the row of refusals, not what still lies there
 }

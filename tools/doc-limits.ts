@@ -10,8 +10,8 @@ import { docNameProblems, readmeForUsers, textProblems } from "./text-rules";
 
 /** A document: text people and agents read, which no program of APAD runs. CHANGELOG.md is also shown by the program, as
  *  data (server/news.ts): its form is judged below, and no test may depend on its wording. prompts/ and the config example
- *  are Markdown the program uses, so they are code; so is agent/guards.json, which the command check reads. */
-export const isDoc = (path: string) => (/^(docs|agent)\//.test(path) && path !== "agent/guards.json") || /^(README|CHANGELOG|CONTRIBUTING|SECURITY|CLAUDE)\.md$/.test(path);
+ *  are Markdown the program uses, so they are code; so are agent/guards.json and agent/lessons.json, which the command check reads. */
+export const isDoc = (path: string) => (/^(docs|agent)\//.test(path) && !/^agent\/(guards|lessons)\.json$/.test(path)) || /^(README|CHANGELOG|CONTRIBUTING|SECURITY|CLAUDE)\.md$/.test(path);
 /** The documents docProblems judges. */
 export const JUDGED = [/^README\.md$/, /^CHANGELOG\.md$/, /^SECURITY\.md$/, /^CLAUDE\.md$/, /^agent\/(private\/)?RULES\.md$/, /^agent\/TOOLS\.md$/, /^agent\/tools\/[\w-]+\.md$/, /^docs\/SPEC\.md$/, /^docs\/spec\/D\d+\.md$/];
 

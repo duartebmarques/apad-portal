@@ -4,4 +4,5 @@
 # Fails closed: without Bun the commit is refused.
 here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/find-bun.sh" || exit 1
-exec "$BUN" "$here/../leak-check.ts" -C "$(git rev-parse --show-toplevel)" --staged
+top="$(git rev-parse --show-toplevel)"
+"$BUN" "$here/../leak-check.ts" -C "$top" --staged || { "$BUN" "$here/../commit-gate.ts" -C "$top" --refused; exit 1; } # written down for the push (D126)

@@ -4,6 +4,7 @@
 usage: python3 route-gate          (the pending tool call, or the end of a turn, as JSON on standard input)
        python3 route-gate --list   (print the table: route file, what triggers it)
        python3 route-gate --rows [<project folder>]   (the guard rows in force there; exit 2: its agent/guards.json is broken)
+       python3 route-gate --lessons [<project folder>]   (its lessons, each tested; exit 1: one fails its own test, 2: a broken file)
        python3 route-gate --install <project folder>   (switch the hook on there; prints one line)
        python3 route-gate --unattended [<YYYY-MM-DDTHH:MM>] [<project folder>]   (nobody answers until then, local time; else until --attended)
        python3 route-gate --attended [<project folder>]   (somebody answers again)
@@ -121,6 +122,8 @@ What a helper costs: agent/helpers.json of the project names its slow checks and
 an older copy of this tool would take a new key of agent/guards.json for a broken file); bin/route-gate-helpers
 then refuses a helper that runs or waits for those checks, a brief that asks for it, a backend that writes a screen and
 a new round for an old conversation. It says how, and what it cannot see. A project without that file is not looked at; a broken one is told once and guards nothing.
+What a project has learnt: agent/lessons.json and agent/private/lessons.json name a tool call, of any tool, and the one line to
+say or to refuse it with when it comes; bin/route-gate-lessons gives their form. No such file: nothing is loaded.
 They only add: no row changes a generic one and the strongest action wins. What restricts ("rows", "integration") holds as
 the union of the working tree and the files committed on the remote's integration branch (below), so a change on a branch
 takes no name and no row away; the committed ones are read for a git command that can change something and for a
@@ -348,6 +351,7 @@ ACTIONS = ("note", "ask", "deny")  # weakest first
 OPENING = {"deny": "Refused", "ask": "Ask the user", "note": "Note"}
 GUARDS_REL = "agent/guards.json"
 HELPERS_REL = "agent/helpers.json"
+LESSONS_REL = ("agent/lessons.json", "agent/private/lessons.json")  # the second is git-ignored
 GUARDS_MAX = 64 * 1024
 ROW_TEXTS = {"id": 6, "name": 40, "pattern": 500, "action": 4, "seen": 200, "why": 200, "instead": 300}  # max length
 ROW_OPTIONAL = {"except": 500, "on": 7}
@@ -565,8 +569,52 @@ def names_permission_file(lines):
     return any(re.search(r"(?i)(RULES\.md|guards\.json)", w) for ln in lines for w in (ln.text, *ln.words, *ln.targets))
 
 
-def project_root(cwd):
-    env = os.environ.get("CLAUDE_PROJECT_DIR", "")
+def main_checkout(root):
+    """The main checkout of a linked worktree, else `root`; read from git's own files, no git is started."""
+    try:
+        with open(os.path.join(root, ".git"), encoding="utf-8") as f:
+            own = os.path.join(root, re.sub(r"^gitdir: ", "", f.read().strip()))
+        with open(os.path.join(own, "commondir"), encoding="utf-8") as f:
+            common = os.path.normpath(os.path.join(own, f.read().strip()))
+        if os.path.basename(common) == ".git":
+            return os.path.dirname(common)
+        with open(os.path.join(common, "config"), encoding="utf-8") as f:  # a submodule's names its folder
+            top = re.search(r"(?m)^\s*worktree\s*=\s*(.+?)\s*$", f.read())
+        top = top and os.path.normpath(os.path.join(common, top.group(1).strip('"')))
+        return top if top and os.path.isdir(top) else root
+    except (OSError, ValueError):  # a folder: this is the main checkout; no commondir: a submodule's own
+        return root
+
+
+def lesson_files(root):
+    """(name, path) of each file of lessons this project has."""
+    found = []
+    for rel in LESSONS_REL if root else ():
+        path = os.path.join(root, *rel.split("/"))
+        if rel == LESSONS_REL[1] and not os.path.lexists(path):
+            path = os.path.join(main_checkout(root), *rel.split("/"))
+        if os.path.lexists(path):
+            found.append((rel, path))
+    return found
+
+
+def lesson(call, tool, inp, deny_only, apart=False):
+    """What the project's lessons say to this call: (exit code, text). `apart`: judged in a process of its own, for a call with
+    more to do after this: a pattern that runs too long ends the process that tries it."""
+    root = project_root(str(call.get("cwd") or ""))
+    files = lesson_files(root)
+    if files and apart and sys.executable:
+        import subprocess
+        p = subprocess.run([sys.executable, "-B", os.path.abspath(__file__), "--lesson", "deny" if deny_only else "all"],
+                           input=json.dumps(call).encode("ascii"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        said = p.stdout.decode("utf-8", "replace").replace("\r\n", "\n").strip()
+        return (p.returncode, said) if said and p.returncode in (0, 2) else (0, "")
+    return load_kept("route-gate-lessons", Here()).say(call, tool, inp, root, files, deny_only) if files else (0, "")
+
+
+def project_root(cwd, env=None):
+    env = os.environ.get("CLAUDE_PROJECT_DIR", "") if env is None else env
     if env and os.path.isdir(env):
         return env
     d = cwd if cwd and os.path.isdir(cwd) else ""
@@ -1315,11 +1363,14 @@ def interpreter():
 
 def load_tool(name, keep=False):
     """Another tool of this folder as a module, leaving no compiled file behind unless told to `keep` it."""
-    from importlib.machinery import SourceFileLoader
-    from importlib.util import module_from_spec, spec_from_loader
+    try:  # the class importlib.machinery hands on, without that package: loading it takes longer than a small part does
+        from _frozen_importlib_external import SourceFileLoader
+    except ImportError:
+        from importlib.machinery import SourceFileLoader
     sys.dont_write_bytecode = not keep
     loader = SourceFileLoader(name.replace("-", "_"), os.path.join(os.path.dirname(os.path.abspath(__file__)), name))
-    mod = module_from_spec(spec_from_loader(loader.name, loader))
+    mod = type(sys)(loader.name)
+    mod.__file__ = loader.path
     loader.exec_module(mod)
     return mod
 
@@ -1327,19 +1378,17 @@ def load_tool(name, keep=False):
 def load_kept(name, here=None):
     """A tool of this folder, compiled once and kept beside this hook's state: compiling it takes longer than its work.
     `here` becomes its `gate`."""
-    from importlib.util import cache_from_source
     kept = sys.pycache_prefix
-    made = ""
     try:
         sys.pycache_prefix = os.path.join(data_dir("route-gate"), "compiled")
-        made = cache_from_source(os.path.join(os.path.dirname(os.path.abspath(__file__)), name))
         mod = load_tool(name, keep=True)
     except Exception:  # no usable state folder, or a damaged compiled file, which Python would never make anew
-        sys.pycache_prefix = kept
         try:
-            os.remove(made)
-        except OSError:
+            from importlib.util import cache_from_source
+            os.remove(cache_from_source(os.path.join(os.path.dirname(os.path.abspath(__file__)), name)))
+        except (OSError, NotImplementedError):
             pass
+        sys.pycache_prefix = kept
         mod = load_tool(name)
     finally:
         sys.pycache_prefix = kept  # else each later import looks for its compiled file there
@@ -1380,6 +1429,15 @@ def unattended(root):
         return ""
 
 
+def count(call, root, actions):
+    """Add {rule id: action} to the breach counter."""
+    agent = str(call.get("agent_type") or "") or ("helper" if call.get("agent_id") else "main")
+    try:  # a counter that fails must never let the call through
+        load_tool("breaches").record(root, actions.items(), agent, git_out)
+    except Exception as e:
+        fault_record(e)
+
+
 def guard(call, hits, root):
     """Count the rows hit and act on the strongest: (exit code, JSON for standard output or None)."""
     hits = sorted(hits, key=lambda r: -ACTIONS.index(r["action"]))
@@ -1390,15 +1448,10 @@ def guard(call, hits, root):
                              f"rest and name it in your report; only when the user is here and asks for it now, run `{part().ending(root)}` first")
                 if r["action"] == "ask" else r for r in hits]
     row = hits[0]
-    agent = str(call.get("agent_type") or "") or ("helper" if call.get("agent_id") else "main")
-    try:  # a counter that fails must never let the call through
-        counter = load_tool("breaches")
-        actions = {}
-        for r in hits:
-            actions.setdefault(r["id"], r["action"])
-        counter.record(root, actions.items(), agent, git_out)
-    except Exception as e:
-        fault_record(e)
+    actions = {}
+    for r in hits:
+        actions.setdefault(r["id"], r["action"])
+    count(call, root, actions)
     if row["action"] == "deny":
         print(message(row), file=sys.stderr)
         return 2, None
@@ -1631,6 +1684,8 @@ def main():
         return 0
     if sys.argv[1:2] == ["--rows"]:
         return show_rows(sys.argv[2] if len(sys.argv) > 2 else ".")
+    if sys.argv[1:2] == ["--lessons"]:
+        return load_kept("route-gate-lessons", Here()).show(sys.argv[2] if len(sys.argv) > 2 else ".")
     if sys.argv[1:2] in (["--unattended"], ["--attended"]):
         try:
             return part().set_unattended(sys.argv[1:])
@@ -1639,6 +1694,10 @@ def main():
             print(f"route-gate: nothing changed ({type(e).__name__}: {e})", file=sys.stderr)
             return 2
     call = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))  # UTF-8 on every system
+    if sys.argv[1:2] == ["--lesson"]:  # from lesson() alone
+        code, learnt = lesson(call, str(call.get("tool_name", "")), call.get("tool_input") or {}, sys.argv[2:] == ["deny"])
+        print(learnt)
+        return code
     if call.get("hook_event_name") == "SubagentStop":  # a word or another exit code would send the helper back to work
         try:
             if os.path.exists(wait_file(call)):
@@ -1672,6 +1731,12 @@ def main():
     except Exception as e:  # such as no usable state folder: nothing is told, and what the rows decided stands
         fault_record(e)
         told = ""
+    learnt = ""
+    try:  # never beside a question; a pattern that runs too long ends its process and lets the call through
+        if not (code or asks or told):
+            code, learnt = lesson(call, tool, inp, bool(noted), bool(noted) or tool in ("Agent", "Task", "TaskStop", "SubagentHandback"))
+    except Exception as e:
+        fault_record(e)
     if call.get("agent_id") or tool in ("Agent", "Task", "TaskStop"):
         try:  # the record of stages; one that fails holds nothing back
             load_record().hook(call, project_root(str(call.get("cwd") or "")), not (code or asks or told))
@@ -1680,6 +1745,11 @@ def main():
     if told:
         print(told, file=sys.stderr)
         return 2
+    if code and learnt:
+        print(learnt, file=sys.stderr)
+        return code
+    if learnt:
+        noted = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": learnt}}
     if noted:
         print(json.dumps(noted))
     return code

@@ -1,5 +1,6 @@
 // What a development checkout of APAD keeps about its own tests and its playbook, one definition for the selftest, the
 // commit gate (tools/commit-gate.ts), the release tool, Create my daily APAD, Update from a folder and `playbook bump`.
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -7,13 +8,22 @@ import { dirname, join } from "node:path";
  *  whichever checkout of the repository ran it, every checkout may commit and release that tree, and no other. */
 export const greenFile = (commonGitDir: string, tree: string) => join(commonGitDir, "apad-selftest", "green", tree);
 export const isGreen = (commonGitDir: string, tree: string) => /^[0-9a-f]{40,64}$/.test(tree) && existsSync(greenFile(commonGitDir, tree));
+/** A record with its seal, a hash over what it says and the name it stands under: one changed, copied to another name or
+ *  made by hand is known (RU3). It stops slips, not intent: whoever runs this function can seal anything. */
+export const seal = (name: string, o: object) => JSON.stringify({ ...o, seal: createHash("sha256").update(`apad-selftest ${name} ${JSON.stringify(o)}`).digest("hex") });
+/** What a sealed record says, or null. */
+export function unseal(name: string, text: string): any {
+  try { const { seal: _, ...o } = JSON.parse(text); return seal(name, o) === text.trim() ? o : null; } catch { return null; }
+}
+/** Green, and the selftest itself wrote so: what a release asks. The portal asks isGreen, as it also reads folders of older versions. */
+export const isGreenSealed = (commonGitDir: string, tree: string) => { try { return isGreen(commonGitDir, tree) && !!unseal(tree, readFileSync(greenFile(commonGitDir, tree), "utf8")); } catch { return false; } };
 /** What failed before a rerun of only the failed phases completed the run (D126): the checks, and the first run's output. */
 export interface FirstFailure { failed: string[]; log: string | null }
 /** The same, from the green record of a tree; null = a whole run passed on it at once, or it has no record. */
 export function firstFailure(commonGitDir: string, tree: string): FirstFailure | null {
   if (!isGreen(commonGitDir, tree)) return null;
   const text = readFileSync(greenFile(commonGitDir, tree), "utf8").trim(); if (!text) return null;
-  try { const j = JSON.parse(text); if (Array.isArray(j?.failed)) return { failed: j.failed.map(String), log: typeof j.log === "string" ? j.log : null }; } catch {}
+  try { const j = JSON.parse(text); if (j && !("failed" in j)) return null; if (Array.isArray(j?.failed)) return { failed: j.failed.map(String), log: typeof j.log === "string" ? j.log : null }; } catch {}
   return { failed: ["(the record of what failed first cannot be read)"], log: null };
 }
 
