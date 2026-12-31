@@ -61,6 +61,8 @@ try {
       check(`${id} ${what}: refused in each form of both systems, and what only reads or names it passes`, !h.length && !m.length, JSON.stringify({ "not refused": h, "wrongly refused": m }));
     }
     const said = run(gateOf(PB), call("Bash", "gh run rerun 5")).err;
+    if (existsSync(join(PB, "bin", "route-gate-lessons"))) { const l = run([...gateOf(PB), "--lessons", APAD_DIR], ""); // each entry's real miss fires it, its harmless neighbours do not
+      check("the lessons of this project (agent/lessons.json, and the private file where there is one) pass their own examples", l.code === 0 && /^TE5 deny .*: ok$/m.test(l.out) && /^lessons: OK/m.test(l.out), l.out + l.err); }
     check("a refusal names the rule, the cause and the way on", /^Refused \(RU4 failure first\): .*Instead: `\.\/apad ci-ledger --rerun <run id>`/m.test(said), said);
     if (PB === REAL) {
       const dir = join(state, "agentic-pipeline-playbook", "breaches"), lines = readdirSync(dir).filter((n) => n.endsWith(".tsv")).map((n) => readFileSync(join(dir, n), "utf8")).join("");

@@ -1,0 +1,70 @@
+{
+ "lessons": [
+  {
+   "id": "TE5",
+   "tool": "^Bash$",
+   "action": "deny",
+   "pattern": "(?:^|[;&|(\\n])\\s*(?:\\./apad (?:selftest|uicheck|sticktest|launchtest)\\b(?![^\\n;]*--(?:only|list|help))|git selftest\\b)(?:(?!&&)[^\\n])*?[;\\n]\\s*(?:git push\\b|\\./apad release\\b|\\S*vm-suites\\b)",
+   "say": "Chain a check with what depends on it by && (no ; no new line, no pipe behind the check): a red check must stop the push, the release or the next long run.",
+   "miss": [
+    {
+     "tool": "Bash",
+     "text": "./apad selftest > self.log 2>&1; ./vm-suites --short"
+    },
+    {
+     "tool": "Bash",
+     "text": "git selftest\ngit push"
+    }
+   ],
+   "fine": [
+    {
+     "tool": "Bash",
+     "text": "./apad selftest && git push"
+    },
+    {
+     "tool": "Bash",
+     "text": "./apad selftest --only gate; git push -q origin feat/a"
+    },
+    {
+     "tool": "Bash",
+     "text": "./apad selftest > a.log; tail -3 a.log"
+    },
+    {
+     "tool": "Bash",
+     "text": "git push; ./apad selftest"
+    }
+   ]
+  },
+  {
+   "id": "CO20",
+   "tool": "^Bash$",
+   "action": "hold",
+   "pattern": "(sed -i|open\\([^)\\n]*['\\\"]w|write_text\\()[\\s\\S]*\\b(server|web|tools)/[\\w./-]+\\.(ts|js|css|html)\\b|\\b(server|web|tools)/[\\w./-]+\\.(ts|js|css|html)\\b[\\s\\S]*(open\\([^)\\n]*['\\\"]w|write_text\\()",
+   "say": "A script that changes code counts as editing it: more than a few lines go to the role agent (server and tools: backend, web: frontend), then to the reviewer.",
+   "miss": [
+    {
+     "tool": "Bash",
+     "text": "python3 - <<'E'\np='server/runtimes.ts'; s=open(p).read()\nopen(p,'w').write(s)\nE"
+    },
+    {
+     "tool": "Bash",
+     "text": "sed -i 's/a/b/' tools/commit-gate.ts"
+    }
+   ],
+   "fine": [
+    {
+     "tool": "Bash",
+     "text": "grep -n x server/main.ts"
+    },
+    {
+     "tool": "Bash",
+     "text": "sed -i 's/a/b/' agent/STATUS.md"
+    },
+    {
+     "tool": "Bash",
+     "text": "sed -n 1,9p tools/swap.ts"
+    }
+   ]
+  }
+ ]
+}
