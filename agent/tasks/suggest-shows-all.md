@@ -24,3 +24,8 @@ Start from: server/suggest.ts; server/main.ts (`/api/playbook/suggest`, `scanPla
 
 Log:
 - 2026-12-31 design settled, mockup made; the server side goes first.
+- Server side built: `server/outgoing.ts`, `server/suggest.ts`, `dropTaken` in `server/playbook.ts`, `POST /api/playbook/suggest/check`; D145, D108 amended.
+  Corrections to the Design: no throwaway index (the tree of HEAD exists already); `send` gets back one value, `seen`, over tree, base, name, address, target, copy and open suggestion, not tree and base alone; the leak guard's hook does not run on this push (it refuses a home folder and wording that the user may allow), its rules for secrets run in the search.
+  Tested on Linux: `tools/suggest-test.ts` 35 of 35; phases suggest, rules, leak, r10, m6, ci-tools, project-gate, backup 271 of 271. 20 of 21 planted faults turned a check red; the other (own keys found by value) is caught a second time by the leak guard's rule.
+  Read: GitHub REST 2022-11-28 (forks: `name`, `default_branch_only`; pulls: `head`), GitHub's page on noreply addresses, git-commit-tree (date format, `i18n.commitEncoding`). Unknown: a real fork and pull request, Windows.
+- Next: the page. Until then the old dialog's Send is refused (it sends no `seen`), and the tour's pictures `suggest-sent` and `suggest-open` fail.
