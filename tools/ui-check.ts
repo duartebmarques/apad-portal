@@ -1148,7 +1148,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   await (await import("./ui-check-jobs")).jobsPageChecks({ b, tmp, check, shot }); // work that outlasts a request
 
   // D60: an update as its user sees it (an installed copy with a server of its own, real swaps)
-  await (await import("./ui-check-update")).updatePageChecks({ b, tmp, check, shot });
+  { const U = await import("./ui-check-update"); await U.updatePageChecks({ b, tmp, check, shot }); await U.offerPageChecks({ b, tmp, check, shot }); }
   }
 
   // D100: small wording fixes, as a user meets them (Health busy, Health's Git row, the key bar's Hide, the

@@ -41,3 +41,4 @@
 - [todo] [idea] The maintainer's yes to a comment on an issue is given on APAD's page, as a user's is to a report — no program of a session can give it
 - [todo] [idea] A planted standstill in the tests of the recorder lasts until the test removes its file, not two minutes — no test races with a loaded computer
 - [todo] [idea] A report the user asked for that somebody else made meanwhile gets an OK and counts no longer as waiting — the count names only what the person can act on
+- [todo] [idea] update offer: a second open page keeps "Download" after another page downloaded that version or its download failed, until it asks again; and "Restart to update" stands both in the text and on the button — every page offers what is true, and nothing is said twice

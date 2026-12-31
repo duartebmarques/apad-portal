@@ -1,4 +1,4 @@
-// bun tools/update-test.ts [-v] [--part swap|finish|done|after] — the update core end to end (SPEC D60), both systems,
+// bun tools/update-test.ts [-v] [--part swap|finish|done|after|first] — the update core end to end (SPEC D60), both systems,
 // headless. An install made by Make a copy… (program files + manifest) runs its server from a temp folder with a fake
 // home and a Claude Code stand-in; newer APAD folders (also made by Make a copy…, then changed) are taken in through the
 // portal's API exactly as "Update from a folder…" does: stage → verify → Restart to update → swap → start check.
@@ -9,6 +9,8 @@
 // → nothing deleted. D68: the latest GitHub release (a local stand-in for GitHub, the token from the settings) is
 // found by Check for updates, downloaded, checked and staged by "Download ‹version›", put in place by Restart to
 // update and undone again — the token only in the Authorization header to the API, in no log, answer or file.
+// D144 (part first): with playbook_sync: auto a start asks GitHub by itself before any sync session opens; an offered
+// release holds it until Later; nothing newer, or no answer, holds nothing.
 // The parts run side by side in the selftest, each with an install of its own; without --part one after the other.
 // Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
 import "./help";
@@ -46,7 +48,7 @@ const hasMark = (f: string) => WIN && existsSync(`${f}:Zone.Identifier`);
 const { makeCopy } = await import("../server/copy");
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-update-")));
 const A = join(base, "daily APAD"), home = join(base, "home"), projects = join(base, "projects"), lockFile = join(base, "held.txt");
-const STATE = join(A, "PERSONAL", "state"), U = join(A, "PERSONAL", "update");
+const STATE = join(A, "PERSONAL", "state"), U = join(A, "PERSONAL", "update"), CFG_FILE = join(A, "PERSONAL", "APAD.config.md");
 const pids = new OwnPids();
 const ACCESS = `fake-update-test-token-${Date.now()}`; // the install's access_token: a secret APAD knows by its value only
 const gh = githubStandIn(), GH_TOKEN = `fake-update-gh-token-${randomBytes(12).toString("hex")}`; // D68: GitHub, local
@@ -492,6 +494,52 @@ async function afterCases() {
   check("I6: a copy staged after a finished update is offered and applied even with the same version string (the installed release staged again to repair a file; two plain copies both \"unknown\"); I3 also for a record without an id (written by the previous release)", i6.length === 0, i6.join(" || "));
 }
 
+/** D144: the update of APAD comes before the sync sessions it opens by itself */
+async function firstCases() {
+  const pb = join(base, "playbook"), P = join(projects, "one", "agent");
+  const git = (...a: string[]) => { const r = Bun.spawnSync(["git", "-C", pb, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { stdout: "pipe", stderr: "pipe" }); if (r.exitCode) throw new Error(`git ${a[0]}: ${r.stderr}`); };
+  mkdirSync(join(pb, "patterns"), { recursive: true }); mkdirSync(P, { recursive: true });
+  for (const [f, t] of [["CORE.md", "# core\n"], ["patterns/state-files.md", "# state files\n"], ["README.md", "# playbook\n"]]) writeFileSync(join(pb, ...f.split("/")), t);
+  git("init", "-q"); git("add", "-A"); git("commit", "-qm", "init");
+  writeFileSync(join(P, "STATUS.md"), "# STATUS\n"); writeFileSync(join(P, "LEARNINGS.md"), "# LEARNINGS\n- one\n");
+  const temp = join(base, "tmp"); mkdirSync(temp); // a sync's digest folder goes with the test's own
+  Object.assign(env, { APAD_PLAYBOOK_DIR: pb, TMPDIR: temp, TEMP: temp, TMP: temp });
+  const cfgText = read(CFG_FILE);
+  /** a start with nothing remembered of an earlier sync or check; GitHub does not answer before `answer()` */
+  const begin = async (auto = true) => {
+    cli("stop"); for (const f of [join(STATE, "playbook-sync.json"), join(U, "release-check.json")]) rmSync(f, { force: true });
+    writeFileSync(CFG_FILE, cfgText + (auto ? "## Playbook\n- playbook_sync: auto\n" : ""));
+    let answer = () => {}; gh.silent(new Promise<void>((r) => { answer = r; })); gh.seen.length = 0;
+    const st = cli("start", "-d"); pids.add(pidNow()); if (st.code !== 0) throw new Error(`the install did not start: ${st.out}`);
+    return answer;
+  };
+  const asked = () => gh.seen.filter((x) => /\/releases/.test(x.path)).length;
+  const open = async () => ((await api("/api/sessions")).j.sessions as any[]).filter((x) => x.mode === "sync" && x.running).length;
+  /** a whole scan begun after this moment has ended (the first call may join one under way): what it saw, and the sync sessions after it */
+  const scanned = async () => { await api("/api/playbook/rescan", "POST"); const r = await api("/api/playbook/rescan", "POST"); return { mode: r.j.mode, playbook: r.j.state?.present, changed: r.j.changed?.length, open: await open() }; };
+  /** for a failed check's detail: the sync sessions there are, and what the server said last */
+  const logged = async () => [((await api("/api/sessions")).j.sessions as any[]).map((x) => `${x.mode} ${x.state} ${x.exitCode ?? ""}`).join(", "), ...read(join(STATE, "server.log")).split("\n").filter((l) => l && !l.startsWith("rules update")).slice(-6)];
+  const holds = (x: { mode: string; playbook: boolean; changed: number; open: number }) => x.mode === "auto" && x.playbook === true && x.changed === 1 && x.open === 0;
+
+  const tag = tagAfter(version()), num = tag.slice(1), pkg = Buffer.from("not a package");
+  gh.publish(tag, "newer", [{ name: `apad-${tag}.apadpkg`, data: pkg }, { name: "SHA256SUMS", data: Buffer.from(`${createHash("sha256").update(pkg).digest("hex")}  apad-${tag}.apadpkg\n`) }], { published: "2099-01-02T03:04:05Z" });
+  { const answer = await begin(), byItself = await until(async () => asked() > 0), before = await scanned();
+    check("first: a start asks GitHub without a page; no sync session opens before the answer (D144)", byItself && holds(before), JSON.stringify({ byItself, before }));
+    const shared = api("/api/update?auto=1"); answer(); const offer = await shared, n = asked(), after = await scanned();
+    check("first: a page that opens meanwhile is offered the newer release from the same request; while nobody answers it no sync session opens (D144)", offer.j.release?.state === "available" && offer.j.release.version === num && !offer.j.release.later && n === 1 && holds(after), JSON.stringify({ offer: offer.j.release, n, after }));
+    const no = [await api("/api/update/later", "POST", {}), await api("/api/update/later", "POST", { version: " " })], still = await open();
+    check("first: Later without a version is refused and changes nothing (D144)", no.every((r) => r.status === 400 && !!r.j.error) && still === 0, JSON.stringify({ no: no.map(said), still }));
+    const late = await api("/api/update/later", "POST", { version: num }), opens = await until(async () => await open() === 1), again = await api("/api/update?auto=1");
+    check("first: after Later the sync session opens by itself, and the release is known as put off (D144)", late.status === 200 && opens && again.j.release?.state === "available" && again.j.release.later === true, JSON.stringify({ late: said(late), opens, again: again.j.release, log: await logged() })); }
+  { const answer = await begin(); answer(); const r = (await api("/api/update?auto=1")).j.release, next = await scanned();
+    check("first: Later holds until the next start: then the release is offered again and holds the sync again (D144)", r?.state === "available" && !r.later && holds(next), JSON.stringify({ r, next })); }
+  for (const [mode, what] of [["none", "nothing newer: the sync session opens once GitHub has answered, not before"], ["500", "GitHub fails: the sync session opens once the check has ended, not before"]] as const) {
+    gh.setMode(mode); const answer = await begin(), byItself = await until(async () => asked() > 0), before = await scanned(); answer(); const opens = await until(async () => await open() === 1);
+    check(`first: ${what} (D144)`, byItself && holds(before) && opens, JSON.stringify({ byItself, before, opens, log: await logged() })); }
+  gh.setMode("ok");
+  { const answer = await begin(false), s = await scanned(), n = asked(); answer(); check("first: with playbook_sync: notify the start asks GitHub nothing (D144)", n === 0 && s.mode === "notify", JSON.stringify({ n, s })); }
+}
+
 try {
   // ---- the daily APAD: a program-only copy + personal files of its own; a fake home and a Claude Code stand-in ----
   const made = makeCopy(A, {}); if (!made.ok) throw new Error(`install copy: ${made.error}`);
@@ -508,7 +556,7 @@ try {
   const st = cli("start", "-d"); pids.add(pidNow());
   // the server's own log and the start's time name why (a port, a held file, the runtime, a slow start)
   if (st.code !== 0) throw new Error(`the install did not start (${st.ms} ms): ${st.out} | server.log: ${read(join(STATE, "server.log")).slice(-1500) || "(empty)"}`);
-  const PARTS: Record<string, () => Promise<void>> = { swap: swapCases, finish: finishCases, done: doneCases, after: afterCases };
+  const PARTS: Record<string, () => Promise<void>> = { swap: swapCases, finish: finishCases, done: doneCases, after: afterCases, first: firstCases };
   if (PART && !PARTS[PART]) throw new Error(`--part needs one of ${Object.keys(PARTS).join(", ")}`);
   for (const [n, f] of Object.entries(PARTS)) if (!PART || n === PART) await f();
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
