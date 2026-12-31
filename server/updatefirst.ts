@@ -26,6 +26,8 @@ export class UpdateFirst {
   }
   /** The user put this version off: not offered again before the next start. */
   later(version: string) { this.off.add(version); if (this.waits === "offered" && this.offered === version) this.turn(""); }
+  /** The version whose unanswered offer holds the sync, or "". */
+  get holds() { return this.waits === "offered" ? this.offered : ""; }
   isOff(version: string | undefined) { return !!version && this.off.has(version); }
 
   private turn(to: UpdateFirst["waits"]) { const was = this.waits; this.waits = to; if (was && !to) this.opened(); }

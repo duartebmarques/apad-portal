@@ -1127,11 +1127,17 @@ let pbLooked = false; // the start's own scan has begun: before it, none is need
 type Kept = Awaited<ReturnType<typeof checkKept>>;
 const updateFirst = new UpdateFirst(() => { if (pbLooked) void (pbScanning ?? Promise.resolve()).then(() => scanPlaybook(false)); });
 let startCheck: Promise<Kept> | null = null;
+let pbDue = false, pbHeld = ""; // a sync is due by itself, as the last scan saw it; the version the pages were told that it waits for
+/** The playbook's state for a page: `held` names the version whose unanswered offer holds a sync that is due by itself. */
+const pbView = () => { const held = pbDue ? updateFirst.holds : ""; return held ? { ...pbCache, held } : pbCache; };
+const pbTell = () => { const playbook = pbView(); pbHeld = playbook.held ?? ""; broadcast({ type: "playbook", playbook }); };
+/** after an answer of GitHub's or the user's: the pages hear at once that a sync is held, or no longer */
+const pbHeldTell = () => { if ((pbView().held ?? "") !== pbHeld) pbTell(); };
 /** The latest release, as GitHub or the kept answer says it: the start and an opening page (`auto`) share one answer, a press asks afresh. */
 async function askRelease(auto: boolean): Promise<Kept> {
   if (auto && startCheck) return startCheck;
   const c = await checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, auto ? Date.parse(SERVER_STARTED) : Infinity);
-  updateFirst.heard(c); return c;
+  updateFirst.heard(c); pbHeldTell(); return c;
 }
 /** tests: APAD_NO_FETCH never reaches the real GitHub, only a stand-in named by APAD_TEST_GITHUB_API */
 const mayAskRelease = () => !process.env.APAD_NO_FETCH || !!testSwitch("APAD_TEST_GITHUB_API");
@@ -1168,11 +1174,11 @@ function scanPlaybook(fetch: boolean): Promise<void> {
         changed: changed.map((c) => ({ name: c.name, path: c.path })), mode: cfg.playbookSync, minHours: cfg.playbookSyncMinHours,
         sync: await needsSync(state), // the page leads to the Playbook sync, which is told of all this
         updated: pbUpdated && Date.now() - pbUpdated.at < 6 * 3600e3 ? pbUpdated : null, notAuto };
-      pbFlow.step("tell"); broadcast({ type: "playbook", playbook: pbCache }); pbFlow.end();
-      const sync = loadSync(STATE);
       const live = [...sessions.sessions.values()].some((x) => x.meta.mode === "sync" && x.running);
-      if (!live && state.present && !updateFirst.waits && autoDue(cfg.playbookSync, cfg.playbookSyncMinHours, changed.length, sync.lastAuto, Date.now())) {
-        const s2 = loadSync(STATE); s2.lastAuto = Date.now(); saveSync(STATE, s2);
+      pbDue = !live && !!state.present && autoDue(cfg.playbookSync, cfg.playbookSyncMinHours, changed.length, loadSync(STATE).lastAuto, Date.now());
+      pbFlow.step("tell"); pbTell(); pbFlow.end();
+      if (pbDue && !updateFirst.waits) {
+        pbDue = false; const s2 = loadSync(STATE); s2.lastAuto = Date.now(); saveSync(STATE, s2);
         console.log(`playbook sync: auto-opening the sync session (${changed.length} project(s) changed)`);
         await openSync();
       }
@@ -1740,6 +1746,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!(await updateCore.waitFinished(APAD_DIR))) return json({ error: updateCore.STILL_FINISHING }, 400);
     return startJob("release", async () => {
       const R = await import("./release"), r = await R.download(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases });
+      if (r.ok) { updateFirst.heard({ state: "available", version: r.staged!.version }); pbHeldTell(); } // D144: it can be newer than the one the check found; the offer is this one now
       return json(r.ok ? { ok: true, staged: r.staged, text: `Version ${r.staged!.version} is ready. Restart to update.` } : { error: r.error, offline: r.error === R.OFFLINE }, r.ok ? 200 : 400);
     });
   }
@@ -1756,7 +1763,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/update/later" && req.method === "POST") { // D144: the offered version is put off until APAD's next start; what waited for the answer goes on
     const v = (await body(req))?.version;
     if (typeof v !== "string" || !v.trim() || v.length > 100) return json({ error: "Say which version to put off." }, 400);
-    updateFirst.later(v); return json({ ok: true });
+    updateFirst.later(v); pbHeldTell(); broadcast({ type: "update-later", version: v }); return json({ ok: true });
   }
   if (p === "/api/apad-session" && req.method === "POST") { // QE-04: "open a session in the APAD folder to sort it out"
     // D60: a session in the APAD folder itself only in a development checkout — in a daily APAD there is nothing to sort out by hand
@@ -1820,9 +1827,9 @@ async function api(req: Request, url: URL): Promise<Response> {
     const fresh = url.searchParams.get("fresh") === "1" && Date.now() - (pbCache.at ?? 0) > 1000;
     pbAsked = Date.now();
     if (applyDone(STATE).length || fresh) await scanPlaybook(false);
-    return json(pbCache);
+    return json(pbView());
   }
-  if (p === "/api/playbook/rescan" && req.method === "POST") { await scanPlaybook(true); return json(pbCache); }
+  if (p === "/api/playbook/rescan" && req.method === "POST") { await scanPlaybook(true); return json(pbView()); }
   // D108 (d): what a suggestion would carry, and sending it — only on the user's click in the dialog that showed it
   if (p === "/api/playbook/suggest" && req.method === "GET") {
     const SG = await import("./suggest"), R = await import("./release");
@@ -1846,7 +1853,7 @@ async function api(req: Request, url: URL): Promise<Response> {
       const st = await playbookState(true), r = st.behind ? await combine(st, true) : { ok: true as const, to: null };
       if (r.ok && r.to) pbUpdated = { to: r.to, at: Date.now() };
       await scanPlaybook(false);
-      return json({ ...r, playbook: pbCache }, r.ok ? 200 : 409);
+      return json({ ...r, playbook: pbView() }, r.ok ? 200 : 409);
     });
   }
   if (p === "/api/playbook/repoint" && req.method === "POST") {
@@ -1857,8 +1864,8 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
   if (p === "/api/playbook/instructions" && req.method === "POST") { // the user's own instructions: the lines as the page showed them
     const b = await body(req), r = b?.do === "change" ? instructions.change(b) : b?.do === "undo" ? instructions.undo(b) : b?.do === "seen" ? instructions.seen(b) : null; if (!r) return json({ error: "do must be change, undo or seen" }, 400);
-    const g = globalPointers(cfg); pbCache = { ...pbCache, global: g.stale.map((x) => ({ file: g.file, hash: g.hash, ...x })), globalChanged: instructions.view() }; broadcast({ type: "playbook", playbook: pbCache }); // the page has it at once, not after the next look at everything
-    return json({ ...r.body, playbook: pbCache }, r.status);
+    const g = globalPointers(cfg); pbCache = { ...pbCache, global: g.stale.map((x) => ({ file: g.file, hash: g.hash, ...x })), globalChanged: instructions.view() }; pbTell(); // the page has it at once, not after the next look at everything
+    return json({ ...r.body, playbook: pbView() }, r.status);
   }
   if (p.startsWith("/api/project-update")) { const r = await projectUpdateApi(req, url, p); if (r) return r; }
   if (p === "/api/playbook/session" && req.method === "POST") {
@@ -1871,7 +1878,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = (await body(req)) ?? {};
     if (!existsSync(join(pbDir(), "README.md"))) return json({ error: playbookMissingMsg() }, 409);
     const why = await safeguardsMissing("sync"); if (why) return json({ error: why, fix: "task:install-claude" }, 409);
-    try { const { s, created } = await openSync(b.cols, b.rows); return json({ session: s.info(), created }, created ? 201 : 200); }
+    try { const { s, created } = await openSync(b.cols, b.rows); pbDue = false; pbHeldTell(); return json({ session: s.info(), created }, created ? 201 : 200); }
     catch (e) { return startError(e); }
   }
   if (p.startsWith("/api/integrat")) { const r = await integrateApi(req, p); if (r) return r; }

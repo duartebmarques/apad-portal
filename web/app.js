@@ -1193,7 +1193,7 @@
   let lastSessions = [];
   /** How often the server told every page how its sessions and the usage are: an answer asked for before the last time is older than what the page shows. */
   const told = { sessions: 0, usage: 0 };
-  let releaseAsked = false; // D68: the release check of the portal opening, once per page
+  let releaseAsked = ""; // D68: the release check of the portal opening, once per page and start of APAD (its startedAt)
   let updateOffered = ""; const seenEnded = new Set();
   let endsSeen = null;
   function setSessions(list) {
@@ -1892,6 +1892,17 @@
   let actionNote = null;
   const actionNoteButtons = () => [...actionNote.actions.map((a) => ({ ...a, run: () => { actionNote = null; a.run(); } })), { label: "Hide", quiet: !actionNote.hide, run: () => { actionNote = null; setInfo(info); } }];
   function actionTopnote(html, actions) { actionNote = { html, actions: actions || [] }; topnote(html, actionNoteButtons()); }
+  // D144: a newer version waits for an answer, and a playbook sync waits with it: {later: its version, html, actions, why, got: downloaded from this page}. Another
+  // note may stand in its place; it is there again after that one. Only an answer takes it away: Later, on any page, or the update
+  let offer = null, laters = 0; // laters: how often this page heard of a Later, so that no older answer brings the offer back
+  const offerNote = () => [offer.html + (offer.why ? ` ${esc(offer.why)}` : ""), [...offer.actions, { label: "Later", quiet: true, run: offerLater }]];
+  function setOffer(version, html, actions, got) { offer = { later: version, html, actions, got }; setInfo(info); }
+  function dropOffer(version) { laters++; if (offer && offer.later === version) { offer = null; setInfo(info); } }
+  async function offerLater() {
+    const o = offer; if (!o) return;
+    try { await api("/api/update/later", { method: "POST", body: JSON.stringify({ version: o.later }) }); dropOffer(o.later); }
+    catch (e) { if (e.message !== "unauthorized" && offer === o) { o.why = `This version could not be put off. ${e.message}`; setInfo(info); } }
+  }
   function topnote(html, actions, kind, head) { keepFocus($("topnote"), () => note($("topnote"), html, actions, kind, head)); }
   function note(n, html, actions, kind, head) { // kind: "bad" (it failed) or "warn" (the person is needed) sets the ground, `head` says what it is (D3a)
     if (!html && !(actions || []).some((a) => a.el)) { n.hidden = true; n.replaceChildren(); placeNotes(); return; }
@@ -2038,6 +2049,8 @@
       topnote(`Settings changed: ${esc(info.restartNeeded.map((k) => ({ access_token: "the password for this page", bind: "who can open this page" }[k] || `the ${k}`)).join(", "))}.`, [{ label: "Restart APAD", run: restartApad }], "warn", "A restart is needed");
     } else if (actionNote) {
       topnote(actionNote.html, actionNoteButtons());
+    } else if (offer) {
+      topnote(...offerNote());
     } else if (noStart() || startSolved) {
       topnote(""); // news waits until sessions can start, and that is read
     } else if (githubNote()) {
@@ -3112,10 +3125,11 @@
     const left = !!pb.sync && (st === "clean" || st === "behind"), only = st === "unpushed" && pb.push && pb.push.right === "no", lead = !!pb.sync && !only; // left: a step begun or work set aside, which the counts do not show · only: from this computer it goes out as a suggestion, whose button stands below
     const wrong = lead ? PB_WRONG[left ? "left" : st] : null, words = wrong ? "" : PB_WORDS[st] || (st === "…" || st === "?" ? "Checking…" : `State: ${st}.`);
     const canCollect = st !== "no-git" && st !== "missing", own = st === "uncommitted" || st === "unpushed" || left; // its own work comes first
+    const held = n && pb.held ? ` APAD collects them by itself after you answer the offer of version ${pb.held}: update to it, or choose Later.` : ""; // D144
     const many = `${n} project${n > 1 ? "s have" : " has"} new lessons`;
     $("pbm-state").textContent = !canCollect ? words
-      : n && st === "clean" && !left ? `${many} to collect (button below). Everything else is saved in the playbook and shared with your other projects.`
-      : n && own ? `${words} ${many} to collect as well.`.trim() : n ? `${words} ${many} to collect.` : words;
+      : n && st === "clean" && !left ? `${many} to collect (button below). Everything else is saved in the playbook and shared with your other projects.${held}`
+      : n && own ? `${words} ${many} to collect as well.${held}`.trim() : n ? `${words} ${many} to collect.${held}` : words;
     $("pbm-state").className = "m-state " + (st === "clean" && !n && !left ? "h-sum-ok" : st === "missing" ? "h-sum-bad" : own && words ? "h-sum-warn" : ""); // lessons to collect are no problem
     $("pbm-maint-left").textContent = left ? " · work not finished" : st === "uncommitted" ? " · new lessons are not saved" : st === "unpushed" ? " · lessons are not shared" : ""; // seen without opening the fold
     $("pbm-state").hidden = !$("pbm-state").textContent; $("pbm-sync").hidden = !canCollect || !!wrong;
@@ -4794,7 +4808,7 @@
     if (updSending) return; updSending = true;
     const old = await alivePid();
     try { await api(`/api/update/${what}`, { method: "POST", body: JSON.stringify({ id }) }); } catch (e) { updateFailed(what, e); return; } finally { updSending = false; }
-    updating = Date.now(); info.update = null;
+    updating = Date.now(); info.update = null; offer = null;
     updOwn = { head: what === "undo" ? "Going back" : "Updating APAD", kind: "busy", html: `APAD restarts to put ${esc(to || "the new version")} ${what === "undo" ? "back" : "in place"}. This page comes back by itself; that can take a few minutes.`, actions: [] };
     $("menu").close(); setInfo(info);
     loadWhenBack(old);
@@ -4940,36 +4954,40 @@
     if (updAsks) return; updAsks = true; $("upd-text").hidden = true; drawUpd();
     try { const r = await api("/api/update"), text = String(r.text).replace(/^Checking for updates…\s*/, "");
       $("upd-go").hidden = !r.incoming || r.localChanges || r.diverged; $("upd-stash").hidden = !r.localChanges || r.diverged; $("upd-session").hidden = !r.diverged;
-      if (r.checkout && r.ok) { $("upd-text").textContent = text; $("upd-text").hidden = false; } setNext({ ...r, text, skipped: false }); } // git's own lines stand in a box
+      if (r.checkout && r.ok) { $("upd-text").textContent = text; $("upd-text").hidden = false; } setNext({ ...r, text, skipped: false }); offerRelease(r); } // git's own lines stand in a box
     catch (e) { updTrouble = { text: e.message }; }
     updAsks = false; drawUpd();
   };
   // offered on the page, and what a page opened meanwhile shows
   let releaseRuns = false;
   async function releaseNote(end) {
-    if (releaseRuns) return; releaseRuns = true; updTrouble = null; drawUpd(); actionTopnote("Downloading and checking the new version…", []); // kept over a new state of the page
-    try { const x = await (end || api("/api/update/release", { method: "POST" })); actionTopnote(esc(x.text), [{ label: "Restart to update", run: () => updateCoreGo("apply") }]);
+    if (releaseRuns) return; releaseRuns = true; updTrouble = null; drawUpd(); const before = offer; offer = null; let next = null;
+    actionTopnote("Downloading and checking the new version…", []); const mine = actionNote, over = () => { if (actionNote === mine) actionNote = null; }; // kept over a new state of the page
+    try { const x = await (end || api("/api/update/release", { method: "POST" })); over(); setOffer(x.staged.version, esc(x.text), [{ label: "Restart to update", run: () => updateCoreGo("apply") }], true);
       // a newer one was published since the check: its news, or none, never the button of the older one
-      if (x.staged && updNext && x.staged.version !== updNext.version) { updNext = null; try { setNext(await api("/api/update")); } catch {} } }
-    catch (e) { if (e.message !== "unauthorized") { actionTopnote(esc(e.message), []); updTrouble = { load: true, offline: !!(e.body && e.body.offline), text: e.message }; } }
-    await loadUpdateCore(); releaseRuns = false; drawUpd();
+      if (x.staged && updNext && x.staged.version !== updNext.version) { updNext = null; try { setNext(next = await api("/api/update")); } catch {} } }
+    catch (e) { over(); if (e.message === "unauthorized") offer = before; else {
+      if (!updNext) try { setNext(await api("/api/update?auto=1")); } catch {} // a page opened during the download may not know its version yet
+      if (updNext) setOffer(updNext.version, `Version ${esc(updNext.version)} was not downloaded. ${esc(e.message)}`, [{ label: "Try again", run: () => releaseNote() }], true); else actionTopnote(esc(e.message), []);
+      updTrouble = { load: true, offline: !!(e.body && e.body.offline), text: e.message }; } }
+    await loadUpdateCore(); releaseRuns = false; drawUpd(); if (next) offerRelease(next);
   }
   // work that was started before this page was opened (or by another one): shown until it ends, then its result
   const JOBS = { release: releaseNote, copy: copyGo, combine: combinePlaybook,
     suggest: (end) => { pbSay("Sending your suggestion…"); end.then((r) => pbSay(r.updated ? "Suggestion updated." : "Suggestion sent."), (e) => pbSay((e.body && (e.body.why || e.body.error)) || e.message)); } };
   function followJobs(list) { for (const j of list || []) if (!jobsSeen.has(j.id) && JOBS[j.kind]) JOBS[j.kind](jobEnd(j.id)); }
   // D118: the portal opening asks (the server asks GitHub afresh after each start, then keeps the answer an hour) and the
-  // page asks again every hour while open; a newer release is offered on the page, each version once per page
-  let releaseOffered = "";
+  // page asks again every hour while open; a newer release is offered on the page until it is answered (D144)
   async function releaseAuto() {
-    try {
-      const r = await api("/api/update?auto=1"), v = r.release && r.release.state === "available" ? r.release.version : ""; setNext(r);
-      if (!v || (r.core && r.core.interrupted) || v === releaseOffered || updNoteUp() || releaseRuns) return; // asked again once the update's result is answered
-      releaseOffered = v;
-      const restart = [{ label: "Restart to update", run: () => updateCoreGo("apply") }];
-      if (r.core && r.core.staged && r.core.staged.version === v) { actionTopnote(`Version ${esc(v)} of APAD is downloaded and checked. Restart to update.`, restart); return; }
-      actionTopnote(`Version ${esc(v)} of APAD is available.${r.release.fixesReported ? " It fixes a problem APAD reported." : ""}`, [{ label: "Download", run: () => releaseNote() }, { label: "What is new", quiet: true, run: () => { setInfo(info); openMenu("update"); } }]);
-    } catch {}
+    const heard = laters;
+    try { const r = await api("/api/update?auto=1"); if (heard !== laters) return releaseAuto(); /* a Later came meanwhile */ setNext(r); offerRelease(r); } catch {}
+  }
+  function offerRelease(r) {
+    const v = r.release && r.release.state === "available" ? r.release.version : "";
+    if (v && r.release.later) { if (offer && !offer.got) dropOffer(v); return; } // put off, maybe while this page had no connection
+    if (!v || (r.core && r.core.interrupted) || (offer && offer.later === v) || updNoteUp() || releaseRuns) return; // asked again once the update's result is answered
+    if (r.core && r.core.staged && r.core.staged.version === v) { setOffer(v, `Version ${esc(v)} of APAD is downloaded and checked. Restart to update.`, [{ label: "Restart to update", run: () => updateCoreGo("apply") }]); return; }
+    setOffer(v, `Version ${esc(v)} of APAD is available.${r.release.fixesReported ? " It fixes a problem APAD reported." : ""}`, [{ label: "Download", run: () => releaseNote() }, { label: "What is new", quiet: true, run: () => openMenu("update") }]);
   }
 
   // ---- data + events channel ----
@@ -4998,7 +5016,7 @@
       if (was.sessions === told.sessions) setSessions(se.sessions);
       openPending(); // an artifact link this page was opened with
       if (!events) openEvents();
-      if (!releaseAsked && !info.devFolder) { releaseAsked = true; releaseAuto(); setInterval(releaseAuto, 3600e3); } // D68, D118
+      if ((offer || releaseAsked !== info.startedAt) && !info.devFolder) { if (!releaseAsked) setInterval(releaseAuto, 3600e3); releaseAsked = info.startedAt; releaseAuto(); } // D68, D118; an APAD started anew offers again (D144)
     } catch (e) {
       // server down (e.g. restarting): keep trying so the events channel comes back (QA-02); 401 shows login
       if (e.message !== "unauthorized" && !events) { clearTimeout(eventsRetry); eventsRetry = setTimeout(refresh, 2500); }
@@ -5086,6 +5104,7 @@
       else if (m.type === "report-hint") rqLoad();
       else if (m.type === "restarting") { restartUnderWay(m); sock.close(); } // closing it is the answer: this page knows
       else if (m.type === "playbook") setPlaybook(m.playbook);
+      else if (m.type === "update-later") dropOffer(m.version); // D144
       else if (m.type === "notes") { const was = nBehind(); nSet(m.notes); if (nBehind() !== was) askWork(); } // the Work page says how old it is
       else if (m.type === "project-update") setRule(m.project); // D124: one project's rules state changed
       else if (m.type === "projects") { clearTimeout(projTimer); projTimer = setTimeout(() => api("/api/projects").then(setProjects).catch(() => {}), 200); }
