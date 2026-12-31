@@ -4985,7 +4985,7 @@
   function offerRelease(r) {
     const v = r.release && r.release.state === "available" ? r.release.version : "";
     if (r.ok && r.release && !v) { if (offer) { offer = null; setInfo(info); } return; } // nothing newer is there (this APAD was updated from another page): nothing to offer
-    if (v && r.release.later) { if (offer && !offer.got) dropOffer(v); return; } // put off, maybe while this page had no connection
+    if (v && r.release.later) { if (offer && !offer.got) dropOffer(offer.later); return; } // put off, maybe while this page had no connection; an offer of an older one goes too
     if (!v || (r.core && r.core.interrupted) || (offer && offer.later === v) || updNoteUp() || releaseRuns) return; // asked again once the update's result is answered
     if (r.core && r.core.staged && r.core.staged.version === v) { setOffer(v, `Version ${esc(v)} of APAD is downloaded and checked. Restart to update.`, [{ label: "Restart to update", run: () => updateCoreGo("apply") }]); return; }
     setOffer(v, `Version ${esc(v)} of APAD is available.${r.release.fixesReported ? " It fixes a problem APAD reported." : ""}`, [{ label: "Download", run: () => releaseNote() }, { label: "What is new", quiet: true, run: () => openMenu("update") }]);
