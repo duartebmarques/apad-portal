@@ -23,6 +23,8 @@ Design (settled; decision D144):
 
 Step: the page: the three points of the Design on web/app.js, *Later* on every page and what is held, with the few server lines they need (server/main.ts, server/updatefirst.ts). Checks in tools/ui-check-update.ts against the stand-in for GitHub: *Later* and no *Hide*; the note stays after *What is new* and after a restart question answered with no; *Later* on one page clears the other and the sync opens; a page opened later offers nothing; the line on the page Rules. docs/spec/D144.md follows. `wip:` commits, pushed at once; no landing, no release, no whole selftest, no further agents.
 Base: a86a8b3
+Screens: the top note of an update offer (available, downloaded, download failed); the page Rules, the line about lessons to collect.
+Sizes: phone (390 wide) and desktop, light and dark; Linux and Windows, Chromium.
 Start from: web/app.js (`actionNoteButtons`, `actionTopnote`, `updateCoreGo`, `releaseNote`, `releaseAuto`, `renderPbPage`, the events channel `m.type`); server/main.ts (`updateFirst`, `pbCache`, `/api/update/later`); server/updatefirst.ts; tools/ui-check-update.ts; part `first` of tools/update-test.ts for an install with a due sync; docs/spec/D144.md.
 
 Log:
