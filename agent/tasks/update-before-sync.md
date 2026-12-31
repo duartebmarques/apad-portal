@@ -26,3 +26,4 @@ Start from: server/main.ts (`scanPlaybook`, `openSync`, `/api/update`, `/api/upd
 Log:
 - 2026-12-31 begun, nothing built yet. Next: read how server/main.ts starts sync sessions (server/playbook.ts, server/sessions.ts) and when the update check runs; settle the design; then build.
 - 2026-12-31 design settled; building goes to the backend agent, then review and landing by bin/land.
+- 2026-12-31 server side, tests and docs built (`server/updatefirst.ts`, `askRelease` in server/main.ts, update-test part `first`, D144; D118 moved to a file of its own, its line had passed the limit). Observed on Linux: part `first` 8/8, with the gate taken out 2/8; phases m6, update, update-first, release, rules green. Not run: the whole selftest, Windows. No outside library used. Next: *Later* in web/app.js, then reviewer, QA, landing.
