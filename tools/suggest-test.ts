@@ -1,13 +1,14 @@
 // bun tools/suggest-test.ts [-v] — D108 the playbook's own local changes (~5 s, selftest phase `suggest`, both systems):
 // combining them with newer GitHub versions (no model: rebase, a kept copy, a clash changes nothing), dropping what GitHub
-// already has, and sending them as one suggestion when this computer may not push (a stand-in GitHub API + local bare
-// repositories for the git side). Temp folders only; no network, no model tokens.
+// already has, and sending them as one suggestion when this computer may not push (D145: what is shown against every
+// object and request that leaves, what may be private; a stand-in GitHub API + local bare repositories for the git side). Temp folders only; no network, no model tokens.
 import "./help";
 import { checker, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { githubStandIn } from "./github-standin";
+import { finished, startTestServer } from "./test-server";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 process.env.APAD_TEST = "1";
@@ -94,7 +95,6 @@ try {
   // 4. who may push, and the suggestion
   gh.repo("keeper", "apad-playbook", { private: false, permissions: { push: false } });
   gh.setLogin("helper-user");
-  gh.onFork((from, to) => { const d = join(hub, to.owner.login); mkdirSync(d, { recursive: true }); g(base, "clone", "-q", "--bare", bare, join(d, `${to.name}.git`)); });
   const TOKEN = `${"gh" + "p_"}fake${"S".repeat(36)}`, A = { token: TOKEN, from: "settings" as const };
   local("lesson.md", "- L1 WHEN x -> y. Why: z.\n", "docs(lesson): a generic lesson");
   const upInfo = await SG.upstreamOf(pb);
@@ -105,36 +105,118 @@ try {
   check("without a GitHub sign-in: git's own sign-in decides, and a diverged playbook still counts as may push (nothing is sent)", rN.right === "yes" && g(pb, "rev-list", "--count", "HEAD..@{u}").out === "1"
     && g(bare, "rev-parse", "master").out === g(other, "rev-parse", "HEAD").out, JSON.stringify(rN));
   const sstate = join(base, "state"); mkdirSync(sstate);
-  const pv = await SG.preview(pb, A, sstate);
-  check("the preview lists the local commits, their authors and only their change (not GitHub's newer one); nothing open yet", pv.commits.length === 1 && /a generic lesson/.test(pv.commits[0].subject) && pv.authors.join() === "t <t@example.invalid>" && /lesson\.md/.test(pv.stat) && !/extra\.md/.test(pv.stat) && pv.open === null && pv.right === "no", JSON.stringify(pv));
-  writeFileSync(join(pb, "dirty.md"), "x\n");
-  const sd = await SG.send(pb, A, sstate, { title: "t", body: "" });
-  rmSync(join(pb, "dirty.md"));
-  const s0 = await SG.send(pb, null, sstate, { title: "t", body: "" });
-  check("not sent: with unsaved changes, or without a GitHub sign-in (plain reasons)", !sd.ok && /unsaved/.test(sd.why) && sd.sync === true && !s0.sync && !s0.ok && /GitHub sign-in/.test(s0.why), JSON.stringify({ sd, s0 }));
-  const sh0 = await SG.send(pb, A, sstate, { title: "t", body: "", head: "0".repeat(40) });
-  check("not sent: the commits changed since the dialog showed them", !sh0.ok && /changed since/.test(sh0.why) && gh.pulls.length === 0, JSON.stringify(sh0));
-  const s1 = await SG.send(pb, A, sstate, { title: "A generic lesson", body: "- what and why", head: pv.head });
-  const forkHead = g(join(hub, "helper-user", "apad-playbook.git"), "rev-parse", `refs/heads/${SG.SUGGEST_BRANCH}`).out;
-  check("sent: a fork under the user's account, the local commits on its suggestion branch, one pull request with the user's title and text",
-    s1.ok && !s1.updated && /\/keeper\/apad-playbook\/pull\/1$/.test(s1.url) && forkHead === g(pb, "rev-parse", "HEAD").out && gh.pulls.length === 1 && gh.pulls[0].title === "A generic lesson" && gh.pulls[0].head === `helper-user:${SG.SUGGEST_BRANCH}` && gh.pulls[0].base === "master",
-    JSON.stringify({ s1, forkHead, pulls: gh.pulls }));
-  local("lesson.md", "- L1 WHEN x -> y. Why: z, sharper.\n", "docs(lesson): sharpen");
-  const s2 = await SG.send(pb, A, sstate, { title: "A sharper lesson", body: "now sharper" });
-  check("sent again: the open suggestion is updated (same pull request, the new commit on the branch, the new title and text)", s2.ok && s2.updated && s2.url === (s1.ok ? s1.url : "") && gh.pulls.length === 1 && gh.pulls[0].title === "A sharper lesson" && gh.pulls[0].body === "now sharper"
-    && g(join(hub, "helper-user", "apad-playbook.git"), "rev-parse", `refs/heads/${SG.SUGGEST_BRANCH}`).out === g(pb, "rev-parse", "HEAD").out && SG.loadSent(sstate)?.url === (s1.ok ? s1.url : ""), JSON.stringify(s2));
+  const OUT = await import("../server/outgoing"), fork = join(hub, "helper-user", "apad-playbook.git"), J = JSON.stringify;
+  // this computer's private things: a home, a projects folder with two projects, a list of private words, a sign-in of its own
+  const homeHere = join(base, "home", "ana"), roots = join(base, "work space"), OWN_KEY = `own-${"k".repeat(20)}`; for (const d of [homeHere, join(roots, "harbour-ledger"), join(roots, "playbook")]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(base, "words.txt"), "# private words\nBlue Heron\nre:ticket-\\d+\n"); process.env.PLAYBOOK_PRIVATE_TERMS = join(base, "words.txt");
+  const known = OUT.knownHere({ pb, folders: [roots, homeHere], projects: ["harbour-ledger", "playbook"].map((name) => ({ name, path: join(roots, name) })), secrets: [TOKEN, OWN_KEY] });
+  const see = (as: typeof A | null = A) => SG.preview(pb, as, sstate, known), send = (text: { title: string; body: string; seen?: string; asked?: boolean }, as: typeof A | null = A) => SG.send(pb, as, sstate, text, known);
+  const whole = (f: any, not: string) => f.lines.filter((l: any) => l.sign !== not).map((l: any) => l.t + (l.noEnd ? "" : "\n")).join("");
+  const raw = (dir: string, ...a: string[]) => Buffer.from(Bun.spawnSync(["git", "-C", dir, ...a], { env: process.env as any, windowsHide: true } as any).stdout), objects = (dir: string) => new Map(raw(dir, "cat-file", "--batch-all-objects", "--batch-check", "--unordered").toString().split("\n").filter(Boolean).map((l) => l.split(" ") as [string, string]));
+
+  const pv = await see();
+  check("the preview holds only this computer's change (not GitHub's newer one), whole, with who, where and the public copy to be made; nothing open yet",
+    J(pv.files) === J([{ path: "lesson.md", kind: "new", text: true, lines: [{ n: 1, sign: "+", t: "- L1 WHEN x -> y. Why: z." }] }]) && J(pv.who) === J({ name: "helper-user", address: "1+helper-user@users.noreply.github.com", zone: "+0000" }) && pv.to?.name === "keeper/apad-playbook" && J(pv.copy) === J({ name: "apad-playbook", url: "https://github.com/helper-user/apad-playbook", there: false })
+    && pv.open === null && pv.right === "no" && pv.stop === null && !pv.finds.length && pv.commits.length === 1 && !J(pv).includes("t@example.invalid"), J(pv));
+  writeFileSync(join(pb, "dirty.md"), "x\n"); const sd = await send({ title: "t", body: "", seen: pv.seen }), pd = await see(); rmSync(join(pb, "dirty.md"));
+  const s0 = await send({ title: "t", body: "", seen: pv.seen }, null), p0 = await see(null);
+  check("not sent: with unsaved changes, or without a GitHub sign-in (plain reasons, the same the preview gives; the files are shown all the same)", !sd.ok && /unsaved/.test(sd.why) && sd.sync === true && pd.stop?.code === "unsaved" && !s0.ok && s0.code === "no-sign-in" && !s0.sync && /GitHub sign-in/.test(s0.why) && p0.stop?.code === "no-sign-in" && p0.files.length === 1, J({ sd, s0 }));
+  const bad = [await send({ title: "t", body: "" }), await send({ title: "t", body: "", seen: "0".repeat(64) }), await send({ title: " ", body: "", seen: pv.seen }), await send({ title: "x".repeat(201), body: "", seen: pv.seen }), await send({ title: "a\nb", body: "", seen: pv.seen }), await send({ title: "t", body: "x".repeat(20001), seen: pv.seen })];
+  check("not sent: what was shown is not said or no longer true; no title, one of two lines, a title or a text that is too long (said, never cut)", bad.map((x) => !x.ok && x.code).join() === "changed,changed,text,text,text,text" && gh.pulls.length === 0 && !gh.seen.some((x) => x.method !== "GET"), J(bad));
+
+  { // each kind of change, a line that was put in and taken out again, and every object and request against the preview
+    const L = (msg: string) => { g(pb, "add", "-A"); testGit(["-C", pb, "commit", "-qm", msg], { env: { ...process.env, GIT_AUTHOR_NAME: "Private Name", GIT_AUTHOR_EMAIL: "private@home.invalid", GIT_COMMITTER_NAME: "Private Name", GIT_COMMITTER_EMAIL: "private@home.invalid", GIT_AUTHOR_DATE: "1700000000 +0530", GIT_COMMITTER_DATE: "1700000000 +0530" } }); };
+    const odd = "Grüße an Zoë.md", long = Array.from({ length: 400 }, (_, i) => `- line ${i + 1}`);
+    writeFileSync(join(pb, "lesson.md"), "- L1 WHEN x -> y. Why: z.\n- PUT-IN-BETWEEN\n"); L("docs: EARLIER-MESSAGE one");
+    writeFileSync(join(pb, "lesson.md"), "- L1 WHEN x -> y. Why: z.\n"); mkdirSync(join(pb, "with space")); writeFileSync(join(pb, "with space", odd), "erste Zeile\r\nzweite Zeile\r\nohne Ende"); writeFileSync(join(pb, "picture.png"), Buffer.from([0x89, 0x50, 0, 1, 2, 255])); writeFileSync(join(pb, "empty.md"), "");
+    writeFileSync(join(pb, "rules.md"), read(join(pb, "rules.md")).replace("- R2 two", "- R2 two, sharper\n++ a line of plus signs")); rmSync(join(pb, "notes.md")); L("docs: EARLIER-MESSAGE two");
+    // settings of this computer that would sign, change or add to what goes, a hook that would run, a tag
+    for (const [k, v] of [["commit.gpgSign", "true"], ["push.gpgSign", "if-asked"], ["i18n.commitEncoding", "ISO-8859-1"], ["push.followTags", "true"], ["diff.noprefix", "true"], ["diff.context", "0"], ["core.hooksPath", join(base, "hooks").replace(/\\/g, "/")]]) g(pb, "config", k, v);
+    mkdirSync(join(base, "hooks")); for (const h of ["pre-push", "commit-msg", "pre-commit", "reference-transaction"]) writeFileSync(join(base, "hooks", h), `#!/bin/sh\necho ran >> '${join(base, "hook-ran").replace(/\\/g, "/")}'\nexit 1\n`, { mode: 0o755 });
+    testGit(["-C", pb, "-c", "core.hooksPath=", "tag", "-a", "-m", "a private tag", "mine"], { env: process.env });
+    const p = await see(), f = (n: string) => p.files.find((x) => x.path === n) as any, tip = g(pb, "rev-parse", "HEAD").out, refs = g(pb, "for-each-ref").out;
+    check("each file as a whole: new, changed, removed; Windows line ends, a missing last one, spaces and other letters in the name, an empty file; a picture by its size, named as not searched",
+      p.files.map((x) => `${x.path}:${x.kind}:${x.text}`).sort().join() === ["notes.md:removed:true", "empty.md:new:true", "lesson.md:new:true", "picture.png:new:false", "rules.md:changed:true", `with space/${odd}:new:true`].sort().join()
+      && whole(f(`with space/${odd}`), "-") === "erste Zeile\r\nzweite Zeile\r\nohne Ende" && whole(f("rules.md"), "-") === read(join(pb, "rules.md")) && whole(f("rules.md"), "+") === g(pb, "show", `${p.base}:rules.md`).out + "\n" && f("rules.md").lines.filter((l: any) => l.sign !== " ").length === 3 && f("notes.md").lines[0].sign === "-" && f("empty.md").lines.length === 0 && f("picture.png").bytes === 6 && p.unsearched.join() === "picture.png", J(p));
+    gh.onFork((from, to) => { const d = join(hub, to.owner.login); mkdirSync(d, { recursive: true }); g(base, "clone", "-q", "--bare", bare, join(d, `${to.name}.git`)); });
+    const n0 = gh.seen.length, had = objects(bare), title = "Eine Lehre — a generic lesson", body = "- what and why\n\n# not a comment\nZoë", s = await send({ title, body, seen: p.seen });
+    const now = objects(fork), fresh = [...now].filter(([id]) => !had.has(id)), of = (t: string) => fresh.filter(([, x]) => x === t).map(([id]) => id), [commit] = of("commit"), text = raw(fork, "cat-file", "commit", commit).toString(), time = /^author .* (\d+) \+0000$/m.exec(text)?.[1];
+    const said = p.files.filter((x) => x.kind !== "removed").map((x) => (x.text ? whole(x, "-") : "picture")).sort(), sent = of("blob").map((id) => { const b = raw(fork, "cat-file", "blob", id); return b.includes(0) ? "picture" : b.toString(); }).sort();
+    check("sent: one commit, byte by byte what was shown (title, text, name, address, world time; no signature, no other encoding), on top of what GitHub has",
+      s.ok && !s.updated && s.replaces === null && of("commit").length === 1 && text === `tree ${p.tree}\nparent ${p.base}\nauthor helper-user <1+helper-user@users.noreply.github.com> ${time} +0000\ncommitter helper-user <1+helper-user@users.noreply.github.com> ${time} +0000\n\n${title}\n\n${body}\n` && had.has(p.base!) && Math.abs(Number(time) - Date.now() / 1000) < 600, J({ s, text }));
+    check("every other object that arrived is in the preview: each file's text, no tag, no name of a folder or file that was not shown",
+      J(said) === J(sent) && !of("tag").length && of("tree").every((id) => raw(fork, "ls-tree", "-z", "--name-only", id).toString().split("\0").filter(Boolean).every((n) => p.files.some((x) => x.path.split("/").includes(n)) || raw(bare, "ls-tree", "-r", "-t", "-z", "--name-only", p.base!).toString().split("\0").includes(n))), J({ said, sent, fresh }));
+    const all = fresh.map(([id, t]) => raw(fork, "cat-file", t === "tree" ? "-p" : t, id).toString()).join("\n");
+    check("no step between, earlier message, name, address, time or time zone of this computer is in any of them", !/PUT-IN-BETWEEN|EARLIER-MESSAGE|Private Name|private@home|1700000000|\+0530|t@example|a private tag/.test(all) && /PUT-IN-BETWEEN/.test(raw(pb, "log", "-p").toString()), all.slice(0, 2000));
+    const asked = gh.seen.slice(n0), wrote = asked.filter((x) => x.method !== "GET");
+    check("every request to GitHub says only what was shown: the copy by its name, then title, text and branches; none asks for anything but the account, the two repositories and its open suggestion",
+      J(wrote.map((x) => [x.method, x.path, JSON.parse(x.body!)])) === J([["POST", "/repos/keeper/apad-playbook/forks", { name: "apad-playbook", default_branch_only: true }], ["POST", "/repos/keeper/apad-playbook/pulls", { title, body, head: `helper-user:${SG.SUGGEST_BRANCH}`, base: "master", maintainer_can_modify: true }]])
+      && asked.filter((x) => x.method === "GET").every((x) => ["/user", "/repos/keeper/apad-playbook", "/repos/helper-user/apad-playbook", "/repos/keeper/apad-playbook/pulls"].includes(x.path)) && /\/keeper\/apad-playbook\/pull\/1$/.test(s.ok ? s.url : ""), J(asked));
+    check("nothing moved here: the same commit and refs, a clean tree; no hook ran", g(pb, "rev-parse", "HEAD").out === tip && g(pb, "for-each-ref").out === refs && g(pb, "status", "--porcelain").out === "" && !existsSync(join(base, "hook-ran")), read(join(base, "hook-ran")));
+    for (const k of ["commit.gpgSign", "push.gpgSign", "i18n.commitEncoding", "push.followTags", "diff.noprefix", "diff.context", "core.hooksPath"]) g(pb, "config", "--unset", k); g(pb, "tag", "-d", "mine");
+  }
+
+  { // what may be private: each kind, where it stands, and what it does to the sending
+    const home = homeHere.replace(/\\/g, "/"), KEY = ["gh", "p_", "A1b2C3d4E5".repeat(4)].join(""), n = gh.pulls.length, tipBefore = g(fork, "rev-parse", SG.SUGGEST_BRANCH).out;
+    writeFileSync(join(pb, "rules.md"), read(join(pb, "rules.md")) + `Ask jonas@mail.invalid, or Jonas@mail.invalid.\nSee ${home}/notes/a.md, in Harbour-Ledger or the playbook.\nThe blue heron has ticket-42 and git@github.com:o/r.git\n`); writeFileSync(join(pb, "harbour-ledger.md"), "x\n"); g(pb, "add", "-A"); g(pb, "commit", "-qm", "docs: finds");
+    const p = await see(), at = (w: string) => p.finds.filter((x) => x.what === w).map((x) => `${x.value}@${x.places.map((q) => `${q.path}:${q.line}`).join("+")}`), last = read(join(pb, "rules.md")).split("\n").length - 1;
+    const exact = p.finds.every((x) => x.places.every((q) => { const f = p.files.find((y) => y.path === q.path) as any, t = q.line ? f.lines.find((l: any) => l.sign !== "-" && l.n === q.line).t : f.path; return t.slice(q.from, q.to).toLowerCase() === x.value.toLowerCase(); }));
+    check("found, each value once with all its places: an address, a folder of this computer with the rest of its path, a project's name (in a file's name too), private words; not a project's name that the public playbook has, nor how git names a server",
+      at("email").join() === `jonas@mail.invalid@rules.md:${last - 2}+rules.md:${last - 2}` && at("folder").join() === `${home}/notes/a.md@rules.md:${last - 1}` && at("project").join().toLowerCase() === `harbour-ledger@harbour-ledger.md:0+rules.md:${last - 1}` && at("word").sort().join() === `blue heron@rules.md:${last},ticket-42@rules.md:${last}` && !at("key").length && exact && p.stop === null, J(p.finds));
+    const typed = await SG.checkText(pb, "About Harbour-Ledger", `one\n\nmail eva@mail.invalid and ${KEY}`, known);
+    check("title and text alone, while they are typed: by their lines, a key mostly hidden", typed.why === null && typed.finds.map((x) => `${x.what}:${x.places[0].in}:${x.places[0].line}`).join() === "key:text:3,project:title:1,email:text:3" && !J(typed).includes(KEY.slice(0, 12)) && typed.finds[0].value.startsWith("ghp_A1") && (await SG.checkText(pb, "x".repeat(201), "", known)).why !== null, J(typed));
+    const ask = await send({ title: "t", body: "b", seen: p.seen }), key = await send({ title: "t", body: KEY, seen: p.seen, asked: true });
+    check("not sent before the one question; a key refuses it, asked or not; nothing reached GitHub", !ask.ok && ask.code === "ask" && ask.finds?.length === p.finds.length && !key.ok && key.code === "key" && key.finds?.[0].what === "key" && !J(key).includes(KEY) && g(fork, "rev-parse", SG.SUGGEST_BRANCH).out === tipBefore && gh.pulls.length === n, J({ ask, key }));
+    writeFileSync(join(pb, "deploy.md"), `Ex: GH_TOKEN=${KEY} left it\nand ${OWN_KEY}\n-----BEGIN ${"PRIVATE"} KEY-----\nMIIBODYBODY\n-----END ${"PRIVATE"} KEY-----\n`); writeFileSync(join(pb, ".env"), "A=1\n"); g(pb, "add", "-A", "-f"); g(pb, "commit", "-qm", "docs: a key");
+    const k = await see(), ks = k.finds.filter((x) => x.what === "key"), kf = k.files.find((x) => x.path === "deploy.md") as any, r = await send({ title: "t", body: "", seen: k.seen, asked: true });
+    check("a key in a file: refused; by its form, by this computer's own, a private key, a file that holds keys by its name; the answer has none of them", !r.ok && r.code === "key" && ks.map((x) => `${x.places[0].path}:${x.places[0].line}`).sort().join() === ".env:0,deploy.md:1,deploy.md:2,deploy.md:3" && !J([k, r]).includes(KEY) && !J([k, r]).includes(OWN_KEY) && !J(k).includes("MIIBODY") && kf.lines[0].t.startsWith("Ex: GH_TOKEN=ghp_A1•") && kf.lines[0].t.length === `Ex: GH_TOKEN=${KEY} left it`.length, J(k.finds));
+    g(pb, "reset", "-q", "--hard", "HEAD~1");
+    const gone = await see(), pr1 = gh.pulls[0], s2 = await send({ title: "A sharper lesson", body: "now sharper", seen: gone.seen, asked: true });
+    check("taken out again, though a commit between had it: no key is found; asked once, it goes and replaces the open suggestion (same pull request, new title and text), and the answer says which",
+      !gone.finds.some((x) => x.what === "key") && gone.open === pr1.html_url && !!gone.openAt && gone.copy?.there === true && s2.ok && s2.updated && s2.replaces?.url === pr1.html_url && s2.url === pr1.html_url && gh.pulls.length === 1 && pr1.title === "A sharper lesson" && pr1.body === "now sharper" && g(fork, "rev-parse", `${SG.SUGGEST_BRANCH}^{tree}`).out === g(pb, "rev-parse", "HEAD^{tree}").out && g(fork, "rev-list", "--count", `${gone.base}..${SG.SUGGEST_BRANCH}`).out === "1" && ![...objects(fork).keys()].some((id) => raw(fork, "cat-file", "-p", id).includes(KEY)), J({ gone: gone.finds, s2 }));
+    // sent from another computer of the same account: known from GitHub, not from this one's note
+    SG.forgetSent(sstate); check("a suggestion that another computer of this account sent is known too", (await see()).open === pr1.html_url && SG.loadSent(sstate) === null, "");
+    // forms on Windows, judged on both systems
+    const W = await OUT.search(['C:\\Users\\Ana\\x.md', '"C:\\\\Users\\\\Ana\\\\x"', "/c/Users/Ana/x", "c:/users/ana", "C:\\Users\\Anabel"].map((t, i) => ({ in: "text" as const, line: i + 1, t })), { folders: ["C:\\Users\\Ana"], names: [], words: [], secrets: [] }, pb);
+    check("a Windows folder in each way it is written; not one whose name only begins so", W.finds.flatMap((x) => x.places.map((q) => q.line)).sort().join() === "1,2,3,4", J(W.finds));
+  }
+  { // too large to be shown whole: named, and not sent
+    writeFileSync(join(pb, "huge.md"), "a line of a large file\n".repeat(100_000)); g(pb, "add", "-A"); g(pb, "commit", "-qm", "docs: huge");
+    const p = await see(), s = await send({ title: "t", body: "", seen: p.seen, asked: true }), f = p.files.find((x) => x.path === "huge.md") as any;
+    check("a file too large to be shown whole is named, with its size, and nothing is sent", p.left.join() === "huge.md" && f.text === false && f.bytes === 2_300_000 && p.stop?.code === "too-much" && !s.ok && s.code === "too-much" && /huge\.md/.test(s.why), J([p.stop, s])); g(pb, "reset", "-q", "--hard", "HEAD~1");
+  }
+  { // the account's copy: another repository has its name; and a copy whose name GitHub alone knows
+    const st2 = join(base, "state2"), look = () => SG.preview(pb, A, st2, known); mkdirSync(st2);
+    gh.setLogin("other-user"); gh.repo("other-user", "apad-playbook", { private: false }); const a = await look();
+    gh.repo("other-user", "my-rules", { private: false, fork: true, parent: { full_name: "keeper/apad-playbook" } }); const s = await SG.send(pb, A, st2, { title: "t", body: "", seen: a.seen, asked: true }, known), b = await look();
+    check("the copy is shown by the name it will have, and nothing goes to one with another name than was shown: that one is shown next", a.copy?.name === "apad-playbook-1" && !a.copy.there && !s.ok && s.code === "changed" && s.why.includes("github.com/other-user/my-rules") && b.copy?.name === "my-rules" && b.copy.there && gh.pulls.length === 1, J({ a: a.copy, s, b: b.copy })); gh.setLogin("helper-user");
+  }
+  { // what the page asks, through a real server
+    const cfg = join(base, "cfg.md"), ss = join(base, "server-state"); mkdirSync(ss); writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${roots}\n`);
+    const srv = await startTestServer({ config: cfg, state: ss, env: { ...process.env, APAD_PLAYBOOK_DIR: pb, APAD_TEST_GH: "none", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
+    try {
+      const headers = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, ask = async (path: string, b?: unknown) => finished(await fetch(`${srv.base}/api/playbook/suggest${path}`, { headers, ...(b ? { method: "POST", body: J(b) } : {}) }), headers);
+      const p = await ask(""), c = await ask("/check", { title: "harbour-ledger", body: `${roots}` }), no = await ask("/check", { title: 1 }), s = await ask("", { title: "t", body: "", seen: p.j.seen, asked: "yes" });
+      check("the server gives the preview, the finds in what is typed (with the projects and folders of its own settings), and refuses a sending with its reason", p.status === 200 && p.j.files.length > 3 && p.j.stop?.code === "no-sign-in" && p.j.finds.some((x: any) => x.what === "project") && c.status === 200 && c.j.finds.map((x: any) => x.what).sort().join() === "folder,project" && no.status === 400 && s.status === 409 && s.j.code === "no-sign-in", J([p.j.stop, p.j.finds, c, no, s]));
+    } finally { srv.proc.kill(); await srv.proc.exited; }
+  }
   check("the token went only to the GitHub API (never into a request elsewhere or a git remote setting)", gh.seen.every((x) => x.host === "api") && !read(join(pb, ".git", "config")).includes(TOKEN) && !g(pb, "remote", "-v").out.includes("helper-user"), "");
   gh.repo("keeper", "apad-playbook", { private: false, permissions: { push: true } });
   const r1 = await SG.pushRight(pb, A, upInfo);
   check("who may push is kept for a while (10 minutes), then asked again", r1.right === "no", JSON.stringify(r1));
 
-  // 5. the maintainers squash-merge the suggestion: the local commits go by themselves
-  writeFileSync(join(other, "lesson.md"), "- L1 WHEN x -> y. Why: z, sharper.\n"); g(other, "add", "-A"); g(other, "commit", "-qm", "docs(lesson): a generic lesson (#1)"); g(other, "push", "-q", "origin", "master");
-  up("rules.md", "- R1 one, theirs\n- R2 two, later\n- R3 three\n", "docs: a later change on top"); // GitHub moved on after the merge
+  // 5. the maintainers take the suggestion as another commit: the local commits go by themselves
+  const mine = g(pb, "rev-parse", "HEAD").out, tip5 = raw(fork, "rev-parse", SG.SUGGEST_BRANCH).toString().trim();
+  g(other, "pull", "-q", "--ff-only", "origin", "master"); g(other, "fetch", "-q", fork, SG.SUGGEST_BRANCH); g(other, "merge", "-q", "--squash", "FETCH_HEAD"); g(other, "commit", "-qm", "docs(lesson): a generic lesson (#1)"); g(other, "push", "-q", "origin", "master");
+  up("extra.md", "extra, later\n", "docs: a later change on top"); // GitHub moved on after the merge
   gh.pulls[0].state = "closed"; // merged
-  const pv5 = await SG.preview(pb, A, sstate);
+  const pv5 = await see();
+  { const st = await state(), held = await PB.autoUpdate(st, true); check("taken, while a playbook session is open: nothing moves", !!held && "why" in held && g(pb, "rev-parse", "HEAD").out === mine, J(held)); }
+  writeFileSync(join(pb, "dirty.md"), "x\n"); { const held = await PB.autoUpdate(await state()); check("taken, with unsaved changes: nothing moves", !!held && "why" in held && g(pb, "rev-parse", "HEAD").out === mine, J(held)); } rmSync(join(pb, "dirty.md"));
   const st5 = await state(), a5 = await PB.autoUpdate(st5); // the fetch result is named when the check fails (intermittent on Windows hosted runners)
-  check("after the suggestion is merged (and GitHub moved on): it is no longer shown as open; the local commits are dropped, the playbook is GitHub's version again", pv5.open === null && SG.loadSent(sstate) === null && !!a5 && "updated" in a5 && g(pb, "rev-parse", "HEAD").out === g(pb, "rev-parse", "@{u}").out && g(pb, "status", "--porcelain").out === "", JSON.stringify({ a5, offline: st5.offline, fetchError: st5.fetchError, ahead: st5.ahead, behind: st5.behind, git: g(pb, "version").out }));
+  const kept5 = g(pb, "for-each-ref", "--format=%(refname) %(objectname)", "refs/apad/taken/").out;
+  check("after the suggestion is merged as another commit (and GitHub moved on): it is no longer shown as open; the local commits are dropped, the playbook is GitHub's version again, the old tip kept under refs/apad/taken/<UTC time>", pv5.open === null && SG.loadSent(sstate) === null && !!a5 && "updated" in a5 && g(pb, "rev-parse", "HEAD").out === g(pb, "rev-parse", "@{u}").out && g(pb, "status", "--porcelain").out === ""
+    && /^refs\/apad\/taken\/\d{8}T\d{9}Z [0-9a-f]+$/.test(kept5) && kept5.endsWith(mine) && tip5 !== mine, JSON.stringify({ a5, kept5, offline: st5.offline, fetchError: st5.fetchError, ahead: st5.ahead, behind: st5.behind, git: g(pb, "version").out }));
 
   // 6. D84: the background fetch never opens a window, also when the repository asks for a sign-in: Git Credential
   // Manager is told not to ask (GCM_INTERACTIVE, credential.interactive), no askpass program runs

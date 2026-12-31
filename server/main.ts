@@ -1237,6 +1237,8 @@ async function openSync(cols?: unknown, rows?: unknown) {
 
 // ---- R10: health, tasks, git identity, stop, machine integration, update ----
 const runCapture = (argv: string[], timeout = limit(30000)) => run(argv, { cwd: APAD_DIR, env: process.env, timeout });
+/** D145: what is private on this computer, for the search of what is sent */
+const privateHere = async () => (await import("./outgoing")).knownHere({ pb: pbDir(), folders: cfg.roots, projects: managedProjects(cfg), secrets: logSecrets() });
 const IDENTITY_SCOPES: Record<string, () => string[]> = {
   playbook: () => ["-C", playbookDir()], apad: () => ["-C", APAD_DIR], global: () => ["--global"],
 };
@@ -1838,14 +1840,19 @@ async function api(req: Request, url: URL): Promise<Response> {
   // D108 (d): what a suggestion would carry, and sending it — only on the user's click in the dialog that showed it
   if (p === "/api/playbook/suggest" && req.method === "GET") {
     const SG = await import("./suggest"), R = await import("./release");
-    return json(await SG.preview(pbDir(), R.auth(githubToken()), STATE));
+    return json(await SG.preview(pbDir(), R.auth(githubToken()), STATE, await privateHere()));
+  }
+  // D145: the finds in the title and the text, while they are typed; nothing leaves this computer for it
+  if (p === "/api/playbook/suggest/check" && req.method === "POST") {
+    const b = (await body(req)) ?? {}; if (typeof b.title !== "string" || typeof b.body !== "string") return json({ error: "title and body (strings) are required" }, 400);
+    return json(await (await import("./suggest")).checkText(pbDir(), b.title, b.body, await privateHere()));
   }
   if (p === "/api/playbook/suggest" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     if (typeof b.title !== "string" || typeof (b.body ?? "") !== "string") return json({ error: "title (string) is required" }, 400);
     return startJob("suggest", async () => {
       const SG = await import("./suggest"), R = await import("./release");
-      const r = await SG.send(pbDir(), R.auth(githubToken()), STATE, { title: b.title, body: b.body ?? "", head: typeof b.head === "string" ? b.head : undefined });
+      const r = await SG.send(pbDir(), R.auth(githubToken()), STATE, { title: b.title, body: b.body ?? "", seen: typeof b.seen === "string" ? b.seen : undefined, asked: b.asked === true }, await privateHere());
       if (r.ok) console.log(`playbook: suggestion ${r.updated ? "updated" : "opened"}: ${r.url}`);
       void scanPlaybook(false);
       return json(r, r.ok ? 200 : 409);

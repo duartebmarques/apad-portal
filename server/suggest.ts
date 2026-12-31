@@ -1,14 +1,18 @@
-// D108 (b)-(d): the playbook's own local changes, when this copy may not push to the playbook's GitHub repository:
+// D108 (b)-(d), D145: the playbook's own local changes, when this copy may not push to the playbook's GitHub repository:
 // sent as ONE suggestion (a pull request from the user's fork), only after the user has seen what goes and confirmed.
+// What goes is ONE new commit with the end state, made for it: none of the local commits, their messages, names,
+// addresses or times. `look` says all of it, for the page and for the sending alike; `send` sends only what was shown.
 // Who may push is asked of GitHub (the repository's `permissions.push` for the GitHub sign-in on this computer), never
 // read from a name. The token goes only into the Authorization header of API calls and into the GIT_CONFIG_* env of
-// the one push (integrate.ts gitEnv) — never argv, a log, an answer or a session. The playbook's own hooks run on the
-// push (APAD's leak guard, D66). Requests honour APAD_NO_FETCH; tests: APAD_TEST_GITHUB_API + APAD_TEST_GITHUB_BASE.
+// the one push (integrate.ts gitEnv) — never argv, a log, an answer or a session. No hook runs here: outgoing.ts
+// searches what goes, by the leak guard's rules for secrets too. Requests honour APAD_NO_FETCH; tests: APAD_TEST_GITHUB_API + APAD_TEST_GITHUB_BASE.
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { api, reason, whoami } from "./github";
 import type { Auth } from "./release";
-import { gitEnv, parseRepoLink } from "./integrate";
+import { gitEnv, parseRepoLink, SAFE_GIT } from "./integrate";
+import { search, wholeWord, type Find, type Known, type Part } from "./outgoing";
 import { run, writeAtomic } from "./os";
 import { redact } from "./redact";
 import { limit, testSwitch } from "./testswitch";
@@ -18,6 +22,16 @@ export const SUGGEST_BRANCH = "apad-suggestions";
 export interface Upstream { owner: string; repo: string; branch: string }
 
 const g = (pb: string, argv: string[], env = gitEnv(), timeout = 15000) => run(["git", "-C", pb, ...argv], { env, timeout: limit(timeout) });
+
+/** git for what goes out: no hook, no setting of this computer in the result (a signature, another encoding, tags or
+ *  submodules sent along, commit names told while asking), and each object as it is, not a local stand-in for it. */
+const OWN = [...SAFE_GIT, "-c", "i18n.commitEncoding=UTF-8", "-c", "diff.suppressBlankEmpty=false", "-c", "push.gpgSign=false", "-c", "push.negotiate=false", "-c", "push.pushOption="];
+async function own(pb: string, argv: string[], o: { env?: Record<string, string>; input?: string; timeout?: number } = {}) {
+  return run(["git", "-C", pb, ...OWN, ...argv], { env: { ...gitEnv(), ...o.env, GIT_NO_REPLACE_OBJECTS: "1" }, input: o.input, timeout: limit(o.timeout ?? 60000) });
+}
+async function must(pb: string, argv: string[], o: { env?: Record<string, string>; input?: string } = {}) {
+  const r = await own(pb, argv, o); if (r.code !== 0) throw new Error(`git could not read the playbook's changes (${(r.err || r.out).trim().split("\n")[0].slice(0, 160) || "no reason given"})`); return r;
+}
 
 /** The GitHub repository and branch the playbook follows (its upstream), or null when that is not on GitHub. */
 export async function upstreamOf(pb: string): Promise<Upstream | null> {
@@ -51,67 +65,218 @@ export async function pushRight(pb: string, a: Auth | null, up: Upstream | null)
   return d.code === 0 ? put("yes") : put("no", "No GitHub sign-in on this computer can push to the playbook's repository.");
 }
 
-export interface Preview { upstream: Upstream | null; head: string; commits: { hash: string; subject: string }[]; authors: string[]; stat: string; dirty: number; signedIn: boolean; right: Right; why: string; open: string | null }
-/** What a suggestion would carry: the commits not on GitHub and their combined change; uncommitted work is never sent. */
-export async function preview(pb: string, a: Auth | null, state: string): Promise<Preview> {
-  const up = await upstreamOf(pb);
-  const rows = up ? (await g(pb, ["log", "--format=%h%x09%an <%ae>%x09%s", "@{u}..HEAD"])).out.split("\n").filter(Boolean).map((l) => l.split("\t")) : [];
-  const commits = rows.map(([h, , s]) => ({ hash: h, subject: s ?? "" })), authors = [...new Set(rows.map(([, a]) => a))];
-  const stat = up ? (await g(pb, ["diff", "--stat=100", "@{u}...HEAD"])).out.trimEnd() : ""; // three dots: only this computer's side (GitHub's newer versions are not part of it)
-  const dirty = (await g(pb, ["status", "--porcelain"])).out.split("\n").filter(Boolean).length;
-  const pr = await pushRight(pb, a, up), head = (await g(pb, ["rev-parse", "HEAD"])).out.trim();
-  return { upstream: up, head, commits, authors, stat, dirty, signedIn: !!a, right: pr.right, why: pr.why, open: up ? await stillOpen(state, up, a) : null };
-}
+// ---- what a suggestion holds ----
+export type Kind = "new" | "changed" | "removed" | "renamed";
+/** What a name in the playbook is, where it is no plain file: a program (may be started), a link (its text is where it leads), another repository. */
+export type Form = "file" | "program" | "link" | "repository";
+/** `n`: the line's number in the new file, of a removed one ("-") in the old. `noEnd`: the file ends there without a line end. */
+export interface Line { n: number; sign: " " | "+" | "-"; t: string; noEnd?: true }
+export type File = { path: string; from?: string; kind: Kind; /** only where it is not a plain file before and after */ form?: { was?: Form; is?: Form } } & ({ text: true; lines: Line[] } | { text: false; bytes: number });
+const FORMS: Record<string, Form> = { "100755": "program", "120000": "link", "160000": "repository" };
+const formOf = (mode: string): Form | undefined => (/^0+$/.test(mode) ? undefined : FORMS[mode] ?? "file");
+/** Whole files or none: one that is over these is named (`left`), and then nothing is sent. */
+const MAX = { text: 2 * 1024 * 1024, all: 8 * 1024 * 1024, bytes: 20 * 1024 * 1024, files: 1000 };
 
+interface Sides { head: string; base: string; baseTree: string; tree: string }
+/** This computer's state and the newest one it shares with GitHub; null = they share none (its repository moved). */
+async function sidesOf(pb: string): Promise<Sides | null> {
+  const id = async (x: string) => (await must(pb, ["rev-parse", "--verify", x])).out.trim();
+  const head = await id("HEAD"), m = await own(pb, ["merge-base", "@{u}", head]), base = m.out.trim(); if (m.code !== 0 || !base) return null;
+  return { head, base, baseTree: await id(`${base}^{tree}`), tree: await id(`${head}^{tree}`) };
+}
+/** The contents of these objects, read by one git. */
+async function contentsOf(pb: string, ids: string[]): Promise<Map<string, Buffer>> {
+  const got = new Map<string, Buffer>(); if (!ids.length) return got;
+  const raw = Buffer.from((await must(pb, ["cat-file", "--batch"], { input: ids.join("\n") + "\n" })).raw); let at = 0;
+  for (const id of ids) { const nl = raw.indexOf(10, at), size = Number(raw.toString("latin1", at, nl).split(" ")[2]); if (nl < 0 || !Number.isInteger(size)) throw new Error("git could not read the playbook's changes"); got.set(id, raw.subarray(nl + 1, nl + 1 + size)); at = nl + 2 + size; }
+  return got;
+}
+const asText = (b: Buffer): string | null => { if (b.includes(0)) return null; try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b); } catch { return null; } };
+const linesOf = (t: string, sign: Line["sign"]): Line[] => { if (!t) return []; const l = t.split("\n"), whole = l.at(-1) === ""; if (whole) l.pop(); return l.map((x, i) => ({ n: i + 1, sign, t: x, ...(!whole && i === l.length - 1 ? { noEnd: true as const } : {}) })); };
+/** Both versions of a file as one list of lines, nothing left out. */
+async function bothOf(pb: string, was: string, is: string, a: string, b: string): Promise<Line[]> {
+  if (was === is) return linesOf(b, " ");
+  const all = a.split("\n").length + b.split("\n").length;
+  const d = (await must(pb, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", `-U${all}`, was, is])).out, at = d.search(/^@@ /m), out: Line[] = []; let o = 0, n = 0;
+  if (at >= 0) for (const l of d.slice(d.indexOf("\n", at) + 1).replace(/\n$/, "").split("\n")) {
+    const sign = l[0] as Line["sign"] | "\\"; if (sign === "\\") { out.at(-1)!.noEnd = true; continue; }
+    if (sign !== "+") o++; if (sign !== "-") n++; out.push({ n: sign === "-" ? o : n, sign, t: l.slice(1) });
+  }
+  const side = (not: string) => out.filter((l) => l.sign !== not).map((l) => l.t + (l.noEnd ? "" : "\n")).join("");
+  if (side("-") !== b || side("+") !== a) throw new Error("git did not show a changed file as a whole"); // what is shown is what is sent
+  return out;
+}
+async function filesOf(pb: string, s: Sides): Promise<{ files: File[]; left: string[] }> {
+  const raw = (await must(pb, ["diff-tree", "-r", "-z", "-M", "--raw", "--no-abbrev", s.baseTree, s.tree])).out.split("\0"), rows: { was: string; is: string; a: string; b: string; kind: Kind; path: string; from?: string }[] = [];
+  for (let i = 0; i + 1 < raw.length;) {
+    const [was, is, a, b, st] = raw[i++].slice(1).split(" "), first = raw[i++], path = /^[RC]/.test(st) ? raw[i++] : first;
+    rows.push({ was, is, a, b, path, kind: st === "A" ? "new" : st === "D" ? "removed" : st[0] === "R" ? "renamed" : "changed", ...(path === first ? {} : { from: first }) });
+  }
+  const real = (mode: string) => !/^0+$/.test(mode) && mode !== "160000", ids = [...new Set(rows.slice(0, MAX.files).flatMap((r) => [...(real(r.was) ? [r.a] : []), ...(real(r.is) ? [r.b] : [])]))];
+  const size = new Map<string, number>(); if (ids.length) for (const l of (await must(pb, ["cat-file", "--batch-check"], { input: ids.join("\n") + "\n" })).out.trim().split("\n")) { const [id, , n] = l.split(" "); size.set(id, Number(n)); }
+  const got = await contentsOf(pb, ids.filter((x) => size.get(x)! <= MAX.bytes)), files: File[] = [], left: string[] = []; let sum = 0;
+  for (const [i, r] of rows.entries()) {
+    const was = formOf(r.was), is = formOf(r.is), plain = (f?: Form) => !f || f === "file";
+    const of = { path: r.path, ...(r.from ? { from: r.from } : {}), kind: r.kind, ...(plain(was) && plain(is) ? {} : { form: { ...(was ? { was } : {}), ...(is ? { is } : {}) } }) };
+    const side = (f: Form | undefined, id: string): Buffer | null => (!f ? Buffer.alloc(0) : f === "repository" ? Buffer.from(`Subproject commit ${id}\n`) : got.get(id) ?? null);
+    const x = i < MAX.files ? side(was, r.a) : null, y = i < MAX.files ? side(is, r.b) : null, bytes = (is ? y : x)?.length ?? size.get(is ? r.b : r.a) ?? 0;
+    const a = x && asText(x), b = y && asText(y);
+    if (!x || !y || (a !== null && b !== null && (Math.max(x.length, y.length) > MAX.text || (sum += x.length + y.length) > MAX.all))) { left.push(r.path); files.push({ ...of, text: false, bytes }); continue; }
+    if (a === null || b === null) { files.push({ ...of, text: false, bytes }); continue; }
+    const lines = !was ? linesOf(b, "+") : !is ? linesOf(a, "-") : was === "repository" || is === "repository" ? [...linesOf(a, "-"), ...linesOf(b, "+")] : await bothOf(pb, r.a, r.b, a, b);
+    files.push({ ...of, text: true, lines });
+  }
+  return { files, left };
+}
+/** The names of projects that stand in `parts` and that the public playbook does not have yet (they tell nothing new). */
+async function privateNames(pb: string, base: string, names: string[], parts: Part[]): Promise<string[]> {
+  const all = parts.map((p) => p.t).join("\n"), low = all.toLowerCase(), hit = names.filter((n) => low.includes(n.toLowerCase()) && wholeWord(n).test(all)); if (!hit.length) return [];
+  const g1 = await own(pb, ["grep", "-I", "-i", "-h", "-F", "--no-color", ...hit.flatMap((n) => ["-e", n]), base]); if (g1.code > 1) throw new Error("git could not search the public playbook");
+  const there = `${g1.out}\n${(await must(pb, ["ls-tree", "-r", "-z", "--name-only", base])).out.split("\0").join("\n")}`;
+  return hit.filter((n) => !wholeWord(n).test(there));
+}
+/** What may be private in `parts` (outgoing.ts). */
+const searchIn = async (pb: string, base: string | null, known: Known, parts: Part[]) => search(parts, { ...known, names: base ? await privateNames(pb, base, known.names, parts) : known.names }, pb);
+const wordParts = (title: string, body: string): Part[] => [{ in: "title", line: 1, t: title }, ...body.split("\n").map((t, i): Part => ({ in: "text", line: i + 1, t }))];
+
+// ---- where it goes ----
 /** Only a GitHub pull request page is ever shown as a link (a stand-in's in a test run). */
 const isPrUrl = (u: unknown): u is string => typeof u === "string" && (/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/pull\/\d+$/.test(u) || (!!testSwitch("APAD_TEST_GITHUB_API") && /^http:\/\/127\.0\.0\.1:\d+\/[^\s]+\/pull\/\d+$/.test(u)));
 const sentFile = (state: string) => join(state, "playbook-suggestion.json");
-/** The suggestion sent from here, while GitHub still has it open (a merged or closed one is forgotten). */
-async function stillOpen(state: string, up: Upstream, a: Auth | null): Promise<string | null> {
-  const s = loadSent(state); if (!s) return null;
-  const n = /\/pull\/(\d+)$/.exec(s.url)?.[1]; if (!n || !a) return s.url;
-  const r = await api("GET", `/repos/${up.owner}/${up.repo}/pulls/${n}`, a);
-  if (r.ok && r.status === 200 && r.json?.state && r.json.state !== "open") { forgetSent(state); return null; }
-  return s.url; // not known (offline, an error): still shown
+/** The suggestion that is open on GitHub from this account, whichever computer sent it; while GitHub does not say, the one sent from here. */
+async function openOne(state: string, up: Upstream, a: Auth | null, login: string | null): Promise<{ url: string; at: number | null; number: number } | null> {
+  const s = loadSent(state), here = s && { url: s.url, at: s.at, number: Number(/\/pull\/(\d+)$/.exec(s.url)?.[1]) || 0 }; if (!a || !login) return here;
+  const r = await api("GET", `/repos/${up.owner}/${up.repo}/pulls?state=open&head=${encodeURIComponent(`${login}:${SUGGEST_BRANCH}`)}`, a);
+  if (!(r.ok && r.status === 200 && Array.isArray(r.json))) return here;
+  const p = r.json.find((x: any) => isPrUrl(x?.html_url)); if (!p) { forgetSent(state); return null; }
+  return { url: p.html_url, at: here?.url === p.html_url ? here!.at : Date.parse(p.created_at) || null, number: Number(p.number) };
 }
 export function forgetSent(state: string) { try { rmSync(sentFile(state), { force: true }); } catch {} }
 export function loadSent(state: string): { url: string; at: number } | null { try { const j = JSON.parse(readFileSync(sentFile(state), "utf8")); return typeof j?.url === "string" ? j : null; } catch { return null; } }
 function saveSent(state: string, v: { url: string; at: number }) { mkdirSync(state, { recursive: true }); writeAtomic(sentFile(state), JSON.stringify(v)); }
 
-/** Fork (once), push the local commits to the fork's suggestion branch, open the pull request or update the open one. */
-export async function send(pb: string, a: Auth | null, state: string, text: { title: string; body: string; head?: string }): Promise<{ ok: true; url: string; updated: boolean } | { ok: false; why: string; /** the Playbook sync saves them with the user */ sync?: true }> {
-  if (!a) return { ok: false, why: "Sending a suggestion needs a GitHub sign-in: enter a GitHub token in APAD menu → Sign-in & secrets." };
-  const up = await upstreamOf(pb); if (!up) return { ok: false, why: "The playbook's own version is not on GitHub, so there is nowhere to send a suggestion." };
-  const title = String(text.title ?? "").trim().slice(0, 200), body = String(text.body ?? "").trim().slice(0, 20000);
-  if (!title) return { ok: false, why: "Give the suggestion a title." };
-  if ((await g(pb, ["status", "--porcelain"])).out.trim()) return { ok: false, why: "The playbook has unsaved changes. They have to be saved first, then they can be sent.", sync: true };
-  if (!Number((await g(pb, ["rev-list", "--count", "@{u}..HEAD"])).out.trim())) return { ok: false, why: "There are no changes saved here but not shared yet to suggest." };
-  const head = (await g(pb, ["rev-parse", "HEAD"])).out.trim();
-  if (text.head !== undefined && text.head !== head) return { ok: false, why: "The playbook's changes changed since this list was shown. Close and open the dialog again to see what would go." }; // only what the user saw
-  const me = await whoami(a); if (!me.ok) return { ok: false, why: me.why };
+export interface Copy { name: string; url: string; there: boolean }
+const copyFile = (state: string) => join(state, "playbook-copy.json"), page = (owner: string, repo: string) => `https://github.com/${owner}/${repo}`;
+const same = (a: unknown, b: string) => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
+/** The account's public copy (fork) of the playbook, or the name it will get: the playbook's own, or the next free one
+ *  where the account has another repository of that name. A name GitHub gave otherwise is remembered. */
+async function copyOf(state: string, up: Upstream, a: Auth, login: string): Promise<{ ok: true; copy: Copy } | { ok: false; why: string }> {
+  const of = `${up.owner}/${up.repo}`; let was = ""; try { const j = JSON.parse(readFileSync(copyFile(state), "utf8")); if (same(j?.of, of) && same(j?.owner, login) && REPO.test(j.name)) was = j.name; } catch {}
+  for (const name of [...(was ? [was] : []), up.repo, `${up.repo}-1`, `${up.repo}-2`]) {
+    const r = await api("GET", `/repos/${login}/${name}`, a), copy = { name, url: page(login, name) };
+    if (!r.ok || ![200, 301, 404].includes(r.status)) return { ok: false, why: reason(r, "the question about your copy of the playbook") };
+    if (r.status === 200 && r.json?.fork === true && (same(r.json.parent?.full_name, of) || same(r.json.source?.full_name, of))) return { ok: true, copy: { ...copy, there: true } };
+    if (r.status !== 200) return { ok: true, copy: { ...copy, there: false } };
+  }
+  return { ok: false, why: `Your GitHub account has other repositories named ${up.repo}, so GitHub has no name for your copy of the playbook.` };
+}
+const REPO = /^[A-Za-z0-9._-]{1,100}$/;
+
+// ---- the preview and the sending ----
+/** Why nothing can be sent now. `sync`: the Playbook sync puts it right with the user. */
+export interface Stop { code: "no-github" | "no-base" | "unsaved" | "none" | "too-much" | "no-sign-in" | "no-answer"; why: string; sync?: true }
+export interface Preview {
+  /** names all that is shown: `send` gets it back and sends nothing when it is no longer true */ seen: string;
+  /** the content alone */ base: string | null; tree: string | null;
+  files: File[]; /** files too large to be shown whole: nothing is sent */ left: string[]; /** files that are no text, so not searched */ unsearched: string[]; finds: Find[];
+  who: { name: string; address: string; zone: string } | null; to: { name: string; url: string } | null; copy: Copy | null;
+  open: string | null; /** when that one was sent */ openAt: number | null;
+  /** to fill in a title and a text; not sent */ commits: { hash: string; subject: string }[];
+  dirty: number; signedIn: boolean; right: Right; why: string; stop: Stop | null;
+}
+const ZONE = "+0000";
+interface Looked { shown: Preview; up: Upstream | null; login: string; number: number }
+async function look(pb: string, a: Auth | null, state: string, known: Known): Promise<Looked> {
+  const up = await upstreamOf(pb), sides = up ? await sidesOf(pb) : null, dirty = (await g(pb, ["status", "--porcelain"])).out.split("\n").filter(Boolean).length;
+  const commits = sides ? (await must(pb, ["log", "--no-color", "--no-show-signature", "--format=%h%x09%s", `${sides.base}..${sides.head}`])).out.split("\n").filter(Boolean).map((l) => { const i = l.indexOf("\t"); return { hash: l.slice(0, i), subject: l.slice(i + 1) }; }) : [];
+  const { files, left } = sides ? await filesOf(pb, sides) : { files: [], left: [] };
+  // searched: what is new here. A line taken out, a line that stays and the name of a file that was there are public already
+  const lines = new Map<Part, Line>(), parts: Part[] = [];
+  for (const f of files) {
+    if (f.kind === "new" || f.kind === "renamed") parts.push({ in: "file", path: f.path, line: 0, t: f.path });
+    if (f.text) for (const l of f.lines) if (l.sign === "+") { const p: Part = { in: "file", path: f.path, line: l.n, t: l.t }; parts.push(p); lines.set(p, l); }
+  }
+  const { finds, shown: hidden } = await searchIn(pb, sides?.base ?? null, known, parts); for (const [p, t] of hidden) { const l = lines.get(p); if (l) l.t = t; }
+  let who: Preview["who"] = null, copy: Copy | null = null, login = "", silent = "";
+  if (a && up) {
+    const me = await whoami(a);
+    if (!me.ok) silent = me.why; else if (!me.id) silent = "GitHub did not say the number of your account, which its address for you is made of.";
+    else { login = me.login; who = { name: login, address: `${me.id}+${login}@users.noreply.github.com`, zone: ZONE }; const c = await copyOf(state, up, a, login); if (c.ok) copy = c.copy; else silent = c.why; }
+  }
+  const open = up ? await openOne(state, up, a, login || null) : null, pr = await pushRight(pb, a, up), to = up && { name: `${up.owner}/${up.repo}`, url: page(up.owner, up.repo) };
+  const stop: Stop | null = !up ? { code: "no-github", why: "The playbook's own version is not on GitHub, so there is nowhere to send a suggestion." }
+    : !sides ? { code: "no-base", why: "The playbook here and the one on GitHub have nothing in common yet. Get the newer playbook first.", sync: true }
+    : dirty ? { code: "unsaved", why: "The playbook has unsaved changes. They have to be saved first, then they can be sent.", sync: true }
+    : !files.length ? { code: "none", why: "There are no changes saved here but not shared yet to suggest." }
+    : left.length ? { code: "too-much", why: `This is too large to be shown whole, so it is not sent: ${left.slice(0, 5).join(", ")}${left.length > 5 ? ` and ${left.length - 5} more` : ""}.` }
+    : !a ? { code: "no-sign-in", why: "Sending a suggestion needs a GitHub sign-in: enter a GitHub token in APAD menu → Sign-in & secrets." }
+    : silent ? { code: "no-answer", why: silent } : null;
+  const seen = createHash("sha256").update(JSON.stringify([sides?.base, sides?.tree, who, to, copy?.url, open?.url])).digest("hex");
+  return { up, login, number: open?.number ?? 0, shown: { seen, base: sides?.base ?? null, tree: sides?.tree ?? null, files, left, unsearched: files.filter((f) => !f.text && f.kind !== "removed").map((f) => f.path), finds, who, to, copy,
+    open: open?.url ?? null, openAt: open?.at ?? null, commits, dirty, signedIn: !!a, right: pr.right, why: pr.why, stop } };
+}
+/** All that a suggestion would send but its title and text, and what of it may be private. Changes nothing. */
+export const preview = async (pb: string, a: Auth | null, state: string, known: Known): Promise<Preview> => (await look(pb, a, state, known)).shown;
+
+/** What GitHub or git would not take as it is written: said, never changed. */
+function textProblem(title: string, body: string): string | null {
+  if (title.trim().length > 200) return `The title is too long: ${title.trim().length} of at most 200 characters.`;
+  if (/[\r\n]/.test(title.trim())) return "The title has to be one line.";
+  if (body.length > 20000) return `The text is too long: ${body.length} of at most 20000 characters.`;
+  return /\0/.test(title + body) ? "The title or the text holds a character that GitHub does not take." : null;
+}
+/** The finds in the title and the text alone, while they are typed. */
+export async function checkText(pb: string, title: string, body: string, known: Known): Promise<{ finds: Find[]; why: string | null }> {
+  const why = textProblem(title, body); if (why) return { finds: [], why };
+  const m = await own(pb, ["merge-base", "@{u}", "HEAD"]);
+  return { finds: (await searchIn(pb, m.code === 0 ? m.out.trim() : null, known, wordParts(title, body))).finds, why: null };
+}
+
+/** The one commit that goes: the end state on top of what GitHub has, under the account's name and GitHub's address for
+ *  it, in world time. It is only an object here: no branch moves. Returns its name. */
+export async function build(pb: string, s: { base: string; tree: string }, who: { name: string; address: string }, message: string): Promise<string> {
+  const date = `${Math.floor(Date.now() / 1000)} ${ZONE}`;
+  return (await must(pb, ["commit-tree", "--no-gpg-sign", s.tree, "-p", s.base, "-F", "-"], { input: message, env: { GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.address, GIT_AUTHOR_DATE: date, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.address, GIT_COMMITTER_DATE: date } })).out.trim();
+}
+
+export interface Text { title: string; body: string; /** of the preview the user looked at */ seen?: string; /** the user was asked about the finds and wants them sent */ asked?: boolean }
+export type Sent = { ok: true; url: string; updated: boolean; /** the open suggestion that this one took the place of; it stays readable in its history on GitHub */ replaces: { url: string; at: number | null } | null }
+  | { ok: false; why: string; /** `key`: refused, `ask`: send again with `asked` · `part`: the files are on GitHub already, the rest failed */ code: Stop["code"] | "text" | "changed" | "key" | "ask" | "not-sent" | "part"; sync?: true; finds?: Find[] };
+/** Make the commit, the fork (once), push that commit alone to the fork's suggestion branch, open the pull request or
+ *  update the open one. Only what the user saw (`seen`), and what is found in it only when the user was asked. */
+export async function send(pb: string, a: Auth | null, state: string, text: Text, known: Known): Promise<Sent> {
+  const title = text.title.trim(), body = text.body.trimEnd(), bad = !title ? "Give the suggestion a title." : textProblem(text.title, text.body); if (bad) return { ok: false, code: "text", why: bad };
+  const { shown: s, up, login, number } = await look(pb, a, state, known); if (s.stop) return { ok: false, ...s.stop };
+  if (!a || !up || !s.who || !s.copy || !s.base || !s.tree) return { ok: false, code: "not-sent", why: "APAD could not find out what would be sent. Nothing was sent." };
+  if (text.seen !== s.seen) return { ok: false, code: "changed", why: "What would be sent changed since it was shown. Look at it again, then press Send." };
+  const finds = [...(await searchIn(pb, s.base, known, wordParts(text.title, text.body))).finds, ...s.finds].sort((x, y) => Number(y.what === "key") - Number(x.what === "key"));
+  if (finds.some((f) => f.what === "key")) return { ok: false, code: "key", why: "There is a key in it. Whoever reads a key can use it, so APAD never sends one. Nothing was sent.", finds };
+  if (finds.length && text.asked !== true) return { ok: false, code: "ask", why: "Some of it may be private. Nothing was sent.", finds };
+  const commit = await build(pb, { base: s.base, tree: s.tree }, s.who, `${title}\n${body ? `\n${body}\n` : ""}`);
   // the fork: GitHub answers 202 and makes it in the background; an existing fork is returned as it is
-  const f = await api("POST", `/repos/${up.owner}/${up.repo}/forks`, a, { default_branch_only: true });
-  if (!(f.ok && (f.status === 202 || f.status === 200))) return { ok: false, why: reason(f, `a copy (fork) of ${up.owner}/${up.repo} for your account`) };
-  const fork = { owner: String(f.json?.owner?.login ?? me.login), repo: String(f.json?.name ?? up.repo) };
-  if (!/^[A-Za-z0-9-]{1,39}$/.test(fork.owner) || !/^[A-Za-z0-9._-]{1,100}$/.test(fork.repo)) return { ok: false, why: "GitHub answered with an unexpected copy name." };
-  for (let i = 0; i < 30; i++) { const r = await api("GET", `/repos/${fork.owner}/${fork.repo}`, a); if (r.ok && r.status === 200) break; await Bun.sleep(2000); }
+  const f = await api("POST", `/repos/${up.owner}/${up.repo}/forks`, a, { name: s.copy.name, default_branch_only: true });
+  if (!(f.ok && (f.status === 202 || f.status === 200))) return { ok: false, code: "not-sent", why: reason(f, `a copy (fork) of ${up.owner}/${up.repo} for your account`) };
+  const name = String(f.json?.name ?? ""); if (!same(f.json?.owner?.login, login) || !REPO.test(name)) return { ok: false, code: "not-sent", why: "GitHub answered with an unexpected copy name. Nothing was sent." };
+  if (!same(name, s.copy.name)) { // only where the user saw that it goes
+    mkdirSync(state, { recursive: true }); writeAtomic(copyFile(state), JSON.stringify({ of: `${up.owner}/${up.repo}`, owner: login, name }));
+    return { ok: false, code: "changed", why: `Your copy of the playbook on GitHub has another name than was shown: ${page(login, name)}. Nothing was sent. Look at it again, then press Send.` };
+  }
+  for (let i = 0; i < 30; i++) { const r = await api("GET", `/repos/${login}/${name}`, a); if (r.ok && r.status === 200) break; await Bun.sleep(2000); }
   const base = testSwitch("APAD_TEST_GITHUB_BASE");
-  const dest = base ? join(base, fork.owner, `${fork.repo}.git`) : `https://github.com/${fork.owner}/${fork.repo}.git`;
+  const dest = base ? join(base, login, `${name}.git`) : `https://github.com/${login}/${name}.git`;
   const proto = base ? ["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"] : ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always"];
-  const push = await g(pb, [...proto, "push", "--force", "--quiet", dest, `${head}:refs/heads/${SUGGEST_BRANCH}`], gitEnv(a.token), 120000);
+  const push = await own(pb, [...proto, "push", "--force", "--quiet", "--no-follow-tags", "--recurse-submodules=no", dest, `${commit}:refs/heads/${SUGGEST_BRANCH}`], { env: gitEnv(a.token), timeout: 120000 });
   if (push.code !== 0) {
     const said = redact((push.err || push.out).trim().split("\n").slice(-3).join(" "), [a.token, Buffer.from(`x-access-token:${a.token}`).toString("base64")]).slice(0, 300);
-    return { ok: false, why: `Your changes could not be sent to your copy on GitHub: ${said || "git gave no reason"}. Nothing was suggested.` };
+    return { ok: false, code: "not-sent", why: `Your changes could not be sent to your copy on GitHub: ${said || "git gave no reason"}. Nothing was suggested.` };
   }
-  const open = await api("GET", `/repos/${up.owner}/${up.repo}/pulls?state=open&head=${encodeURIComponent(`${fork.owner}:${SUGGEST_BRANCH}`)}`, a);
-  const have = open.ok && open.status === 200 && Array.isArray(open.json) ? open.json.find((p: any) => isPrUrl(p?.html_url)) : null;
-  if (have) { // the title and text the user gave replace the earlier ones
-    const ed = await api("PATCH", `/repos/${up.owner}/${up.repo}/pulls/${have.number}`, a, { title, body });
-    saveSent(state, { url: have.html_url, at: Date.now() });
-    return ed.ok && ed.status === 200 ? { ok: true, url: have.html_url, updated: true } : { ok: false, why: `Your changes are on your suggestion, but its title and text could not be changed: ${reason(ed, "changing the suggestion")}` };
+  if (s.open && number) { // the title and text the user gave replace the earlier ones
+    const ed = await api("PATCH", `/repos/${up.owner}/${up.repo}/pulls/${number}`, a, { title, body });
+    saveSent(state, { url: s.open, at: Date.now() });
+    return ed.ok && ed.status === 200 ? { ok: true, url: s.open, updated: true, replaces: { url: s.open, at: s.openAt } } : { ok: false, code: "part", why: `Your changes are on your suggestion, but its title and text could not be changed: ${reason(ed, "changing the suggestion")}` };
   }
-  const pr = await api("POST", `/repos/${up.owner}/${up.repo}/pulls`, a, { title, body, head: `${fork.owner}:${SUGGEST_BRANCH}`, base: up.branch, maintainer_can_modify: true });
-  if (!(pr.ok && pr.status === 201 && isPrUrl(pr.json?.html_url))) return { ok: false, why: `Your changes are on your copy on GitHub, but the suggestion could not be opened: ${reason(pr, "opening the suggestion (pull request)")}` };
+  const pr = await api("POST", `/repos/${up.owner}/${up.repo}/pulls`, a, { title, body, head: `${login}:${SUGGEST_BRANCH}`, base: up.branch, maintainer_can_modify: true });
+  if (!(pr.ok && pr.status === 201 && isPrUrl(pr.json?.html_url))) return { ok: false, code: "part", why: `Your changes are on your copy on GitHub, but the suggestion could not be opened: ${reason(pr, "opening the suggestion (pull request)")}` };
   saveSent(state, { url: pr.json.html_url, at: Date.now() });
-  return { ok: true, url: pr.json.html_url, updated: false };
+  return { ok: true, url: pr.json.html_url, updated: false, replaces: null };
 }
