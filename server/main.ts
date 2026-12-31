@@ -18,7 +18,8 @@ import { addNote } from "./penpotnote";
 import { hider, savedForms } from "./hide";
 import { changedTwice, NOT_HERE, stateFolder, Work, type Who } from "./work";
 import { LOGIN_RE, signIn } from "./github";
-import { cliAuth, forgetSignIn, guardCli, heard } from "./release";
+import { checkKept, cliAuth, forgetSignIn, guardCli, heard, installed } from "./release";
+import { UpdateFirst } from "./updatefirst";
 import { GitHubAccount } from "./ghaccount";
 import { living, machineSessions, projectOf, repoKey, sessionsAlive, type Foreign } from "./parallel";
 import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
@@ -1121,6 +1122,19 @@ let pbCache: any = { scanning: true };
 const instructions = new Instructions({ state: STATE, backups: join(dirname(PU_BACKUPS), "instructions"), look: () => globalPointers(cfg) });
 let pbScanning: Promise<void> | null = null;
 let pbUpdated: { to: string; at: number } | null = null;
+// D144: APAD's own update is looked for and offered before a playbook sync opens by itself
+let pbLooked = false; // the start's own scan has begun: before it, none is needed (and it is the one that fetches)
+type Kept = Awaited<ReturnType<typeof checkKept>>;
+const updateFirst = new UpdateFirst(() => { if (pbLooked) void (pbScanning ?? Promise.resolve()).then(() => scanPlaybook(false)); });
+let startCheck: Promise<Kept> | null = null;
+/** The latest release, as GitHub or the kept answer says it: the start and an opening page (`auto`) share one answer, a press asks afresh. */
+async function askRelease(auto: boolean): Promise<Kept> {
+  if (auto && startCheck) return startCheck;
+  const c = await checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, auto ? Date.parse(SERVER_STARTED) : Infinity);
+  updateFirst.heard(c); return c;
+}
+/** tests: APAD_NO_FETCH never reaches the real GitHub, only a stand-in named by APAD_TEST_GITHUB_API */
+const mayAskRelease = () => !process.env.APAD_NO_FETCH || !!testSwitch("APAD_TEST_GITHUB_API");
 function scanPlaybook(fetch: boolean): Promise<void> {
   if (pbScanning) return pbScanning;
   pbScanning = (async () => {
@@ -1157,7 +1171,7 @@ function scanPlaybook(fetch: boolean): Promise<void> {
       pbFlow.step("tell"); broadcast({ type: "playbook", playbook: pbCache }); pbFlow.end();
       const sync = loadSync(STATE);
       const live = [...sessions.sessions.values()].some((x) => x.meta.mode === "sync" && x.running);
-      if (!live && state.present && autoDue(cfg.playbookSync, cfg.playbookSyncMinHours, changed.length, sync.lastAuto, Date.now())) {
+      if (!live && state.present && !updateFirst.waits && autoDue(cfg.playbookSync, cfg.playbookSyncMinHours, changed.length, sync.lastAuto, Date.now())) {
         const s2 = loadSync(STATE); s2.lastAuto = Date.now(); saveSync(STATE, s2);
         console.log(`playbook sync: auto-opening the sync session (${changed.length} project(s) changed)`);
         await openSync();
@@ -1168,7 +1182,9 @@ function scanPlaybook(fetch: boolean): Promise<void> {
   return pbScanning;
 }
 setInterval(/* flow: playbook-scan */ () => { if (applyDone(STATE).length) void scanPlaybook(false); }, 2000).unref?.();
-setTimeout(() => void scanPlaybook(!process.env.APAD_NO_FETCH), 300); // quiet fetch (6 s timeout) once at start
+if (cfg.playbookSync === "auto" && !SAFE && mayAskRelease() && !existsSync(join(APAD_DIR, ".git")) && installed().repo)
+  updateFirst.start(() => (startCheck = askRelease(true).finally(() => { startCheck = null; })));
+setTimeout(() => { pbLooked = true; void scanPlaybook(!process.env.APAD_NO_FETCH); }, 300); // quiet fetch (6 s timeout) once at start
 void ensureLeakHooks(pbDir()).catch(() => null); // D60: lessons committed in the playbook pass APAD's leak guard
 let lastPbFetch = Date.now(), pbAsked = 0;
 // QC-02/03: state, "N new" and the auto trigger stay current: a scan every minute, every half minute while a page asks
@@ -1672,13 +1688,12 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (url.searchParams.get("auto") === "1" && existsSync(join(APAD_DIR, ".git"))) return json({ checkout: true, skipped: true }); // a checkout is checked on demand only
     if (!existsSync(join(APAD_DIR, ".git"))) { // D68: an install asks GitHub for its latest release (the portal opening: afresh after each start, then kept an hour, D118; tests: only a stand-in)
       const R = await import("./release");
-      // tests: APAD_NO_FETCH never reaches the real GitHub — not even a click or the page opening (only a stand-in set by APAD_TEST_GITHUB_API)
-      if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_API")) return json({ checkout: false, skipped: true, ok: false, core: updateStatus(), text: "Checking for updates is switched off (test run)." });
+      if (!mayAskRelease()) return json({ checkout: false, skipped: true, ok: false, core: updateStatus(), text: "Checking for updates is switched off (test run)." });
       if (!R.installed().repo) return json({ checkout: false, ok: false, core: updateStatus(), release: { state: "error" }, text: R.NO_REPO }); // QK-09: the same plain way as the download
-      const c = url.searchParams.get("auto") === "1" ? await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Date.parse(SERVER_STARTED)) : await R.checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, Infinity); // a press always asks afresh; its answer is the kept one from then on
+      const c = await askRelease(url.searchParams.get("auto") === "1"); // a press always asks afresh; its answer is the kept one from then on
       // D123 h: the newest release's machine lines (fixed and suppressed report signatures) reach the reports, no request of their own
       const fixesReported = c.state !== "error" && reporter.learnRelease(c) && c.state === "available";
-      return json({ checkout: false, ok: c.state !== "error", at: c.at ?? Date.now(), lastAt: c.lastAt, offline: c.text === R.OFFLINE, core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, news: c.md ? news.shownOf(c.md) : null, date: c.published ?? "", size: c.size ?? 0, tag: c.tag, pre: c.pre, ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
+      return json({ checkout: false, ok: c.state !== "error", at: c.at ?? Date.now(), lastAt: c.lastAt, offline: c.text === R.OFFLINE, core: updateStatus(), release: { state: c.state, version: c.version, notes: c.notes, news: c.md ? news.shownOf(c.md) : null, date: c.published ?? "", size: c.size ?? 0, tag: c.tag, pre: c.pre, ...(c.state === "available" && updateFirst.isOff(c.version) ? { later: true } : {}), ...(fixesReported ? { fixesReported: true } : {}) }, text: fixesReported ? `${c.text} It fixes a problem APAD reported.` : c.text });
     }
     const r = await runCapture([process.execPath, join(APAD_DIR, "tools", "update.ts"), "--check"], limit(30000));
     const states = [...r.out.matchAll(/^STATE: (\S+)/gm)].map((m) => m[1]);
@@ -1738,6 +1753,11 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json({ ok: true });
   }
   if (p === "/api/update/seen" && req.method === "POST") { updateCore.markSeen(); broadcast({ type: "config", info: configInfo() }); return json({ ok: true }); }
+  if (p === "/api/update/later" && req.method === "POST") { // D144: the offered version is put off until APAD's next start; what waited for the answer goes on
+    const v = (await body(req))?.version;
+    if (typeof v !== "string" || !v.trim() || v.length > 100) return json({ error: "Say which version to put off." }, 400);
+    updateFirst.later(v); return json({ ok: true });
+  }
   if (p === "/api/apad-session" && req.method === "POST") { // QE-04: "open a session in the APAD folder to sort it out"
     // D60: a session in the APAD folder itself only in a development checkout — in a daily APAD there is nothing to sort out by hand
     if (kind(APAD_DIR) !== "dev") return json({ error: "A session in the APAD folder itself is only offered in a development folder. Use the APAD menu (Check APAD, Update) instead." }, 409);
