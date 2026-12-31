@@ -7,6 +7,7 @@ A problem report you open while the list is still loading now stays as it is.
 ### Fixed
 - **Problem reports:** a report you open while the list is still loading stays as it is, and the keyboard keeps its place in the list.
 - **An empty page:** when the network changes while APAD's page is loading, the page now loads itself again instead of staying empty.
+- **Updates on Windows:** when an update brings a new version of the program APAD runs on, it is now put in place also while a virus scanner, for example, holds the file for a moment. Before, APAD could stay on the old one until a later start.
 
 ### After updating
 Nothing to do.

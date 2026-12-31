@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { APAD_DIR } from "./layout";
-import { BUN_NAME, bunAsset, killChild, runQuiet, samePath, tryLock, WIN } from "./os";
+import { BUN_NAME, bunAsset, killChild, renameRetry, runQuiet, samePath, tryLock, WIN } from "./os";
 import { awaitStart, startGuard } from "./startwait";
 import { limit, testSwitch } from "./testswitch";
 import { flow, program, waiting, type Flow } from "./recorder";
@@ -58,6 +58,12 @@ export const ready = (dir = APAD_DIR) => { const s = runtimeState(dir); return s
  *  way out, so runtime/ never keeps a `<name>.new-<pid>` (the next start's sweep is the fallback after a kill). */
 const pending = new Set<string>();
 process.on("exit", () => { for (const t of pending) try { rmSync(t, { force: true }); } catch {} });
+/** On Windows another program (a virus scanner reading the new file) may hold a runtime file for a moment: a move is tried again this long, as for an update's files. */
+const HELD_MS = 10_000;
+/** Such a move for a server at work: its sessions go on between the tries. */
+async function moveAside(src: string, dst: string) {
+  for (const t = Date.now(); ;) { try { renameRetry(src, dst, 0); return; } catch (e) { if (!WIN || Date.now() - t >= HELD_MS || !["EPERM", "EBUSY", "EACCES"].includes((e as any)?.code)) throw e; } await Bun.sleep(100); }
+}
 /** Put `src` into runtime/<name> without ever leaving a half file there; a file in use (Windows) is moved aside first. */
 async function place(dir: string, src: string | Uint8Array, name: string, part: Part = "") {
   const r = runtimeDir(dir, part), dst = join(r, name), tmp = join(r, `${name}.new-${process.pid}`);
@@ -66,15 +72,16 @@ async function place(dir: string, src: string | Uint8Array, name: string, part: 
   try {
     await Bun.write(tmp, typeof src === "string" ? Bun.file(src) : src);
     if (name === "bun") { try { chmodSync(tmp, 0o755); } catch {} }
-    try { renameSync(tmp, dst); }
-    catch { const old = join(r, `${name}.old-${Date.now()}`); renameSync(dst, old); renameSync(tmp, dst); try { rmSync(old, { force: true }); } catch {} }
+    if (!existsSync(dst)) await moveAside(tmp, dst);
+    else try { renameSync(tmp, dst); }
+    catch { const old = join(r, `${name}.old-${Date.now()}`); await moveAside(dst, old); await moveAside(tmp, dst); try { rmSync(old, { force: true }); } catch {} }
   } finally { pending.delete(tmp); if (existsSync(tmp)) try { rmSync(tmp, { force: true }); } catch {} }
 }
 /** Remove a runtime file; one that a running program holds (Windows) is moved aside and swept later. */
-function drop(p: string) {
+function drop(p: string, ms = 0) {
   if (!existsSync(p)) return;
   try { rmSync(p, { force: true }); } catch {}
-  if (existsSync(p)) { try { renameSync(p, `${p}.old-${Date.now()}`); } catch {} }
+  if (existsSync(p)) { try { renameRetry(p, `${p}.old-${Date.now()}`, ms); } catch {} }
 }
 /** Leftovers of an interrupted placement (and files a running program held). */
 function sweep(dir: string) {
@@ -84,16 +91,17 @@ function sweep(dir: string) {
   }
 }
 /** D79: runtime/next/<name> becomes runtime/<name>; the one it replaces is kept as runtime/previous/<name> (one step back). */
-function promote(dir: string, name: string) {
+function promote(dir: string, name: string, ms = 0) { // ms: how long a held file is waited for; it blocks, so only a start gives it
   const cur = join(runtimeDir(dir), name), nxt = join(runtimeDir(dir, "next"), name), prev = join(runtimeDir(dir, "previous"), name);
   const to = versions(dir, "next")[name] ?? "", had = existsSync(cur);
-  if (had) { mkdirSync(runtimeDir(dir, "previous"), { recursive: true }); drop(prev); renameSync(cur, prev); record(dir, name, versions(dir)[name] ?? "", "previous"); }
-  try { renameSync(nxt, cur); }
-  catch (e) { if (had) { renameSync(prev, cur); record(dir, name, null, "previous"); } throw e; } // never a folder without its runtime
+  if (had) { mkdirSync(runtimeDir(dir, "previous"), { recursive: true }); drop(prev, ms); renameRetry(cur, prev, ms); record(dir, name, versions(dir)[name] ?? "", "previous"); }
+  try { renameRetry(nxt, cur, ms); }
+  catch (e) { if (had) { renameRetry(prev, cur, ms); record(dir, name, null, "previous"); } throw e; } // never a folder without its runtime
   if (name === "bun") { try { chmodSync(cur, 0o755); } catch {} }
   record(dir, name, to); record(dir, name, null, "next");
 }
-const clearNext = (dir: string) => { try { rmSync(runtimeDir(dir, "next"), { recursive: true, force: true }); } catch {} };
+const forgetWhy = (dir: string) => { if (versions(dir)["not-switched-why"]) record(dir, "not-switched-why", null); }; // it is about the file that waited
+const clearNext = (dir: string) => { forgetWhy(dir); try { rmSync(runtimeDir(dir, "next"), { recursive: true, force: true }); } catch {} };
 
 /** The official Bun release for `os` into runtime/ (checksum verified). `version` = that release (default: the Bun
  *  APAD runs on, so both systems run the same version); null = done, else a plain reason. */
@@ -234,7 +242,7 @@ async function selfCheckMain(): Promise<number> {
 /** D79: `want` for this system into runtime/next/, self-checked. A failed check is remembered (that version is not tried again). */
 async function stage(dir: string, want: string, keepFlow: Flow): Promise<{ kind: "download" | "check"; why: string } | null> {
   const name = BUN_NAME, prev = join(runtimeDir(dir, "previous"), name);
-  drop(join(runtimeDir(dir, "next"), name)); record(dir, name, null, "next"); record(dir, "checked", null, "next");
+  forgetWhy(dir); drop(join(runtimeDir(dir, "next"), name)); record(dir, name, null, "next"); record(dir, "checked", null, "next");
   if (isFile(prev) && versions(dir, "previous")[name] === want) { await place(dir, prev, name, "next"); record(dir, name, want, "next"); } // the version it had before: no download
   else { keepFlow.step("download"); const e = await fetchBun(THIS, true, want, dir, "next"); if (e) return { kind: "download", why: e }; }
   keepFlow.step("check"); const c = await selfCheck(join(runtimeDir(dir, "next"), name), dir);
@@ -248,9 +256,12 @@ export function applyStaged(dir = APAD_DIR): { from: string; to: string } | null
     if (!isFile(join(runtimeDir(dir, "next"), BUN_NAME)) || n.checked !== BUN_NAME || !to) return null;
     if (versions(dir).rejected === to) { clearNext(dir); return null; }
     const from = versions(dir)[BUN_NAME] ?? "";
-    promote(dir, BUN_NAME); clearNext(dir); record(dir, "switched", new Date().toISOString());
+    promote(dir, BUN_NAME, HELD_MS); clearNext(dir); record(dir, "switched", new Date().toISOString());
     return { from, to };
-  } catch { return null; }
+  } catch (e) { // the new one waits for the next start; why is noted beside the versions: a double-click start has no output anyone sees
+    try { record(dir, "not-switched-why", `${new Date().toISOString()} ${(e as any)?.code ?? (e as Error).message}`); } catch {}
+    return null;
+  }
 }
 /** D79: `version` does not run APAD on this computer: not tried again (a later APAD version names another one). */
 export function reject(dir: string, version: string, why: string) { record(dir, "rejected", version); record(dir, "rejected-why", why); }
@@ -264,7 +275,7 @@ export function rollback(dir = APAD_DIR, why = "APAD did not start on it", refus
     for (const name of [BUN_NAME, fileOf(OTHER)]) {
       const p = join(runtimeDir(dir, "previous"), name);
       if (!isFile(p) || (name !== BUN_NAME && (pv[name] !== back || versions(dir)[name] !== bad))) continue;
-      drop(join(runtimeDir(dir), name)); renameSync(p, join(runtimeDir(dir), name)); if (name === "bun") { try { chmodSync(join(runtimeDir(dir), name), 0o755); } catch {} }
+      drop(join(runtimeDir(dir), name), HELD_MS); renameRetry(p, join(runtimeDir(dir), name), HELD_MS); if (name === "bun") { try { chmodSync(join(runtimeDir(dir), name), 0o755); } catch {} }
       record(dir, name, pv[name] ?? ""); record(dir, name, null, "previous");
     }
     if (bad && refuse) reject(dir, bad, why);
@@ -353,7 +364,7 @@ if (import.meta.main) { // bun server/runtimes.ts status | keep | remove-claude 
   const c = process.argv[2] ?? "status";
   if (c === "selfcheck") process.exit(await selfCheckMain());
   if (c === "keep") { const r = await keep(); const rp = report(); console.log(r.this || r.other ? `apad: FAIL — ${r.this ?? r.other}` : `apad: ready for Linux and Windows (Linux ${rp.linux}, Windows ${rp.windows}${r.changed.length ? `; added for ${r.changed.join(" and ")}` : ""}${r.staged ? `; Bun ${r.staged} is checked and used from the next start` : ""}${rp.rejected ? `; Bun ${rp.rejected} did not pass the check here: ${rp.rejectedWhy}` : ""}${r.waiting ? `; a newer runtime is not fetched yet: ${r.waiting}` : ""})`); process.exit(r.this || r.other ? 1 : 0); }
-  if (c === "apply") { const a = applyStaged(); console.log(a ? `apad: runtime switched from Bun ${a.from || "?"} to ${a.to}` : "apad: nothing is waiting to be switched to"); process.exit(0); }
+  if (c === "apply") { const a = applyStaged(); console.log(a ? `apad: runtime switched from Bun ${a.from || "?"} to ${a.to}` : versions(APAD_DIR)["not-switched-why"] ? `apad: the switch did not work (${versions(APAD_DIR)["not-switched-why"]}); the new Bun waits for the next start` : "apad: nothing is waiting to be switched to"); process.exit(0); }
   if (c === "rollback") { const b = rollback(APAD_DIR, "taken back by hand"); console.log(b ? `apad: back on Bun ${b}` : "apad: no previous runtime is kept"); process.exit(b ? 0 : 1); }
   if (c === "remove-claude") { const e = removeOldClaude(); console.log(e ? `apad: FAIL — the old Claude Code copy: ${e}` : "apad: the old Claude Code copy is removed from this folder"); process.exit(e ? 1 : 0); }
   console.log(JSON.stringify({ ...runtimeState(), report: report() })); process.exit(0);

@@ -3087,14 +3087,22 @@ console.log(JSON.stringify(r));`;
       const stagedOk = b1.code === 0 && hb1 === 2 && head(join(rt, "next", mine)) === "staged!!" && vn[mine] === "9.9.8" && vn.checked === mine && fs.statSync(join(rt, mine)).size === size0 && vb[mine] === Bun.version
         && head(join(rt, other)) === "staged!!" && vb[other] === "9.9.8" && head(join(rt, "previous", other)) === "hybrid-t" && vp[other] === Bun.version;
       const b2 = await keepA(m2.url, { APAD_TEST_SELFCHECK: "pass" }), hb2 = m2.stats.hits;
+      // Windows: another program holds the checked file (no sharing) at the moment of the switch, and lets go once the switch is under way
+      const hold = async (file: string, until: string) => { if (!WINS) return { held: true, end: async () => {} };
+        const h = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$f = [System.IO.File]::Open($env:F, 'Open', 'Read', 'None'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); ${until}; $f.Close()`], { stdout: "pipe", stderr: "pipe", env: { ...process.env, F: file, P: join(rt, "previous", mine) } });
+        spawnedPids.add(h.pid); const g = await Promise.race([h.stdout.getReader().read(), Bun.sleep(HANG_MS).then(() => null)]);
+        return { held: !!g?.value && /held/.test(new TextDecoder().decode(g.value)), end: async () => { h.kill(); await h.exited; } }; };
+      const hA = await hold(join(rt, "next", mine), "while (-not (Test-Path -LiteralPath $env:P)) { Start-Sleep -Milliseconds 20 }; Start-Sleep -Milliseconds 300");
       const ap = R("apply"), va = ver(), vpa = ver("previous");
-      const appliedOk = ap.code === 0 && head(join(rt, mine)) === "staged!!" && va[mine] === "9.9.8" && fs.statSync(join(rt, "previous", mine)).size === size0 && vpa[mine] === Bun.version && !existsSync(join(rt, "next", mine));
-      const rb = R("rollback"), vr = ver();
-      const backOk = rb.code === 0 && fs.statSync(join(rt, mine)).size === size0 && vr[mine] === Bun.version && head(join(rt, other)) === "hybrid-t" && vr[other] === Bun.version && vr.rejected === "9.9.8" && !existsSync(join(rt, "previous", mine)) && !existsSync(join(rt, "previous", other));
+      await hA.end();
+      const appliedOk = hA.held && ap.code === 0 && head(join(rt, mine)) === "staged!!" && va[mine] === "9.9.8" && fs.statSync(join(rt, "previous", mine)).size === size0 && vpa[mine] === Bun.version && !existsSync(join(rt, "next", mine));
+      const hB = await hold(join(rt, mine), "Start-Sleep -Milliseconds 2000"); // the file to be replaced is the held one
+      const rb = R("rollback"), vr = ver(); await hB.end();
+      const backOk = hB.held && rb.code === 0 && fs.statSync(join(rt, mine)).size === size0 && vr[mine] === Bun.version && head(join(rt, other)) === "hybrid-t" && vr[other] === Bun.version && vr.rejected === "9.9.8" && !existsSync(join(rt, "previous", mine)) && !existsSync(join(rt, "previous", other));
       const b3 = await keepA(m2.url, { APAD_TEST_SELFCHECK: "pass" }), hb3 = m2.stats.hits; m2.stop();
-      check("runtime upgrade (D79): a checked version waits in runtime/next (this system's file untouched, a second run downloads nothing); a start switches to it and keeps the one before; a rollback restores both systems and the version is not tried again",
+      check("runtime upgrade (D79): a checked version waits in runtime/next (this system's file untouched, a second run downloads nothing); a start switches to it (Windows: also when another program holds the file for a moment) and keeps the one before; a rollback restores both systems and the version is not tried again",
         stagedOk && b2.code === 0 && hb2 === hb1 && appliedOk && backOk && b3.code === 0 && hb3 === hb1 && !fs.readdirSync(rt).some((n: string) => /\.(new|old)-/.test(n)),
-        JSON.stringify({ stagedOk, appliedOk, backOk, b1, ap, rb, hb1, hb2, hb3, vn, vb, vp, va, vr }));
+        JSON.stringify({ stagedOk, held: [hA.held, hB.held], appliedOk, backOk, b1, ap, rb, hb1, hb2, hb3, vn, vb, vp, va, vr }));
       writeFileSync(join(F, "server", "bun.version"), pin + "\n"); fs.rmSync(join(rt, "versions.json"), { force: true }); fs.rmSync(join(rt, other), { force: true });
       const m3 = M.bunMirror(M.fakeBin("hybrid-test")); await keepA(m3.url); m3.stop(); // back to a plain hybrid folder for the checks below
     }
