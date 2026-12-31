@@ -218,7 +218,7 @@ export async function offerPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     publish("0".repeat(64)); // the first download does not match its checksum
     const cfg = where(A).config, fake = join(S, "fake-claude.ts"); mkdirSync(dirname(cfg), { recursive: true });
     writeFileSync(fake, `${NO_AGENTS}const a = process.argv.slice(2);\nif (a.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (a[0] === "--help" || a[0] === "auth") { console.log(a[0] === "auth" ? '{"loggedIn":true,"authMethod":"claude.ai"}' : "Usage: claude [options]\\n  --settings\\n  --session-id\\n  -r, --resume\\n  -c, --continue\\n  --append-system-prompt-file\\n  --append-system-prompt\\n  --allowedTools\\n  --disallowedTools\\n  --setting-sources\\n  --strict-mcp-config\\n  --remote-control [name]\\nCommands:\\n  setup-token\\n  auth"); process.exit(0); }\nsetInterval(() => {}, 1000);\n`);
-    writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: ${join(S, "claudecfg")}\n## Playbook\n- playbook_sync: auto\n`);
+    writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n- config_dir: ${join(S, "claudecfg")}\n## Playbook\n- playbook_sync: auto\n- playbook_sync_min_hours: 0.000001\n`); // a second sync may open at once
     const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, TMPDIR: temp, TEMP: temp, TMP: temp, APAD_TEST: "1", APAD_TEST_GITHUB_API: gh.url, APAD_TEST_GH: "none", APAD_PLAYBOOK_DIR: pb, APAD_NO_FETCH: "1", APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" };
     for (const k of ["CLAUDE_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
     const s = await startTestServer({ apad: A, config: cfg, state: where(A).state, env, onProc: (p) => { proc = p; } });
@@ -275,6 +275,28 @@ export async function offerPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     await r.ev(`window.__go(),1`); const known = await r.waitFor(KNOWS, 20000), old = await note(r), t = await open(), knownToo = await t.waitFor(KNOWS, 20000), none = await note(t);
     await t.ev(`(()=>{${openMenu};${openMenuPage("update")};return 1})()`); const lead = await t.waitFor(`document.getElementById('upd-lead').textContent==='Restart to update'&&document.getElementById('upd-lead').getClientRects().length>0`, 8000);
     check("offer: a page opened after Later, or one that gets an older answer after it, offers nothing at the top; its Update page still has the version (D144)", known && !offers(old) && knownToo && !offers(none) && lead, J({ known, old, knownToo, none, lead }));
+
+    // GitHub no longer has a newer version, as in a page that stayed open while APAD was updated: both kinds of offer go, an error leaves them
+    const V2 = "2099-02-02 abcdef2", at2 = "2099-02-02T00:00:00Z", commit2 = "abcdef2".padEnd(40, "0"), tag2 = tagFor(at2, commit2), pkg2 = pack(folderFiles(A, programFiles(A, "install")), { version: V2, commit: commit2, committed: at2, repo: "test-owner/APAD" }).pkg, name2 = `apad-${tag2}.apadpkg`;
+    const newer = () => gh.publish(tag2, "- The list of projects is quicker.", [{ name: name2, data: pkg2 }, { name: "SHA256SUMS", data: Buffer.from(`${createHash("sha256").update(pkg2).digest("hex")}  ${name2}\n`) }]);
+    const ask = (x: Page) => x.ev(`document.getElementById('upd-check').onclick().then(()=>document.getElementById('upd-why').textContent)`).then(String); // over once the page has worked the answer in
+    const ofV2 = async () => [await note(p), await note(q)].map((x) => (x[0] ?? "").includes(V2) && x.includes("Later"));
+    await closeMenu(p); newer(); await ask(p); await ask(q); await press(p, "Download"); const twoKinds = await says(p, "/is ready/") && (await note(q)).includes("Download");
+    gh.fail("GET", /\/releases\/latest$/, 500, undefined, 99); const failed = [await ask(p), await ask(q)], stay = await ofV2(); gh.unfail();
+    gh.publish("v2020.01.01-abcdef0", "- Old.", []); await ask(p); await ask(q); const left = [await note(p), await note(q)]; await both("update-offer-nothing-newer");
+    check("offer: once GitHub says that nothing newer is there the offer goes, downloaded or not; a check that fails leaves it (D144)", twoKinds && failed.every((x) => x.startsWith("Could not check again.")) && stay.every(Boolean) && !left.some((x) => offers(x) || (x[0] ?? "").includes(V2)), J({ twoKinds, failed, stay, left }));
+
+    // an update that did not finish: the page offers nothing, so nothing names an offer to answer; the sync waits for the restart, or for Later on that note
+    newer(); await api("/api/update"); for (const x of (await api("/api/sessions")).sessions) if (x.mode === "sync" && x.running) await api(`/api/sessions/${x.id}/kill`, {});
+    await until(async () => await syncs() === 0); const heldBy = (await api("/api/playbook/rescan", {})).held;
+    saveJournal(A, { state: "swapping", kind: "update", version: V2, fromVersion: "2026-01-01 abcdef0", pid: 0, swapPid: Bun.spawnSync([process.execPath, "-e", ""]).pid, argv: [], bun: process.execPath, stateDir: where(A).state, steps: [], at: new Date(Date.now() - 300_000).toISOString() });
+    const stuck = (await api("/api/playbook/rescan", {})).held ?? "", u = await open(), U = `document.getElementById('updnote')`, shown = await u.waitFor(`${U}.getClientRects().length>0&&/did not finish/.test(${U}.textContent)`, 20000);
+    await pic(u, "update-unfinished-desktop"); await rules(u); await u.waitFor(`/new lessons to collect/.test(document.getElementById('pbm-state').textContent)`, 20000); const plain = await line(u); await pic(u, "rules-lessons-unfinished-desktop");
+    await u.viewport(390, 844, 2, true); await rules(u); await pic(u, "rules-lessons-unfinished-phone"); await closeMenu(u); await pic(u, "update-unfinished-phone");
+    check("offer: after an update that did not finish the sync still waits, and neither the server nor the page Rules names an offer that the page does not show (D144)", heldBy === V2 && !stuck && shown && !offers(await note(u)) && !/after you answer/.test(plain) && await syncs() === 0, J({ heldBy, stuck, shown, note: await note(u), plain, syncs: await syncs() }));
+    const pressed = await u.ev(`(()=>{const x=[...${U}.querySelectorAll('button')].find((e)=>e.textContent==='Later');if(x)x.click();return !!x})()`), let2 = await until(async () => await syncs() === 1, 20000), away = await u.waitFor(`!${U}.getClientRects().length`, 8000); await pic(u, "update-unfinished-later-phone");
+    gh.publish("v2099.03.03-abcdef3", "- Newer still.", []); const next = (await api("/api/update")).release; // found after the Later: with no offer on the page it must not hold either
+    check("offer: Later on the note of an unfinished update lets the sync session open, and a version found after it holds none (D144)", pressed === true && let2 && away && next.state === "available" && next.later === true, J({ pressed, let2, away, next: { state: next.state, later: next.later } }));
   } catch (e) { check("offer: the checks ran to the end", false, String((e as Error).stack ?? e).slice(0, 600)); }
   finally {
     for (const p of pages) await p.close().catch(() => {});

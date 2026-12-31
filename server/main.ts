@@ -1128,16 +1128,21 @@ type Kept = Awaited<ReturnType<typeof checkKept>>;
 const updateFirst = new UpdateFirst(() => { if (pbLooked) void (pbScanning ?? Promise.resolve()).then(() => scanPlaybook(false)); });
 let startCheck: Promise<Kept> | null = null;
 let pbDue = false, pbHeld = ""; // a sync is due by itself, as the last scan saw it; the version the pages were told that it waits for
-/** The playbook's state for a page: `held` names the version whose unanswered offer holds a sync that is due by itself. */
-const pbView = () => { const held = pbDue ? updateFirst.holds : ""; return held ? { ...pbCache, held } : pbCache; };
+/** The playbook's state for a page: `held` names the version whose unanswered offer holds a sync that is due by itself.
+ *  None after an update that did not finish: the page then shows no offer, only the note that asks for the restart. */
+const pbView = () => { const held = pbDue && updateFirst.holds && !updateCore.status().interrupted ? updateFirst.holds : ""; return held ? { ...pbCache, held } : pbCache; };
 const pbTell = () => { const playbook = pbView(); pbHeld = playbook.held ?? ""; broadcast({ type: "playbook", playbook }); };
 /** after an answer of GitHub's or the user's: the pages hear at once that a sync is held, or no longer */
 const pbHeldTell = () => { if ((pbView().held ?? "") !== pbHeld) pbTell(); };
+/** D144: the version is put off until APAD's next start; what waited for the answer goes on */
+const putOff = (version: string) => { updateFirst.later(version); pbHeldTell(); broadcast({ type: "update-later", version }); };
+/** After *Later* on the note of an unfinished update the page offers nothing, so no version may hold the sync: neither the one found nor one found after it. */
+const putOffUnfinished = () => { const v = updateFirst.holds, s = v ? updateCore.status() : null; if (s?.interrupted && s.last?.seen) putOff(v); };
 /** The latest release, as GitHub or the kept answer says it: the start and an opening page (`auto`) share one answer, a press asks afresh. */
 async function askRelease(auto: boolean): Promise<Kept> {
   if (auto && startCheck) return startCheck;
   const c = await checkKept(APAD_DIR, { token: githubToken(), pre: cfg.updatePrereleases }, auto ? Date.parse(SERVER_STARTED) : Infinity);
-  updateFirst.heard(c); pbHeldTell(); return c;
+  updateFirst.heard(c); putOffUnfinished(); pbHeldTell(); return c;
 }
 /** tests: APAD_NO_FETCH never reaches the real GitHub, only a stand-in named by APAD_TEST_GITHUB_API */
 const mayAskRelease = () => !process.env.APAD_NO_FETCH || !!testSwitch("APAD_TEST_GITHUB_API");
@@ -1759,11 +1764,11 @@ async function api(req: Request, url: URL): Promise<Response> {
     setTimeout(() => shutdown(p.endsWith("apply") ? "update" : "undo last update"), 300); // as Restart does: sessions end resumable
     return json({ ok: true });
   }
-  if (p === "/api/update/seen" && req.method === "POST") { updateCore.markSeen(); broadcast({ type: "config", info: configInfo() }); return json({ ok: true }); }
-  if (p === "/api/update/later" && req.method === "POST") { // D144: the offered version is put off until APAD's next start; what waited for the answer goes on
+  if (p === "/api/update/seen" && req.method === "POST") { updateCore.markSeen(); putOffUnfinished(); broadcast({ type: "config", info: configInfo() }); return json({ ok: true }); }
+  if (p === "/api/update/later" && req.method === "POST") {
     const v = (await body(req))?.version;
     if (typeof v !== "string" || !v.trim() || v.length > 100) return json({ error: "Say which version to put off." }, 400);
-    updateFirst.later(v); pbHeldTell(); broadcast({ type: "update-later", version: v }); return json({ ok: true });
+    putOff(v); return json({ ok: true });
   }
   if (p === "/api/apad-session" && req.method === "POST") { // QE-04: "open a session in the APAD folder to sort it out"
     // D60: a session in the APAD folder itself only in a development checkout — in a daily APAD there is nothing to sort out by hand
