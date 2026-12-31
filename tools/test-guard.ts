@@ -32,7 +32,8 @@ export function tie(kind: "browser" | "server", path: string): void {
   writeFileSync(f, lines, { mode: 0o600, flag: "wx" }); record = f;
   // The record goes by the environment: a command line that named this temp folder would count as a program left in it.
   // In between stands a program that ends at once, so that ending the test's whole tree does not reach the guard.
-  const env = { ...ENV, APAD_TEST_GUARD: f }, me = [process.execPath, import.meta.path];
+  // PLAYBOOK_ENDS_WITH: the playbook's bin/strays reports no guard whose test still runs.
+  const env = { ...ENV, APAD_TEST_GUARD: f, PLAYBOOK_ENDS_WITH: String(process.pid) }, me = [process.execPath, import.meta.path];
   const argv = WIN ? [...me, "start"] : ["sh", "-c", `"$@" &`, "sh", ...me, "watch"];
   spawn(argv[0], argv.slice(1), { detached: true, stdio: "ignore", windowsHide: true, env, cwd: dirname(process.execPath) }).unref();
 }

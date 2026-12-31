@@ -37,6 +37,7 @@
   },
   {
    "id": "CO20",
+   "for": "main",
    "tool": "^Bash$",
    "action": "hold",
    "pattern": "\\bsed -i[^\\n]*\\s['\"]?[^'\"\\s]*\\b(?:server|web|tools)/[\\w./-]+\\.(?:ts|js|css|html)|(?:=\\s*|\\()['\"][^'\"\\s]*\\b(?:server|web|tools)/[\\w./-]+\\.(?:ts|js|css|html)['\"][\\s\\S]*(?:open\\([^)\\n]*['\"]w|write_text\\()|(?:open\\([^)\\n]*['\"]w|write_text\\()[\\s\\S]*(?:=\\s*|\\()['\"][^'\"\\s]*\\b(?:server|web|tools)/[\\w./-]+\\.(?:ts|js|css|html)['\"]",
