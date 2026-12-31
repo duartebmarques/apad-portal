@@ -112,7 +112,7 @@ git push -q origin main; git push -q origin HEAD:refs/heads/feat/a`);
       check("commits that a remote's main holds already are not asked again, also when they go to another remote", (await run(["git", "rev-parse", "refs/heads/main"], mine)).out.trim() === await w.g("rev-parse", "HEAD"), r.out);
     },
   ];
-  await Promise.all(cases.map((f) => f()));
+  const ends = await Promise.allSettled(cases.map((f) => f())), bad = ends.find((e) => e.status === "rejected"); if (bad) throw (bad as PromiseRejectedResult).reason /* once no other case works in the folder */;
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally { rmSync(base, { recursive: true, force: true }); }
 const bad = results.filter((x) => !x).length;

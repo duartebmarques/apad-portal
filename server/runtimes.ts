@@ -94,9 +94,12 @@ function sweep(dir: string) {
 function promote(dir: string, name: string, ms = 0) { // ms: how long a held file is waited for; it blocks, so only a start gives it
   const cur = join(runtimeDir(dir), name), nxt = join(runtimeDir(dir, "next"), name), prev = join(runtimeDir(dir, "previous"), name);
   const to = versions(dir, "next")[name] ?? "", had = existsSync(cur);
-  if (had) { mkdirSync(runtimeDir(dir, "previous"), { recursive: true }); drop(prev, ms); renameRetry(cur, prev, ms); record(dir, name, versions(dir)[name] ?? "", "previous"); }
-  try { renameRetry(nxt, cur, ms); }
-  catch (e) { if (had) { renameRetry(prev, cur, ms); record(dir, name, null, "previous"); } throw e; } // never a folder without its runtime
+  const near = join(runtimeDir(dir), `${name}.new-${process.pid}`); renameRetry(nxt, near, ms); // a held new file is waited for while the old one still stands in its place: a start in that time finds a runtime
+  try {
+    if (had) { mkdirSync(runtimeDir(dir, "previous"), { recursive: true }); drop(prev, ms); renameRetry(cur, prev, ms); record(dir, name, versions(dir)[name] ?? "", "previous"); }
+    try { renameRetry(near, cur, ms); }
+    catch (e) { if (had) { renameRetry(prev, cur, ms); record(dir, name, null, "previous"); } throw e; } // never a folder without its runtime
+  } catch (e) { try { renameRetry(near, nxt, ms); } catch {} throw e; }
   if (name === "bun") { try { chmodSync(cur, 0o755); } catch {} }
   record(dir, name, to); record(dir, name, null, "next");
 }

@@ -3089,13 +3089,13 @@ console.log(JSON.stringify(r));`;
       const b2 = await keepA(m2.url, { APAD_TEST_SELFCHECK: "pass" }), hb2 = m2.stats.hits;
       // Windows: another program holds the checked file (no sharing) at the moment of the switch, and lets go once the switch is under way
       const hold = async (file: string, until: string) => { if (!WINS) return { held: true, end: async () => {} };
-        const h = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$f = [System.IO.File]::Open($env:F, 'Open', 'Read', 'None'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); ${until}; $f.Close()`], { stdout: "pipe", stderr: "pipe", env: { ...process.env, F: file, P: join(rt, "previous", mine) } });
+        const h = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$f = [System.IO.File]::Open($env:F, 'Open', 'Read', 'None'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); ${until}; $f.Close()`], { stdout: "pipe", stderr: "pipe", env: { ...process.env, F: file, C: join(rt, mine), G: join(rt, "..", "gap") } });
         spawnedPids.add(h.pid); const g = await Promise.race([h.stdout.getReader().read(), Bun.sleep(HANG_MS).then(() => null)]);
         return { held: !!g?.value && /held/.test(new TextDecoder().decode(g.value)), end: async () => { h.kill(); await h.exited; } }; };
-      const hA = await hold(join(rt, "next", mine), "while (-not (Test-Path -LiteralPath $env:P)) { Start-Sleep -Milliseconds 20 }; Start-Sleep -Milliseconds 300");
+      const hA = await hold(join(rt, "next", mine), "Start-Sleep -Milliseconds 2000; if (-not (Test-Path -LiteralPath $env:C)) { [System.IO.File]::WriteAllText($env:G, 'gone') }");
       const ap = R("apply"), va = ver(), vpa = ver("previous");
       await hA.end();
-      const appliedOk = hA.held && ap.code === 0 && head(join(rt, mine)) === "staged!!" && va[mine] === "9.9.8" && fs.statSync(join(rt, "previous", mine)).size === size0 && vpa[mine] === Bun.version && !existsSync(join(rt, "next", mine));
+      const appliedOk = hA.held && !existsSync(join(rt, "..", "gap")) && ap.code === 0 && head(join(rt, mine)) === "staged!!" && va[mine] === "9.9.8" && fs.statSync(join(rt, "previous", mine)).size === size0 && vpa[mine] === Bun.version && !existsSync(join(rt, "next", mine));
       const hB = await hold(join(rt, mine), "Start-Sleep -Milliseconds 2000"); // the file to be replaced is the held one
       const rb = R("rollback"), vr = ver(); await hB.end();
       const backOk = hB.held && rb.code === 0 && fs.statSync(join(rt, mine)).size === size0 && vr[mine] === Bun.version && head(join(rt, other)) === "hybrid-t" && vr[other] === Bun.version && vr.rejected === "9.9.8" && !existsSync(join(rt, "previous", mine)) && !existsSync(join(rt, "previous", other));
