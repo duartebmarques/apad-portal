@@ -12,7 +12,7 @@ import { limit } from "./testswitch";
 import { transcriptDirName } from "./projects";
 import { findNotes, loadTerms, Scanner } from "../tools/leak-check";
 
-export type What = "key" | "email" | "folder" | "project" | "word" | /** the user's name in git's settings */ "name";
+export type What = "key" | "email" | "folder" | "project" | "word" | /** the user's name in git's settings */ "name" | /** a file that is no text and no picture: only what reads as letters in it was searched, so the user is asked about the file itself (`value`: its name). Made by the caller, not by `search` */ "unread";
 /** One line that leaves: of the title, the text or a file. Line 0 of a file is its name. `old`: public already, given only
  *  as the neighbour of a line that leaves: nothing is found in it alone. `bytes`: read out of a file that is no text
  *  (`readable`), from a run of that many signs; `line` only tells which of them follow each other. */
@@ -118,10 +118,13 @@ export function readable(path: string, b: Buffer, known: Known): Part[] {
   const far = /[^\x00-\xff]/, words = [...new Set([...[...known.names, ...known.people, ...known.words].map((n) => n.trim().split(/\s+/)), ...known.folders.map((f) => f.split(/[\\/]+/))].map((w) => w.find((x) => far.test(x))).filter((x): x is string => !!x).map((x) => oneForm(x).toLowerCase()))];
   for (const w of words) for (const first of new Set([w, w.toUpperCase()].flatMap((x) => [x[0], x.normalize("NFD")[0]]))) for (const le of [true, false]) {
     const cut = (from: number, to: number) => { const c = Buffer.from(b.subarray(from, to - ((to - from) % 2))); return (le ? c : c.swap16()).toString("utf16le"); }, sign = Buffer.from(first, "utf16le"); if (!le) sign.swap16();
-    for (let i = b.indexOf(sign); i >= 0; i = b.indexOf(sign, i + 1)) if (oneForm(cut(i, Math.min(b.length, i + w.length * 8))).toLowerCase().startsWith(w)) put(cut(Math.max(i % 2, i - 600), Math.min(b.length, i + w.length * 8 + 600)), Infinity);
+    let until = 0; for (let i = b.indexOf(sign); i >= 0; i = b.indexOf(sign, i + 1)) if (i >= until && oneForm(cut(i, Math.min(b.length, i + w.length * 8))).toLowerCase().startsWith(w)) { until = i + 600; put(cut(Math.max(i % 2, i - 600), Math.min(b.length, i + w.length * 8 + 600)), Infinity); }
   }
   return parts;
 }
+
+/** Is it a picture that a browser shows, by its first bytes: PNG, JPEG, GIF, WebP? */
+export const isPicture = (b: Buffer) => /^(?:\x89PNG\r\n\x1a\n|\xff\xd8\xff|GIF8[79]a|RIFF[^]{4}WEBP)/.test(b.toString("latin1", 0, 12));
 
 /** Everything found in `parts`, equal values as one find, keys first, then by where they stand. `shown` gives the lines that hold a key, with it hidden;
  *  `hide` does so with the same keys in any other text that is shown with them, in a name (`path`) with every key. `keys`, `idOf`: the

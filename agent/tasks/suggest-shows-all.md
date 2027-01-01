@@ -115,7 +115,9 @@ Log:
 - 2027-01-01 Step 3 built: `readable` and the search in `server/outgoing.ts`, `filesOf` and `wordFinds` in `server/suggest.ts`, `dropTaken`, `openSync`; D145 (b), (c), (e), (f), (g).
   Corrections to the Design: a file without text whose bytes are the public version's is not searched (`public`), as a line that stays is not; finds in bytes other than keys need a run long enough to be no chance; the limit for all files is 50 MB; `unsearched` now names only what was not searched at all.
   Changed answers, for the page: each file has `searched`, a changed one may have `before`; a place may have `bytes: true` (line 0, not the name); `check` may name places in files.
-  Tested on Linux: `tools/suggest-test.ts` 75 of 75; on the old server code 18 of them red, each new check among them. No library or outside API is new.
+  Added after the black-box pass: `strings` and `more` of a file without text; the find `unread`; the stop `too-many` with `count` and `most`; the secret half of an AWS key beside its name.
+  Tested on Linux: `tools/suggest-test.ts` 80 of 80; on the old server code each new check was red. No library or outside API is new; the names and the length of an AWS secret are from the finding, its documentation was not read.
+  Phases suggest, rules, leak, m6, ci-tools, project-gate, fix, phase-m2m3, penpot: 399 of 400, the one named two folders that the check of the sync left behind; mended, then suggest, phase-m2m3, m6, penpot, ci-tools, leak 272 of 272. `tools/ui-check-suggest.ts`: one check red, the sentence "Not searched, as it is no text", which step 4 changes.
   Unknown: Windows; the page on these answers.
 - 2027-01-01 hands-on test: 2 high (both the review's first one), 6 medium. Added to step 3: readable strings of a file that is no text, such a file is part of the one question unless it is a picture, `too-many` as a stop of its own, an AWS secret beside its name.
   Answer: changed, a file that APAD cannot show as text no longer leaves on a side line alone (steps 3 and 4).

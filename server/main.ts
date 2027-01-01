@@ -1239,7 +1239,9 @@ async function openSync(cols?: unknown, rows?: unknown, finds = false): Promise<
     "Bash(git status)", "Bash(git diff)", "Bash(git diff *)", "Bash(git log *)", "Bash(git add *)", "Bash(git commit *)", ...(right === "no" ? [] : ["Bash(git push)"]), "Bash(git rebase @{u})", "Bash(git rebase --continue)", "Bash(git rebase --abort)", "Bash(git stash push *)", "Bash(git stash pop)", "Bash(git checkout -- *)", "Bash(git restore *)", "Bash(python3 bin/playbook-lint *)", "Bash(python bin/playbook-lint *)", `Edit(${abs(doneFile)})`]; // the playbook's own lint (its CONTRIBUTING.md) before each commit
   const [s, created] = sessions.special("sync", pb, "Playbook sync", [opening, "@SETTINGS", "--session-id", "@SESSION_ID",
     "--append-system-prompt-file", join(APAD_DIR, "prompts", "playbook-sync.md"), "--allowedTools", ...tools], cols, rows);
-  return created ? { s, created } : open(s); // another one was started while this was made ready: its first message has no places
+  if (created) return { s, created };
+  const now = loadSync(STATE); delete now.pending?.[runId]; saveSync(STATE, now); removeRunDir(runDir); // another one was started while this was made ready: this run never was, and that one's first message may have no places
+  return open(s);
 }
 
 // ---- R10: health, tasks, git identity, stop, machine integration, update ----

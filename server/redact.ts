@@ -54,6 +54,8 @@ export const holdsKey = (text: string, path = "") => KEY_SHAPES.test(text) || ha
 const MORE_SHAPES = /\bnpm_[A-Za-z0-9]{36,}|\bhf_[A-Za-z0-9]{30,}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/;
 /** `Authorization: Basic` and its value: a user name and a password, only written another way. */
 const BASIC = /\bauthorization["'`]?[ \t]*[:=][ \t]*["'`]?basic[ \t]+([A-Za-z0-9+\/_-]{8,}={0,2})/gi;
+/** The secret half of an AWS key: 40 signs without a form of their own, so only with its name beside it. AWS's own example is none. */
+const AWS_SECRET = /secret[_-]?access[_-]?key["'`\\\]]{0,4}[ \t]*(?::=|=>|[=:>]|(?=[ \t"'`]))[ \t]*["'`\\]{0,3}([A-Za-z0-9\/+]{40})(?![A-Za-z0-9\/+=])/gi, realAws = (v: string) => /[a-z]/.test(v) && /[A-Z]/.test(v) && !/EXAMPLEKEY$/.test(v);
 const realBasic = (v: string) => { const t = Buffer.from(v, "base64").toString("latin1"), at = t.indexOf(":"); return at >= 0 && /^[\x20-\x7e\xa0-\xff]+$/.test(t) ? !SHOWN.test(t.slice(at + 1)) : v.length >= 16 && /[a-z]/.test(v) && /[A-Z]/.test(v) && /\d/.test(v); };
 /** A key beside a `_` is one too: `see_ghp_…_old.md`. */
 const beside = (re: RegExp) => new RegExp(re.source.replace(/\\b(?=\||$)/g, "(?![A-Za-z0-9])").replace(/\\b/g, "(?<![A-Za-z0-9])"), "g");
@@ -65,6 +67,7 @@ export function keyRanges(line: string, path = ""): Range[] {
   for (const s of SHAPES) for (const m of line.matchAll(s.re)) out.push({ from: m.index! + (s.id === "R4" ? m[0].indexOf("token=") + 6 : 0), to: m.index! + m[0].length });
   for (const re of FORMS) for (const m of line.matchAll(re)) out.push({ from: m.index!, to: m.index! + m[0].length });
   for (const m of line.matchAll(BASIC)) if (realBasic(m[1])) out.push({ from: m.index! + m[0].length - m[1].length, to: m.index! + m[0].length });
+  for (const m of line.matchAll(AWS_SECRET)) if (realAws(m[1])) out.push({ from: m.index! + m[0].length - m[1].length, to: m.index! + m[0].length });
   out.push(...logins(line)); if (!NO_ASSIGN.test(path) && !NO_ASSIGN_CAMEL.test(path)) out.push(...assigned(line, PLAIN_FILE.test(path)));
   return out;
 }
