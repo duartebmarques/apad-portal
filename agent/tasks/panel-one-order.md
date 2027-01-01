@@ -19,4 +19,4 @@ Log:
 - after the review: an older check in `tools/ui-check-plain.ts` expects the new order too; "New session" goes only where Claude's own words stand, not APAD's; a result without words keeps its title bright
 - left: a run of both checks, the ux judge, the whole checks, the landing
 - how to check: `bun tools/ui-check-panel.ts`, with `--shots DIR` for the pictures
-- seen elsewhere, not changed: a browser notification is headed by the session's own label, else the project's name (`sessionTitle` in `web/app.js`)
+- a browser notification is headed by the project's name too, the session's own name below it (D131 e)
