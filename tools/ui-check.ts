@@ -1157,6 +1157,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
   { const F = await import("./ui-check-fix"); await F.fixPageChecks({ b, tmp, check, shot }); await F.fixChoiceChecks({ b, tmp, check, shot }); await F.fixGitChecks({ b, tmp, check, shot }); await F.fixOwnChecks({ b, tmp, check, shot }); await F.fixLineChecks({ b, tmp, check, shot }); await F.fixBringChecks({ b, tmp, check, shot }); } // "Fix it", the one button
 
   await (await import("./ui-check-jobs")).jobsPageChecks({ b, tmp, check, shot }); // work that outlasts a request
+  await (await import("./ui-check-sent")).sentPageChecks({ b, tmp, check, shot }); // D96 (g)
 
   // D60: an update as its user sees it (an installed copy with a server of its own, real swaps)
   { const U = await import("./ui-check-update"); await U.updatePageChecks({ b, tmp, check, shot }); await U.offerPageChecks({ b, tmp, check, shot }); }

@@ -90,6 +90,9 @@ function alone(k: Partial<Kind>, o: { safe?: boolean; others?: Others; fails?: E
 }
 
 try {
+  { const why = `The safety checks were not turned on. Only a part of what they need was written; the project's own files and checks are as they were. ${"Another program holds the file. ".repeat(6)}The reason: config.lock`;
+    const say = (f: object) => kinds({} as any).find((k) => k.id === LOOK_FIX)!.say(f as any, NOBODY), t = say({ what: "refused", why }), two = say({ what: "open", never: ["pre-merge-commit", "pre-push"] });
+    check("a session that looks at checks without a starter is told each by its whole name", two.includes("'pre-merge-commit', 'pre-push'"), two); check("a session that looks at a refused press is told the whole reason, its end too", t.includes("The reason: config.lock'"), t); }
   { // ---- the table ----
     const all = kinds({} as any), fixes = new Fixes({ kinds: all, sessions: {} as any, safe: false, hide, ready: async () => {} }), bad: string[] = [];
     const long = Array.from({ length: 500 }, (_, i) => `drafts/${"long-name-".repeat(24)}${i}.md`), says = (k: Kind, names: string[]) => (FACTS[k.id]?.(names) ?? []).flatMap((f) => OTHERS.map((o) => fixes.message(k, f, o)));

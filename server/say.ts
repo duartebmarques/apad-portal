@@ -4,9 +4,9 @@ import { redact } from "./redact";
 // Windows perhaps through a .cmd wrapper, whose shell reads the line again: one line, and none of the characters that
 // mean something there, so nothing in it can end the argument or start a command.
 export const sayText = (t: string) => t.replace(/[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/"/g, "'").replace(/[%^&|<>!`\\]/g, "").trim();
-/** Text that comes from a project, perhaps somebody else's (a file's name): quoted, on one line, at most 160
+/** Text that comes from a project, perhaps somebody else's (a file's name): quoted, on one line, at most `max`
  *  characters, without the "@" that makes Claude Code attach the file it names; what looks like a key goes first, as half of one is not recognised. */
-export const fromProject = (t: string) => { const s = [...sayText(redact(t)).replace(/['@]/g, "")]; return `'${s.length > 160 ? `${s.slice(0, 159).join("")}…` : s.join("")}'`; };
+export const fromProject = (t: string, { max = 160 } = {}) => { const s = [...sayText(redact(t)).replace(/['@]/g, "")]; return `'${s.length > max ? `${s.slice(0, max - 1).join("")}…` : s.join("")}'`; };
 /** A folder in a message: whole, as a cut one is looked for in the wrong place (no computer has a path of 600). One with an apostrophe
  *  stands between other quotes, which it cannot end; an "@" goes only where Claude Code would attach the file it names (after a space). */
 const folderIn = (t: string) => { const s = sayText(t.replaceAll("\\", "/")).replace(/(^|\s)@+/g, "$1").slice(0, 600); return s.includes("'") ? `“${s.replace(/[“”]/g, "'")}”` : `'${s}'`; };
@@ -202,7 +202,7 @@ export interface LookFacts { what: "elsewhere" | "unread" | "refused" | "open"; 
 export const lookNote = () => "APAD is looking at how the safety checks stand here. It changes nothing before it has asked you.";
 export const fixLook = (w: LookFacts, o: Others) => sayText([
   `APAD has safety checks for this project's history: a commit with a password or key is refused, and the main branch takes only what passed the project's self-test (git selftest). PROBLEM: ${w.what === "elsewhere" ? "APAD cannot tell how they stand, because git keeps the history of this folder in another place (a submodule, or a working folder of a repository without a folder of its own)"
-    : w.what === "unread" ? "APAD could not read how they stand" : w.what === "refused" ? `turning them on or off was refused. APAD said: ${fromProject(w.why ?? "")}` : `they are on, but work can reach the main branch without the test: ${[w.loose && "a merge setting of the project's own (merge.ff, or mergeOptions of the main branch) lets a merge move it with no commit, and then git starts no check", w.never?.length && `the program that starts this project's checks has no starter for ${w.never.map(fromProject).join(", ")}`].filter(Boolean).join("; ")}`}.`,
+    : w.what === "unread" ? "APAD could not read how they stand" : w.what === "refused" ? `turning them on or off was refused. APAD said: ${fromProject(w.why ?? "", { max: 600 })}` : `they are on, but work can reach the main branch without the test: ${[w.loose && "a merge setting of the project's own (merge.ff, or mergeOptions of the main branch) lets a merge move it with no commit, and then git starts no check", w.never?.length && `the program that starts this project's checks has no starter for ${w.never.map(fromProject).join(", ")}`].filter(Boolean).join("; ")}`}.`,
   `First only look: where git keeps the history (git rev-parse --git-common-dir), which hooks it starts there (core.hooksPath, the folder hooks) and what they do. Start none of them, and change nothing.`,
   `Then tell me in plain words: are passwords and keys kept out of what is saved here, does work reach the main branch only after the project's test, and what stands in the way. Say so where you are not sure. If something helps, propose it with what it changes, and ask me before you do it. Never remove, weaken or switch off a check that is there.`,
   fixRules(o)].join(" "));

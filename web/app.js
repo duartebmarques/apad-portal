@@ -662,6 +662,8 @@
     // the line of the private copy below says already that the project is only here
     launchGitView = g; const text = g.fix || g.canUpdate ? "" : onlyHere ? g.text.replace(ONLY_HERE, "").trim() : g.text; el.hidden = !text; // a problem stands in its block above
     el.replaceChildren(); const t = document.createElement("span"); t.textContent = "Git: " + text; el.append(t);
+    // work that this computer sent itself is no problem (D96 g): a quiet button beside its line, no block
+    if (g.state === "behind" && g.from === "here" && !g.dirty) { const b = nBtn("Get the newer version", { k: "fix:newer", cls: "banner-act quiet" }, () => gitUpdate(g.path, false, true)), acts = nEl("span", "ln-acts", b); b.title = NEWER_SAYS; el.append(" ", acts); }
   }
   // D132: the project's private copy on GitHub, kept by APAD itself: one line, and a button only where the user decides.
   // What needs the user stands in words in the project's row too
