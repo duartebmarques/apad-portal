@@ -1208,7 +1208,7 @@ async function openSync(cols?: unknown, rows?: unknown, finds = false): Promise<
   const open = async (live: Session) => {
     const say = finds ? (await (await import("./suggest")).findsTold(pbDir(), await privateHere())).trim() : ""; if (!say) return { s: live, created: false };
     if (!live.info().turn) return { s: live, created: false, told: false, say };
-    addNote(STATE, live.meta.id, live.meta.path, `APAD: the user pressed Fix it in the suggestion to the playbook's maintainers. This is how it stands now. ${say}`); return { s: live, created: false, told: true };
+    addNote(STATE, live.meta.id, live.meta.path, `APAD: the user pressed the button for it in the suggestion to the playbook's maintainers. This is how it stands now. ${say}`); return { s: live, created: false, told: true };
   };
   const live = [...sessions.sessions.values()].find((x) => x.meta.mode === "sync" && x.running); if (live) return open(live);
   const changed = await changedProjects(cfg, loadSync(STATE));
@@ -1263,6 +1263,8 @@ function startJob(kind: Job["kind"], work: () => Promise<Response>): Response {
   void work().catch(failed).then(async (r) => { j.done = { status: r.status, body: await r.json() }; });
   return json({ job: j.id }, 202);
 }
+/** the job that sends a suggestion just now */
+const sendingNow = () => { const j = jobs.get("suggest"); return j && !j.done ? j.id : null; };
 /** D86: never a bare "internal" — what went wrong, in the user's words as far as APAD knows them */
 function failed(e: unknown): Response {
   noteFault(fromError(e, "exception", { input: fromInput(e) })); // D123 G1 (an error of the request's own input is not APAD's)
@@ -1849,7 +1851,8 @@ async function api(req: Request, url: URL): Promise<Response> {
   // D108 (d): what a suggestion would carry, and sending it — only on the user's click in the dialog that showed it
   if (p === "/api/playbook/suggest" && req.method === "GET") {
     const SG = await import("./suggest"), R = await import("./release");
-    return json(await SG.preview(pbDir(), R.auth(githubToken()), STATE, await privateHere()));
+    const had = sendingNow(), shown = await SG.preview(pbDir(), R.auth(githubToken()), STATE, await privateHere()), now = had ?? sendingNow();
+    return json({ ...shown, ...(now ? { sending: now } : {}) }); // the page waits for that job's answer, also when it ended meanwhile
   }
   // D145: the finds in the title and the text, while they are typed; nothing leaves this computer for it
   if (p === "/api/playbook/suggest/check" && req.method === "POST") {
@@ -1864,6 +1867,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/playbook/suggest" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     if (typeof b.title !== "string" || typeof (b.body ?? "") !== "string") return json({ error: "title (string) is required" }, 400);
+    const now = sendingNow(); if (now) return json({ error: "It is being sent already, maybe from another page.", sending: now }, 409);
     return startJob("suggest", async () => {
       const SG = await import("./suggest"), R = await import("./release");
       const r = await SG.send(pbDir(), R.auth(githubToken()), STATE, { title: b.title, body: b.body ?? "", seen: typeof b.seen === "string" ? b.seen : undefined, asked: Array.isArray(b.asked) ? b.asked.filter((x: unknown) => typeof x === "string") : undefined }, await privateHere());
