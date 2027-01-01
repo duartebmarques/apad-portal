@@ -17,7 +17,7 @@ export const SECRET_SHAPES: { id: string; what: string; re: RegExp }[] = [
 /** Files that hold a key by their name. */
 export const KEY_FILES = /(^|\/)([^/]*\.env|\.env\.(?!(example|sample|template)$)[^/]+|\.envrc|\.git-credentials|[^/]+\.(pem|key|p12)|id_(rsa|dsa|ecdsa|ed25519)|credentials\.json)$/i;
 /** `.npmrc` and `.netrc` hold more than keys: only with one in them. */
-const TOKEN_FILES = /(^|\/)\.(npmrc|netrc)$/i, TOKEN_LINE = /(_authToken|_auth|_password)\s*=\s*[^\s$]|\bpassword\s+\S/i;
+export const TOKEN_FILES = /(^|\/)\.(npmrc|netrc)$/i, TOKEN_LINE = /(_authToken|_auth|_password)\s*=\s*[^\s$]|\bpassword\s+\S/i;
 /** Keys by their form, beside SECRET_SHAPES: OpenAI, Stripe, AWS, Google, Slack, GitLab. */
 const KEY_SHAPES = /\bsk-(?:[A-Za-z0-9]{32,}|(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,})|\b[sr]k_live_[A-Za-z0-9]{16,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[A-Za-z0-9_-]{35}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bglpat-[A-Za-z0-9_-]{20,}/;
 /** An address with a password in it: not a placeholder, this computer or an example; a known default, or the user name

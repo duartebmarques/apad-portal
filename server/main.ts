@@ -1205,12 +1205,12 @@ setInterval(/* flow: playbook-scan */ () => { const f = !process.env.APAD_NO_FET
 /** `finds`: the user pressed Fix it on what may be private in a suggestion. A session that is open already gets the places by its
  *  hook, with its next message or step (D145 e), once its hooks have spoken; else `say` is what the user can copy into it */
 async function openSync(cols?: unknown, rows?: unknown, finds = false): Promise<{ s: Session; created: boolean; told?: boolean; say?: string }> {
-  const live = [...sessions.sessions.values()].find((x) => x.meta.mode === "sync" && x.running);
-  if (live) {
+  const open = async (live: Session) => {
     const say = finds ? (await (await import("./suggest")).findsTold(pbDir(), await privateHere())).trim() : ""; if (!say) return { s: live, created: false };
     if (!live.info().turn) return { s: live, created: false, told: false, say };
     addNote(STATE, live.meta.id, live.meta.path, `APAD: the user pressed Fix it in the suggestion to the playbook's maintainers. This is how it stands now. ${say}`); return { s: live, created: false, told: true };
-  }
+  };
+  const live = [...sessions.sessions.values()].find((x) => x.meta.mode === "sync" && x.running); if (live) return open(live);
   const changed = await changedProjects(cfg, loadSync(STATE));
   const runId = crypto.randomUUID().slice(0, 8);
   const sync = loadSync(STATE);
@@ -1239,7 +1239,7 @@ async function openSync(cols?: unknown, rows?: unknown, finds = false): Promise<
     "Bash(git status)", "Bash(git diff)", "Bash(git diff *)", "Bash(git log *)", "Bash(git add *)", "Bash(git commit *)", ...(right === "no" ? [] : ["Bash(git push)"]), "Bash(git rebase @{u})", "Bash(git rebase --continue)", "Bash(git rebase --abort)", "Bash(git stash push *)", "Bash(git stash pop)", "Bash(git checkout -- *)", "Bash(git restore *)", "Bash(python3 bin/playbook-lint *)", "Bash(python bin/playbook-lint *)", `Edit(${abs(doneFile)})`]; // the playbook's own lint (its CONTRIBUTING.md) before each commit
   const [s, created] = sessions.special("sync", pb, "Playbook sync", [opening, "@SETTINGS", "--session-id", "@SESSION_ID",
     "--append-system-prompt-file", join(APAD_DIR, "prompts", "playbook-sync.md"), "--allowedTools", ...tools], cols, rows);
-  return { s, created };
+  return created ? { s, created } : open(s); // another one was started while this was made ready: its first message has no places
 }
 
 // ---- R10: health, tasks, git identity, stop, machine integration, update ----

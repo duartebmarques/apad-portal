@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { holdsKey, KEY_FILES, keyRanges, type Range } from "./redact";
+import { holdsKey, KEY_FILES, keyRanges, TOKEN_FILES, type Range } from "./redact";
 import { gitEnv } from "./integrate";
 import { run } from "./os";
 import { limit } from "./testswitch";
@@ -14,14 +14,18 @@ import { findNotes, loadTerms, Scanner } from "../tools/leak-check";
 
 export type What = "key" | "email" | "folder" | "project" | "word" | /** the user's name in git's settings */ "name";
 /** One line that leaves: of the title, the text or a file. Line 0 of a file is its name. `old`: public already, given only
- *  as the neighbour of a line that leaves: nothing is found in it alone. */
-export interface Part { in: "title" | "text" | "file"; path?: string; line: number; t: string; old?: true }
+ *  as the neighbour of a line that leaves: nothing is found in it alone. `bytes`: read out of a file that is no text
+ *  (`readable`), from a run of that many signs; `line` only tells which of them follow each other. */
+export interface Part { in: "title" | "text" | "file"; path?: string; line: number; t: string; old?: true; bytes?: number }
 /** `from`, `to`: where the find stands in that line (as JavaScript counts: `t.slice(from, to)`). `till`: it goes on over the
- *  line's end, up to `to` in line `till.line`; then this `to` is the end of the first line. */
-export interface Place extends Range { in: Part["in"]; path?: string; line: number; till?: { line: number; to: number } }
+ *  line's end, up to `to` in line `till.line`; then this `to` is the end of the first line. `bytes`: somewhere in a file that
+ *  is no text, named once for the file (`line`, `from` and `to` are 0 and say nothing). */
+export interface Place extends Range { in: Part["in"]; path?: string; line: number; till?: { line: number; to: number }; bytes?: true }
 export interface Find { what: What; /** a key mostly hidden, all else as it stands there (a name or a word with one space for any gap) */ value: string; places: Place[] }
 /** What is private on this computer, beside keys and e-mail addresses. `people`: the user's name as git has it; `words`, `patterns`: the private words as they are, and as rules. */
-export interface Known { folders: string[]; names: string[]; people: string[]; words: string[]; patterns: RegExp[]; secrets: string[] }
+export interface Known { folders: string[]; names: string[]; people: string[]; words: string[]; patterns: RegExp[]; secrets: string[]; /** keys that were found in what goes with it */ found?: Key[] }
+/** A key that was found, `v` as it is: never in an answer. `is` names the find it belongs to, `value` is how that one is shown. */
+export interface Key { v: string; is: string; value: string }
 
 const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const WORD_BEFORE = "(?<![\\p{L}\\p{N}_])", WORD_AFTER = "(?![\\p{L}\\p{N}_])";
@@ -77,50 +81,112 @@ function dashedRe(folder: string): RegExp {
   const d = transcriptDirName(folder), win = /^[A-Za-z]:/.test(folder), one = !/[A-Za-z0-9]-+[A-Za-z0-9]/.test(d);
   return new RegExp(`${one ? "(?<=[\\\\/])" : "(?<![\\p{L}\\p{N}_-])"}${esc(d)}(?![\\p{L}\\p{N}])[A-Za-z0-9-]*`, win ? "giu" : "gu");
 }
-/** `git@host:` is how git names a server, nobody's address. Begins only where no sign of an address stands before it: a long line costs its length. */
-const EMAIL = /(?<![\p{L}\p{N}._%+'-])(?!git@)[\p{L}\p{N}_%+][\p{L}\p{N}._%+'-]{0,63}@(?:[\p{L}\p{N}-]{1,63}\.){1,8}\p{L}[\p{L}\p{N}-]{1,23}/giu;
+/** `git@host:` is how git names a server, nobody's address. Begins after any sign that an address
+ *  cannot begin with, also one that can stand inside it (a quote, a dash, a dot); so a long line costs its length, at most 64 times. */
+const EMAIL = /(?<![\p{L}\p{N}_%+])(?!git@)[\p{L}\p{N}_%+][\p{L}\p{N}._%+'-]{0,63}@(?:[\p{L}\p{N}-]{1,63}\.){1,8}\p{L}[\p{L}\p{N}-]{1,23}/giu;
 
-const PEM = /^-----BEGIN /;
-/** A key as it may be shown: its first signs, the rest as dots, as long as it was. */
-export const hideKey = (v: string) => { if (PEM.test(v)) return v; const n = Math.min(6, Math.floor(v.length / 4)); return v.slice(0, n) + "•".repeat(v.length - n); };
+const PEM = /^-----BEGIN /, PEM_END = /-----END [A-Z0-9 ]{0,60}-----/;
+/** A key as it may be shown: its first signs, the rest as dots, as long as it was; of a private key its mark. */
+export const hideKey = (v: string) => { const n = PEM.test(v) ? /^-----BEGIN [A-Z0-9 ]{0,60}-----/.exec(v)?.[0].length ?? 11 : Math.min(6, Math.floor(v.length / 4)); return v.slice(0, n) + "•".repeat(v.length - n); };
+/** The value in a sign-in file (`.npmrc`, `.netrc`), on its line or on the next. */
+const SIGN_IN = /(?:_authToken|_auth|_password)[ \t]*=[ \t]*([^\s$]\S*)|\bpassword[ \t]+(\S+)/gi, SIGN_IN_OVER = /(?:_authToken|_auth|_password)\s*=\s*([^\s$]\S*)|\bpassword\s+(\S+)/gi;
+/** A shorter value is an ordinary word elsewhere: only its own place is named. From 8 signs on also inside other signs. */
+const LEAST = 4;
 const crosses = (a: Range, b: Range) => a.from < b.to && b.from < a.to;
 
+// ---- a file that is no text ----
+const RUN = 6, READABLE = 16;
+/** Which bytes are a sign: of 8 bits all but the controls, of UTF-16 the first half of a Latin letter. */
+const SIGN = new Uint8Array(256).map((_, c) => Number(c > 31 ? c !== 127 : c === 9 || c === 10 || c === 13)), LATIN = SIGN.map((x, c) => Number(!!x && (c < 128 || c > 159)));
+/** What can be read in the bytes of a file that is no text, as parts for `search`: runs of signs as UTF-8 or Windows-1252, and
+ *  as UTF-16 both ways, from any byte on. What is packed, or drawn in a picture, cannot be read so. Loops, no patterns:
+ *  a pattern gives up on a run of some million signs, and finds nothing then. */
+export function readable(path: string, b: Buffer, known: Known): Part[] {
+  const parts: Part[] = []; let line = 1;
+  const put = (run: string, signs = run.length) => { for (const t of run.split("\n")) parts.push({ in: "file", path, line: line++, t, bytes: signs }); line++; }; // a gap: the next run does not follow this one
+  for (let i = 0; i < b.length; i++) {
+    const from = i; let high = 0; while (i < b.length && SIGN[b[i]]) if (b[i++] > 127) high++;
+    if (i - from < RUN) continue; if (!high) { put(b.toString("latin1", from, i)); continue; }
+    const t = b.toString("utf8", from, i); if (!t.includes("\ufffd")) { put(t); continue; }
+    if (high <= (i - from) * 0.15) put(new TextDecoder("windows-1252").decode(b.subarray(from, i))); else for (const x of t.split(/\ufffd+/)) if (Buffer.byteLength(x) >= RUN) put(x);
+  }
+  // UTF-16 in Latin letters. Either way reads the other one's text too, all but a sign at its end: only the longer of two that cross counts
+  const wide = (sign: 0 | 1) => { const out: (Range & { sign: 0 | 1 })[] = []; for (let i = 0; i + 1 < b.length;) { const from = i; while (i + 1 < b.length && b[i + 1 - sign] === 0 && LATIN[b[i + sign]]) i += 2; if (i - from >= 8) out.push({ from, to: i, sign }); if (i === from) i++; } return out; };
+  const text = (x: Range & { sign: 0 | 1 }) => { const c = Buffer.from(b.subarray(x.from, x.to)); return (x.sign ? c.swap16() : c).toString("utf16le"); }, all = [...wide(0), ...wide(1)].sort((x, y) => x.from - y.from || y.to - x.to); let last: (typeof all)[number] | null = null;
+  for (const x of all) { if (last && crosses(last, x)) { if (x.to - x.from > last.to - last.from) last = x; continue; } if (last) put(text(last), Infinity); last = x; } if (last) put(text(last), Infinity);
+  // in other letters only what is known: these bytes are nearly all a letter of some kind
+  const far = /[^\x00-\xff]/, words = [...new Set([...[...known.names, ...known.people, ...known.words].map((n) => n.trim().split(/\s+/)), ...known.folders.map((f) => f.split(/[\\/]+/))].map((w) => w.find((x) => far.test(x))).filter((x): x is string => !!x).map((x) => oneForm(x).toLowerCase()))];
+  for (const w of words) for (const first of new Set([w, w.toUpperCase()].flatMap((x) => [x[0], x.normalize("NFD")[0]]))) for (const le of [true, false]) {
+    const cut = (from: number, to: number) => { const c = Buffer.from(b.subarray(from, to - ((to - from) % 2))); return (le ? c : c.swap16()).toString("utf16le"); }, sign = Buffer.from(first, "utf16le"); if (!le) sign.swap16();
+    for (let i = b.indexOf(sign); i >= 0; i = b.indexOf(sign, i + 1)) if (oneForm(cut(i, Math.min(b.length, i + w.length * 8))).toLowerCase().startsWith(w)) put(cut(Math.max(i % 2, i - 600), Math.min(b.length, i + w.length * 8 + 600)), Infinity);
+  }
+  return parts;
+}
+
 /** Everything found in `parts`, equal values as one find, keys first, then by where they stand. `shown` gives the lines that hold a key, with it hidden;
- *  `hide` does so with the same keys in any other text that is shown with them, in a name (`path`) with every key.
- *  Only text is searched here: a caller names the files that are none. The lines of one text stand together, in their order. */
-export async function search(parts: Part[], known: Known, dir: string): Promise<{ finds: Find[]; shown: Map<Part, string>; hide: (t: string, path?: true) => string }> {
-  const finds = new Map<string, Find>(), shown = new Map<Part, string>(), withKey = new Set<string>(), byFile = new Map<string, Part[]>(), had = new Map<Part, Range[]>(), raw = new Set<string>(), nr = new Map(parts.map((p, i) => [p, i])), first = new Map<Find, number>();
+ *  `hide` does so with the same keys in any other text that is shown with them, in a name (`path`) with every key. `keys`, `idOf`: the
+ *  values of the keys and which find is whose, for a second search of what goes with it; never for an answer.
+ *  The lines of one text stand together, in their order. */
+export async function search(parts: Part[], known: Known, dir: string): Promise<{ finds: Find[]; shown: Map<Part, string>; hide: (t: string, path?: true) => string; keys: Key[]; idOf: Map<Find, string> }> {
+  const finds = new Map<string, Find>(), idOf = new Map<Find, string>(), shown = new Map<Part, string>(), withKey = new Set<string>(), byFile = new Map<string, Part[]>(), had = new Map<Part, Range[]>(), keysOf = new Map<Part, Range[]>(), raw = new Map<string, Key>((known.found ?? []).map((k) => [k.v, k])), nr = new Map(parts.map((p, i) => [p, i])), order = new Map<Place, number>();
   const add = (what: What, p: Part, r: Range, value = p.t.slice(r.from, r.to), till?: Place["till"], is = value) => {
-    const k = `${what}\0${what === "key" || what === "folder" ? is : is.toLowerCase()}`, f = finds.get(k) ?? { what, value, places: [] }; if (!finds.has(k)) first.set(f, nr.get(p)! + r.from / 1e9);
-    f.places.push({ in: p.in, ...(p.path === undefined ? {} : { path: p.path }), line: p.line, from: r.from, to: r.to, ...(till ? { till } : {}) }); finds.set(k, f);
+    const k = `${what}\0${what === "key" || what === "folder" ? is : is.toLowerCase()}`, f = finds.get(k) ?? { what, value, places: [] }; finds.set(k, f); idOf.set(f, k);
+    if (p.bytes && f.places.some((x) => x.bytes && x.path === p.path)) return;
+    const at: Place = { in: p.in, ...(p.path === undefined ? {} : { path: p.path }), ...(p.bytes ? { line: 0, from: 0, to: 0, bytes: true as const } : { line: p.line, from: r.from, to: r.to, ...(till ? { till } : {}) }) };
+    order.set(at, nr.get(p)! + r.from / 1e9); f.places.push(at);
   };
   const guard = new Scanner(dir, known.secrets, []); guard.pub = false; // the leak guard's rules for secrets
   const flagged = (f: () => void) => { guard.findings.length = 0; f(); return guard.findings.map((x) => x.rule); };
   /** Where the keys stand in a line or a name. */
   const keysIn = (t: string, line: number, of: string): Range[] => {
-    let keys = keyRanges(t, of);
-    for (const s of known.secrets) for (let i = t.indexOf(s); i >= 0; i = t.indexOf(s, i + s.length)) keys.push({ from: i, to: i + s.length });
-    if (!keys.length && (holdsKey(t, of) || flagged(() => guard.line(t, line, of)).length)) keys = [{ from: 0, to: t.length }]; // a rule that does not say where
+    // a private key from its mark to its end, or as far as the line goes
+    let keys = keyRanges(t, of).map((r) => { if (!PEM.test(t.slice(r.from, r.from + 11))) return r; const on = t.slice(r.to), end = PEM_END.exec(on); return { from: r.from, to: end ? r.to + end.index + end[0].length : /[A-Za-z0-9+\/=]{16}/.test(on) ? t.length : r.to }; });
+    const every = (s: string) => { for (let i = t.indexOf(s); i >= 0; i = t.indexOf(s, i + s.length)) keys.push({ from: i, to: i + s.length }); }; for (const s of known.secrets) every(s);
+    const values = new Set<string>(); guard.onValue = (rule, v) => { if (!/^R[1-4]$/.test(rule) && v) values.add(v); };
+    const rules = flagged(() => { for (let i = 0; ; i += 90_000) { guard.line(i || t.length > 100_000 ? t.slice(i, i + 100_000) : t, line, of); if (i + 100_000 >= t.length) break; } }); guard.onValue = null; values.forEach(every); // the guard leaves out the middle of a longer line
+    if (TOKEN_FILES.test(of)) for (const m of t.matchAll(SIGN_IN)) { const v = m[1] ?? m[2], from = m.index! + m[0].length - v.length; keys.push({ from, to: from + v.length }); }
+    if (!keys.length && (holdsKey(t, of) || rules.length)) keys = [{ from: 0, to: t.length }]; // a rule that does not say where
     keys.sort((a, b) => a.from - b.from || b.to - a.to);
     return keys.reduce<Range[]>((a, r) => { const l = a.at(-1); if (l && r.from < l.to) l.to = Math.max(l.to, r.to); else a.push({ ...r }); return a; }, []);
   };
   const hidden = (t: string, keys: Range[]) => keys.reduce((l, r) => l.slice(0, r.from) + hideKey(t.slice(r.from, r.to)) + l.slice(r.to), t);
   const longest = (a: string[]) => [...a].sort((x, y) => y.length - x.length), free = (p: Part, r: Range) => r.to > r.from && !had.get(p)?.some((x) => crosses(x, r)), take = (p: Part, r: Range) => { const l = had.get(p); if (l) l.push(r); else had.set(p, [r]); };
-  let t = performance.now(), pem = ""; const rest = async () => { if (performance.now() - t > 30) { await Bun.sleep(0); t = performance.now(); } }; // the open sessions go on meanwhile
-  const rules: [What, RegExp[]][] = [["email", [EMAIL]], ["folder", longest(known.folders).flatMap((f) => [folderRe(f), dashedRe(f)])]], texts = new Map<string, Part[]>();
+  /** In bytes a few letters stand side by side by chance too: only in a longer run, or when the find itself is long enough; what is `known` can be shorter than what only has a form. */
+  const sure = (p: Part, v: string, known = false) => !p.bytes || (p.bytes >= READABLE && v.length > 1) || (known ? Buffer.byteLength(v) >= 6 : v.length >= 10);
+  let t = performance.now(), pem: { id: string; is: string; value: string } | null = null; const rest = async () => { if (performance.now() - t > 30) { await Bun.sleep(0); t = performance.now(); } }; // the open sessions go on meanwhile
+  const key = (p: Part, r: Range) => {
+    const v = p.t.slice(r.from, r.to), value = hideKey(v), k = { is: v, value }; take(p, r); add("key", p, r, value, undefined, v); const l = keysOf.get(p); if (l) l.push(r); else keysOf.set(p, [r]);
+    if (p.line) withKey.add(`${p.in}\0${p.path ?? ""}`); if (!PEM.test(v)) { if (v.length >= LEAST) raw.set(v, { v, ...k }); return; }
+    if (value !== v) raw.set(v, { v, ...k }); body(v, k); if (p.line && !PEM_END.test(v)) pem = { id: `${p.in}\0${p.path ?? ""}`, ...k };
+  };
+  /** The lines of a private key, each long enough to be told from anything else. */
+  const body = (t: string, k: { is: string; value: string }) => { for (const [v] of t.replace(/\\+[nr]/g, " ").matchAll(/[A-Za-z0-9+\/=]{40,}/g)) raw.set(v, { v, is: k.is, value: k.value }); };
+  // first every key, then every other place where its value stands, then the rest
+  const texts = new Map<string, Part[]>();
   for (const p of parts) {
-    await rest(); const of = p.path ?? "", id = `${p.in}\0${of}`, whole = { from: 0, to: p.t.length }, text = `${id}\0${p.in === "file" && !p.line ? "name" : ""}`;
+    await rest(); const of = p.path ?? "", id = `${p.in}\0${of}`, text = `${id}\0${p.in === "file" && !p.line ? "name" : ""}`;
     const l = texts.get(text); if (l) l.push(p); else texts.set(text, [p]); if (p.old) continue;
     if (p.in === "file" && p.line) { const f = byFile.get(id); if (f) f.push(p); else byFile.set(id, [p]); }
-    if (p.line && pem === id) { shown.set(p, hideKey(p.t)); take(p, whole); if (/-----END /.test(p.t)) pem = ""; continue; } // the lines of a private key
-    const keys = keysIn(p.t, p.line, of);
-    for (const r of keys) { const v = p.t.slice(r.from, r.to); take(p, r); add("key", p, r, hideKey(v), undefined, v); if (p.line) withKey.add(id); if (!PEM.test(p.t.slice(r.from))) { if (v.length >= 8) raw.add(v); } else if (p.line && !/-----END /.test(p.t)) pem = id; }
-    if (keys.length) shown.set(p, hidden(p.t, keys));
+    const on = pem as { id: string; is: string; value: string } | null;
+    if (p.line && on?.id === id) { shown.set(p, hideKey(p.t)); take(p, { from: 0, to: p.t.length }); body(p.t, on); if (/-----END /.test(p.t)) pem = null; continue; } // the lines of a private key
+    for (const r of keysIn(p.t, p.line, of)) key(p, r);
+  }
+  // a key that only the whole file shows (a sign-in file with its value on the next line)
+  for (const [id, ps] of byFile) { if (withKey.has(id)) continue; const all = ps.map((p) => p.t).join("\n"); if (!holdsKey(all, ps[0].path)) continue;
+    const m = [...all.matchAll(SIGN_IN_OVER)][0], v = m && (m[1] ?? m[2]); let i = m ? m.index! + m[0].length - v.length : 0; const at = m ? ps.find((p) => { if (i <= p.t.length) return true; i -= p.t.length + 1; return false; }) : undefined;
+    if (at) key(at, { from: i, to: i + v.length }); else key(ps[0], { from: 0, to: ps[0].t.length }); for (const p of ps) shown.set(p, hideKey(p.t)); }
+  const again = raw.size ? new RegExp(longest([...raw.keys()]).map((v) => (v.length < 8 ? `${WORD_BEFORE}${esc(v)}${WORD_AFTER}` : esc(v))).join("|"), "gu") : null;
+  const rules: [What, RegExp[]][] = [["email", [EMAIL]], ["folder", longest(known.folders).flatMap((f) => [folderRe(f), dashedRe(f)])]];
+  for (const p of parts) {
+    if (p.old) continue; await rest(); const of = p.path ?? "", whole = { from: 0, to: p.t.length };
+    if (again) for (const m of p.t.matchAll(again)) { const r = { from: m.index!, to: m.index! + m[0].length }, k = raw.get(m[0])!; if (free(p, r)) { take(p, r); add("key", p, r, k.value, undefined, k.is); const l = keysOf.get(p); if (l) l.push(r); else keysOf.set(p, [r]); } }
+    const keys = keysOf.get(p)?.sort((a, b) => a.from - b.from);
+    if (keys) { if (!shown.has(p)) shown.set(p, hidden(p.t, keys)); }
     else if (p.in === "file" && !p.line && (KEY_FILES.test(of) || flagged(() => guard.path(of)).some((r) => /^P(2|6|9|10)$/.test(r)))) { take(p, whole); add("key", p, whole); } // the name of a file that holds keys: no secret itself
     // one spot is named once: a key before all else, a folder before the project in it
     for (const [what, res] of rules) for (const re of res) for (const m of p.t.matchAll(re)) {
       const r = { from: m.index!, to: m.index! + (what === "folder" ? m[0].replace(/[.:!?\\/]+$/, "") : m[0]).length };
-      if (free(p, r)) { take(p, r); add(what, p, r); }
+      if (free(p, r) && sure(p, p.t.slice(r.from, r.to), what === "folder")) { take(p, r); add(what, p, r); }
     }
   }
   // names and words: in a text as a whole, as they may go on over the end of a line; a file's name is a text of its own
@@ -132,20 +198,17 @@ export async function search(parts: Part[], known: Known, dir: string): Promise<
       await rest(); if (!low.includes(oneForm(n).trim().split(/\s+/)[0].toLowerCase())) continue;
       for (const m of all.matchAll(re)) {
         const a = lineAt(m.index!), b = lineAt(m.index! + m[0].length - 1), p = ps[a], q = ps[b], from = placeIn(p.t, m.index! - starts[a]), to = placeIn(q.t, m.index! + m[0].length - starts[b], true), on = ps.slice(a, b + 1);
-        const spots = on.map((x, i): Range => ({ from: i ? 0 : from, to: a + i === b ? to : x.t.length })); if (on.every((x) => x.old) || !on.every((x, i) => x.t === "" || !had.get(x)?.some((h) => crosses(h, spots[i])))) continue;
+        const spots = on.map((x, i): Range => ({ from: i ? 0 : from, to: a + i === b ? to : x.t.length })); if (on.every((x) => x.old) || !on.every((x, i) => x.t === "" || !had.get(x)?.some((h) => crosses(h, spots[i]))) || !sure(p, m[0], true)) continue;
         on.forEach((x, i) => take(x, spots[i])); add(what, p, spots[0], m[0].replace(/\s+/g, " "), a === b ? undefined : { line: q.line, to });
       }
     }
     for (const p of ps) if (!p.old) for (const re of known.patterns) {
       await rest(); const same = oneForm(p.t).replace(/\s/g, " ");
-      for (const m of p.t.matchAll(re)) { const r = { from: m.index!, to: m.index! + m[0].length }; if (free(p, r)) { take(p, r); add("word", p, r); } }
-      if (same !== p.t) for (const m of same.matchAll(re)) { const r = { from: placeIn(p.t, m.index!), to: placeIn(p.t, m.index! + m[0].length, true) }; if (free(p, r)) { take(p, r); add("word", p, r, m[0]); } }
+      for (const m of p.t.matchAll(re)) { const r = { from: m.index!, to: m.index! + m[0].length }; if (free(p, r) && sure(p, m[0])) { take(p, r); add("word", p, r); } }
+      if (same !== p.t) for (const m of same.matchAll(re)) { const r = { from: placeIn(p.t, m.index!), to: placeIn(p.t, m.index! + m[0].length, true) }; if (free(p, r) && sure(p, m[0])) { take(p, r); add("word", p, r, m[0]); } }
     }
   }
-  // a key that only the whole file shows (a sign-in file with its value on the next line)
-  for (const [id, ps] of byFile) if (!withKey.has(id) && holdsKey(ps.map((p) => p.t).join("\n"), ps[0].path)) {
-    const at = ps.find((p) => /_auth|_password|\bpassword/i.test(p.t)) ?? ps[0]; add("key", at, { from: 0, to: at.t.length }, hideKey(at.t), undefined, at.t); for (const p of ps) shown.set(p, hideKey(p.t));
-  }
-  const again = raw.size ? new RegExp(longest([...raw]).map(esc).join("|"), "g") : null, hide = (x: string, path?: true) => { const y = path ? hidden(x, keysIn(x, 0, x)) : x; return again ? y.replace(again, hideKey) : y; };
-  return { finds: [...finds.values()].sort((a, b) => Number(b.what === "key") - Number(a.what === "key") || first.get(a)! - first.get(b)!), shown, hide };
+  const other = (x: string): Range[] => (again ? [...x.matchAll(again)].map((m) => ({ from: m.index!, to: m.index! + m[0].length })) : []), hide = (x: string, path?: true) => { const y = path ? hidden(x, keysIn(x, 0, x)) : x; return hidden(y, other(y)); };
+  const all = [...finds.values()]; for (const f of all) f.places.sort((a, b) => order.get(a)! - order.get(b)!);
+  return { finds: all.sort((a, b) => Number(b.what === "key") - Number(a.what === "key") || order.get(a.places[0])! - order.get(b.places[0])!), shown, hide, keys: [...raw.values()], idOf };
 }

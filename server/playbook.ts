@@ -336,8 +336,8 @@ async function dropTaken(st: PlaybookState): Promise<{ updated: string } | null>
   const G = async (...a: string[]) => { const r = await git(st.path, ...a); return r.code === 0 ? r.out.trim() : ""; };
   const head = await G("rev-parse", "HEAD"), up = await G("rev-parse", "@{u}"), tree = up && await G("rev-parse", `${up}^{tree}`); if (!head || !tree) return null;
   if (await G("rev-parse", `${head}^{tree}`) !== tree && (await G("merge-tree", "--write-tree", up, head)).split("\n")[0] !== tree) return null; // git before 2.38 has no such merge-tree: only an equal tree counts there
-  if ((await git(st.path, "update-ref", `refs/apad/taken/${new Date().toISOString().replace(/[-:.]/g, "")}`, head, "")).code !== 0) return null;
-  if ((await git(st.path, "reset", "--keep", "--quiet", up)).code !== 0) return null;
+  const kept = `refs/apad/taken/${new Date().toISOString().replace(/[-:.]/g, "")}`; if ((await git(st.path, "update-ref", kept, head, "")).code !== 0) return null;
+  if ((await git(st.path, "reset", "--keep", "--quiet", up)).code !== 0) { if (await G("rev-parse", "HEAD") === head) await git(st.path, "update-ref", "-d", kept, head); return null; } // the branch holds them still: the next look would keep them once more
   return { updated: `${await G("log", "-1", "--format=%h %s")}; your local changes are now on GitHub` };
 }
 
