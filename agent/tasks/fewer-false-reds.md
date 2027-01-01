@@ -30,3 +30,5 @@ Log:
 - 2027-01-01 step 1 built. The tool's remote and workflow are `origin` and `pr.yml`, written in it: `agent/land.json` is a document, which no program of the checkout may read unjudged.
 - 2027-01-01 a pull request's run names the tree of its branch, not of the merge it tested; the merge commit stands in the checkout's output, and its tree is asked of GitHub.
 - 2027-01-01 GitHub's REST API (`actions/workflow-runs`: `head_sha`, `status`) read in docs.github.com. Seen on a run still going: the output of a job that has ended can be read. Not in the documents found: that deleting a branch leaves its run alone.
+- 2027-01-01 planted landing (bare repository, a stand-in for `gh`, a broken page check): `land: STOP — a check did not pass … hosted-first`, `git ls-remote origin` the same before and after, no `land/` branch left; also after SIGTERM. The real run records, read only: a pull request's green run and one of main are found by their trees.
+- Open: the first real landing shows whether `pr.yml` starts on `land/**` and passes there; no run was started for it.
