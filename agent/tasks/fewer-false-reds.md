@@ -27,3 +27,6 @@ Start from: agent/land.json, .github/workflows/pr.yml, tools/ (the ledger of hos
 7. Checks name things, not sentences; wording is tested once, without a browser.
 
 Log:
+- 2027-01-01 step 1 built. The tool's remote and workflow are `origin` and `pr.yml`, written in it: `agent/land.json` is a document, which no program of the checkout may read unjudged.
+- 2027-01-01 a pull request's run names the tree of its branch, not of the merge it tested; the merge commit stands in the checkout's output, and its tree is asked of GitHub.
+- 2027-01-01 GitHub's REST API (`actions/workflow-runs`: `head_sha`, `status`) read in docs.github.com. Seen on a run still going: the output of a job that has ended can be read. Not in the documents found: that deleting a branch leaves its run alone.

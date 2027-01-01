@@ -1,12 +1,13 @@
 name: pr
-# Runs by itself on every pull request and every push to main: the leak guard over the tracked files and the new
+# Runs by itself on every pull request, every push to main and, before a landing, on the branch `land/<short id>` that
+# tools/hosted-first.ts makes and deletes (D126): the leak guard over the tracked files and the new
 # commits (Linux), then the selftest and the double-click path (launch-test) on Linux and Windows, the ui-tour's coverage check (Linux) and the ui-tour on Windows. Read-only token, no secrets, never pull_request_target;
 # nothing from the pull request (title, branch name, body) is ever placed in a run line. The full ci.yml and
 # leak.yml stay started by hand.
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "land/**"]
 permissions:
   contents: read
 concurrency:
@@ -42,7 +43,8 @@ jobs:
       - name: leak check (tracked files + the new commits)
         if: matrix.shard == 1
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # a new branch has no commit before it: a landing's commits are those main lacks
+          BASE: ${{ github.event.pull_request.base.sha || (startsWith(github.ref, 'refs/heads/land/') && 'origin/main') || github.event.before }}
         run: bun tools/leak-check.ts -v --tracked --range "${BASE}..${GITHUB_SHA}"
       - name: selftest
         shell: bash

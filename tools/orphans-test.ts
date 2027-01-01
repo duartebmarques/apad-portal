@@ -120,7 +120,7 @@ await quietNetSelf(); const d = process.argv[2], h = join(d, "home"); mkdirSync(
   }
 
   { // --help
-    const files = readdirSync(TOOLS).filter((n) => /-test\.ts$|^ui-(tour|shot|check.*)\.ts$|^(api-sweep|repeat-run|pty-probe|ci-local|ci-ledger|real-usage-check|workflow-check)\.ts$/.test(n)).map((n) => join(TOOLS, n)).concat(join(APAD_DIR, "server", "selftest.ts"));
+    const files = readdirSync(TOOLS).filter((n) => /-test\.ts$|^ui-(tour|shot|check.*)\.ts$|^(api-sweep|repeat-run|pty-probe|ci-local|ci-ledger|hosted-first|real-usage-check|workflow-check)\.ts$/.test(n)).map((n) => join(TOOLS, n)).concat(join(APAD_DIR, "server", "selftest.ts"));
     const first = (f: string) => readFileSync(f, "utf8").match(/^import .*$/m)?.[0] ?? "", bad = files.filter((f) => !/^import "(\.|\.\.\/tools)\/help";$/.test(first(f)));
     check("every test and long tool asks for `--help` before anything else (its first import is tools/help.ts)", files.length > 40 && !bad.length, J([files.length, bad.map((f) => basename(f))]));
     const t = place("help"), cli = join(APAD_DIR, "server", "cli.ts"), wrong: string[] = [];

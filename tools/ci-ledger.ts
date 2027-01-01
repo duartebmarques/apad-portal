@@ -144,10 +144,21 @@ export function trimCache(dir: string, cap = CACHE_CAP, now = Date.now()) {
 }
 
 export type Gh = (...args: string[]) => Promise<string>;
-const jobsOf = (text: string): Job[] => JSON.parse(text).jobs.map((j: any) => ({ id: j.databaseId, name: j.name, conclusion: j.conclusion || null, steps: (j.steps ?? []).map((s: any) => ({ name: s.name, conclusion: s.conclusion || null })) }));
-const failedJobs = (jobs: Job[]) => jobs.filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out");
+/** the GitHub CLI, run in `cwd` (it names the repository); a failure throws with the CLI's own words */
+export const ghCli = (cwd?: string): Gh => async (...args) => {
+  const p = Bun.spawn(["gh", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  if (p.exitCode !== 0) throw new Error(`gh ${args.slice(0, 3).join(" ")}: ${err.trim().slice(0, 300) || `exit ${p.exitCode}`}`);
+  return out;
+};
+/** the runs of a workflow as GitHub's own record has them, newest first: with the tree of the commit, which `gh run list` leaves out */
+export type HostedRun = { id: number; event: string; branch: string; tree: string; status: string; conclusion: string; url: string };
+export const hostedRuns = async (gh: Gh, workflow: string, query: string): Promise<HostedRun[]> =>
+  JSON.parse(await gh("api", `repos/{owner}/{repo}/actions/workflows/${workflow}/runs?${query}`)).workflow_runs.map((r: any) => ({ id: r.id, event: r.event, branch: r.head_branch ?? "", tree: r.head_commit?.tree_id ?? "", status: r.status, conclusion: r.conclusion ?? "", url: r.html_url }));
+export const jobsOf = (text: string): Job[] => JSON.parse(text).jobs.map((j: any) => ({ id: j.databaseId, name: j.name, conclusion: j.conclusion || null, steps: (j.steps ?? []).map((s: any) => ({ name: s.name, conclusion: s.conclusion || null })) }));
+export const failedJobs = (jobs: Job[]) => jobs.filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out");
 /** each failed job's whole log (`gh run view --log-failed` prints nothing for some runs), its lines named by job */
-async function failedLog(gh: Gh, failed: Job[]): Promise<string> {
+export async function failedLog(gh: Gh, failed: Job[]): Promise<string> {
   // a newer GitHub CLI refuses an answer with colours in it unless told; an older one does not know the option
   const log = async (at: string) => { try { return await gh("api", at); } catch (e) { if (!/--allow-escape-sequences/.test((e as Error).message)) throw e; return await gh("api", "--allow-escape-sequences", at); } };
   let text = "";
@@ -188,12 +199,7 @@ if (import.meta.main) {
   const dir = cacheDir();
   if (o.clean) { rmSync(dir, { recursive: true, force: true }); console.log(`ci-ledger: cache emptied (${dir})`); process.exit(0); }
   if (process.env.APAD_NO_FETCH) { console.log("ci-ledger: refused in a test run (APAD_NO_FETCH): it reads GitHub"); process.exit(1); }
-  const gh: Gh = async (...args) => {
-    const p = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe" });
-    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-    if (p.exitCode !== 0) throw new Error(`gh ${args.slice(0, 3).join(" ")}: ${err.trim().slice(0, 300) || `exit ${p.exitCode}`}`);
-    return out;
-  };
+  const gh = ghCli();
   if (o.rerun) {
     try { const r = await rerunSaved(gh, o.rerun, dir); console.log(`ci-ledger: run ${o.rerun}: the output of ${r.jobs.join(", ")} is saved: ${r.file}; its failed jobs run again. Read that file.`); process.exit(0); }
     catch (e) { console.log(`ci-ledger: ${(e as Error).message}`); process.exit(1); }

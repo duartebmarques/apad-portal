@@ -1,6 +1,6 @@
 // bun tools/ci-tools-test.ts [-v] — the developer's CI tools without the network: the failure ledger (tools/ci-ledger.ts)
 // on saved log excerpts (server/fixtures/ci-ledger/); the repeat loop (tools/repeat-run.ts) on a stand-in selftest; the
-// bounded copy of a failed test's temp folder (tools/keep-tree.ts). In the selftest as phase `ci-tools`. One line per check; exit 1 on
+// bounded copy of a failed test's temp folder (tools/keep-tree.ts); GitHub's green before main (tools/hosted-first.ts). In the selftest as phase `ci-tools`. One line per check; exit 1 on
 // a failure. Leaves no temp folder.
 import "./help";
 import { checker, checkLine, endLeftPrograms, GitAnswer, programsNaming, suiteRun, testGit } from "./suite";
@@ -13,6 +13,7 @@ import { keepTree } from "./keep-tree";
 import { handMadeServerStarts, portProblem, startTestServer, TestServerError } from "./test-server";
 import { parseArgs as repeatArgs, repeat } from "./repeat-run";
 import { buildLedger, checkName, formatLedger, parseArgs, parseFailedLog, rerunSaved, trimCache, type Job, type Run } from "./ci-ledger";
+import { hostedFirst } from "./hosted-first";
 
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
@@ -143,6 +144,68 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
     check("ledger --rerun: the failed jobs' output is saved before the rerun, which names only them; a run still going, one without a failed job and one whose output is empty or cannot be had are not rerun",
       ok.saved && ok.calls[ok.calls.length - 1] === "run rerun 55 --failed" && text === "linux\t\t2026-01-01T00:00:00Z FAIL planted check\nlinux\t\t\n" && !ok.calls.some((c) => c.includes("/8/")) && no.every((n) => n.why && !n.calls.some((c) => c.startsWith("run rerun"))), JSON.stringify({ ok, text, no }));
     check("ledger --rerun takes one run id and nothing else", typeof parseArgs(["--rerun", "x"]) === "string" && typeof parseArgs(["--rerun", "5", "--json"]) === "string" && typeof parseArgs(["--rerun"]) === "string" && (parseArgs(["--rerun", "5"]) as any).rerun === "5");
+  }
+
+  { // ---- GitHub's green before main (tools/hosted-first.ts, D126): a stand-in for the GitHub CLI, a real bare repository ----
+    const dir = join(base, "hosted"), bare = join(dir, "origin.git"), work = join(dir, "work"), T = (...a: string[]) => testGit(["-C", work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", ...a]);
+    mkdirSync(dir); testGit(["init", "-q", "--bare", "-b", "main", bare]); testGit(["init", "-q", "-b", "main", work]); writeFileSync(join(work, "a.txt"), "a\n"); T("add", "-A"); T("commit", "-qm", "one"); T("remote", "add", "origin", bare); T("push", "-q", "origin", "main");
+    T("switch", "-qc", "topic"); writeFileSync(join(work, "a.txt"), "b\n"); T("commit", "-qam", "two");
+    const sha = T("rev-parse", "HEAD").out, tree = T("rev-parse", "HEAD^{tree}").out, main = T("rev-parse", "main").out, mainTree = T("rev-parse", "main^{tree}").out, own = `land/${sha.slice(0, 12)}`, old = `land/${main.slice(0, 12)}`, merge = "c".repeat(40);
+    const heads = () => testGit(["-C", bare, "for-each-ref", "--format=%(refname:short) %(objectname)"]).out.split("\n");
+    const run = (id: number, o: object = {}) => ({ id, event: "push", head_branch: "main", head_sha: main, head_commit: { tree_id: mainTree }, status: "completed", conclusion: "success", html_url: `https://example.invalid/${id}`, ...o });
+    const mine = (o: object = {}) => run(900, { head_branch: own, head_sha: sha, head_commit: { tree_id: tree }, status: "in_progress", conclusion: null, ...o }), pull = (o: object = {}) => run(50, { event: "pull_request", head_branch: "other", head_commit: { tree_id: tree }, ...o });
+    const job = (name: string, conclusion = "") => ({ databaseId: name.length, name, conclusion, steps: conclusion === "failure" ? [{ name: "its step", conclusion }] : [] });
+    const going = { status: "in_progress", conclusion: "", jobs: [job("linux"), job("uicheck")] }, green = { status: "completed", conclusion: "success", jobs: [job("linux", "success")] }, red = { ...going, jobs: [job("linux"), job("uicheck", "failure")] };
+    type Case = { runs?: any[]; starts?: boolean; views?: (object | "down")[]; log?: string; merged?: string; down?: string; left?: string[]; dirty?: boolean; stopAt?: number };
+    const go = async (c: Case) => {
+      const said: string[] = [], runs: any[] = [...(c.runs ?? [])], views = [...(c.views ?? [])], stop = new AbortController(); let slept = 0, looks = 0, pushes = 0, late = 0, seen = false;
+      for (const l of c.left ?? []) T("push", "-q", "origin", `${l === own ? sha : main}:refs/heads/${l}`);
+      if (c.dirty) writeFileSync(join(work, "a.txt"), "c\n");
+      const gh = async (...a: string[]) => {
+        if (c.down) throw new Error(c.down);
+        const q = a[1] ?? "";
+        if (/\/runs\?status=success/.test(q)) return JSON.stringify({ workflow_runs: runs.filter((r) => r.conclusion === "success") });
+        if (/\/runs\?head_sha=/.test(q)) { if (pushes && late++ && c.starts !== false && !runs.some((r) => r.id === 900)) runs.unshift(mine()); return JSON.stringify({ workflow_runs: runs.filter((r) => q.includes(r.head_sha)) }); }
+        if (/\/git\/commits\//.test(q)) return JSON.stringify({ tree: { sha: q.endsWith(merge) ? c.merged : "" } });
+        if (/\/jobs\/\d+\/logs$/.test(q)) return c.log ?? `2027-01-01T00:00:00Z [command]git fetch origin +${merge}:refs/remotes/pull/7/merge\n`;
+        if (a[0] === "run" && a[2] !== "900") return JSON.stringify(green);
+        if (++looks > 100) stop.abort(); seen ||= heads().some((h) => h === `${own} ${sha}`); const v = views.length > 1 ? views.shift()! : views[0]; if (v === "down") throw new Error("error connecting to api.github.com"); return JSON.stringify(v);
+      };
+      const git = (...a: string[]) => { if (a[0] === "push" && !a.includes("--delete")) pushes++; const r = T(...a); return { code: r.code, out: r.toJSON().out, err: r.err }; };
+      const code = await hostedFirst({ gh, git, say: (l) => said.push(l), stop: stop.signal, sleep: async () => { if (++slept === c.stopAt) stop.abort(); } });
+      const land = heads().filter((h) => h.startsWith("land/")).map((h) => h.split(" ")[0]), mainThere = heads().includes(`main ${main}`);
+      if (c.dirty) T("checkout", "-q", "a.txt"); for (const l of land) T("push", "-q", "origin", "--delete", l);
+      return { code, said: said.join("\n"), last: said[said.length - 1], land, mainThere, pushes, looks, slept, seen };
+    };
+    const FAILS = "2027-01-01T00:00:00Z ok   a\n2027-01-01T00:00:00Z FAIL panel: opens — 1 of 2\n", CANNOT = "gh api: To get started with GitHub CLI, please run:  gh auth login\nmore";
+    const table: [string, Case, code: number, last: RegExp, pushes: number, more?: (r: Awaited<ReturnType<typeof go>>) => boolean][] = [
+      ["green", { views: [going, going, green] }, 0, /^hosted-first: OK — pr\.yml is green on .*\/900$/, 1, (r) => r.seen && r.looks === 3],
+      ["red: ends at the first red job, the others still going, with its failed checks", { views: [going, red], log: FAILS }, 1, /^hosted-first: FAIL — uicheck: .*\/900$/, 1, (r) => r.said.includes("\nFAIL uicheck: panel: opens\n") && r.looks === 2],
+      ["red without a FAIL line: the step and the end of its output", { views: [red], log: "2027-01-01T00:00:00Z boom\n" }, 1, /FAIL — uicheck/, 1, (r) => r.said.includes("FAIL uicheck: its step; the end of its output:\n  boom")],
+      ["red before any job", { views: [{ status: "completed", conclusion: "startup_failure", jobs: [] }] }, 1, /FAIL — startup_failure/, 1],
+      ["never started", { starts: false }, 2, /ERROR — pr\.yml did not start on land\/\w+ within a minute$/, 1, (r) => r.slept === 12],
+      ["cut off: cancelled", { views: [going, { ...going, status: "completed", conclusion: "cancelled" }] }, 2, /ERROR — the run was cut off \(cancelled\)/, 1],
+      ["cut off: the connection is lost for good", { views: [going, "down"] }, 2, /ERROR — the connection to GitHub was lost: error connecting/, 1, (r) => r.looks === 21],
+      ["the connection is lost for a moment", { views: [going, "down", "down", green] }, 0, /OK/, 1],
+      ["cut off: told to end", { views: [going], stopAt: 3 }, 2, /ERROR — stopped from outside$/, 1],
+      ["already green: a push of the same files", { runs: [run(40, { head_commit: { tree_id: tree } })] }, 0, /OK — already green on these files \(push, main\): .*\/40$/, 0],
+      ["already green: a pull request whose merge is these files", { runs: [pull()], merged: tree }, 0, /already green on these files \(pull_request, other\)/, 0],
+      ["already green: this branch's pull request, merged with a newer main", { runs: [pull({ head_branch: "topic", head_commit: { tree_id: "d".repeat(40) } })], merged: tree }, 0, /already green/, 0],
+      ["a pull request with these files whose merge is another tree", { runs: [pull()], merged: mainTree, views: [red], log: FAILS }, 1, /FAIL/, 1],
+      ["a pull request whose merge cannot be read", { runs: [pull()], log: "nothing", views: [red] }, 1, /FAIL/, 1],
+      ["another tree is green", { runs: [run(41)], views: [red], log: FAILS }, 1, /FAIL/, 1],
+      ["red before, landed again: the old run is not taken", { runs: [mine({ id: 800, html_url: "https://example.invalid/800", status: "completed", conclusion: "failure" })], views: [green] }, 0, /OK .*\/900$/, 1],
+      ["no sign-in", { down: CANNOT }, 2, /ERROR — gh api: To get started with GitHub CLI, please run: {2}gh auth login$/, 0, (r) => r.said === r.last],
+      ["uncommitted files", { dirty: true }, 2, /ERROR — uncommitted: M a\.txt/, 0],
+      ["a killed run's branches: this commit's run still goes on and is waited for", { left: [own], runs: [mine()], views: [green] }, 0, /OK .*\/900$/, 0],
+      ["a killed run's branches: this commit's never started", { left: [own], views: [green] }, 0, /OK .*\/900$/, 1],
+      ["a killed run's branches: another commit's checks have ended", { left: [old], runs: [run(30, { head_branch: old, conclusion: "failure" })], views: [green] }, 0, /OK/, 1],
+      ["another landing's branch stays", { left: [old], runs: [run(30, { head_branch: old, status: "in_progress", conclusion: null })], views: [green] }, 0, /OK/, 1, (r) => r.land.join() === old],
+    ];
+    const off: string[] = [];
+    for (const [name, c, code, last, pushes, more] of table) { const r = await go(c); if (r.code !== code || !last.test(r.last ?? "") || r.pushes !== pushes || !r.mainThere || r.land.some((l) => l !== old || !more) || (more && !more(r))) off.push(`${name}: ${JSON.stringify(r)}`); }
+    check("hosted-first: green, red, never started, cut off, already green (a push, a pull request), another tree, no sign-in, what a killed run left: each its verdict and exit code; its branch is gone and main untouched each time", table.length === 22 && !off.length, off.join(" | "));
+    const wf = readFileSync(join(APAD_DIR, ".github", "workflows", "pr.yml"), "utf8"); check("hosted-first: pr.yml starts on the branches it makes", /^ {2}push:\n {4}branches: \[main, "land\/\*\*"\]$/m.test(wf.replace(/\r\n/g, "\n")));
   }
 
   // ---- a test tool's server: started and awaited in one place ----
