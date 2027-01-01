@@ -58,8 +58,8 @@ export const personRe = (name: string) => wholeWord(name, /\s/.test(name.trim())
 function wordsOf(pb: string): { words: string[]; patterns: RegExp[] } {
   const base = process.platform === "win32" ? process.env.APPDATA || join(homedir(), "AppData", "Roaming") : process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), notes = findNotes(pb);
   const files = [process.env.PLAYBOOK_PRIVATE_TERMS || join(base, "agentic-pipeline-playbook", "private-terms.txt"), ...(notes ? [join(notes, "terms.txt")] : [])];
-  const lines = files.filter((f) => existsSync(f)).flatMap((f) => {
-    let t: string; try { t = readFileSync(f, "utf8"); } catch { throw new Error(`the list of your private words (${basename(f)}) could not be read, so nothing can be searched for them`); }
+  const lines = files.flatMap((f) => {
+    let t: string; try { t = readFileSync(f, "utf8"); } catch (e) { if (["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) return []; throw new Error(`the list of your private words (${basename(f)}) could not be read, so nothing can be searched for them`); }
     return t.replace(/^\uFEFF/, "").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
   }), rule = (l: string) => l.startsWith("re:");
   return { words: lines.filter((l) => !rule(l)), patterns: loadTerms(lines.filter(rule).join("\n")).map((x) => new RegExp(x.re.source, `${x.re.flags}g`)) };

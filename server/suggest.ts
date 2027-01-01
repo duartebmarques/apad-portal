@@ -7,11 +7,11 @@
 // the one push (integrate.ts gitEnv) — never argv, a log, an answer or a session. No hook runs here: outgoing.ts
 // searches what goes, by the leak guard's rules for secrets too. Requests honour APAD_NO_FETCH; tests: APAD_TEST_GITHUB_API + APAD_TEST_GITHUB_BASE.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { api, reason, whoami } from "./github";
+import { api, reason, whoami, type Answer } from "./github";
 import type { Auth } from "./release";
 import { gitEnv, parseRepoLink, SAFE_GIT } from "./integrate";
 import { folderRe, hideKey, isPicture, oneForm, personRe, readable, search, wholeWord, withoutHidden, type Find, type Key, type Known, type Part } from "./outgoing";
@@ -36,25 +36,34 @@ async function own(pb: string, argv: string[], o: { env?: Record<string, string>
   return run(["git", "-C", pb, ...OWN, ...argv], { env: { ...envFor(), ...o.env, GIT_NO_REPLACE_OBJECTS: "1" }, input: o.input, timeout: limit(o.timeout ?? 60000) });
 }
 async function must(pb: string, argv: string[], o: { env?: Record<string, string>; input?: string } = {}) {
-  const r = await own(pb, argv, o); if (r.code !== 0) throw new Error(`git could not read the playbook's changes (${(r.err || r.out).trim().split("\n")[0].slice(0, 160) || "no reason given"})`); return r;
+  const r = await own(pb, argv, o); if (r.code !== 0) throw unread(pb, r, "the playbook's changes"); return r;
 }
+/** The error of a git that failed, for the page and the log: git's first line, without a key or a folder of this computer. */
+function unread(pb: string, r: { code: number; out: string; err: string }, what: string): Error {
+  const real = (p: string) => { try { return realpathSync.native(p); } catch { return p; } }, folders = [pb, homedir(), process.env.HOME ?? ""].flatMap((p) => [p, real(p)]).filter((p) => p.length > 1);
+  return new Error(`git could not read ${what} (${gitSaid((r.err || r.out).trim().split("\n")[0], pb, "[a folder]", folders, [], 160) || `it ended with ${r.code}`})`);
+}
+/** Writes what APAD remembers of a sending; the system's own error would name the folder. */
+const noted = (f: () => void) => { try { f(); } catch (e) { throw new Error(`what is known of the sending could not be written down on this computer (${(e as NodeJS.ErrnoException)?.code ?? "no reason given"})`); } };
 
 /** A git answer that has to be there: one that failed is never taken for "nothing". */
-const answered = (r: { code: number; out: string; err: string }) => { if (r.code !== 0) throw new Error(`git could not read the playbook (${(r.err || r.out).trim().split("\n")[0].slice(0, 160) || `it ended with ${r.code}`})`); return r.out; };
+const answered = (pb: string, r: { code: number; out: string; err: string }) => { if (r.code !== 0) throw unread(pb, r, "the playbook"); return r.out; };
 /** The GitHub repository and branch the playbook follows (its upstream), or null when that is not on GitHub. `sure`: null only
  *  when git says so; when git did not answer it throws, as a page must not say "not on GitHub" then. */
 export async function upstreamOf(pb: string, sure = false): Promise<Upstream | null> {
   const q = await g(pb, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { ...envFor(), LC_ALL: "C" }), u = q.out.trim(); // origin/master
-  if (sure && q.code !== 0 && !/no upstream configured|does not point to a branch|no such branch|not stored as a remote-tracking/i.test(q.err)) answered(q);
+  if (sure && q.code !== 0 && !/no upstream configured|does not point to a branch|no such branch|not stored as a remote-tracking/i.test(q.err)) answered(pb, q);
   const slash = u.indexOf("/"); if (slash < 1) return null;
   const remote = u.slice(0, slash), branch = u.slice(slash + 1);
-  const url = await g(pb, ["remote", "get-url", remote]).then((r) => (sure ? answered(r) : r.out)).then((x) => x.trim());
+  const url = await g(pb, ["remote", "get-url", remote]).then((r) => (sure ? answered(pb, r) : r.out)).then((x) => x.trim());
   const base = testSwitch("APAD_TEST_GITHUB_BASE");
   if (base && url.startsWith(base)) { const [owner, repo] = relative(base, url).split(sep).join("/").replace(/\.git$/, "").split("/"); return owner && repo ? { owner, repo, branch } : null; }
   const l = parseRepoLink(url);
   return "error" in l ? null : { owner: l.owner, repo: l.repo, branch };
 }
 
+/** Why an answer of GitHub's says nothing: none came, it is an error, or it cannot be read. */
+const unheard = (r: Answer, what: string) => (r.ok && r.status === 200 ? `GitHub's answer to ${what} could not be read.` : reason(r, what));
 export type Right = "yes" | "no" | "unknown";
 const rightCache = new Map<string, { at: number; right: Right; why: string }>();
 /** May this computer push to the playbook's GitHub repository? With a GitHub sign-in: GitHub's answer for that account.
@@ -66,9 +75,9 @@ export async function pushRight(pb: string, a: Auth | null, up: Upstream | null)
   const put = (right: Right, why = "") => { const x = { at: Date.now(), right, why }; if (right !== "unknown") rightCache.set(k, x); return x; };
   if (a) {
     const r = await api("GET", `/repos/${up.owner}/${up.repo}`, a);
-    if (r.ok && r.status === 200) return put(r.json?.permissions?.push === true ? "yes" : "no");
+    if (r.ok && r.status === 200 && r.json) return put(r.json.permissions?.push === true ? "yes" : "no");
     if (r.ok && r.status === 404) return put("no");
-    return put("unknown", reason(r, `access to ${up.owner}/${up.repo}`));
+    return put("unknown", unheard(r, `access to ${up.owner}/${up.repo}`));
   }
   if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_BASE")) return put("unknown", "Talking to GitHub is switched off (test run).");
   const d = await g(pb, ["push", "--dry-run", "--force", "--quiet", "--no-verify", "origin", `HEAD:refs/heads/${up.branch}`], { ...envFor(), GIT_ASKPASS: "", SSH_ASKPASS: "" }, 20000);
@@ -93,10 +102,10 @@ const formOf = (mode: string): Form | undefined => (/^0+$/.test(mode) ? undefine
 const MAX = { text: 2 * 1024 * 1024, all: 8 * 1024 * 1024, bytes: 20 * 1024 * 1024, sum: 50 * 1024 * 1024, files: 1000 };
 
 interface Sides { head: string; base: string; baseTree: string; tree: string }
-/** This computer's state and the newest one it shares with GitHub; null = they share none (its repository moved). */
+/** This computer's state and the newest one it shares with GitHub; null = git says that they share none (its repository moved). */
 async function sidesOf(pb: string): Promise<Sides | null> {
   const id = async (x: string) => (await must(pb, ["rev-parse", "--verify", x])).out.trim();
-  const head = await id("HEAD"), m = await own(pb, ["merge-base", "@{u}", head]), base = m.out.trim(); if (m.code !== 0 || !base) return null;
+  const head = await id("HEAD"), m = await own(pb, ["merge-base", "@{u}", head]), base = m.out.trim(); if (m.code === 1 && !base) return null; if (m.code !== 0 || !base) throw unread(pb, m, "what the playbook shares with GitHub");
   return { head, base, baseTree: await id(`${base}^{tree}`), tree: await id(`${head}^{tree}`) };
 }
 /** The contents of these objects, read by one git. */
@@ -182,36 +191,39 @@ const wordParts = (title: string, body: string): Part[] => [{ in: "title", line:
 /** Only a GitHub pull request page is ever shown as a link (a stand-in's in a test run). */
 const isPrUrl = (u: unknown): u is string => typeof u === "string" && (/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/pull\/\d+$/.test(u) || (!!testSwitch("APAD_TEST_GITHUB_API") && /^http:\/\/127\.0\.0\.1:\d+\/[^\s]+\/pull\/\d+$/.test(u)));
 const sentFile = (state: string) => join(state, "playbook-suggestion.json");
-/** The suggestion that is open on GitHub from this account, whichever computer sent it; while GitHub does not say, the one sent from here. */
-async function openOne(state: string, up: Upstream, a: Auth | null, login: string | null): Promise<{ url: string; at: number | null; number: number } | null> {
-  const s = loadSent(state), here = s && { url: s.url, at: s.at, number: Number(/\/pull\/(\d+)$/.exec(s.url)?.[1]) || 0 }; if (!a || !login) return here;
+interface Open { url: string; at: number | null; number: number }
+/** The suggestion that is open on GitHub from this account, whichever computer sent it. While GitHub does not say (`silent`: why), the
+ *  one sent from here; then nobody knows whether there is another one, and nothing may be sent over it. */
+async function openOne(state: string, up: Upstream, a: Auth | null, login: string | null): Promise<{ open: Open | null; silent?: string }> {
+  const s = loadSent(state), here = s && { url: s.url, at: s.at, number: Number(/\/pull\/(\d+)$/.exec(s.url)?.[1]) || 0 }; if (!a || !login) return { open: here };
   const r = await api("GET", `/repos/${up.owner}/${up.repo}/pulls?state=open&head=${encodeURIComponent(`${login}:${SUGGEST_BRANCH}`)}`, a);
-  if (!(r.ok && r.status === 200 && Array.isArray(r.json))) return here;
-  const p = r.json.find((x: any) => isPrUrl(x?.html_url)); if (!p) { forgetSent(state); return null; }
-  return { url: p.html_url, at: here?.url === p.html_url ? here!.at : Date.parse(p.created_at) || null, number: Number(p.number) };
+  const list = r.ok && r.status === 200 && Array.isArray(r.json) ? r.json : null, p = list?.find((x: any) => isPrUrl(x?.html_url) && Number(x.number) > 0);
+  if (!list || (list.length && !p)) return { open: here, silent: unheard(r, "the question about your open suggestion") };
+  if (!p) { forgetSent(state); return { open: null }; }
+  return { open: { url: p.html_url, at: here?.url === p.html_url ? here!.at : Date.parse(p.created_at) || null, number: Number(p.number) } };
 }
 export function forgetSent(state: string) { try { rmSync(sentFile(state), { force: true }); } catch {} }
 export function loadSent(state: string): { url: string; at: number } | null { try { const j = JSON.parse(readFileSync(sentFile(state), "utf8")); return typeof j?.url === "string" ? j : null; } catch { return null; } }
-function saveSent(state: string, v: { url: string; at: number }) { mkdirSync(state, { recursive: true }); writeAtomic(sentFile(state), JSON.stringify(v)); }
+const saveSent = (state: string, v: { url: string; at: number }) => noted(() => { mkdirSync(state, { recursive: true }); writeAtomic(sentFile(state), JSON.stringify(v)); });
 
 // A sending that began and whose suggestion does not stand yet. Kept from before the push until it does, over a restart too: the files may be public meanwhile
 const begunFile = (state: string) => join(state, "playbook-sending.json");
 /** `commits`: what was pushed or tried, newest last; `open`: the suggestion it was to replace; `there`: one of them was seen on the copy */
 interface Begun { login: string; open: string | null; commits: string[]; there?: true }
 function loadBegun(state: string): Begun | null { try { const j = JSON.parse(readFileSync(begunFile(state), "utf8")); return typeof j?.login === "string" && Array.isArray(j.commits) ? j : null; } catch { return null; } }
-const keepBegun = (state: string, b: Begun | null) => { if (!b) return rmSync(begunFile(state), { force: true }); mkdirSync(state, { recursive: true }); writeAtomic(begunFile(state), JSON.stringify(b)); };
+const keepBegun = (state: string, b: Begun | null) => noted(() => { if (!b) return rmSync(begunFile(state), { force: true }); mkdirSync(state, { recursive: true }); writeAtomic(begunFile(state), JSON.stringify(b)); });
 /** a push is under way: what is remembered of it is no leftover yet */
 let pushing = false;
 /** The files of a sending that was not finished are on the public copy ("are"), or may be. */
 export type Half = "are" | "may";
 /** What is known of it without asking GitHub, for the page Rules and with an answer that failed. `login`: of this account alone */
 export const halfKnown = (state: string, login = ""): Half | null => { const b = pushing ? null : loadBegun(state); return b && (!login || b.login === login) ? (b.there ? "are" : "may") : null; };
-/** The same, asked of GitHub: is one of these commits the end of the copy's branch? Where GitHub says no, it is forgotten; where it says nothing, it may be. */
-async function halfOf(state: string, a: Auth | null, login: string, copy: Copy | null, open: string | null): Promise<Half | null> {
-  const b = pushing ? null : loadBegun(state); if (!b || (login && b.login !== login)) return null; if (!a || !copy) return halfKnown(state);
+/** The same, asked of GitHub: is one of these commits the end of the copy's branch? Where GitHub says no, it is forgotten; where it says nothing, it may be. `open`: the open suggestion, undefined = GitHub did not say. */
+async function halfOf(state: string, a: Auth | null, login: string, copy: Copy | null, open: string | null | undefined): Promise<Half | null> {
+  const b = pushing ? null : loadBegun(state); if (!b || (login && b.login !== login)) return null; if (!a || !copy || open === undefined) return halfKnown(state);
   const r = copy.there ? await api("GET", `/repos/${login}/${copy.name}/git/ref/heads/${SUGGEST_BRANCH}`, a) : null; if (pushing) return null; // it began meanwhile
   if (JSON.stringify(loadBegun(state)) !== JSON.stringify(b)) return halfKnown(state, login); // or ended: what was read before is old
-  if (r && !(r.ok && [200, 404, 409].includes(r.status))) return halfKnown(state);
+  if (r && !(r.ok && (r.status === 200 ? typeof r.json?.object?.sha === "string" : [404, 409].includes(r.status)))) return halfKnown(state);
   if (!r || r.status !== 200 || !b.commits.includes(r.json?.object?.sha) || open !== b.open) { keepBegun(state, null); return null; } // gone from there, or its suggestion stands
   keepBegun(state, { ...b, there: true }); return "are";
 }
@@ -225,7 +237,7 @@ async function copyOf(state: string, up: Upstream, a: Auth, login: string): Prom
   const of = `${up.owner}/${up.repo}`; let was = ""; try { const j = JSON.parse(readFileSync(copyFile(state), "utf8")); if (same(j?.of, of) && same(j?.owner, login) && REPO.test(j.name)) was = j.name; } catch {}
   for (const name of [...(was ? [was] : []), up.repo, `${up.repo}-1`, `${up.repo}-2`]) {
     const r = await api("GET", `/repos/${login}/${name}`, a), copy = { name, url: page(login, name) };
-    if (!r.ok || ![200, 301, 404].includes(r.status)) return { ok: false, why: reason(r, "the question about your copy of the playbook") };
+    if (!r.ok || ![200, 301, 404].includes(r.status) || (r.status === 200 && !r.json)) return { ok: false, why: unheard(r, "the question about your copy of the playbook") };
     if (r.status === 200 && r.json?.fork === true && (same(r.json.parent?.full_name, of) || same(r.json.source?.full_name, of))) return { ok: true, copy: { ...copy, there: true } };
     if (r.status !== 200) return { ok: true, copy: { ...copy, there: false } };
   }
@@ -306,11 +318,11 @@ export async function findsTold(pb: string, known: Known): Promise<string> {
   const up = await upstreamOf(pb, true), { files, finds, unnamed, left } = await contentOf(pb, up ? await sidesOf(pb) : null, known), many = files.length, led = aimed?.pb === pb ? (await goesTo(pb, aimed.aim)).to : "", away = aimed && led && !sameTarget(aimed.aim, led) ? ` The user is about to send the saved changes as a suggestion, and a git setting of this computer (url.<address>.insteadOf or pushInsteadOf, or a remote's pushurl) leads the push to ${maskUrls(led)} instead of ${aimed.url}, so APAD sends nothing. Show the user the setting, where it is set and what it is good for, and change it only when they say how.` : "", all = finds.flatMap((f) => f.places.map((p) => `${NOUN[f.what]}: ${JSON.stringify(p.path)}, ${f.what === "unread" ? "the file itself" : p.bytes ? "somewhere in the file, which is no plain text" : p.line ? `line ${p.line}` : "its name"}`)), MOST = 60;
   return away + (unnamed.length ? ` The user is about to send the saved changes as a suggestion, and these file names are not UTF-8, so they cannot be sent (a byte stands there as [0x…]): ${unnamed.slice(0, MOST).map((n) => JSON.stringify(n)).join(", ")}. Ask the user for other names, rename the files and commit.` : "") + (many > MAX.files ? ` The user is about to send the saved changes as a suggestion, and these are ${many} files, more than the ${MAX.files} that one suggestion can hold. Ask the user which of them belong in it, take the others out and commit.` : "") + (left.length ? ` The user is about to send the saved changes as a suggestion, and these files are too large for it (at most ${MAX.text / 1024 ** 2} MB for a text, ${MAX.bytes / 1024 ** 2} MB for any other file, ${MAX.all / 1024 ** 2} MB of text, ${MAX.sum / 1024 ** 2} MB and ${MAX.files} files in all): ${left.slice(0, MOST).map((n) => JSON.stringify(n)).join(", ")}${left.length > MOST ? ` and ${left.length - MOST} more` : ""}. Ask the user whether each shall be made smaller, split or taken out, do it and commit.` : "") + (all.length ? ` The user is about to send the saved changes as a suggestion, and APAD found ${all.length} place(s) in them that may be private (as of the last commit): ${all.slice(0, MOST).join("; ")}${all.length > MOST ? `; and ${all.length - MOST} more, mostly like these` : ""}. Do this before anything else: show the user each place, ask what shall stand there instead, change it and commit. Never repeat a key or a password in your words.` : "");
 }
-/** The bytes of a file that is no text, as they would be sent; null = `tree` does not hold it. */
+/** The bytes of a file that is no text, as they would be sent; null = `tree` does not hold it, as git says. */
 export async function bytesOf(pb: string, tree: string, path: string): Promise<Uint8Array | null> {
   if (!/^[0-9a-f]{40,64}$/.test(tree) || !path || /[\0\n]/.test(path)) return null;
-  const size = await own(pb, ["cat-file", "-s", `${tree}:${path}`]); if (size.code !== 0 || Number(size.out) > MAX.bytes) return null;
-  const r = await own(pb, ["cat-file", "blob", `${tree}:${path}`]); return r.code === 0 && asText(Buffer.from(r.raw)) === null ? r.raw : null; // a text is shown by its lines, with a key in it hidden
+  const size = await own(pb, ["cat-file", "-s", `${tree}:${path}`], { env: { LC_ALL: "C" } }); if (size.code !== 0 && !/does not exist in|exists on disk, but not in|invalid object name/i.test(size.err)) throw unread(pb, size, "this file"); if (size.code !== 0 || Number(size.out) > MAX.bytes) return null;
+  const r = await must(pb, ["cat-file", "blob", `${tree}:${path}`]); return asText(Buffer.from(r.raw)) === null ? r.raw : null; // a text is shown by its lines, with a key in it hidden
 }
 /** The names in `git status --porcelain -z`; a renamed one has its old name as an entry of its own after it. */
 function unsavedIn(out: string, known: Known): string[] {
@@ -321,7 +333,7 @@ function unsavedIn(out: string, known: Known): string[] {
 let aimed: { pb: string; aim: string; url: string } | null = null;
 interface Looked { shown: Preview; sides: Sides | null; up: Upstream | null; login: string; number: number }
 async function look(pb: string, a: Auth | null, state: string, known: Known): Promise<Looked> {
-  const up = await upstreamOf(pb, true), sides = up ? await sidesOf(pb) : null, unsaved = unsavedIn(answered(await g(pb, ["status", "--porcelain", "-z"])), known), dirty = unsaved.length;
+  const up = await upstreamOf(pb, true), sides = up ? await sidesOf(pb) : null, unsaved = unsavedIn(answered(pb, await g(pb, ["status", "--porcelain", "-z"])), known), dirty = unsaved.length;
   const { files, left, unnamed, finds, keys } = await contentOf(pb, sides, known); if (sides) keysThere = { of: contentId(pb, sides), keys };
   let who: Preview["who"] = null, copy: Copy | null = null, login = "", silent = "";
   if (a && up) {
@@ -330,7 +342,8 @@ async function look(pb: string, a: Auth | null, state: string, known: Known): Pr
     else { login = me.login; who = { name: login, address: `${me.id}+${login}@users.noreply.github.com`, zone: ZONE }; const c = await copyOf(state, up, a, login); if (c.ok) copy = c.copy; else silent = c.why; }
   }
   const aim = copy && addressOf(login, copy.name), led = aim ? (await goesTo(pb, aim)).to : ""; aimed = aim ? { pb, aim, url: copy!.url } : null;
-  const open = up ? await openOne(state, up, a, login || null) : null, half = await halfOf(state, a, login, copy, open?.url ?? null), pr = await pushRight(pb, a, up), to = up && { name: `${up.owner}/${up.repo}`, url: page(up.owner, up.repo) };
+  const { open, silent: noOpen } = up ? await openOne(state, up, a, login || null) : { open: null, silent: undefined }; silent ||= noOpen ?? "";
+  const half = await halfOf(state, a, login, copy, noOpen ? undefined : open?.url ?? null), pr = await pushRight(pb, a, up), to = up && { name: `${up.owner}/${up.repo}`, url: page(up.owner, up.repo) };
   const stop: Stop | null = !up ? { code: "no-github", why: "The playbook's own version is not on GitHub, so there is nowhere to send a suggestion." }
     : !sides ? { code: "no-base", why: "The playbook here and the one on GitHub have nothing in common yet. Get the newer playbook first.", sync: true }
     : unnamed.length ? { code: "bad-name", why: `The name of a file is not plain text, so it cannot be shown as it is, and nothing is sent: ${unnamed.slice(0, 5).join(", ")}${unnamed.length > 5 ? ` and ${unnamed.length - 5} more` : ""}. Give it another name and save the changes.`, sync: true }
@@ -358,7 +371,7 @@ function textProblem(title: string, body: string): string | null {
 /** The finds in the title and the text alone, while they are typed. */
 export async function checkText(pb: string, title: string, body: string, known: Known): Promise<{ finds: Find[]; asks: string[]; why: string | null }> {
   const why = textProblem(title, body); if (why) return { finds: [], asks: [], why };
-  const finds = await wordFinds(pb, await sidesOf(pb), known, title, body);
+  const finds = await wordFinds(pb, (await upstreamOf(pb, true)) ? await sidesOf(pb) : null, known, title, body);
   return { finds, asks: marks(finds), why: null };
 }
 
@@ -379,11 +392,11 @@ function pushFailed(t: string): { why: string; sure: boolean } {
   if (/\[(remote )?rejected\]/i.test(t)) return { why: "GitHub refused the files.", sure: true };
   return { why: "The sending to GitHub broke off.", sure: false };
 }
-/** What git said, without a key or a folder of this computer, cut only between words. `dest`: the copy as git was given it, `url`: as the user knows it. */
-export function gitSaid(t: string, dest: string, url: string, folders: string[], secrets: string[]): string {
+/** What git said, without a key or a folder of this computer, cut only between words, at `most` signs. `dest`: the copy as git was given it, `url`: as the user knows it. */
+export function gitSaid(t: string, dest: string, url: string, folders: string[], secrets: string[], most = 600): string {
   let x = t.split(dest).join(url); for (const f of [tmpdir(), ...folders].sort((a, b) => b.length - a.length)) x = x.split(f).join("[a folder]").replace(folderRe(f), (m) => `[a folder]${m.endsWith(":") ? ":" : ""}`); // git and ssh write a Windows folder in other ways too
   x = redact(maskUrls(x), secrets).replace(/\[a folder\][^\s'":]*|(?<![\w:/.~\]-])(?:file:\/{2,3})?(?:[A-Za-z]:)?(?:[\\/][^\s\\/'":]+){2,}[\\/]?/g, "[a folder]").replace(/[\u0000-\u001f\u007f]+(?:\[[0-9;]*[A-Za-z])?|\s+/g, " ").trim();
-  return x.length > 600 ? `${x.slice(0, 600).replace(/\s+\S*$/, "")} …` : x;
+  return x.length > most ? `${x.slice(0, most).replace(/\s+\S*$/, "")} …` : x;
 }
 /** Make the commit, the fork (once), push that commit alone to the fork's suggestion branch, open the pull request or
  *  update the open one. Only what the user saw (`seen`), and what is found in it only when the user was asked. */
@@ -404,7 +417,7 @@ async function sendIt(pb: string, a: Auth | null, state: string, text: Text, kno
   if (!(f.ok && (f.status === 202 || f.status === 200))) return { ok: false, code: "not-sent", why: reason(f, `a copy (fork) of ${up.owner}/${up.repo} for your account`) };
   const name = String(f.json?.name ?? ""); if (!same(f.json?.owner?.login, login) || !REPO.test(name)) return { ok: false, code: "not-sent", why: "GitHub answered with an unexpected copy name. Nothing was sent." };
   if (!same(name, s.copy.name)) { // only where the user saw that it goes
-    mkdirSync(state, { recursive: true }); writeAtomic(copyFile(state), JSON.stringify({ of: `${up.owner}/${up.repo}`, owner: login, name }));
+    noted(() => { mkdirSync(state, { recursive: true }); writeAtomic(copyFile(state), JSON.stringify({ of: `${up.owner}/${up.repo}`, owner: login, name })); });
     return { ok: false, code: "changed", why: `Your copy of the playbook on GitHub has another name than was shown: ${page(login, name)}. Nothing was sent. Look at it again, then press Send.` };
   }
   for (let i = 0; i < 30; i++) { const r = await api("GET", `/repos/${login}/${name}`, a); if (r.ok && r.status === 200) break; await Bun.sleep(2000); }

@@ -4,7 +4,7 @@
 // object and request that leaves, what may be private; a stand-in GitHub API + local bare repositories for the git side). Temp folders only; no network, no model tokens.
 import "./help";
 import { checker, testGit } from "./suite";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { deflateSync } from "node:zlib";
 import { join } from "node:path";
@@ -384,10 +384,39 @@ try {
     const sure = async (dir: string) => SG.upstreamOf(dir, true).then((u) => (u ? "there" : "none"), (e) => `no answer: ${(e as Error).message}`), lone = join(base, "lone"); mkdirSync(lone); g(lone, "init", "-q"); const plain = join(base, "no-git-here");
     const said = [await sure(pb), await sure(lone), await sure(plain)], shown = await SG.preview(plain, A, st, known).then((x) => x.stop?.code ?? "shown", () => "thrown");
     check("when git does not answer, that is said: never that the playbook is not on GitHub", said[0] === "there" && said[1] === "none" && /^no answer: git could not read the playbook/.test(said[2]) && shown === "thrown" && await SG.upstreamOf(plain) === null, J([said, shown]));
+    const why = async (f: () => Promise<unknown>) => f().then((x) => `no error: ${J(x)}`, (e) => (e as Error).message), file = join(base, "a-file"); writeFileSync(file, "");
+    const asked = await see(), errs = [said[2], await why(() => SG.build(plain, { base: "a".repeat(40), tree: "b".repeat(40) }, { name: "n", address: "a" }, "m")), await why(() => SG.bytesOf(plain, "a".repeat(40), "x"))], state = await why(() => SG.send(pb, A, file, { title: "t", body: "", seen: asked.seen, asked: asked.asks }, known)), pic = g(pb, "rev-parse", "HEAD^{tree}").out;
+    check("what git or the system says of a failure reaches the page and the log without a folder of this computer", errs.every((x) => /git could not read .*\(fatal: .*\[a folder\]/.test(x)) && /^what is known of the sending could not be written down on this computer \(E[A-Z]+\)$/.test(state) && ![...errs, state].some((x) => x.includes(base) || x.includes("no-git-here")), J([errs, state]));
+    check("a file that is not there is told from a git that failed", await SG.bytesOf(pb, pic, "no such file.png") === null && await SG.bytesOf(pb, "a".repeat(40), "x") === null, "");
+    // a history of which one commit cannot be read, and one that shares nothing with GitHub's
+    const torn = join(base, "torn"); g(base, "clone", "-q", bare, torn); for (const n of ["one", "two"]) { writeFileSync(join(torn, "x.md"), `${n}\n`); g(torn, "add", "-A"); g(torn, "commit", "-qm", n); } const gone = g(torn, "rev-parse", "HEAD~1").out, apart = join(base, "apart"); rmSync(join(torn, ".git", "objects", gone.slice(0, 2), gone.slice(2)), { force: true });
+    g(base, "clone", "-q", bare, apart); g(apart, "reset", "-q", "--hard", g(apart, "commit-tree", "HEAD^{tree}", "-m", "alone").out);
+    const tornSays = [await why(() => SG.preview(torn, A, st, known)), await why(() => SG.findsTold(torn, known)), await why(() => SG.checkText(torn, "t", "b", known))], none = await SG.preview(apart, A, st, known), free = await SG.checkText(lone, "harbour-ledger", "", known).catch(() => null);
+    check("a history that git cannot read is an error, never nothing in common with GitHub; one that shares nothing says so, and a title is searched without GitHub too", tornSays.every((x) => /^git could not read what the playbook shares with GitHub \(/.test(x)) && none.stop?.code === "no-base" && free?.finds.length === 1, J([tornSays, none.stop, free]));
+    if (process.platform !== "win32") { const was = process.env.PLAYBOOK_PRIVATE_TERMS, loop = join(base, "loop"); symlinkSync(loop, loop); process.env.PLAYBOOK_PRIVATE_TERMS = loop; const x = await why(() => OUT.knownHere({ pb, folders: [], projects: [], secrets: [] })); process.env.PLAYBOOK_PRIVATE_TERMS = was; check("a list of private words that cannot be reached is an error, never no list", /private words \(loop\) could not be read/.test(x), x); }
+  }
+  { // GitHub that does not say whether a suggestion is open
+    const st4 = join(base, "state4"); mkdirSync(st4); const own = () => SG.preview(pb, A, st4, known), tip = () => g(fork, "rev-parse", SG.SUGGEST_BRANCH).out, list = /^\/repos\/keeper\/apad-playbook\/pulls$/; local("unheard.md", "one\n", "docs: unheard");
+    const there = await own(), at = tip(), n = gh.seen.length, left = join(st4, "playbook-sending.json"), got: unknown[] = [];
+    for (const [status, json] of [[500, { message: "broken" }], [200, { message: "no list" }], [200, [{ html_url: "elsewhere" }]]] as const) {
+      gh.fail("GET", list, status, json); const p = await own(); gh.fail("GET", list, status, json); const s = await SG.send(pb, A, st4, { title: "Over it", body: "", seen: p.seen, asked: p.asks }, known); got.push([p.stop?.code, /the question about your open suggestion/.test(p.stop?.why ?? ""), s.ok, !s.ok && s.code]);
+    }
+    check("GitHub does not say whether a suggestion is open: the look and the sending stop and say so, and nothing is sent over one", !!there.open && there.stop === null && got.every((x) => J(x) === J(["no-answer", true, false, "no-answer"])) && tip() === at && !gh.seen.slice(n).some((x) => x.method !== "GET"), J([there.stop, got]));
+    const begun = J({ login: "helper-user", open: there.open, commits: [at], there: true }), half: unknown[] = []; for (const [re, status, json] of [[list, 500, {}], [/\/git\/ref\//, 200, null]] as const) { writeFileSync(left, begun); gh.fail("GET", re, status, json); half.push((await own()).half, existsSync(left)); } rmSync(left, { force: true });
+    check("nor is a sending left unfinished forgotten while GitHub does not say what is there", J(half) === J(["are", true, "are", true]), J(half));
+    gh.fail("GET", /^\/repos\/helper-user\/apad-playbook$/, 200, null); const copy = await own(), fresh = join(base, "fresh"); g(base, "clone", "-q", bare, fresh); gh.fail("GET", /^\/repos\/keeper\/apad-playbook$/, 200, null); const right = await SG.pushRight(fresh, A, upInfo);
+    check("an answer that cannot be read says neither that the account has no copy nor that it may not push", copy.stop?.code === "no-answer" && copy.copy === null && right.right === "unknown", J([copy.stop, copy.copy, right])); gh.unfail(); g(pb, "reset", "-q", "--hard", "HEAD~1");
+  }
+  { // what waits for an open session: of one kind the newest alone, and whole
+    const N = await import("../server/penpotnote"), s = join(base, "notes-state"), add = (text: string, kind?: string) => N.addNote(s, "a", "/p", text, kind), take = (id = "a") => N.takeNote(s, id)?.text ?? null, long = (x: string) => `${x}${"y".repeat(7000)}${x}`;
+    add("other"); const fit = [add(long("old"), "k"), add(long("new"), "k")], one = take(); add(long("places"), "k"); add(long("page")); const two = take() ?? "";
+    add(long("old"), "k"); add("other"); const big = add("z".repeat(8001), "k"), three = take(); add("gone", "k"); add("", "k"); const four = take();
+    add("older", "k"); N.addNote(s, "b", "/p", "newer", "k"); N.passOn(s, "b", "/p", () => false); const five = take("b"); add("waits", "k"); N.passOn(s, "b", "/p", () => false); N.addNote(s, "b", "/p", "newest", "k"); const six = take("b");
+    check("a newer text of a kind takes the place of the one that waits and is never cut; one without room is refused, and the older one goes too", J(fit) === "[true,true]" && one === `other\n\n${long("new")}` && two.startsWith(long("places")) && two.length <= 8000 && big === false && three === "other" && four === null && five === "newer" && six === "newest", J([fit, one?.length, two.length, big, three?.length, four, five, six]));
   }
   { // what the page asks, through a real server
     const cfg = join(base, "cfg.md"), ss = join(base, "server-state"); mkdirSync(ss); const temp = join(base, "server-temp"); mkdirSync(temp); writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${roots}\n## Claude\n- command: "${process.execPath}" "${join(base, "fake-claude.ts")}"\n`); writeFileSync(join(base, "fake-claude.ts"), "setTimeout(() => {}, 120000);\n");
-    const srv = await startTestServer({ config: cfg, state: ss, env: { ...process.env, PLAYBOOK_PRIVATE_TERMS: join(base, "server-terms"), TMPDIR: temp, TEMP: temp, TMP: temp, APAD_PLAYBOOK_DIR: pb, APAD_TEST_GH: "none", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
+    const srv = await startTestServer({ config: cfg, state: ss, env: { ...process.env, PLAYBOOK_PRIVATE_TERMS: join(base, "server-terms"), TMPDIR: temp, TEMP: temp, TMP: temp, APAD_PLAYBOOK_DIR: pb, APAD_TEST_GH: "none", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off", APAD_TEST_TURNS: "on" } });
     try {
       const headers = { authorization: `Bearer ${srv.token}`, "content-type": "application/json" }, ask = async (path: string, b?: unknown) => finished(await fetch(`${srv.base}/api/playbook/suggest${path}`, { headers, ...(b ? { method: "POST", body: J(b) } : {}) }), headers);
       await until(async () => (await (await fetch(`${srv.base}/api/playbook`, { headers })).json() as any)?.state?.behind === 0); // its first look puts the local changes on top of the newer version
@@ -404,6 +433,13 @@ try {
       } finally { rmSync(gate, { force: true }); rmSync(hook, { force: true }); }
       const sync = async (finds: boolean) => finished(await fetch(`${srv.base}/api/playbook/sync`, { method: "POST", headers, body: J({ finds }) }), headers), [first, fixIt] = await Promise.all([sync(false), sync(true)]);
       check("a Playbook sync that starts while Fix it is under way: the answer says whether the session has the marked places, and gives them if not; the run that did not start leaves nothing", readdirSync(temp).filter((x) => x.startsWith("apad-sync-")).length === 1 && first.j.session?.id === fixIt.j.session?.id && first.j.created !== fixIt.j.created && (fixIt.j.created === true || (fixIt.j.told === false && /may be private/.test(fixIt.j.say))), J([first, fixIt]));
+      // the button pressed again before the session was written to
+      const id = first.j.session.id, hookSays = async () => { const h = Bun.spawn([process.execPath, join(import.meta.dir, "..", "server", "cutoffhook.ts"), id, "UserPromptSubmit"], { stdin: new Blob(["{}"]), stdout: "pipe", stderr: "ignore", windowsHide: true, env: { ...process.env, APAD_USAGE_DIR: join(ss, "usage") } } as any), out = await new Response(h.stdout as any).text(); await h.exited; return out; };
+      await hookSays(); await until(async () => !!((await (await fetch(`${srv.base}/api/sessions`, { headers })).json()) as any).sessions.find((x: any) => x.id === id)?.turn);
+      const mails = (name: string) => { writeFileSync(join(pb, `${name}.md`), Array.from({ length: 60 }, (_, i) => `a${i}@mail.invalid\n`).join("")); g(pb, "add", "-A"); g(pb, "commit", "-qm", "docs: mails"); }, was = g(pb, "rev-parse", "HEAD").out, older = "0-older-".padEnd(60, "o"), newer = "0-newer-".padEnd(60, "n");
+      mails(older); const press1 = await sync(true); g(pb, "reset", "-q", "--hard", was); mails(newer); const press2 = await sync(true), handed = await hookSays();
+      g(pb, "reset", "-q", "--hard", was); mails("0-long-".padEnd(200, "l")); const press3 = await sync(true), none = await hookSays(); g(pb, "reset", "-q", "--hard", was);
+      check("Fix it pressed again before the session was written to: it gets the newest places alone and whole; places without room there are given to copy, and the page is not told that the session has them", press1.j.told === true && press2.j.told === true && !handed.includes(older) && handed.includes(newer) && /Never repeat a key or a password in your words/.test(handed) && press3.j.told === false && /0-long-/.test(press3.j.say) && !/0-long-/.test(none), J([press1.j.told, press2.j.told, handed.length, handed.includes(older), press3.j.told, none.length]));
     } finally { srv.proc.kill(); await srv.proc.exited; }
   }
   check("the token went only to the GitHub API (never into a request elsewhere or a git remote setting)", gh.seen.every((x) => x.host === "api") && !read(join(pb, ".git", "config")).includes(TOKEN) && !g(pb, "remote", "-v").out.includes("helper-user"), "");

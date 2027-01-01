@@ -1211,12 +1211,14 @@ const PB_SCAN = Number(process.env.APAD_PB_SCAN_MS) || 60_000;
 setInterval(/* flow: playbook-scan */ () => { const f = !process.env.APAD_NO_FETCH && Date.now() - lastPbFetch > 15 * 60_000; if (f) lastPbFetch = Date.now(); if (f || Date.now() - pbAsked < PB_SCAN / 2 || Date.now() - (pbCache.at ?? 0) > PB_SCAN * 0.9) void scanPlaybook(f); }, PB_SCAN / 2).unref?.();
 
 /** `finds`: the user pressed Fix it on what may be private in a suggestion. A session that is open already gets the places by its
- *  hook, with its next message or step (D145 e), once its hooks have spoken; else `say` is what the user can copy into it */
+ *  hook, with its next message or step (D145 e), once its hooks have spoken and when the places have room there; else `say` is what the user can copy into it */
 async function openSync(cols?: unknown, rows?: unknown, finds = false): Promise<{ s: Session; created: boolean; told?: boolean; say?: string }> {
   const open = async (live: Session) => {
-    const say = finds ? (await (await import("./suggest")).findsTold(pbDir(), await privateHere())).trim() : ""; if (!say) return { s: live, created: false };
-    if (!live.info().turn) return { s: live, created: false, told: false, say };
-    addNote(STATE, live.meta.id, live.meta.path, `APAD: the user pressed the button for it in the suggestion to the playbook's maintainers. This is how it stands now. ${say}`); return { s: live, created: false, told: true };
+    if (!finds) return { s: live, created: false };
+    const say = (await (await import("./suggest")).findsTold(pbDir(), await privateHere())).trim(), hooks = !!live.info().turn;
+    // the newest places alone: older ones that still wait are true no more, also when there are none now or these have no room
+    const told = addNote(STATE, live.meta.id, live.meta.path, say && hooks ? `APAD: the user pressed the button for it in the suggestion to the playbook's maintainers. This is how it stands now. ${say}` : "", "suggestion");
+    return !say ? { s: live, created: false } : hooks && told ? { s: live, created: false, told } : { s: live, created: false, told: false, say };
   };
   const live = [...sessions.sessions.values()].find((x) => x.meta.mode === "sync" && x.running); if (live) return open(live);
   const changed = await changedProjects(cfg, loadSync(STATE));
