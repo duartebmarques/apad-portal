@@ -143,7 +143,6 @@ body.keys-on #keys { display: flex; }
 @media (max-width: 720px) { #updnote, #topnote { left: 20px; right: 20px; width: auto; max-width: none; transform: none; } } /* the page's own margins */
 #updnote .banner-act { min-height: 34px; padding: 6px 12px; }
 @media (max-width: 720px), (pointer: coarse) { #updnote .banner-act { min-height: 44px; } }
-#main.note-above > #term { top: var(--notes-h); } /* the way back to the suggestion stands above the session, not over it */
 #placeholder { top: var(--notes-h, 0px); } /* the home page starts under the notes */
 #updf-msg { min-height: 1.4em; font-size: 14px; text-align: right; } #updf-msg.n-warn { color: var(--warn); }
 dialog#newproj { width: min(440px, calc(100vw - 24px)); }
@@ -759,6 +758,7 @@ label:is(.choice, .inline) { display: flex; gap: 10px; align-items: flex-start; 
 #main { background: var(--page); } #term { overflow: hidden; } .xterm .xterm-viewport, .xterm .xterm-screen, .xterm-scrollable-element { background-color: var(--page) !important; }
 #selview { background: var(--page); border-radius: inherit; } #selview .sv-bar { background: var(--raised); }
 @media (min-width: 721px) { #main { margin: 0 8px 8px 0; border-radius: 0 0 var(--r) var(--r); } #bar { margin: 8px 8px 0 0; border-radius: var(--r) var(--r) 0 0; }#term { inset: 8px 8px 8px 24px; } #selview .sv-bar { border-radius: 0 0 var(--r) var(--r); } #selview.bar-top .sv-bar { border-radius: 0; } }
+#main.note-above > #term { top: var(--notes-h); } /* the way back to the suggestion stands above the session, not over it */
 #size-hint { background: var(--float); border-radius: var(--r-s); color: var(--fg2); } #size-fit { color: var(--fg); }
 #keys button { padding: 4px 6px; min-height: 44px; font-size: 13px; font-weight: 400; } #keys button:active, #keys button.on { background: var(--fg); color: var(--panel); }
 
@@ -1090,7 +1090,7 @@ dialog .out-foot { flex: none; display: flex; align-items: center; justify-conte
 /* the one question: the bar itself, with its own two buttons. "Go back" covers the places of the buttons that stood there; the other one stands where none was */
 dialog .out-foot.out-ask { flex-wrap: wrap; } dialog .out-foot.out-ask p { flex: 1 0 100%; font-size: 14px; line-height: 21px; font-weight: 600; color: var(--fg); } dialog .out-foot.out-ask [data-k="sug:Send as it is"] { margin-right: auto; } dialog .out-foot.out-ask [data-k="sug:Go back"] { min-width: 268px; }
 /* what few need, folded in a box */
-dialog .out-away { margin-top: 8px; font-size: 14px; line-height: 21px; } dialog .out-away > summary { display: flex; align-items: center; min-height: 40px; } dialog .out-away > p { margin: 0 0 4px; color: var(--fg2); overflow-wrap: anywhere; text-wrap: pretty; }
+dialog .out-away { margin-top: 8px; font-size: 14px; line-height: 21px; } dialog .out-away > summary { display: flex; align-items: center; min-height: 40px; margin: 0 -8px; padding: 0 8px; border-radius: var(--r-s); } dialog .out-away > p { margin: 0 0 4px; color: var(--fg2); overflow-wrap: anywhere; text-wrap: pretty; }
 /* one file: grey is there already, a brighter ground with a bar and + is added, struck through with − is taken out; amber or red marks a find, with its reason below the line */
 dialog .out-head { flex: none; padding: 14px 28px 12px; } dialog .out-head .back { margin-left: -8px; background: none; color: var(--fg); font-weight: 600; } dialog .out-head .back:hover { background: var(--btn); } dialog .out-head h2 { margin: 16px 0 2px; overflow-wrap: anywhere; } dialog .out-head .out-dir { font-weight: 400; } dialog .out-head > p.dim { margin: 0; } dialog .out-head > p.dim { overflow-wrap: anywhere; } dialog .out-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; margin-top: 8px; } dialog .out-steps { display: flex; align-items: center; gap: 4px; font-size: 14px; line-height: 20px; color: var(--fg); font-variant-numeric: tabular-nums; } dialog .out-steps > span { margin-right: 8px; }
 dialog button.out-arrow { display: grid; place-items: center; width: 40px; min-height: 40px; padding: 0; } dialog button.out-arrow::before { content: ""; width: 20px; height: 20px; background: currentColor; mask: var(--s-go) center / contain no-repeat; } dialog button.out-arrow.out-prev::before { transform: scaleX(-1); } #suggest button.out-arrow:disabled { background: none !important; }

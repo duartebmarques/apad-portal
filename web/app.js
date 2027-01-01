@@ -3211,9 +3211,10 @@
   /** It did not go as it should: said once, with the next step. Without a `code` nobody knows whether it was sent. */
   function sugFail(code, why) {
     const s = sug, r = s.r;
-    if (code === "part") s.failed = { title: "It is only half done", where: true, say: [`${why} The files are public already. Press Try again to finish it: your title and text are still here.`, sugWhere()], more: sugAway(true) };
-    else if (code) s.failed = { title: "It was not sent", say: [`${why} Your title and text are still here. Press Try again${code === "text" ? " after you changed them" : "; if it happens again, try later"}.`] };
-    else s.failed = { title: "APAD does not know whether it was sent", where: true, look: r.open || (r.to && `${r.to.url}/pulls`), say: [`${why} Look on GitHub before you try again. Your title and text are still here.`, sugWhere()], more: sugAway(false) };
+    const kept = s.title.trim() || s.body.trim() ? "Your title and text are still here." : "The title and the text are not on this page: write them again first."; // sent from another page
+    if (code === "part") s.failed = { title: "It is only half done", where: true, say: [`${why} The files are public already. Press Try again to finish it. ${kept}`, sugWhere()], more: sugAway(true) };
+    else if (code) s.failed = { title: "It was not sent", say: [`${why} ${kept} Press Try again${code === "text" ? " after you changed them" : "; if it happens again, try later"}.`] };
+    else s.failed = { title: "APAD does not know whether it was sent", where: true, look: r.open || (r.to && `${r.to.url}/pulls`), say: [`${why} Look on GitHub before you try again. ${kept}`, sugWhere()], more: sugAway(false) };
     if (!$("suggest").open) pbSay(`${s.failed.title}. ${why}`); if (!s.at) sugList();
   }
 
