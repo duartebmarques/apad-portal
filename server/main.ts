@@ -1870,7 +1870,8 @@ async function api(req: Request, url: URL): Promise<Response> {
     const now = sendingNow(); if (now) return json({ error: "It is being sent already, maybe from another page.", sending: now }, 409);
     return startJob("suggest", async () => {
       const SG = await import("./suggest"), R = await import("./release");
-      const r = await SG.send(pbDir(), R.auth(githubToken()), STATE, { title: b.title, body: b.body ?? "", seen: typeof b.seen === "string" ? b.seen : undefined, asked: Array.isArray(b.asked) ? b.asked.filter((x: unknown) => typeof x === "string") : undefined }, await privateHere());
+      const r = await (async () => SG.send(pbDir(), R.auth(githubToken()), STATE, { title: b.title, body: b.body ?? "", seen: typeof b.seen === "string" ? b.seen : undefined, asked: Array.isArray(b.asked) ? b.asked.filter((x: unknown) => typeof x === "string") : undefined }, await privateHere()))().catch(async (e) => ({ ...(await failed(e).json() as { error: string }), ok: null, half: SG.halfKnown(STATE) }));
+      if (r.ok === null) return json(r, 500);
       if (r.ok) console.log(`playbook: suggestion ${r.updated ? "updated" : "opened"}: ${r.url}`);
       void scanPlaybook(false);
       return json(r, r.ok ? 200 : 409);

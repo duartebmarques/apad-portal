@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { api, reason, whoami } from "./github";
 import type { Auth } from "./release";
 import { gitEnv, parseRepoLink, SAFE_GIT } from "./integrate";
-import { hideKey, isPicture, oneForm, personRe, readable, search, wholeWord, withoutHidden, type Find, type Key, type Known, type Part } from "./outgoing";
+import { folderRe, hideKey, isPicture, oneForm, personRe, readable, search, wholeWord, withoutHidden, type Find, type Key, type Known, type Part } from "./outgoing";
 import { run, writeAtomic } from "./os";
 import { keyRanges, maskUrls, redact } from "./redact";
 import { limit, testSwitch } from "./testswitch";
@@ -204,12 +204,13 @@ const keepBegun = (state: string, b: Begun | null) => { if (!b) return rmSync(be
 let pushing = false;
 /** The files of a sending that was not finished are on the public copy ("are"), or may be. */
 export type Half = "are" | "may";
-/** What is known of it without asking GitHub, for the page Rules. */
-export const halfKnown = (state: string): Half | null => { const b = pushing ? null : loadBegun(state); return b && (b.there ? "are" : "may"); };
+/** What is known of it without asking GitHub, for the page Rules and with an answer that failed. `login`: of this account alone */
+export const halfKnown = (state: string, login = ""): Half | null => { const b = pushing ? null : loadBegun(state); return b && (!login || b.login === login) ? (b.there ? "are" : "may") : null; };
 /** The same, asked of GitHub: is one of these commits the end of the copy's branch? Where GitHub says no, it is forgotten; where it says nothing, it may be. */
 async function halfOf(state: string, a: Auth | null, login: string, copy: Copy | null, open: string | null): Promise<Half | null> {
   const b = pushing ? null : loadBegun(state); if (!b || (login && b.login !== login)) return null; if (!a || !copy) return halfKnown(state);
   const r = copy.there ? await api("GET", `/repos/${login}/${copy.name}/git/ref/heads/${SUGGEST_BRANCH}`, a) : null; if (pushing) return null; // it began meanwhile
+  if (JSON.stringify(loadBegun(state)) !== JSON.stringify(b)) return halfKnown(state, login); // or ended: what was read before is old
   if (r && !(r.ok && [200, 404, 409].includes(r.status))) return halfKnown(state);
   if (!r || r.status !== 200 || !b.commits.includes(r.json?.object?.sha) || open !== b.open) { keepBegun(state, null); return null; } // gone from there, or its suggestion stands
   keepBegun(state, { ...b, there: true }); return "are";
@@ -370,7 +371,7 @@ export async function build(pb: string, s: { base: string; tree: string }, who: 
 
 export interface Text { title: string; body: string; /** of the preview the user looked at */ seen?: string; /** the marks (`asks`) of the finds the user was asked about and wants sent */ asked?: string[] }
 export type Sent = { ok: true; url: string; updated: boolean; /** what was sent, for a page that waited for another one's sending */ title: string; body: string; tree: string; /** the open suggestion that this one took the place of; it stays readable in its history on GitHub */ replaces: { url: string; at: number | null } | null }
-  | { ok: false; why: string; /** `key`: refused, `ask`: send again with `asked` · `part`: the files are on GitHub already, the rest failed · `unknown`: they may be there */ code: Stop["code"] | "text" | "changed" | "key" | "ask" | "not-sent" | "part" | "unknown"; /** what git or a setting says, for whoever wants to know */ detail?: string; sync?: true; finds?: Find[]; asks?: string[] };
+  | { ok: false; why: string; /** `key`: refused, `ask`: send again with `asked` · `part`: the files are on GitHub already, the rest failed · `unknown`: they may be there */ code: Stop["code"] | "text" | "changed" | "key" | "ask" | "not-sent" | "part" | "unknown"; /** what git or a setting says, for whoever wants to know */ detail?: string; sync?: true; finds?: Find[]; asks?: string[]; /** what is public of a sending that was not finished, this one or one before it, as it is known now */ half?: Half | null };
 /** Why git could not push, in plain words; `sure`: nothing arrived. What it says else can also come after the files did. */
 function pushFailed(t: string): { why: string; sure: boolean } {
   if (/could not resolve|failed to connect|couldn't connect|connection refused|network is unreachable/i.test(t)) return { why: "GitHub could not be reached.", sure: true };
@@ -380,15 +381,18 @@ function pushFailed(t: string): { why: string; sure: boolean } {
 }
 /** What git said, without a key or a folder of this computer, cut only between words. `dest`: the copy as git was given it, `url`: as the user knows it. */
 export function gitSaid(t: string, dest: string, url: string, folders: string[], secrets: string[]): string {
-  let x = t.split(dest).join(url); for (const f of [tmpdir(), ...folders].sort((a, b) => b.length - a.length)) x = x.split(f).join("[a folder]");
+  let x = t.split(dest).join(url); for (const f of [tmpdir(), ...folders].sort((a, b) => b.length - a.length)) x = x.split(f).join("[a folder]").replace(folderRe(f), "[a folder]"); // git and ssh write a Windows folder in other ways too
   x = redact(maskUrls(x), secrets).replace(/\[a folder\][^\s'":]*|(?<![\w:/.~\]-])(?:file:\/{2,3})?(?:[A-Za-z]:)?(?:[\\/][^\s\\/'":]+){2,}[\\/]?/g, "[a folder]").replace(/[\u0000-\u001f\u007f]+(?:\[[0-9;]*[A-Za-z])?|\s+/g, " ").trim();
   return x.length > 600 ? `${x.slice(0, 600).replace(/\s+\S*$/, "")} …` : x;
 }
 /** Make the commit, the fork (once), push that commit alone to the fork's suggestion branch, open the pull request or
  *  update the open one. Only what the user saw (`seen`), and what is found in it only when the user was asked. */
 export async function send(pb: string, a: Auth | null, state: string, text: Text, known: Known): Promise<Sent> {
+  const by = { login: "" }, r = await sendIt(pb, a, state, text, known, by); return r.ok ? r : { ...r, half: halfKnown(state, by.login) };
+}
+async function sendIt(pb: string, a: Auth | null, state: string, text: Text, known: Known, by: { login: string }): Promise<Sent> {
   const title = text.title.trim(), body = text.body.trimEnd(), bad = !/[\p{L}\p{N}\p{P}\p{S}]/u.test(title) ? "Give the suggestion a title." : textProblem(text.title, text.body); if (bad) return { ok: false, code: "text", why: bad };
-  const { shown: s, sides, up, login, number } = await look(pb, a, state, known); if (s.stop) return { ok: false, ...s.stop };
+  const { shown: s, sides, up, login, number } = await look(pb, a, state, known); by.login = login; if (s.stop) return { ok: false, ...s.stop };
   if (!a || !up || !s.who || !s.copy || !s.base || !s.tree) return { ok: false, code: "not-sent", why: "APAD could not find out what would be sent. Nothing was sent." };
   if (text.seen !== s.seen) return { ok: false, code: "changed", why: "What would be sent changed since it was shown. Look at it again, then press Send." };
   const words = await wordFinds(pb, sides, known, text.title, text.body), asks = [...marks(words), ...s.asks], finds = [...words, ...s.finds].sort((x, y) => Number(y.what === "key") - Number(x.what === "key"));
@@ -411,7 +415,7 @@ export async function send(pb: string, a: Auth | null, state: string, text: Text
   pushing = true; const push = await own(pb, [...proto, "push", "--force", "--quiet", "--no-follow-tags", "--recurse-submodules=no", dest, `${commit}:refs/heads/${SUGGEST_BRANCH}`], { env: { ...envFor(a.token), ...ssh, LC_ALL: "C", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never" }, timeout: 120000 }).finally(() => { pushing = false; });
   if (push.code !== 0) {
     const said = (push.err || push.out).trim(), { why, sure } = pushFailed(said), detail = said && gitSaid(said, dest, page(login, name), [pb, ...known.folders], [a.token, Buffer.from(`x-access-token:${a.token}`).toString("base64"), ...known.secrets]), more = detail ? { detail } : {};
-    if (sure) keepBegun(state, before); const half = sure ? null : await halfOf(state, a, login, { ...s.copy, name, there: true }, s.open);
+    if (sure) keepBegun(state, was); const half = sure ? null : await halfOf(state, a, login, { ...s.copy, name, there: true }, s.open);
     return !half ? { ok: false, code: "not-sent", why: why, ...more } : half === "are" ? { ok: false, code: "part", why: `${why} Your files are on your copy on GitHub, but the suggestion was not opened.`, ...more } : { ok: false, code: "unknown", why: `${why} Your files may have arrived before.`, ...more };
   }
   keepBegun(state, { ...loadBegun(state)!, there: true });

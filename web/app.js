@@ -3201,10 +3201,12 @@
     if (r) { // the same view as after an own sending; words of this page that were not sent stay for the next one
       s.sending = s.waits = false; if (sugKept && sugKept.title.trim() === r.title && sugKept.body.trimEnd() === r.body) sugKeep(null); Object.assign(s, { title: r.title, body: r.body }); sugDone({ ...r, others: !!r.tree && r.tree !== s.r.tree }); return; // `others`: this page does not have the files that were sent
     }
-    s.sending = s.waits = false; const b = e.body || {}; if (e.message === "unauthorized") return sugList();
+    s.sending = s.waits = false; const b = e.body || {}; sugLeft(b); if (e.message === "unauthorized") return sugList();
     if (!b.code || SUG_ENDS.includes(b.code)) return sugFail(b.code, b.why || (e.status === 404 ? "APAD was started again before this was finished." : e.message), b.detail);
     await sugLoad(b.code === "key" || b.code === "ask" ? "The sending that was under way ended, and nothing was sent: something in it may be private." : `The sending that was under way ended, and nothing was sent. ${b.why}`, true);
   }
+  /** What is public of an unfinished sending, as a failed answer says it: newer than what this page was told. An answer that was lost says nothing of it. */
+  const sugLeft = (b) => { if (b.half !== undefined) sug.r.half = b.half; };
   /** It is sent, by this page or another one. */
   function sugDone(r) { sug.sent = { ...r, at: Date.now() }; sugOver = ""; if (actionNote && actionNote.stays) { actionNote = null; setInfo(info); } if (!$("suggest").open) pbSay(r.updated ? "Suggestion updated." : "Suggestion sent."); sugList(); }
   /** the answers that end a sending; any other one is about what would be sent, which is shown anew then */
@@ -3215,8 +3217,8 @@
     const kept = s.title.trim() || s.body.trim() ? "Your title and text are still here." : "The title and the text are not on this page: write them again first."; // sent from another page
     if (code === "part") s.failed = { title: "It is only half done", where: true, say: [`${why} The files are public already. Press Try again to finish it. ${kept}`, sugWhere()], more: [...git, sugAway(true)] };
     else if (code && code !== "unknown") s.failed = { title: "It was not sent", say: [`${why} ${kept} Press Try again${code === "text" ? " after you changed them" : "; if it happens again, try later"}.`], more: git };
-    else s.failed = { title: "APAD does not know whether it was sent", where: true, look: r.open || (r.to && `${r.to.url}/pulls`), say: [`${why} Look on GitHub before you try again. ${kept}`, sugWhere()], more: [...git, sugAway(false)] };
-    if (!$("suggest").open) pbSay(`${s.failed.title}. ${why}`); if (!s.at) sugList();
+    else s.failed = { title: "APAD does not know whether it was sent", where: true, look: r.open || (r.to && `${r.to.url}/pulls`), say: [`${why} ${r.half === "are" ? "The files of a sending before this one are public already. " : ""}Look on GitHub before you try again. ${kept}`, sugWhere()], more: [...git, sugAway(r.half === "are")] };
+    if (!$("suggest").open) pbSay(`${s.failed.title}. ${why}${r.half && !s.failed.where ? ` ${SUG_BEFORE}. ${sugHalf(r.half, r.open)}` : ""}`); if (!s.at) sugList();
   }
 
   /** Files by their names, each leads to its view; of many the first ten and a button. A sign after a name stays on its line. */
@@ -3252,7 +3254,7 @@
   /** Something else stands at the top: what the search found is one line then, which unfolds. */
   const sugBusy = () => !!(sug.failed || sug.r.half || sug.said || (sug.r.stop && sug.r.stop.code !== "no-sign-in"));
   /** The last sending was not finished (`half`): what is public of it, and what is missing. */
-  const SUG_HALF = "The last sending was not finished", sugHalf = (half, open) => (open ? "Its files are on your suggestion already, but its title and text could not be changed." : `Its files ${half === "are" ? "are" : "may be"} on your public copy already, but the playbook has not been told.`);
+  const SUG_HALF = "The last sending was not finished", SUG_BEFORE = "A sending before this one was not finished", sugHalf = (half, open) => (open ? `Its files ${half === "are" ? "are" : "may be"} on your suggestion already, but its title and text ${half === "are" ? "could not be" : "were not"} changed.` : `Its files ${half === "are" ? "are" : "may be"} on your public copy already, but the playbook has not been told.`);
   /** What the search found, and the foot: drawn anew while the user types, so nothing else of the view moves. */
   function sugNote() {
     const box = $("suggest-finds"); if (!box || !sug.r) return; const s = sug, r = s.r, finds = sugFinds(), stop = r.stop && r.stop.code, lost = !!s.words.lost, why = s.words.why, quiet = sugBusy();
@@ -3341,7 +3343,7 @@
         else if (stop) note(stop.code === "no-answer" ? "art-bad" : "", "This cannot be sent yet", stop.code === "no-answer" ? `${stop.why.replace(/\.?$/, ".")} Press Try again in a moment.` : stop.why);
         else if (r.stop) note("", "Sending needs a sign-in to GitHub", "What you write here stays while you sign in, and signing in sends none of it.");
         else if (half) halfNote(r.open ? " Sending it again finishes it." : " Send finishes it.");
-        if (half && (s.failed || s.said || r.stop)) view.append(...[nEl("p", "out-note", `${SUG_HALF}. ${half}`), sugAway(r.half === "are")].filter(Boolean));
+        if (half && (s.failed || s.said || r.stop)) view.append(...[nEl("p", "out-note", `${s.failed ? SUG_BEFORE : SUG_HALF}. ${half}`), sugAway(r.half === "are")].filter(Boolean));
         const box = nEl("div", ""); box.id = "suggest-finds"; view.append(box);
         if (r.open && !half && !s.sending && !(s.failed && s.failed.where)) view.append(nEl("p", "out-note", r.openAt ? `This replaces the suggestion you sent on ${sugDay(r.openAt)}. ` : "This replaces the suggestion that is open. ", sugLink("The earlier one", r.open), " stays readable on GitHub."));
       }
@@ -3394,13 +3396,13 @@
     const r = sug.r; return r.copy ? nEl("details", "out-away", nKey(nEl("summary", "", "If you do not want the copy there"), "out:away"), nEl("p", "", `${r.open ? `Deleting the copy can also close ${sugOne()}, and it cannot be changed any more then.` : "Deleting the copy can also close a suggestion that was opened from it."} What was sent can stay readable on GitHub all the same. ${sure ? "To delete it" : "If the copy is there, to delete it"}: open it, choose Settings, and at the very bottom Delete this repository.`)) : null;
   }
   async function sugSend() {
-    const s = sug; if (s.sending) return; const asked = s.asking ? s.asked : s.yes; s.yes = asked; s.sending = true; s.failed = null; s.said = null; s.asking = s.more = false; sugList();
+    const s = sug; if (s.sending) return; const asked = s.asking ? s.asked : s.yes, failed = s.failed; s.yes = asked; s.sending = true; s.failed = null; s.said = null; s.asking = s.more = false; sugList();
     // what was typed last is searched before it is sent; the server searches it again. The yes holds only for the finds the question showed: others are asked about
     await sugCheck(); const over = () => { s.sending = false; }, again = () => { s.asking = true; s.asked = sugMarks(); s.more = asked.length > 0; }, open1 = () => { sugList(); if (s.asking) sugBack(); };
-    if (s.words.why || sugFinds().some(sugIsKey) || sugMarks().some((m) => !asked.includes(m))) { over(); if (!s.words.why && !sugFinds().some(sugIsKey)) again(); if (!s.at) open1(); return; }
+    if (s.words.why || sugFinds().some(sugIsKey) || sugMarks().some((m) => !asked.includes(m))) { over(); s.failed = failed; if (!s.words.why && !sugFinds().some(sugIsKey)) again(); if (!s.at) open1(); return; }
     let r = null, e = null; try { r = await api("/api/playbook/suggest", { method: "POST", body: JSON.stringify({ title: s.title, body: s.body, seen: s.r.seen, asked }) }); } catch (x) { e = x; }
     over(); if (e && e.message === "unauthorized") { sugList(); return; } if (e && e.body && e.body.sending) { if (sug === s) void sugWait(e.body.sending); return; } const b = (e && e.body) || {}, code = b.code, why = b.why || (e && e.message), open = $("suggest").open;
-    if (r) { sugKeep(null); sugDone(r); return; }
+    if (!r && s === sug) sugLeft(b); if (r) { sugKeep(null); sugDone(r); return; }
     if (code === "ask" || code === "key") { const mine = (f) => f.places[0].in === "file"; s.r.finds = b.finds.filter(mine); s.r.asks = b.asks || []; s.words = { of: sugOf(), finds: b.finds.filter((f) => !mine(f)), asks: [], why: "" }; if (code === "ask") again(); if (!open) pbSay(why); if (!s.at) open1(); return; }
     if (!code || SUG_ENDS.includes(code)) return sugFail(code, why, b.detail);
     if (open) void sugLoad(code === "changed" ? why : ""); else { sug = null; pbSay(why); } // something else is so than was shown: all of it is shown anew
