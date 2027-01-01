@@ -59,7 +59,7 @@ export function sourceProblem(src: string, dir = APAD_DIR): string | null {
   if (existsSync(join(src, ".git"))) {
     if (!Bun.which("git")) return "Git is not installed, so APAD cannot tell which version of that folder is tested.";
     const guard = repoGuardSync(src, undefined, undefined, "outside"); // R10-11: that folder's own git settings name no program that runs here
-    const g = (...a: string[]) => { const x = Bun.spawnSync(inFolder("git", guard, src, a), { stdout: "pipe", stderr: "ignore", windowsHide: true } as any); return x.stdout.toString().trim(); };
+    const g = (...a: string[]) => { const x = Bun.spawnSync(inFolder("git", guard, src, a), { stdout: "pipe", stderr: "ignore", windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } } as any); return x.stdout.toString().trim(); };
     if (g("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all")) return "That development folder has changes that are not committed. Commit them and run the tests there, then try again.";
     if (!isGreen(resolve(src, g("rev-parse", "--git-common-dir")), g("rev-parse", "HEAD^{tree}"))) return "That version has not passed the tests yet. Run the tests in that development folder, then try again.";
   }

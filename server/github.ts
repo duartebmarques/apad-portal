@@ -51,9 +51,9 @@ const repoOf = (j: any): Repo => ({ owner: String(j?.owner?.login ?? ""), name: 
 
 /** An account's name: an account that a company manages has a `_` in it (`bob_corp`). */
 export const LOGIN = "[A-Za-z0-9_-]{1,39}", LOGIN_RE = new RegExp(`^${LOGIN}$`);
-export async function whoami(a: Auth): Promise<{ ok: true; login: string } | { ok: false; why: string; status?: number }> {
+export async function whoami(a: Auth): Promise<{ ok: true; login: string; /** the account's number, 0 = not said */ id: number } | { ok: false; why: string; status?: number }> {
   const r = await api("GET", "/user", a);
-  if (r.ok && r.status === 200 && typeof r.json?.login === "string" && LOGIN_RE.test(r.json.login)) return { ok: true, login: r.json.login };
+  if (r.ok && r.status === 200 && typeof r.json?.login === "string" && LOGIN_RE.test(r.json.login)) return { ok: true, login: r.json.login, id: Number.isSafeInteger(r.json.id) && r.json.id > 0 ? r.json.id : 0 };
   return { ok: false, why: reason(r, "the question who is signed in"), status: statusOf(r) };
 }
 export async function getRepo(a: Auth, owner: string, name: string): Promise<{ ok: true; repo: Repo | null } | { ok: false; why: string; status?: number }> {

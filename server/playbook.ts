@@ -305,12 +305,7 @@ const backupName = () => `refs/apad/backup/${new Date().toISOString().replace(/[
 export function autoUpdate(st: PlaybookState, busy = false): Promise<{ updated: string } | { why: string } | null> { return serial(() => autoUpdateNow(st, busy)); }
 async function autoUpdateNow(st: PlaybookState, busy: boolean): Promise<{ updated: string } | { why: string } | null> {
   if (!st.present || st.state === "missing" || st.state === "no-git") return null;
-  // D108: local commits whose changes GitHub already has (a suggestion that was merged) are dropped, even when not behind
-  if (!st.behind && st.ahead && !st.dirty && !busy && (await sh(["git", "-C", st.path, "diff", "--quiet", "@{u}", "HEAD"], { timeout: limit(10000) })).code === 0) {
-    const h = (await git(st.path, "rev-parse", "HEAD")).out.trim(); if (!h || (await git(st.path, "update-ref", backupName(), h)).code !== 0) return null; // the commits stay reachable
-    const r = await git(st.path, "reset", "--keep", "--quiet", "@{u}");
-    return r.code === 0 ? { updated: `${(await git(st.path, "log", "-1", "--format=%h %s")).out.trim()}; your local changes are now on GitHub` } : null;
-  }
+  const taken = busy ? null : await dropTaken(st); if (taken) return taken;
   if (!st.behind) return null;
   const n = `GitHub has ${st.behind === 1 ? "a newer version" : `${st.behind} newer versions`} of the playbook`;
   if (st.dirty) return { why: `${n}, not brought in by itself because of your ${st.dirty} unsaved change${st.dirty === 1 ? "" : "s"} here` };
@@ -331,6 +326,19 @@ async function autoUpdateNow(st: PlaybookState, busy: boolean): Promise<{ update
   const m = await git(st.path, "merge", "--ff-only", "--quiet", "@{u}");
   if (m.code !== 0) return { why: `${n} on GitHub not taken automatically: ${(m.err || m.out).trim().split("\n")[0].slice(0, 160) || "git could not fast-forward"}` };
   return { updated: (await git(st.path, "log", "-1", "--format=%h %s")).out.trim() || "the newest version" };
+}
+
+/** D108, D145: a suggestion that was taken is known by what it holds, not by its commit (it is another one there): when
+ *  GitHub's version already holds every local change, also with more on top, the branch becomes GitHub's. The commits
+ *  stay under refs/apad/taken/<UTC time>. Only on a clean tree; null = nothing was taken, nothing moved. */
+async function dropTaken(st: PlaybookState): Promise<{ updated: string } | null> {
+  if (!st.ahead || st.dirty || st.moved) return null;
+  const G = async (...a: string[]) => { const r = await git(st.path, ...a); return r.code === 0 ? r.out.trim() : ""; };
+  const head = await G("rev-parse", "HEAD"), up = await G("rev-parse", "@{u}"), tree = up && await G("rev-parse", `${up}^{tree}`); if (!head || !tree) return null;
+  if (await G("rev-parse", `${head}^{tree}`) !== tree && (await G("merge-tree", "--write-tree", up, head)).split("\n")[0] !== tree) return null; // git before 2.38 has no such merge-tree: only an equal tree counts there
+  const kept = `refs/apad/taken/${new Date().toISOString().replace(/[-:.]/g, "")}`; if ((await git(st.path, "update-ref", kept, head, "")).code !== 0) return null;
+  if ((await git(st.path, "reset", "--keep", "--quiet", up)).code !== 0) { if (await G("rev-parse", "HEAD") === head) await git(st.path, "update-ref", "-d", kept, head); return null; } // the branch holds them still: the next look would keep them once more
+  return { updated: `${await G("log", "-1", "--format=%h %s")}; your local changes are now on GitHub` };
 }
 
 /** `sync`: the Playbook sync puts it right: it is told of the unfinished step, the clash and the work set aside (playbookLeft) */

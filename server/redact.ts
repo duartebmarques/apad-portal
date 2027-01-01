@@ -17,13 +17,16 @@ export const SECRET_SHAPES: { id: string; what: string; re: RegExp }[] = [
 /** Files that hold a key by their name. */
 export const KEY_FILES = /(^|\/)([^/]*\.env|\.env\.(?!(example|sample|template)$)[^/]+|\.envrc|\.git-credentials|[^/]+\.(pem|key|p12)|id_(rsa|dsa|ecdsa|ed25519)|credentials\.json)$/i;
 /** `.npmrc` and `.netrc` hold more than keys: only with one in them. */
-const TOKEN_FILES = /(^|\/)\.(npmrc|netrc)$/i, TOKEN_LINE = /(_authToken|_auth|_password)\s*=\s*[^\s$]|\bpassword\s+\S/i;
+export const TOKEN_FILES = /(^|\/)\.(npmrc|netrc)$/i, TOKEN_LINE = /(_authToken|_auth|_password)\s*=\s*[^\s$]|\bpassword\s+\S/i;
 /** Keys by their form, beside SECRET_SHAPES: OpenAI, Stripe, AWS, Google, Slack, GitLab. */
 const KEY_SHAPES = /\bsk-(?:[A-Za-z0-9]{32,}|(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,})|\b[sr]k_live_[A-Za-z0-9]{16,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[A-Za-z0-9_-]{35}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bglpat-[A-Za-z0-9_-]{20,}/;
 /** An address with a password in it: not a placeholder, this computer or an example; a known default, or the user name
  *  again, is none only at a host whose name has no dot (a container, a local network). */
 const LOGIN = /\b[a-z][a-z0-9+.-]{0,20}:\/\/([^\s\/:@"'`<>]{0,100}):([^\s\/@"'`<>]{1,200})@([^\s\/:"'`<>]{1,200})/gi, SHOWN = /^(pass(word|wd)?|pwd|secret|token|changeme|example|your.*|x+|\*+|\.+|[$%{[(].*)$/i, COMMON = /^(root|guest|postgres|test)$/i, NOWHERE = /^(localhost|127\.\d+\.\d+\.\d+|\[.*|(.*\.)?example\.(com|org|net))$/i;
-const hasLogin = (t: string) => { for (const m of t.matchAll(LOGIN)) if (!SHOWN.test(m[2]) && !NOWHERE.test(m[3]) && (m[3].includes(".") || (m[1].toLowerCase() !== m[2].toLowerCase() && !COMMON.test(m[2])))) return true; return false; };
+/** Where a piece of text stands in its line. */
+export interface Range { from: number; to: number }
+function* logins(t: string): Generator<Range> { for (const m of t.matchAll(LOGIN)) if (!SHOWN.test(m[2]) && !NOWHERE.test(m[3]) && (m[3].includes(".") || (m[1].toLowerCase() !== m[2].toLowerCase() && !COMMON.test(m[2])))) { const from = m.index! + m[0].indexOf("://") + 4 + m[1].length; yield { from, to: from + m[2].length }; } }
+const hasLogin = (t: string) => !logins(t).next().done;
 /** A value given to a password, secret, key or token, quoted (in YAML and settings files also not), that looks like one:
  *  8 or more characters with letters and digits, but no name of words, placeholder, rule for a form or hash method. In SQL
  *  also `PASSWORD '…'`. Not in tests, examples, texts and lock files (whole parts of the path). */
@@ -34,17 +37,40 @@ const NAME = /^[a-z][A-Za-z]*:|^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$|^[a-z]+([A-Z][a-z]*
 /** `signs`: the secret key of a web framework is made of any signs. */
 const looksReal = (v: string, quoted: boolean, signs: boolean) => v.length >= 8 && /[A-Za-z]/.test(v) && /[0-9]/.test(v) && !(signs && v.length >= 32 ? /[ \t\\]|:\/\/|[$#]\{|\{\{|^</ : /[ \t<>{}()\[\]\\|]|:\/\/|^[$%@#&*/.]/).test(v) && !UNREAL.test(v) && !NAME.test(v)
   && !(/^[a-z]+([A-Z][a-z]*)+[0-9]*$/.test(v) && /password|secret|key|token/i.test(v)) && !METHOD.test(v) && (quoted || !/^[a-z0-9]+([-./_][a-z0-9]+)+$/.test(v));
-function hasAssigned(line: string, plain: boolean): boolean {
-  if (line.length >= 2000) return false;
+function* assigned(line: string, plain: boolean): Generator<Range> {
+  if (line.length >= 2000) return;
   for (const m of line.matchAll(ASSIGN)) {
-    const rest = line.slice(m.index! + m[0].length), q = rest[0], signs = /^secret[_-]?key/i.test(m[0]); if (!/[=:]/.test(m[0]) && q !== "'") continue;
-    if (q === '"' || q === "'" || q === "`") { const end = rest.indexOf(q, 1); if (end > 0 && looksReal(rest.slice(1, end), true, signs)) return true; }
-    else if (plain && looksReal(rest.replace(/[ \t]+#.*/, "").replace(/[ \t\r]+$/, ""), false, signs)) return true;
+    const at = m.index! + m[0].length, rest = line.slice(at), q = rest[0], signs = /^secret[_-]?key/i.test(m[0]); if (!/[=:]/.test(m[0]) && q !== "'") continue;
+    if (q === '"' || q === "'" || q === "`") { const end = rest.indexOf(q, 1); if (end > 0 && looksReal(rest.slice(1, end), true, signs)) yield { from: at + 1, to: at + end }; }
+    else if (plain) { const v = rest.replace(/[ \t]+#.*/, "").replace(/[ \t\r]+$/, ""); if (looksReal(v, false, signs)) yield { from: at, to: at + v.length }; }
   }
-  return false;
 }
+const hasAssigned = (line: string, plain: boolean) => !assigned(line, plain).next().done;
 /** Does a file's text hold a key that SECRET_SHAPES does not know? */
 export const holdsKey = (text: string, path = "") => KEY_SHAPES.test(text) || hasLogin(text) || (!NO_ASSIGN.test(path) && !NO_ASSIGN_CAMEL.test(path) && text.search(ASSIGN) >= 0 && text.split("\n").some((l) => hasAssigned(l, PLAIN_FILE.test(path)))) || (TOKEN_FILES.test(path) && TOKEN_LINE.test(text));
+
+/** More keys of a fixed form, for what others can read (outgoing.ts) alone: npm, Hugging Face, a signed login (JWT).
+ *  `holdsKey` does not know them, as it decides like the playbook's bin/gate. */
+const MORE_SHAPES = /\bnpm_[A-Za-z0-9]{36,}|\bhf_[A-Za-z0-9]{30,}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/;
+/** `Authorization: Basic` and its value: a user name and a password, only written another way. */
+const BASIC = /\bauthorization["'`]?[ \t]*[:=][ \t]*["'`]?basic[ \t]+([A-Za-z0-9+\/_-]{8,}={0,2})/gi;
+/** The secret half of an AWS key: 40 signs without a form of their own, so only with its name beside it. AWS's own example is none. */
+const AWS_SECRET = /secret[_-]?access[_-]?key["'`\\\]]{0,4}[ \t]*(?::=|=>|[=:>]|(?=[ \t"'`]))[ \t]*["'`\\]{0,3}([A-Za-z0-9\/+]{40})(?![A-Za-z0-9\/+=])/gi, realAws = (v: string) => /[a-z]/.test(v) && /[A-Z]/.test(v) && !/EXAMPLEKEY$/.test(v);
+const realBasic = (v: string) => { const t = Buffer.from(v, "base64").toString("latin1"), at = t.indexOf(":"); return at >= 0 && /^[\x20-\x7e\xa0-\xff]+$/.test(t) ? !SHOWN.test(t.slice(at + 1)) : v.length >= 16 && /[a-z]/.test(v) && /[A-Z]/.test(v) && /\d/.test(v); };
+/** A key beside a `_` is one too: `see_ghp_…_old.md`. */
+const beside = (re: RegExp) => new RegExp(re.source.replace(/\\b(?=\||$)/g, "(?![A-Za-z0-9])").replace(/\\b/g, "(?<![A-Za-z0-9])"), "g");
+const FORMS = [KEY_SHAPES, MORE_SHAPES].map(beside), SHAPES = SECRET_SHAPES.map((s) => ({ id: s.id, re: beside(s.re) }));
+
+/** Where the keys stand in one line, by SECRET_SHAPES, the rules of `holdsKey` and the forms above: for whoever hides them there. */
+export function keyRanges(line: string, path = ""): Range[] {
+  const out: Range[] = [];
+  for (const s of SHAPES) for (const m of line.matchAll(s.re)) out.push({ from: m.index! + (s.id === "R4" ? m[0].indexOf("token=") + 6 : 0), to: m.index! + m[0].length });
+  for (const re of FORMS) for (const m of line.matchAll(re)) out.push({ from: m.index!, to: m.index! + m[0].length });
+  for (const m of line.matchAll(BASIC)) if (realBasic(m[1])) out.push({ from: m.index! + m[0].length - m[1].length, to: m.index! + m[0].length });
+  for (const m of line.matchAll(AWS_SECRET)) if (realAws(m[1])) out.push({ from: m.index! + m[0].length - m[1].length, to: m.index! + m[0].length });
+  out.push(...logins(line)); if (!NO_ASSIGN.test(path) && !NO_ASSIGN_CAMEL.test(path)) out.push(...assigned(line, PLAIN_FILE.test(path)));
+  return out;
+}
 
 /** A private key's first line, hidden: its mark stays, so whoever shows the log later still knows that a key follows. */
 const PEM_CUT = "-----BEGIN …-----";

@@ -6,8 +6,8 @@
 // created repository and for a file's bytes (the test keeps the git side in local bare repositories).
 import { numbered } from "../server/report-schema";
 export type Mode = "ok" | "none" | "401" | "403" | "rate" | "429" | "500" | "422";
-export interface StandInRepo { id: number; name: string; owner: { login: string }; private: boolean; description: string; permissions?: { push: boolean } }
-export interface StandInPull { number: number; html_url: string; title: string; body: string; head: string; base: string; state: "open" | "closed" }
+export interface StandInRepo { id: number; name: string; owner: { login: string }; private: boolean; description: string; permissions?: { push: boolean }; /** D145: a copy of another repository */ fork?: boolean; parent?: { full_name: string } }
+export interface StandInPull { number: number; html_url: string; created_at: string; title: string; body: string; head: string; base: string; state: "open" | "closed" }
 export interface Seen { host: "api" | "objects"; path: string; auth: string | null; method?: string; search?: string; body?: string }
 /** D123: an issue of the stand-in (search, create, comments), and a private vulnerability report */
 export interface StandInIssue { repo: string; number: number; title: string; body: string; state: "open" | "closed"; labels: string[]; html_url: string; comments: { body: string; author_association: string; html_url: string; login?: string; type?: string }[]; user?: string; closed_at?: string | null; state_reason?: string }
@@ -25,6 +25,7 @@ export function githubStandIn() {
   const fails: { method: string; re: RegExp; status: number; json: any; times: number }[] = [];
   /** D123 g: who the next comments are made as (the developer tools post as a maintainer) */
   let commenter = { login: "someone", assoc: "NONE" };
+  let refs: ((owner: string, name: string, branch: string) => string | null) | null = null;
   let onFork: ((from: StandInRepo, to: StandInRepo) => void) | null = null;
   let onCreate: ((r: StandInRepo) => void) | null = null, contents: ((owner: string, name: string, path: string) => Uint8Array | string[] | null) | null = null;
   const tokens = new Map<string, string | null>(); let making: Promise<unknown> | null = null; // a new repository's answer waits for this
@@ -113,16 +114,19 @@ export function githubStandIn() {
     rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/forks$/);
     if (rc && req.method === "POST") {
       const from = repos.get(`${rc[1]}/${rc[2]}`.toLowerCase()); if (!from) return j({ message: "Not Found" }, 404);
-      const k = `${login}/${from.name}`.toLowerCase(); let to = repos.get(k);
-      if (!to) { to = { id: ++nextId, name: from.name, owner: { login }, private: false, description: from.description, permissions: { push: true } }; repos.set(k, to); onFork?.(from, to); }
+      let b: any = {}; try { b = await req.json(); } catch {} bodies.push(b);
+      const of = `${from.owner.login}/${from.name}`, name = String(b.name ?? from.name); let to = [...repos.values()].find((r) => r.owner.login === login && r.parent?.full_name === of); // one fork an account, whatever its name
+      if (!to) { if (repos.has(`${login}/${name}`.toLowerCase())) return j({ message: "Validation Failed" }, 422); to = { id: ++nextId, name, owner: { login }, private: false, description: from.description, permissions: { push: true }, fork: true, parent: { full_name: of } }; repos.set(`${login}/${name}`.toLowerCase(), to); onFork?.(from, to); }
       return j(to, 202);
     }
+    rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/git\/ref\/heads\/([^/]+)$/); // D145: the end of a branch, from the test's git side
+    if (rc && req.method === "GET") { const sha = refs?.(rc[1], rc[2], rc[3]); return sha ? j({ ref: `refs/heads/${rc[3]}`, object: { type: "commit", sha } }) : j({ message: "Not Found" }, 404); }
     rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/pulls$/);
     if (rc && req.method === "GET") { const head = u.searchParams.get("head"), st = u.searchParams.get("state") ?? "open"; return j(pulls.filter((p) => (!head || p.head === head) && (st === "all" || p.state === st))); }
     if (rc && req.method === "POST") {
       let b: any = {}; try { b = await req.json(); } catch {} bodies.push(b);
       if (!repos.has(`${rc[1]}/${rc[2]}`.toLowerCase())) return j({ message: "Not Found" }, 404);
-      const n = pulls.length + 1, pr: StandInPull = { number: n, html_url: `${url}/${rc[1]}/${rc[2]}/pull/${n}`, title: String(b.title ?? ""), body: String(b.body ?? ""), head: String(b.head ?? ""), base: String(b.base ?? ""), state: "open" };
+      const n = pulls.length + 1, pr: StandInPull = { number: n, created_at: new Date().toISOString(), html_url: `${url}/${rc[1]}/${rc[2]}/pull/${n}`, title: String(b.title ?? ""), body: String(b.body ?? ""), head: String(b.head ?? ""), base: String(b.base ?? ""), state: "open" };
       pulls.push(pr); return j(pr, 201);
     }
     rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/);
@@ -153,6 +157,8 @@ export function githubStandIn() {
     clearFails() { fails.length = 0; },
     /** D123: an issue made by someone else (the link path's user, another reporter); returns it */
     issue(repo: string, title: string, body: string, o: Partial<StandInIssue> = {}): StandInIssue { const n = issues.filter((i) => i.repo === repo).length + 1; const i: StandInIssue = { repo, number: n, title, body, state: "open", labels: [], html_url: `https://github.com/${repo}/issues/${n}`, comments: [], ...o }; issues.push(i); return i; },
+    /** D145: what a branch of a repository ends with (`git/ref/heads/…`) */
+    onRef(f: typeof refs) { refs = f; },
     onFork(f: ((from: StandInRepo, to: StandInRepo) => void) | null) { onFork = f; },
     setMode(x: Mode) { mode = x; },
     /** GitHub answers only once `p` is done */

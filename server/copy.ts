@@ -70,7 +70,7 @@ export function manifest(dir: string, target: string, files: string[]) {
   if (existsSync(join(dir, ".git")) && Bun.which("git")) {
     const r = Bun.spawnSync(["git", "-C", dir, "log", "-1", "--format=%H %cs %cI"], { stdout: "pipe", stderr: "ignore", windowsHide: true } as any);
     const [h, d, ci] = r.stdout.toString().trim().split(" "); if (h) { commit = h; version = `${d} ${h.slice(0, 7)}`; committed = ci ?? "";
-      const g = (...a: string[]) => { const x = Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "pipe", stderr: "ignore", windowsHide: true } as any); return x.exitCode === 0 ? x.stdout.toString().trim() : null; };
+      const g = (...a: string[]) => { const x = Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "pipe", stderr: "ignore", windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } } as any); return x.exitCode === 0 ? x.stdout.toString().trim() : null; };
       const tag = newestVersion((g("tag", "--points-at", "HEAD", "--list", "v*") ?? "").split(/\r?\n/)); // D136: exactly a release's commit carries its number
       if (tag && numbered(tag) && g("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all") === "") version = tag; }
     repo = repoOf(dir);
