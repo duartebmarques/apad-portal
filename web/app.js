@@ -3454,11 +3454,12 @@
     const v = outFile(sugFiles(), path, finds, { at: place, marks: !gone, back: () => sugList(path), backText: s.sent ? "Everything that was sent" : "Everything that is sent", next: (p) => sugFile(p), picture: sugPicture, fix: !gone && asks ? sugFix : null });
     sugShow(...v.parts); $("suggest").setAttribute("aria-labelledby", "out-name"); v.shown();
   }
-  /** A file without text: the picture as it is sent; any other one can be saved and looked at, but not where a key was found in it (`key`). */
+  /** A file without text: the picture as it is sent; any other one can be saved and looked at, but not where a key was found in it (`key`). One with a key in its name is not asked for: the page does not know its name. */
   async function sugPicture(box, f, key) {
     const say = (...kids) => box.replaceChildren(nEl("p", "out-plain", ...kids)); if (sug.r.left.includes(f.path)) return say("This file is too large to be shown whole, so nothing is sent while it is among the changes. A session makes it smaller or takes it out with you.");
     if (f.why === "too-many") return say("There are too many files, so this one was not looked at, and nothing is sent.");
     if (f.kind === "removed") return say("This is no plain text. It is public already, and it is taken out.");
+    if (f.keyInName) return say(f.kind === "changed" ? "The name of this file holds a key, so the file is not shown here. The name is public already: make a new key where it came from." : "The name of this file holds a key, so the file is not shown here, and nothing is sent until it has another name. A session renames it with you.");
     const image = { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp", avif: "avif", bmp: "bmp", ico: "x-icon" }[f.path.split(".").at(-1).toLowerCase()] || (f.picture && "png"), what = f.searched === "public" ? "What is in this file is public already and stays the same." : f.picture ? (sugGone() ? "" : "APAD cannot see what a picture shows: look for anything private in it yourself.") : `This is no plain text (UTF-8), and no picture that APAD knows, so APAD cannot say all that is in it.${sugGone() ? "" : " If you do not know either, a session leaves the file out with you."}`; if (what) say(what); else box.replaceChildren();
     if (key && !image) return;
     let b; try { const a = await fetch(`/api/playbook/suggest/file?${new URLSearchParams({ tree: sug.r.tree, path: f.path })}`, { headers: { authorization: `Bearer ${token}` } }); if (!a.ok) throw new Error((await a.json()).error); b = await a.blob(); } catch (e) { say(what, ` It could not be read just now. ${e instanceof TypeError ? NOT_ANSWERING : e.message}`); return; }

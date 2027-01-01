@@ -90,7 +90,7 @@ export type Kind = "new" | "changed" | "removed" | "renamed";
 export type Form = "file" | "program" | "link" | "repository";
 /** `n`: the line's number in the new file, of a removed one ("-") in the old. `noEnd`: the file ends there without a line end. */
 export interface Line { n: number; sign: " " | "+" | "-"; t: string; noEnd?: true }
-export type File = { path: string; from?: string; kind: Kind; /** only where it is not a plain file before and after */ form?: { was?: Form; is?: Form }; searched: Searched } & ({ text: true; lines: Line[]; /** why the version before is not shown: it was no plain text, or it is too large. Then every line counts as new */ before?: "no-text" | "too-large" }
+export type File = { path: string; /** a key in its name is hidden there, so `path` is not the file's own name and it cannot be asked for by it */ keyInName?: true; from?: string; kind: Kind; /** only where it is not a plain file before and after */ form?: { was?: Form; is?: Form }; searched: Searched } & ({ text: true; lines: Line[]; /** why the version before is not shown: it was no plain text, or it is too large. Then every line counts as new */ before?: "no-text" | "too-large" }
   | { text: false; bytes: number; /** it is no plain text (UTF-8 without a NUL), or it (or all together) is too large to be shown, or there are too many files: then nothing is sent */ why: "no-text" | "too-large" | "too-many";
     /** what can be read in a file that is no plain text, run by run, a key hidden */ strings?: string[]; /** how many runs more there are than `strings` has room for */ more?: number; /** it is a picture that a browser shows */ picture?: true });
 /** How the file was searched for what may be private: by its lines; by what can be read in its bytes, as it is no plain text; or not
@@ -297,7 +297,7 @@ async function contentOf(pb: string, sides: Sides | null, known: Known): Promise
   // a key in a name: hidden wherever the name stands; two names that then look alike are told apart
   const names = new Map<string, string>(), used = new Set<string>(); for (const f of files) { const n = hide(f.path, true); let one = n; for (let i = 2; used.has(one); i++) one = `${n} (${i})`; used.add(one); names.set(f.path, one); }
   const shownAs = (p: string) => names.get(p) ?? p;
-  for (const f of files) { f.path = shownAs(f.path); if (f.from !== undefined) f.from = hide(f.from, true); } for (const f of finds) for (const p of f.places) if (p.path !== undefined) p.path = shownAs(p.path);
+  for (const f of files) { if (hide(f.path, true) !== f.path) f.keyInName = true; f.path = shownAs(f.path); if (f.from !== undefined) f.from = hide(f.from, true); } for (const f of finds) for (const p of f.places) if (p.path !== undefined) p.path = shownAs(p.path);
   for (const f of files) if (f.searched === "bytes") finds.push({ what: "unread", value: f.path, places: [{ in: "file", path: f.path, line: 0, from: 0, to: 0, bytes: true }] });
   return { files, left: left.map(shownAs), unnamed: unnamed.map(shownAs), finds, keys, idOf };
 }

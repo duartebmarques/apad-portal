@@ -171,10 +171,20 @@ function* secretRanges(t: string): Generator<Range> {
 const PEM = /^-----BEGIN /, PEM_END = /-----END [A-Z0-9 ]{0,60}-----/;
 /** A key as it may be shown: its first signs, the rest as dots, as long as it was; of a private key its mark. */
 export const hideKey = (v: string) => { const n = PEM.test(v) ? /^-----BEGIN [A-Z0-9 ]{0,60}-----/.exec(v)?.[0].length ?? 11 : Math.min(6, Math.floor(v.length / 4)); return v.slice(0, n) + "•".repeat(v.length - n); };
+const dots = (v: string) => "•".repeat(v.length);
+/** Is this line, which is new between the marks of a private key that stood there already, part of a key? `next`: the line before it was,
+ *  so this can be its short last one. Base64 in letters of both cases and digits: 40 signs of it anywhere, or 16 that are all of the line. */
+function isBody(line: string, next: boolean): boolean {
+  const mixed = (v: string) => /[a-z]/.test(v) && /[A-Z]/.test(v) && /[\d+]/.test(v); if (line.match(/[A-Za-z0-9+\/]{40,}/g)?.some(mixed)) return true; if (line.length > 200) return false;
+  const v = line.replace(/\\+[nr]/g, " ").replace(/^[\s"'`>#*|\/-]+|[\s"'`,;|+\\]+$/g, ""); if (!/^=?[A-Za-z0-9+\/]+={0,2}$/.test(v)) return false;
+  return next || (v.length >= 16 && mixed(v) && !/your|example|xxxx/i.test(v));
+}
 /** The value in a sign-in file (`.npmrc`, `.netrc`), on its line or on the next. */
 const SIGN_IN = /(?:_authToken|_auth|_password)[ \t]*=[ \t]*([^\s$]\S*)|\bpassword[ \t]+(\S+)/gi, SIGN_IN_OVER = /(?:_authToken|_auth|_password)\s*=\s*([^\s$]\S*)|\bpassword\s+(\S+)/gi;
 /** A shorter value is an ordinary word elsewhere: only its own place is named. From 8 signs on also inside other signs. */
 const LEAST = 4;
+/** An open private key while the lines are read. `old`: its mark is public already, so each new line that is part of a key is a find itself; `next`: the line before was part of it. */
+type Block = { id: string; is: string; value: string; old?: true; next?: boolean };
 const crosses = (a: Range, b: Range) => a.from < b.to && b.from < a.to;
 
 // ---- a file that is no text ----
@@ -217,7 +227,7 @@ export async function search(given: Part[], known: Known, dir: string): Promise<
   // a text with hidden signs is searched without them too, and so first: what such a sign cuts in two is found as a whole. Each place is told as it is in the text itself
   const copies = new Map<Part, { of: Part; back: (r: Range) => Range }>(), idOfText = (p: Part) => `${p.in}\0${p.path ?? ""}${copies.has(p) ? "\0bare" : ""}`, textOf = (p: Part) => `${idOfText(p)}\0${p.in === "file" && !p.line ? "name" : ""}`, itself = (p: Part) => copies.get(p)?.of ?? p, real = (p: Part, r: Range) => copies.get(p)?.back(r) ?? r;
   { const without = new Map(given.flatMap((p) => { const c = bare(p.t); return c ? [[p, c] as const] : []; })), some = new Set([...without.keys()].map(textOf)); if (some.size) for (const p of given) if (some.has(textOf(p))) { const c = without.get(p); copies.set({ ...p, t: c?.t ?? p.t }, { of: p, back: c?.back ?? ((r) => r) }); } }
-  const parts = [...copies.keys(), ...given], finds = new Map<string, Find>(), idOf = new Map<Find, string>(), shown = new Map<Part, string>(), withKey = new Set<string>(), byFile = new Map<string, Part[]>(), had = new Map<Part, Range[]>(), keysOf = new Map<Part, Range[]>(), raw = new Map<string, Key>((known.found ?? []).map((k) => [k.v, k])), nr = new Map(given.map((p, i) => [p, i])), order = new Map<Place, number>();
+  const parts = [...copies.keys(), ...given], finds = new Map<string, Find>(), idOf = new Map<Find, string>(), shown = new Map<Part, string>(), signIns = new Map<string, Part[]>(), had = new Map<Part, Range[]>(), keysOf = new Map<Part, Range[]>(), raw = new Map<string, Key>((known.found ?? []).map((k) => [k.v, k])), bodies = new Set((known.found ?? []).filter((k) => PEM.test(k.value) && !PEM.test(k.v)).map((k) => k.v)), nr = new Map(given.map((p, i) => [p, i])), order = new Map<Place, number>();
   const add = (what: What, p: Part, r: Range, value = p.t.slice(r.from, r.to), till?: Place["till"], is = value) => {
     const k = `${what}\0${what === "key" || what === "folder" || what === "password" ? is : is.toLowerCase()}`, f = finds.get(k) ?? { what, value, places: [] }; finds.set(k, f); idOf.set(f, k);
     if (p.bytes && f.places.some((x) => x.bytes && x.path === p.path)) return; const o = real(p, r);
@@ -239,33 +249,44 @@ export async function search(given: Part[], known: Known, dir: string): Promise<
     keys.sort((a, b) => a.from - b.from || b.to - a.to);
     return keys.reduce<Range[]>((a, r) => { const l = a.at(-1); if (l && r.from < l.to) l.to = Math.max(l.to, r.to); else a.push({ ...r }); return a; }, []);
   };
-  const hidden = (t: string, keys: Range[]) => keys.reduce((l, r) => l.slice(0, r.from) + hideKey(t.slice(r.from, r.to)) + l.slice(r.to), t);
+  /** A key as it is shown; of a private key's lines not even the first signs, wherever they stand. */
+  const mask = (v: string) => (!PEM.test(v) && [...bodies].some((b) => b.includes(v) || v.includes(b)) ? dots(v) : hideKey(v));
+  const hidden = (t: string, keys: Range[]) => keys.reduce((l, r) => l.slice(0, r.from) + mask(t.slice(r.from, r.to)) + l.slice(r.to), t);
   const longest = (a: string[]) => [...a].sort((x, y) => y.length - x.length), into = (m: Map<Part, Range[]>, p: Part, r: Range) => { const l = m.get(itself(p)); if (l) l.push(real(p, r)); else m.set(itself(p), [real(p, r)]); }, take = (p: Part, r: Range) => into(had, p, r), free = (p: Part, r: Range) => { const o = real(p, r); return o.to > o.from && !had.get(itself(p))?.some((x) => crosses(x, o)); };
   /** In bytes a few letters stand side by side by chance too: only in a longer run, or when the find itself is long enough; what is `known` can be shorter than what only has a form. */
   const sure = (p: Part, v: string, known = false) => !p.bytes || (p.bytes >= READABLE && v.length > 1) || (known ? Buffer.byteLength(v) >= 6 : v.length >= 10);
-  let t = performance.now(), pem: { id: string; is: string; value: string } | null = null; const rest = async () => { if (performance.now() - t > 30) { await Bun.sleep(0); t = performance.now(); } }; // the open sessions go on meanwhile
+  let t = performance.now(), pem: Block | null = null; const rest = async () => { if (performance.now() - t > 30) { await Bun.sleep(0); t = performance.now(); } }; // the open sessions go on meanwhile
   const key = (p: Part, r: Range) => {
-    if (p.line) withKey.add(idOfText(p)); if (!free(p, r)) return; // the same text without its hidden signs had it
+    if (!free(p, r)) return; // the same text without its hidden signs had it
     const v = p.t.slice(r.from, r.to), value = hideKey(v), k = { is: v, value }; take(p, r); add("key", p, r, value, undefined, v); into(keysOf, p, r);
-    if (!PEM.test(v)) { if (v.length >= LEAST) raw.set(v, { v, ...k }); return; }
+    if (!PEM.test(v)) { if (v.length >= LEAST && !bodies.has(v)) raw.set(v, { v, ...k }); return; }
     if (value !== v) raw.set(v, { v, ...k }); body(v, k); if (p.line && !PEM_END.test(v)) pem = { id: idOfText(p), ...k };
   };
   /** The lines of a private key, each long enough to be told from anything else. */
-  const body = (t: string, k: { is: string; value: string }) => { for (const [v] of t.replace(/\\+[nr]/g, " ").matchAll(/[A-Za-z0-9+\/=]{40,}/g)) raw.set(v, { v, is: k.is, value: k.value }); };
+  const body = (t: string, k: { is: string; value: string }) => { for (const [v] of t.replace(/\\+[nr]/g, " ").matchAll(/[A-Za-z0-9+\/=]{40,}/g)) { bodies.add(v); raw.set(v, { v, is: k.is, value: k.value }); } };
   // first every key, then every other place where its value stands, then the rest
   const texts = new Map<string, Part[]>();
   for (const p of parts) {
     await rest(); const of = p.path ?? "", id = idOfText(p), text = textOf(p);
-    const l = texts.get(text); if (l) l.push(p); else texts.set(text, [p]); if (p.old) continue;
-    if (p.in === "file" && p.line) { const f = byFile.get(id); if (f) f.push(p); else byFile.set(id, [p]); }
-    const on = pem as { id: string; is: string; value: string } | null;
-    if (p.line && on?.id === id) { shown.set(itself(p), hideKey(itself(p).t)); take(p, { from: 0, to: p.t.length }); body(p.t, on); if (/-----END /.test(p.t)) pem = null; continue; } // the lines of a private key
+    const l = texts.get(text); if (l) l.push(p); else texts.set(text, [p]);
+    if (p.line && TOKEN_FILES.test(of)) { const f = signIns.get(id); if (f) f.push(p); else signIns.set(id, [p]); }
+    const on = pem as Block | null, inside = !!p.line && on?.id === id, ends = /-----END (?!.*-----BEGIN )/.test(p.t);
+    if (p.old) { // public itself, but it tells what the new lines after it are
+      if (inside && ends) pem = null; if (!p.line || !p.t.includes("-----BEGIN ")) continue;
+      const v = keysIn(p.t, p.line, of).map((r) => p.t.slice(r.from, r.to)).findLast((x) => PEM.test(x) && !PEM_END.test(x)); if (v) pem = { id, is: v, value: hideKey(v), old: true }; continue;
+    }
+    if (inside) { // the lines of a private key
+      const whole = { from: 0, to: p.t.length }, part = !on!.old || isBody(p.t.split("-----")[0], !!on!.next); if (ends) pem = null;
+      if (part) { if (on!.old && free(p, whole)) add("key", p, whole, on!.value, undefined, on!.is); on!.next = true; shown.set(itself(p), dots(itself(p).t)); take(p, whole); body(p.t, on!); continue; }
+      if (p.t.trim()) on!.next = false; // a placeholder, or a word about the key: searched as any other line
+    }
     for (const r of keysIn(p.t, p.line, of)) key(p, r);
   }
-  // a key that only the whole file shows (a sign-in file with its value on the next line)
-  for (const [id, ps] of byFile) { if (withKey.has(id)) continue; const all = ps.map((p) => p.t).join("\n"); if (!holdsKey(all, ps[0].path)) continue;
-    const m = [...all.matchAll(SIGN_IN_OVER)][0], v = m && (m[1] ?? m[2]); let i = m ? m.index! + m[0].length - v.length : 0; const at = m ? ps.find((p) => { if (i <= p.t.length) return true; i -= p.t.length + 1; return false; }) : undefined;
-    if (at) key(at, { from: i, to: i + v.length }); else key(ps[0], { from: 0, to: ps[0].t.length }); for (const p of ps) shown.set(itself(p), hideKey(itself(p).t)); }
+  // in a sign-in file the value can stand on the line after its name, and that one can be public already
+  for (const ps of signIns.values()) { const all = ps.map((p) => p.t).join("\n"); let i = 0, start = 0; for (const m of all.matchAll(SIGN_IN_OVER)) {
+    const v = m[1] ?? m[2], from = m.index! + m[0].length - v.length; while (from > start + ps[i].t.length) start += ps[i++].t.length + 1;
+    if (!ps[i].old && !isHolder(v)) key(ps[i], { from: from - start, to: from - start + v.length });
+  } }
   const again = raw.size ? new RegExp(longest([...raw.keys()]).map((v) => (v.length < 8 ? `${WORD_BEFORE}${esc(v)}${WORD_AFTER}` : esc(v))).join("|"), "gu") : null;
   const by = (re: RegExp) => (t: string): Range[] => [...t.matchAll(re)].map((m) => ({ from: m.index!, to: m.index! + m[0].length }));
   const rules: [What, ((t: string) => Iterable<Range>)[]][] = [["email", [by(EMAIL)]], ["folder", longest(known.folders).flatMap((f) => [folderRe(f), dashedRe(f)]).map(by)], ["password", [secretRanges]]];
@@ -301,7 +322,8 @@ export async function search(given: Part[], known: Known, dir: string): Promise<
     }
   }
   const other = (x: string): Range[] => (again ? [...x.matchAll(again)].map((m) => ({ from: m.index!, to: m.index! + m[0].length })) : []), hide = (x: string, path?: true) => { let y = x; const c = bare(x), each = (at: (t: string) => Range[]) => { if (c) y = hidden(y, at(c.t).map(c.back)); y = hidden(y, at(y)); }; if (path) each((t) => keysIn(t, 0, x)); each(other); return y; };
-  const all = [...finds.values()];
+  const all = [...finds.values()], keys = [...raw.values()].map((k) => (PEM.test(k.value) ? k : { ...k, value: mask(k.v) })); // a key can be known as a line of a private key only after it was found
+  for (const f of all) if (f.what === "key" && f.value.includes("•") && !PEM.test(f.value)) f.value = mask(idOf.get(f)!.slice("key\0".length));
   for (const f of all) f.places.sort((a, b) => order.get(a)! - order.get(b)!);
-  return { finds: all.sort((a, b) => Number(b.what === "key") - Number(a.what === "key") || order.get(a.places[0])! - order.get(b.places[0])!), shown, hide, keys: [...raw.values()], idOf };
+  return { finds: all.sort((a, b) => Number(b.what === "key") - Number(a.what === "key") || order.get(a.places[0])! - order.get(b.places[0])!), shown, hide, keys, idOf };
 }
