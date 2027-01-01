@@ -204,7 +204,7 @@ window.apadPanel = (app) => {
     name(last, top ? top.title : "\u00a0"); hide(last, !has || (T.failed && !top)); // its place is kept until the name is there
     hide(go, !has); text(go, busy === "go on" ? "Opening…" : "Continue"); go.onclick = () => begin("go on", () => (kept ? app.resume(ended.s.id) : app.goOn(p, top ? top.id : null))); cls(fresh, `p-big${asks ? "" : " go"}`); /* its question comes first */ text(fresh, busy === "new" ? "Opening…" : "New session"); fresh.onclick = () => begin("new", () => app.startIn(p));
     { const e = $("proj-others"), t = app.others(p); text(e.firstChild, t); hide(e, !t); } // who works here without this APAD: said before another session starts; one's own stand above, each a press away
-    awayLine($("proj-away"), app.away(p.path, p.away, "project"));
+    { const e = $("proj-away"), mine = e.contains(document.activeElement); awayLine(e, app.away(p.path, p.away, "project")); if (mine && e.hidden) first().focus({ preventScroll: true }); }
     // to do and done, where the project keeps such notes
     const on = !!w && !!w.noted, tab = page.tab; hide($("proj-tabs"), !on); hide($("proj-todo"), !on || tab !== "todo"); hide($("proj-done"), !on || tab !== "done"); const wait = $("proj-wait"), says = !w ? "Reading what is to do here…" : w.failed ? "What is to do here could not be read. APAD tries again by itself." : ""; text(wait, says); cls(wait, `p-note${w ? "" : " late"}`); hide(wait, !says);
     if (on) {

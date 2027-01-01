@@ -600,7 +600,7 @@
     if (awayBusy) return; awayBusy = true; awayNo = { path: "", at: "", text: "" }; awayDraw();
     try {
       const r = await api("/api/projects/away", { method: "POST", body: JSON.stringify({ path, on }) }), same = (x) => [path, r.path].some((y) => pkey(x) === pkey(y));
-      for (const x of [...lastProjects.projects, ...lastSessions, ...(current ? [current] : [])]) if (same(x.path)) x.away = r.away; delete shownAs.projects; // what comes next is drawn, also where it says the same as before the press
+      for (const x of [...lastProjects.projects, ...lastSessions, ...(current ? [current] : [])]) if (same(x.path)) x.away = r.away; setProjects({ ...lastProjects }); // drawn as an answer of the server, so that the next one is compared with it
     } catch (e) { if (e.message === "unauthorized") {} else if (at === "session" && on) actionTopnote(esc(e.message), [{ label: "I'm away", run: () => { setInfo(info); sayAway(path, on, at); } }]); /* the menu it was pressed in is shut */ else awayNo = { path: pkey(path), at, text: e.message }; }
     awayBusy = false; awayDraw();
   }
@@ -1048,7 +1048,7 @@
     const x = projOf(p.path) || p, el = $("launch-away"), ui = { busy: awayBusy ? "away" : null }, a = x.away, no = awayWhy(p.path, "settings"), less = a && x.guard && ["off", "not-set-up", "python"].includes(x.guard.state);
     const key = JSON.stringify([p.path, a, no, less, awayBusy]); if (el._as === key) return; el._as = key; // drawn anew it would be spoken anew
     const go = nBtn(a ? "I'm here" : "I'm away", { k: "away", ui, post: true, cls: "banner-act quiet" }, () => sayAway(p.path, !a, "settings")), had = el.contains(document.activeElement);
-    el.replaceChildren(...[a ? nEl("b", "ln-head", awaySays(a)) : nEl("span", "ln-say", "While you are away, sessions of this project do not wait for an answer. What needs one is refused and named at the end."),
+    el.replaceChildren(...[a ? nEl("b", "away-head", awaySays(a)) : nEl("span", "ln-say", "While you are away, sessions of this project do not wait for an answer. What needs one is refused and named at the end."),
       less && nEl("span", "ln-say", "Only Claude Code's own questions come up here, and they are refused: the checks of risky steps are missing."), nEl("span", "ln-acts", go), no && nEl("span", "ln-err", no)].filter(Boolean));
     if (no) el.lastChild.setAttribute("role", "alert"); if (had) go.focus({ preventScroll: true });
   }
@@ -1063,7 +1063,7 @@
   async function guardOn(p) {
     const ui = fixUi(GUARD, p.path), draw = () => { if ($("launch").open && launchProject === p) { renderLaunchGuard(p); renderLaunchAway(p); } }; ui.busy = "guard"; ui.err = null; draw(); let now = null;
     try { now = (await api("/api/projects/guard", { method: "POST", body: JSON.stringify({ path: p.path }) })).guard; ui.came = true; } catch (e) { now = e.body && e.body.guard; if (e.message !== "unauthorized") ui.err = { text: e.message }; }
-    const x = projOf(p.path) || p; if (now) { x.guard = now; delete shownAs.projects; } ui.busy = null; draw();
+    const x = projOf(p.path) || p; if (now) x.guard = now; ui.busy = null; setProjects({ ...lastProjects }); draw();
   }
   /** The project's dialog: one's own open sessions are the normal case, a calm line each that leads there; only who works here without this APAD is a warning. */
   function renderLaunchOthers(p) {

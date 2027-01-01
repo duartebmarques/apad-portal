@@ -9,7 +9,7 @@ import { startTestServer } from "./test-server";
 import { measure } from "./ui-check-notes";
 import { PANEL_SIZES, stagedPage } from "./ui-check-panel";
 import { AWAY, HOMES, staged, type State } from "./ui-panel-states";
-import { actNames, AWAY_HERE, AWAY_PROJECT, AWAY_SETTINGS, awayHere, awayInRow, awayOnProject, awaySettings, barSays, closeProject, closeSmallMenu, GUARD_SETTINGS, guardSettings, openPageMenu, openProjectSettings, panelLost, pressAct, pressPage, projectKnown, toList } from "./ui-panel";
+import { actNames, AWAY_HERE, AWAY_PROJECT, AWAY_SETTINGS, awayHere, awayInRow, awayOnProject, awaySettings, barSays, closeProject, closeSmallMenu, GUARD_SETTINGS, guardSettings, openPageMenu, openProjectSettings, panelInView, panelLost, pressAct, pressPage, projectKnown, toList } from "./ui-panel";
 import type { launchBrowser, Page } from "./ui-shot";
 import { until } from "./wait";
 
@@ -37,7 +37,7 @@ export async function awayPageChecks(o: { b: Awaited<ReturnType<typeof launchBro
     /** the server's answer to the next presses; the staged lists then hold it too, as the server's own would, unless `keep` */
     const answers = (status: number, body: object) => p.ev(`(()=>{const st=window.__stage;st.posts=[];st.answer=(q)=>/\\/projects\\/(away|guard)$/.test(q)?[${status},${J(body)}]:null;return 1})()`);
     const posts = () => json("window.__stage.posts.filter((x)=>/projects.(away|guard)$/.test(x[1])).map((x)=>[x[1],JSON.parse(x[2])])");
-    const focus = `(()=>{const a=document.activeElement;return a.checkVisibility()?a.id||a.closest('[id]').id+' '+a.textContent:''})()`, press = (sel: string) => p.ev(`(()=>{const b=document.querySelector(${J(sel)});b.focus();b.click();return 1})()`), free = `document.body.style.getPropertyValue('--away-h')==='0px'`;
+    const focus = `(()=>{const a=document.activeElement;return a.checkVisibility()?a.id||a.closest('[id]').id+' '+a.textContent:''})()`, press = (sel: string) => p.ev(`(()=>{const b=document.querySelector(${J(sel)});b.focus();b.click();return 1})()`), free = `(document.body.style.getPropertyValue('--away-h')==='0px')`;
 
     // ---- nobody is away, and the press at the open session ----
     await at("everyday"); const none = await json(`[${awayHere},${awayInRow(NAME)},/You are away/.test(document.body.innerText)]`); await p.ev(openPageMenu); const offered = (await json(actNames)).includes(GONE); await p.ev(closeSmallMenu);
@@ -82,7 +82,7 @@ export async function awayPageChecks(o: { b: Awaited<ReturnType<typeof launchBro
     const bad: string[] = [], look = async (name: string, id: string) => { const m = String(await p.ev(measure(id))); if (m) bad.push(`${name}: ${m}`); await shot(p, `away-${name}`); };
     for (const z of PANEL_SIZES) {
       await size(z); for (const n of ["away", "away-page", "away-asked-before"]) { await at(n); if (z[4]) await p.ev("document.body.classList.remove('panel-open');1"); await p.waitFor(`!${free}`, 5000); await look(`${n}-${z[0]}`, "away-here"); }
-      await at("away"); await shot(p, `away-list-${z[0]}`); await at("away-project"); await look(`project-${z[0]}`, "proj-away");
+      await at("away"); await p.waitFor(panelInView, 5000); await shot(p, `away-list-${z[0]}`); await at("away-project"); await p.waitFor(panelInView, 5000); await look(`project-${z[0]}`, "proj-away");
       for (const away of [true, false]) { await open(noChecks(away)); await p.ev("document.getElementById('launch-guard').scrollIntoView({block:'start'});1"); await look(`settings-${away ? "away" : "here"}-${z[0]}`, "launch"); await p.ev("document.getElementById('launch').close();1"); }
     }
     check("away: each place at 1280, 390 and 360 px: nothing wider than the screen or over another control, controls 44 px high on a phone, contrast 4.5:1", !bad.length, bad.join("\n")); await size(PANEL_SIZES[0]); await p.close(); pages.length = 0;
