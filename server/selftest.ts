@@ -3080,7 +3080,7 @@ console.log(JSON.stringify(r));`;
     // D79 runtime upgrades: the pinned version is the one under test; a folder on another version stages the pinned one
     // (self-checked), switches only at a start, keeps the one before, and never retries a version that failed here
     const pin = readFileSync(join(APAD_DIR, "server", "bun.version"), "utf8").trim();
-    const ciPins = [".github/workflows/ci.yml", ".github/workflows/leak.yml", ".github/workflows/pr.yml"].filter((f) => existsSync(join(APAD_DIR, f))).map((f) => (readFileSync(join(APAD_DIR, f), "utf8").match(/BUN_VERSION: "([^"]+)"/) ?? [])[1]);
+    const ciPins = [".github/workflows/leak.yml", ".github/workflows/repeat.yml", ".github/workflows/pr.yml"].filter((f) => existsSync(join(APAD_DIR, f))).map((f) => (readFileSync(join(APAD_DIR, f), "utf8").match(/BUN_VERSION: "([^"]+)"/) ?? [])[1]);
     check("runtime pin (D79): this run is on the Bun version this APAD names (server/bun.version), and the workflows name the same", /^\d+\.\d+\.\d+$/.test(pin) && Bun.version === pin && ciPins.every((x) => x === pin), `${(await import("./runtimes")).pinHint()} ${JSON.stringify({ pin, running: Bun.version, ciPins })}`.trim());
     {
       const R = (c: string, env: Record<string, string> = {}) => { const r = Bun.spawnSync([process.execPath, join(F, "server", "runtimes.ts"), c], { env: { ...process.env, APAD_NO_FETCH: "1", ...env }, stdout: "pipe", stderr: "pipe", timeout: CAP_MS }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() }; };

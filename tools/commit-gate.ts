@@ -1,6 +1,7 @@
 // bun tools/commit-gate.ts --message FILE [-C DIR] — SPEC D126: a commit in an APAD development checkout holds code the
-// whole selftest passed on. Run by tools/githooks/commit-msg. The selftest writes its result, pass or fail, through
-// `record()` into `<common git folder>/apad-selftest/` (shared by the checkout's worktrees, never committed):
+// whole selftest passed on, or GitHub's checks (tools/hosted-first.ts, through `recordHosted()`: the result names the run and
+// is dated by its start, and never comes with a green record). Run by tools/githooks/commit-msg. The selftest writes its
+// result, pass or fail, through `record()` into `<common git folder>/apad-selftest/` (shared by the checkout's worktrees, never committed):
 // `<code key>.json` = the newest result for that code, `green/<tree>` = that exact tree passed (what a release asks), `failed/<time>-<tree>.log` = the output of the last failed
 // runs and of the last failed results.
 // `rerun/<code key>` = the one rerun of only the failed phases (`apad selftest --failed`) this code gets has begun: made
@@ -32,8 +33,8 @@ import { docProblems, isDoc, PRIVATE_RULES } from "./doc-limits";
 export interface Phases { failed: string[]; passed: string[]; outside: string[] }
 /** `phases`, `system`, `pinned` (it ran on the pinned Bun): of a failed whole run, for its rerun. `rerun`: a pass that a
  *  rerun completed: what failed first, and that run's output. `before`: the phases that failed in the whole run before
- *  this failed one, on the same code. */
-export interface Result { result: "pass" | "fail"; tree: string; at: string; failed: string[]; log: string | null; phases?: Phases; system?: string; pinned?: boolean; before?: string[]; rerun?: FirstFailure & { at: string; phases: string[] } }
+ *  this failed one, on the same code. `hosted`: GitHub's run that decided, and not a run here; `at` is then its start. */
+export interface Result { hosted?: string; result: "pass" | "fail"; tree: string; at: string; failed: string[]; log: string | null; phases?: Phases; system?: string; pinned?: boolean; before?: string[]; rerun?: FirstFailure & { at: string; phases: string[] } }
 const RERUN_PHASES = 3, SYSTEM = `${process.platform}-${process.arch}`;
 const KEEP_LOGS = 10, KEEP_RESULTS = 100, LOG_CAP = 2 * 1024 * 1024;
 const PLAYBOOK = "agentic-pipeline-playbook";
@@ -116,6 +117,17 @@ export function record(dir: string, tree: string, result: Result["result"], fail
   for (const n of newestFirst(join(d, "rerun"), /^[0-9a-f]{40}$/).slice(KEEP_RESULTS)) if (!existsSync(join(d, `${n}.json`))) rmSync(join(d, "rerun", n), { force: true });
   for (const n of newestFirst(d, RESULT_FILE).slice(KEEP_RESULTS)) rmSync(join(d, n), { force: true });
 }
+/** GitHub's checks (`run`) passed or failed on exactly these files: that is the result of their code, and no green record: a
+ *  release asks for a whole run here too. A result that came after that run began stays; given back when it is a failure,
+ *  since it then decides. Marks of runs here (`begun/`, `rerun/`) are left alone: they say nothing of GitHub's. */
+export function recordHosted(dir: string, tree: string, result: Result["result"], run: { url: string; started: number }, failed: string[] = []): Result | null {
+  const d = storeOf(dir), key = codeKey(dir, tree), f = join(d, `${key}.json`), was = readResult(f);
+  if (was && !(Date.parse(was.at) <= run.started)) return was.result === "fail" ? was : null;
+  mkdirSync(d, { recursive: true });
+  writeAtomic(f, seal(key, { hosted: run.url, result, tree, at: new Date(run.started).toISOString(), failed, log: null } satisfies Result) + "\n");
+  for (const n of newestFirst(d, RESULT_FILE).slice(KEEP_RESULTS)) rmSync(join(d, n), { force: true });
+  return null;
+}
 export function resultFor(dir: string, tree: string): Result | null {
   try { return readResult(join(storeOf(dir), `${codeKey(dir, tree)}.json`)); } catch { return null; }
 }
@@ -188,19 +200,20 @@ export function completeRerun(dir: string, tree: string, r: Rerun): string | nul
 export const gated = (dir: string) => existsSync(join(dir, "server", "selftest.ts")) && existsSync(join(dir, "PROGRAM.files")) && existsSync(join(dir, "agent"));
 
 /** `git apad <command>` and `git selftest`: one spelling that runs in every shell of both systems, for the playbook's
- *  bin/land and agent/land.json. Bun is found as the hooks find it; git's own variables, which would point the tests'
+ *  bin/land and agent/land.json. `git selftest` is what a landing asks for: GitHub's checks of HEAD (tools/hosted-first.ts). Bun is found as the hooks find it; git's own variables, which would point the tests'
  *  repositories at this one, are taken out. */
 const alias = (args: string) => `!f() { here="$PWD/tools/githooks"; . "$here/find-bun.sh" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX "$BUN" server/cli.ts ${args}"$@"; }; f`;
-const SET = { "core.hooksPath": "tools/githooks", "alias.apad": alias(""), "alias.selftest": alias("selftest ") };
-/** Does the text of a git config name each of them? */
-export const hooksSet = (config: string) => Object.keys(SET).every((k) => new RegExp(`^\\s*${k.split(".")[1]}\\s*=`, "mi").test(config));
+const SET = { "core.hooksPath": "tools/githooks", "alias.apad": alias(""), "alias.selftest": alias("hosted-first ") };
+const WAS: Record<string, string> = { "alias.selftest": alias("selftest ") }; // what APAD set before: replaced, and only in exactly this form
+/** Does the text of a git config name each of them, and none as APAD set it before? */
+export const hooksSet = (config: string) => !/server\/cli\.ts selftest /.test(config) && Object.keys(SET).every((k) => new RegExp(`^\\s*${k.split(".")[1]}\\s*=`, "mi").test(config));
 
 /** The commits and pushes of the checkout `dir` is in (its top or any folder below it) pass APAD's hooks: set where no
  *  hooks folder is configured (a fresh clone); and `git apad` and `git selftest` run there. */
 export function ensureHooks(dir: string): void {
   const r = git(dir, ["rev-parse", "--show-toplevel"]), top = r.ok ? r.out.trim() : "";
   if (!top || !gated(top) || !existsSync(join(top, "tools", "githooks"))) return;
-  for (const [key, value] of Object.entries(SET)) if (!git(top, ["config", "--get", key]).ok) git(top, ["config", key, value]);
+  for (const [key, value] of Object.entries(SET)) { const is = git(top, ["config", "--get", key]); if (!is.ok || is.out.trimEnd() === WAS[key]) git(top, ["config", key, value]); }
 }
 
 const { GIT_DIR: _d, GIT_WORK_TREE: _w, GIT_INDEX_FILE: _i, GIT_PREFIX: _p, ...PLAIN } = process.env; // git's own, set in a hook for the outer repository
@@ -255,7 +268,7 @@ export function refusal(dir: string, message: string): No | null {
     const docs = docProblems(inTree(dir, tree));
     return docs.length ? { why: `Refused (D126): ${said(docs)}. Solve that, then commit again.`, next: "solve that in the file named, then `git add` that file and commit again" } : null;
   }
-  const failed = r ? failedIn(r) : "", next = `${r ? "solve what failed, then " : ""}\`${RUN}\`, and commit again when it passed`;
+  const failed = r ? failedIn(r) : "", next = main ? toTopic() : "commit again with a subject that starts with `wip:`: GitHub's checks judge its code when it lands";
   const hint = pinHint(dir), bun = hint && !pinnedHere(dir) ? `${hint[0].toUpperCase()}${hint.slice(1)}. ` : ""; // the run takes a pinned Bun that is there, or fetches it, unless it cannot
   if (sameAsHead && !main) { // the cause is the commit below, not this change: say so, and both ways on
     const h = need(dir, ["log", "-1", "--format=%h", "HEAD"]);
@@ -266,7 +279,7 @@ export function refusal(dir: string, message: string): No | null {
   return { next, why: `Refused (CO13): ${why}. ${bun}${todo}${main ? "; unfinished work goes on a topic branch (`git switch -c <topic branch>`), with a subject that starts with `wip:`" : "; unfinished work on this branch may be committed with a subject that starts with `wip:`"}.` };
 }
 const BUMP = RUN.replace("selftest", "playbook bump"), said = (docs: string[]) => docs.slice(0, 3).join("; ").slice(0, 600);
-const failedIn = (r: Result) => `${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${!r.log ? "" : existsSync(r.log) ? `; output: ${r.log}` : "; its output is no longer kept"}`;
+const failedIn = (r: Result) => `${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${r.hosted ? `; GitHub's run: ${r.hosted}` : !r.log ? "" : existsSync(r.log) ? `; output: ${r.log}` : "; its output is no longer kept"}`;
 
 // ---- what was refused, and the push after it ----
 /** `changes`: what the refused commit held (path -> mode and content); `files`: it was not (all) in the index itself, as
@@ -344,7 +357,7 @@ function mainProblem(dir: string, { lsha, rsha }: Line): No | null {
     const tree = need(dir, ["rev-parse", `${c}^{tree}`]), up = git(dir, ["rev-parse", "-q", "--verify", `${known ? rsha : mains[0] ?? "none"}^{tree}`]), key = codeKey(dir, tree), r = resultFor(dir, tree), name = need(dir, ["log", "-1", "--format=%h %s", c]).slice(0, 100);
     if (r?.result !== "pass" && !there.has(key)) { // the same code as a main has: that was asked
       const why = `Refused (CO13): ${r ? `the newest selftest of the code of ${name} failed (${failedIn(r)})` : `no whole selftest has passed on the code of ${name}`}, and main takes tested code only.`;
-      return { why, next: `${r ? "solve what failed, then " : ""}\`${RUN}\`, and push again when it passed` };
+      return { why, next: `${r ? "solve what failed, then " : ""}\`git selftest\`, which asks GitHub's checks of the commit checked out, and push again when it passed` };
     }
     const fixture = fixtureProblem(dir, tree); if (fixture) return { why: `Refused: in ${name} ${fixture}.`, next: `\`${BUMP}\`, then commit and push again` };
     const docs = up.ok && documents(up.out.trim()) === documents(tree) ? [] : docProblems(inTree(dir, tree));

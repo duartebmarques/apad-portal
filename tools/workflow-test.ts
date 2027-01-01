@@ -33,11 +33,12 @@ const repoWith = (name: string, wf: Record<string, string>) => {
 };
 const GOOD = `name: good\non:\n  push:\n    branches: [main]\npermissions:\n  contents: read\njobs:\n  a:\n    strategy:\n      matrix:\n        os: [ubuntu-24.04, windows-2022]\n    runs-on: \${{ matrix.os }}\n    steps:\n      - uses: actions/checkout@v7 # a comment\n      - uses: actions/setup-python@v7\n      - uses: ./local-action\n`;
 const MANUAL = `name: manual\non:\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@v7\n`;
+const WHOLE = MANUAL.replace("  workflow_dispatch:\n", "  schedule:\n    - cron: \"23 2 * * *\"\n  workflow_dispatch:\n");
 try {
   // ---- offline ----
-  const g = repoWith("good", { "good.yml": GOOD, "manual.yml": MANUAL });
+  const g = repoWith("good", { "good.yml": GOOD, "manual.yml": MANUAL, "pr.yml": WHOLE });
   const r1 = await tool(g.d);
-  check("offline: pinned majors, pinned images (also through a matrix), permissions stated → OK", r1.code === 0 && /OK — 2 workflow/.test(r1.out), r1.out);
+  check("offline: pinned majors, pinned images (also through a matrix), permissions stated → OK", r1.code === 0 && /OK — 3 workflow/.test(r1.out), r1.out);
   const bad = repoWith("bad", { "bad.yml": `on:\n  pull_request_target:\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: someone/thing@v1\n  b:\n    runs-on: \${{ matrix.os }}\n` });
   const r2 = await tool(bad.d);
   check("offline: an old major, an action not in the table, a -latest image, an unreadable matrix, no permissions, pull_request_target → each named, exit 1",
@@ -65,16 +66,17 @@ try {
 
   // ---- online, a stand-in GitHub ----
   let latest: Record<string, string> = { "actions/checkout": "v7.0.1", "actions/setup-python": "v7.1.0" };
-  let runs: Record<number, any> = {}, notes: any[] = [];
+  const ALL = ["linux (1/3)", "windows (1/7)", "windows real-claude", "linux program-intact"].map((name) => ({ name, conclusion: "success" }));
+  let runs: Record<number, any> = {}, notes: any[] = [], jobs: Record<number, any[]> = {};
   let pbRuns: any[] = [], pbDown = false;
   const seen: string[] = [];
   const api = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
     const u = new URL(req.url), p = u.pathname; seen.push(`${p}${u.search} ${req.headers.get("authorization") ?? "-"}`);
     const j = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
     let m = p.match(/^\/repos\/([^/]+\/[^/]+)\/releases\/latest$/); if (m && latest[m[1]]) return j({ tag_name: latest[m[1]] });
-    if (p === "/repos/test-owner/demo/actions/workflows") return j({ workflows: [{ id: 1, path: ".github/workflows/good.yml" }, { id: 2, path: ".github/workflows/manual.yml" }, { id: 3, path: ".github/workflows/repeat.yml" }, { id: 4, path: ".github/workflows/pr.yml" }] });
-    m = p.match(/^\/repos\/test-owner\/demo\/actions\/workflows\/(\d+)\/runs$/); if (m) return j({ workflow_runs: runs[Number(m[1])] ? [runs[Number(m[1])]] : [] });
-    m = p.match(/^\/repos\/test-owner\/demo\/actions\/runs\/(\d+)\/jobs$/); if (m) return j({ jobs: [{ name: "a (ubuntu-24.04)", check_run_url: `https://x/check-runs/${m[1]}0` }] });
+    if (p === "/repos/test-owner/demo/actions/workflows") return j({ workflows: [{ id: 1, path: ".github/workflows/good.yml" }, { id: 2, path: ".github/workflows/manual.yml" }, { id: 3, path: ".github/workflows/repeat.yml" }, { id: 4, path: ".github/workflows/pr.yml" }, { id: 5, path: ".github/workflows/other.yml" }] });
+    m = p.match(/^\/repos\/test-owner\/demo\/actions\/workflows\/(\d+)\/runs$/); if (m) return j({ workflow_runs: [runs[Number(m[1])] ?? []].flat().filter((r) => !u.searchParams.get("head_sha") || r.head_sha === u.searchParams.get("head_sha")) });
+    m = p.match(/^\/repos\/test-owner\/demo\/actions\/runs\/(\d+)\/jobs$/); if (m) return j({ jobs: (jobs[Number(m[1])] ?? ALL).map((x) => ({ ...x, check_run_url: `https://x/check-runs/${m![1]}0` })) });
     if (/\/check-runs\/\d+\/annotations$/.test(p)) return j(notes);
     if (p.startsWith("/repos/test-owner/playbook") && pbDown) return j({ message: "Server Error" }, 500);
     if (p === "/repos/test-owner/playbook") return j({ default_branch: "master" });
@@ -83,13 +85,15 @@ try {
   } });
   const ENV = { APAD_TEST_GITHUB_API: `http://127.0.0.1:${api.port}` };
   const run = (id: number, sha: string, conclusion: string | null) => ({ id, head_sha: sha, status: conclusion ? "completed" : "in_progress", conclusion, html_url: `https://github.example/run/${id}` });
+  /** a run of pr.yml, started <id> minutes into a day; by hand on main, the whole run, unless `o` says otherwise */
+  const wf = (id: number, sha: string, conclusion: string | null, o: object = {}) => ({ ...run(id, sha, conclusion), event: "workflow_dispatch", head_branch: "main", run_started_at: new Date(Date.UTC(2027, 0, 1, 0, id)).toISOString(), ...o });
   runs = { 1: run(11, g.head, "success"), 2: run(21, "0".repeat(40), "success") };
   const o1 = await tool(g.d, ENV, "--online");
-  check("online: current majors and green, warning-free latest runs → OK; the stand-in never gets a sign-in", o1.code === 0 && /OK — 2 workflow.*online/.test(o1.out) && seen.every((s) => s.endsWith(" -")), o1.out + seen.join(" | "));
+  check("online: current majors and green, warning-free latest runs → OK; the stand-in never gets a sign-in", o1.code === 0 && /OK — 3 workflow.*online/.test(o1.out) && seen.every((s) => s.endsWith(" -")), o1.out + seen.join(" | "));
   latest = { ...latest, "actions/checkout": "v8.0.0" }; notes = [{ annotation_level: "warning", message: "Node.js 20 is deprecated." }]; runs[2] = run(21, "0".repeat(40), "failure");
   const o2 = await tool(g.d, ENV, "--online");
   check("online: a newer major, a warning annotation, a red latest run → each named, exit 1", o2.code === 1 && /a newer major exists — v8\.0\.0 \(pinned v7\)/.test(o2.out) && /carries a warning: Node\.js 20 is deprecated/.test(o2.out) && /manual\.yml.*the latest run is red \(failure\)/.test(o2.out), o2.out);
-  latest = { ...latest, "actions/checkout": "v7.0.1" }; notes = [];
+  latest = { ...latest, "actions/checkout": "v7.0.1" }; notes = []; runs[4] = wf(41, g.head, "success");
   const o3 = await tool(g.d, ENV, "--release");
   check("release: a workflow a push starts, green for HEAD → OK; a red run of a hand-started workflow on another commit does not count", o3.code === 0, o3.out);
   runs[1] = run(12, "1".repeat(40), "success");
@@ -99,16 +103,35 @@ try {
   const o5 = await tool(g.d, ENV, "--release");
   check("release: the run for HEAD still running → refused", o5.code === 1 && /still running/.test(o5.out), o5.out);
   { // a diagnostic run (repeat.yml) measures a failure rate: red on HEAD is its purpose and never stops a release; any other hand-started workflow red on HEAD does
-    const rp = repoWith("repeat", { "good.yml": GOOD, "repeat.yml": MANUAL, "pr.yml": MANUAL });
-    runs = { 1: run(14, rp.head, "success"), 3: run(31, rp.head, "failure"), 4: run(41, "2".repeat(40), "failure") };
+    const rp = repoWith("repeat", { "good.yml": GOOD, "repeat.yml": MANUAL, "other.yml": MANUAL, "pr.yml": WHOLE });
+    runs = { 1: run(14, rp.head, "success"), 3: run(31, rp.head, "failure"), 4: wf(41, rp.head, "success"), 5: run(51, "2".repeat(40), "failure") };
     const a = await tool(rp.d, ENV, "--release"), line = await tool(rp.d, ENV, "--online");
     runs[3] = run(32, rp.head, null); const b = await tool(rp.d, ENV, "--release");
-    runs[4] = run(42, rp.head, "failure"); const c = await tool(rp.d, ENV, "--release");
-    check("release: a red or still running repeat.yml run on HEAD does not stop it (--online still names it); a red pr.yml run on HEAD does",
-      a.code === 0 && b.code === 0 && /repeat\.yml.*is red/.test(line.out) && c.code === 1 && /pr\.yml.*the latest run is red/.test(c.out) && !/repeat\.yml/.test(c.out), [a, line, b, c].map((x) => x.out).join(" | "));
+    runs[5] = run(52, rp.head, "failure"); const c = await tool(rp.d, ENV, "--release");
+    check("release: a red or still running repeat.yml run on HEAD does not stop it (--online still names it); another hand-started one that is red on HEAD does",
+      a.code === 0 && b.code === 0 && /repeat\.yml.*is red/.test(line.out) && c.code === 1 && /other\.yml.*the latest run is red/.test(c.out) && !/repeat\.yml/.test(c.out), [a, line, b, c].map((x) => x.out).join(" | "));
+  }
+  { // D129: a release stands on a green whole run of exactly its commit
+    const h = g.head, land = { event: "push", head_branch: "land/0123456789ab" }, off: string[] = []; notes = [];
+    const ask = async (name: string, list: any[], want: RegExp | null, more: Record<number, any[]> = {}) => { runs = { 1: run(16, h, "success"), 4: list }; jobs = more; const r = await tool(g.d, ENV, "--release"); if (want ? r.code !== 1 || !want.test(r.out) || !/FAIL — 1 problem/.test(r.out) : r.code !== 0) off.push(`${name}: ${r.out}`); };
+    const none = /pr\.yml: no whole run of HEAD [0-9a-f]{7} is green .*`gh workflow run pr\.yml --ref main` starts one/, skipped = (n: string) => ALL.map((x) => x.name === n ? { ...x, conclusion: "skipped" } : x);
+    await ask("no run", [], none); await ask("a landing's", [wf(43, h, "success", land)], none); await ask("a pull request's", [wf(43, h, "success", { event: "pull_request", head_branch: "topic" })], none);
+    await ask("another commit's", [wf(43, "3".repeat(40), "success")], none); await ask("cut off", [wf(43, h, "cancelled")], none);
+    await ask("a job skipped", [wf(43, h, "success")], none, { 43: skipped("windows real-claude") }); await ask("a job gone", [wf(43, h, "success")], none, { 43: ALL.slice(0, 3) }); await ask("no selftest", [wf(43, h, "success")], none, { 43: ALL.slice(1) }); await ask("every job skipped", [wf(43, h, "success")], none, { 43: ALL.map((x) => ({ ...x, conclusion: "skipped" })) });
+    await ask("red", [wf(43, h, "failure")], /pr\.yml \(workflow_dispatch, .*: red \(failure\)/); await ask("the night's red, after a green one", [wf(44, h, "failure", { event: "schedule" }), wf(43, h, "success")], /\(schedule, .*: red \(failure\)/);
+    await ask("green, listed first, and red later", [wf(43, h, "success"), wf(44, h, "failure")], /: red \(failure\)/); await ask("still going", [wf(44, h, null), wf(43, h, "success")], /still running/); await ask("a landing's red after it", [wf(44, h, "failure", land), wf(43, h, "success")], /\(push, .*: red/);
+    await ask("by hand", [wf(43, h, "success")], null); await ask("the night's", [wf(43, h, "success", { event: "schedule" })], null); await ask("green after red", [wf(44, h, "success"), wf(43, h, "failure")], null); await ask("a landing's green after it", [wf(44, h, "success", land), wf(43, h, "success")], null);
+    await ask("the night that left all out, after it", [wf(44, h, "success", { event: "schedule" }), wf(43, h, "success")], null, { 44: ALL.map((x) => ({ ...x, conclusion: "skipped" })) });
+    notes = [{ annotation_level: "warning", message: "old" }]; runs = { 4: wf(43, h, "success") }; const w = await tool(g.d, ENV, "--release"); notes = []; if (!/\(workflow_dispatch, .*carries a warning: old/.test(w.out)) off.push(`warning: ${w.out}`);
+    const bare = repoWith("no-whole", { "good.yml": GOOD }); runs = { 1: run(16, bare.head, "success") }; const b = await tool(bare.d, ENV, "--release"); if (b.code !== 1 || !/pr\.yml is not in /.test(b.out)) off.push(`taken out: ${b.out}`);
+    check("release: HEAD needs a whole run of pr.yml, by hand or the night's, green with every job run: none, a landing's, a pull request's, another commit's, a cut one, one with a job skipped or gone, a later red one or one still going → refused; a later landing's green changes nothing", !off.length, off.join(" | "));
+    const seenOn = async (branch: string, list: any[]) => { await testGit(["-C", g.d, "switch", "-q", "-C", branch]); runs = { 1: run(16, h, "success"), 2: run(21, h, "success"), 4: list }; return tool(g.d, ENV, "--online"); };
+    const redNight = [wf(47, h, "success", { event: "push" }), wf(46, h, null, { event: "schedule" }), wf(45, h, "failure", { event: "schedule" }), wf(44, h, "success")], on = [await seenOn("main", redNight), await seenOn("topic", redNight)], mended = await seenOn("main", [wf(48, h, "success"), ...redNight]);
+    check("online: a red night on main is named from any branch, also while the next run goes on, until a whole run is green", on.every((r) => r.code === 1 && /\(schedule, .*the newest whole run on main is red \(failure\): no release/.test(r.out)) && mended.code === 0, [...on, mended].map((r) => r.out).join(" | "));
+    jobs = {};
   }
   { // the playbook's version: only one whose hosted checks on the playbook's main branch are green is taken in, and released
-    const s = repoWith("with-playbook", { "good.yml": GOOD }), pb = join(s.d, "agentic-pipeline-playbook"), P = (...a: string[]) => testGit(["-C", pb, ...a]), S = (...a: string[]) => testGit(["-C", s.d, ...a]), head = (d: typeof P) => d("rev-parse", "HEAD").out.trim();
+    const s = repoWith("with-playbook", { "good.yml": GOOD, "pr.yml": WHOLE }), pb = join(s.d, "agentic-pipeline-playbook"), P = (...a: string[]) => testGit(["-C", pb, ...a]), S = (...a: string[]) => testGit(["-C", s.d, ...a]), head = (d: typeof P) => d("rev-parse", "HEAD").out.trim();
     mkdirSync(join(pb, ".github", "workflows"), { recursive: true }); writeFileSync(join(pb, ".github", "workflows", "check.yml"), MANUAL); P("init", "-q", "-b", "master"); for (const g of [P, S]) for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.invalid"], ["core.hooksPath", ""], ["commit.gpgsign", "false"]]) g("config", k, v);
     P("add", "-A"); P("commit", "-qm", "one"); P("remote", "add", "origin", "https://github.com/test-owner/playbook.git"); writeFileSync(join(s.d, ".gitmodules"), `[submodule "agentic-pipeline-playbook"]\n\tpath = agentic-pipeline-playbook\n\turl = https://github.com/test-owner/playbook.git\n`); S("add", "-A"); S("commit", "-qm", "with the playbook"); const one = head(P);
     P("commit", "-q", "--allow-empty", "-m", "two"); const two = head(P), kept = { api: process.env.APAD_TEST_GITHUB_API, no: process.env.APAD_NO_FETCH }; process.env.APAD_TEST_GITHUB_API = ENV.APAD_TEST_GITHUB_API;
@@ -122,7 +145,7 @@ try {
     pbDown = true; const dark = await bump(pb), took = at(); P("commit", "-q", "--allow-empty", "-m", "three"); const three = head(P); pbDown = false; pbRuns = [pr(68, three, "success"), pr(67, three, "failure")]; const green = await bump(pb);
     check("playbook bump: no answer from GitHub is a warning and the version is taken; after a green check there is none", dark.ok && /WARNING: the hosted checks of the playbook's version [0-9a-f]{7} are not known: GitHub answered 500/.test(dark.msg) && took === two && green.ok && !/WARNING/.test(green.msg) && at() === three, JSON.stringify([dark, took, green]));
     for (const [k, v] of [["APAD_TEST_GITHUB_API", kept.api], ["APAD_NO_FETCH", kept.no]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    runs = { 1: run(15, head(S), "success") }; const a = await tool(s.d, ENV, "--release"); pbRuns = [pr(69, three, "failure")]; const b = await tool(s.d, ENV, "--release"), line = await tool(s.d, ENV, "--online"); pbDown = true; const c = await tool(s.d, ENV, "--release");
+    runs = { 1: run(15, head(S), "success"), 4: wf(49, head(S), "success") }; const a = await tool(s.d, ENV, "--release"); pbRuns = [pr(69, three, "failure")]; const b = await tool(s.d, ENV, "--release"), line = await tool(s.d, ENV, "--online"); pbDown = true; const c = await tool(s.d, ENV, "--release");
     pbDown = false; const past = await tool(s.d, ENV, "--release", "--playbook-unchecked", three), wrong = await tool(s.d, ENV, "--release", "--playbook-unchecked", two);
     check("release: the refusal names the way past for this one version; the developer's word lets that one through with a warning, never another", b.out.includes(`--playbook-unchecked ${three}`) && past.code === 0 && /WARNING: let through without green checks/.test(past.out) && wrong.code === 1 && /--playbook-unchecked names/.test(wrong.out), [b, past, wrong].map((x) => x.out).join(" | "));
     check("release: the playbook's version it names has a red check → refused, named; green → OK; no answer → a warning, not a refusal; --online does not ask", a.code === 0 && !/WARNING/.test(a.out) && b.code === 1 && /the latest hosted check of the playbook's version [0-9a-f]{7} on master is not green \(failure/.test(b.out) && line.code === 0 && c.code === 0 && /WARNING: the hosted checks/.test(c.out) && seen.every((x) => x.endsWith(" -")), [a, b, line, c].map((x) => x.out).join(" | "));
