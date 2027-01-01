@@ -809,7 +809,7 @@ label:is(.choice, .inline) { display: flex; gap: 10px; align-items: flex-start; 
 .p-say { display: block; margin-top: 2px; font-size: 14px; line-height: 20px; color: var(--fg2); text-wrap: pretty; }
 .p-now:is(.new, .ready, .failed) .p-say:not(.two), .p-now:is(.new, .ready, .failed, .asks) .p-when { color: var(--fg); } .p-now:is(.new, .ready, .failed):not(.bare) .p-name { font-weight: 700; }
 .p-now.asks { box-shadow: var(--warn-edge); } /* the lighter ground means one thing: this one is open */ .p-now.asks .p-say:not(.two) { color: var(--fg); font-size: 15px; }
-.p-now.failed { box-shadow: var(--bad-edge); } .p-now:hover:not(.on) { background: var(--hover); } .p-now.on { background: var(--here); }
+.p-now:is(.new, .ready, .failed) .p-say.two:last-child { color: var(--fg); } .p-now.failed { box-shadow: var(--bad-edge); } .p-now:hover:not(.on) { background: var(--hover); } .p-now.on { background: var(--here); }
 .p-now.on .p-tile:not(.grey) { background: oklch(.4 .06 var(--h)); color: oklch(.92 .06 var(--h)); } .p-now.on .p-tile.grey { background: var(--picked); color: var(--fg); }
 .p-now.on::before { content: ""; position: absolute; left: 0; top: 50%; width: 4px; height: 24px; margin-top: -12px; border-radius: 0 4px 4px 0; background: var(--fg); }
 .p-answer { padding: 0 12px 12px 56px; } .p-answer:empty { display: none; }

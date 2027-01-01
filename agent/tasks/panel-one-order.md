@@ -16,6 +16,7 @@ Log:
 - done: `web/panel.js`, `web/app.css` (`p-lead`, `of`, `many` are gone), D141 (a), the check "in every state each row of the lists …" in `tools/ui-check-panel.ts`, the staged state `one-order`; the older checks expect the new order
 - seen red: the new check and four older ones against the old `web/panel.js` and `web/app.css`
 - the panel's checks passed to their end, 74 of 74; the pictures of `one-order`, `project-asking` and `long-texts` were looked at
-- left: review, the ux judge, the whole checks, the landing
+- after the review: an older check in `tools/ui-check-plain.ts` expects the new order too; "New session" goes only where Claude's own words stand, not APAD's; a result without words keeps its title bright
+- left: a run of both checks, the ux judge, the whole checks, the landing
 - how to check: `bun tools/ui-check-panel.ts`, with `--shots DIR` for the pictures
 - seen elsewhere, not changed: a browser notification is headed by the session's own label, else the project's name (`sessionTitle` in `web/app.js`)

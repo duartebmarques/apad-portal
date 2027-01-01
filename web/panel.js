@@ -75,7 +75,7 @@ window.apadPanel = (app) => {
    *  repeated, the title stands first. A title may end after two lines; what Claude says never does */
   function drawEntry(s, at, bare) {
     const l = entry(s), p = l._p, proj = app.project(s), title = s.title || (proj ? "New session" : ""), on = app.current() === s.id, says = [...(at.says || []), ...(at.then ? [at.then] : [])];
-    const seen = s.title || bare || !says.length ? title : "", rest = [...(!bare && seen ? [{ t: seen, cls: " two" }] : []), ...says.map((t) => ({ t, cls: "" }))]; // "New session" tells nothing where Claude's own words stand
+    const seen = s.title || bare || !(at.says || []).length ? title : "", rest = [...(!bare && seen ? [{ t: seen, cls: " two" }] : []), ...says.map((t) => ({ t, cls: "" }))]; // "New session" tells nothing where Claude's own words stand
     cls(l, `p-now ${at.is}${bare ? " bare" : ""}${on ? " on" : ""}${popped && popped.hold === l ? " hold" : ""}`); tile(p.t, s.name, proj); hide(p.t, !!bare);
     name(p.first, bare ? title || s.name : s.name); text(p.when, at.time);
     while (p.tx.children.length - 1 > rest.length) p.tx.lastChild.remove();
