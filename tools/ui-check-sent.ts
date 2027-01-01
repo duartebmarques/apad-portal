@@ -25,7 +25,7 @@ export async function sentPageChecks(o: { b: Awaited<ReturnType<typeof launchBro
     for (const d of [home, root]) mkdirSync(d, { recursive: true });
     g(S, "init", "-q", "--bare", "-b", "main", up); g(S, "clone", "-q", up, far); save(far, "plan.txt", "one\n"); g(S, "clone", "-q", up, shop); g(shop, "config", "core.autocrlf", "false"); g(shop, "worktree", "add", "-q", "-b", "work", second);
     const fake = join(S, "fake-claude.ts"), cfg = join(S, "cfg.md"); writeFileSync(fake, `${NO_AGENTS}if (process.argv.includes("--version")) { console.log("2.1.325 (Claude Code)"); process.exit(0); }\nif (process.argv[2] === "auth") { console.log('{"loggedIn":true}'); process.exit(0); }\nsetInterval(() => {}, 1000);\n`);
-    writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n`);
+    writeFileSync(cfg, `## Portal\n- port: 0\n- remote_control: no\n## Projects\n- root: ${root}\n## Claude\n- command: "${process.execPath}" "${fake}"\n`);
     const env: Record<string, string> = { ...process.env as any, HOME: home, USERPROFILE: home, APAD_TEST: "1", APAD_TEST_GH: "none", APAD_NO_FETCH: "1", APAD_TEST_NO_OPEN: "1", APAD_NO_STATUS_WINDOW: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" };
     for (const k of ["CLAUDE_CONFIG_DIR", "APAD_PLAYBOOK_DIR", "GH_TOKEN", "GITHUB_TOKEN"]) delete env[k];
     mine("one.txt");
@@ -35,8 +35,8 @@ export async function sentPageChecks(o: { b: Awaited<ReturnType<typeof launchBro
     const path = (await call("GET", "/api/projects")).projects.find((x: any) => x.name === "shop").path, look = () => call("GET", `/api/git?force=1&path=${encodeURIComponent(path)}`);
     const size = async (w: number, h: number, mobile: boolean) => { await q.viewport(w, h, mobile ? 2 : 1, mobile); await q.waitFor(`innerWidth===${w}`); };
     const line = `document.getElementById('launch-gitstate')`, own = `${line}.querySelector('button')`, block = `document.querySelector('#launch-problems [data-k="fix:newer"]')`, T = `document.getElementById('launch-problems').innerText`;
-    /** every place that tells of a project's git outside that line: "" = none does */
-    const loud = `[document.querySelectorAll('#launch .prob').length?'a block':'',document.getElementById('topnote').checkVisibility()?'a note: '+document.getElementById('topnote').innerText:'',${settingsCare},${cardSays},${menuNews},${barSays}].filter((x)=>/block|note|newer|server|git/i.test(x)).join(' ; ')`;
+    /** every place that tells of a project's git outside that line: "" = none does; the block of the safety checks is another matter */
+    const loud = `[[...document.querySelectorAll('#launch .prob')].filter((e)=>!e.querySelector('[data-k="gate:go"]')).length?'a block':'',document.getElementById('topnote').checkVisibility()?'a note: '+document.getElementById('topnote').innerText:'',${settingsCare},${cardSays},${menuNews},${barSays}].filter((x)=>/block|note|newer|server|git/i.test(x)).join(' ; ')`;
     const calm = async (said: string) => q.waitFor(`document.getElementById('launch').open&&!${line}.hidden&&${line}.querySelector('span').textContent===${J(said)}`, 20000);
     const open = async () => { await q.ev(`${closeProject};1`); const care = await q.ev(projectCare("shop")); await q.ev(`${openProjectSettings("shop")};1`); await look(); return care; };
 
