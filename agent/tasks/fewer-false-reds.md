@@ -10,7 +10,7 @@ Done-when:
 
 ## Step 1: GitHub's green comes before main
 Design: new `tools/hosted-first.ts` (as `git apad hosted-first`), `agent/land.json`, `.github/workflows/pr.yml`, D126.
-- The tool pushes the topic commit to `land/<short id>`, sees within a minute that `pr.yml` started on it, waits for its end, stops at the first red job with that job's failed checks, and deletes that branch in every case. `pr.yml` also starts on `land/**`.
+- The tool pushes the topic commit to `land/<short id>`, sees within a minute that `pr.yml` started on it, waits for its end, stops at the first red job with that job's failed checks, and deletes that branch; what an interrupted landing leaves, the next one deletes. `pr.yml` also starts on `land/**`.
 - A run of `pr.yml` that is already green for the same tree counts at once (the run record's `head_commit.tree_id`), also one of a pull request where its merge result has that tree.
 - In `agent/land.json` it takes the place of `uicheck`, with no `when`: due for every landing. `uicheck` stays a command for the part one works on.
 - Without a connection or a sign-in it ends with a reason in one line and exit 2; nothing is taken for green that was not seen green.
@@ -31,4 +31,6 @@ Log:
 - 2027-01-01 a pull request's run names the tree of its branch, not of the merge it tested; the merge commit stands in the checkout's output, and its tree is asked of GitHub.
 - 2027-01-01 GitHub's REST API (`actions/workflow-runs`: `head_sha`, `status`) read in docs.github.com. Seen on a run still going: the output of a job that has ended can be read. Not in the documents found: that deleting a branch leaves its run alone.
 - 2027-01-01 planted landing (bare repository, a stand-in for `gh`, a broken page check): `land: STOP — a check did not pass … hosted-first`, `git ls-remote origin` the same before and after, no `land/` branch left; also after SIGTERM. The real run records, read only: a pull request's green run and one of main are found by their trees.
+- 2027-01-01 `tools/hosted-first.ts`: a fork's run never counts, the newest completed run of a tree decides, a branch without a run goes a day after its push, a branch that stands at the same commit is waited for, a skip mark is refused, `gh` gets the repository of `origin` and 60 s per call. `ci-ledger --rerun` reads the attempt over `gh api`. Each new test row was red with its fault planted.
+- 2027-01-01 read in docs.github.com: "Skip workflow runs" (the five marks, the `skip-checks` trailer; for `push` and `pull_request`) and REST "List repository activities" (`ref`, `activity_type`, `timestamp`). The age of a branch is judged by that push record, not by the commit's date: a commit can be older than its push. Seen in the record of `main`: a push stands there 2 to 3 s before its run was made. The record's delay and how long it is kept: not documented; without an entry a branch stays.
 - Open: the first real landing shows whether `pr.yml` starts on `land/**` and passes there; no run was started for it.
