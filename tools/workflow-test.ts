@@ -75,7 +75,7 @@ try {
     const j = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
     let m = p.match(/^\/repos\/([^/]+\/[^/]+)\/releases\/latest$/); if (m && latest[m[1]]) return j({ tag_name: latest[m[1]] });
     if (p === "/repos/test-owner/demo/actions/workflows") return j({ workflows: [{ id: 1, path: ".github/workflows/good.yml" }, { id: 2, path: ".github/workflows/manual.yml" }, { id: 3, path: ".github/workflows/repeat.yml" }, { id: 4, path: ".github/workflows/pr.yml" }, { id: 5, path: ".github/workflows/other.yml" }] });
-    m = p.match(/^\/repos\/test-owner\/demo\/actions\/workflows\/(\d+)\/runs$/); if (m) return j({ workflow_runs: [runs[Number(m[1])] ?? []].flat().filter((r) => !u.searchParams.get("head_sha") || r.head_sha === u.searchParams.get("head_sha")) });
+    m = p.match(/^\/repos\/test-owner\/demo\/actions\/workflows\/(\d+)\/runs$/); if (m) return j({ workflow_runs: [runs[Number(m[1])] ?? []].flat().filter((r) => !r.head_branch || !u.searchParams.get("branch") || r.head_branch === u.searchParams.get("branch")) }); // head_sha is left to the tool: it must look itself
     m = p.match(/^\/repos\/test-owner\/demo\/actions\/runs\/(\d+)\/jobs$/); if (m) return j({ jobs: (jobs[Number(m[1])] ?? ALL).map((x) => ({ ...x, check_run_url: `https://x/check-runs/${m![1]}0` })) });
     if (/\/check-runs\/\d+\/annotations$/.test(p)) return j(notes);
     if (p.startsWith("/repos/test-owner/playbook") && pbDown) return j({ message: "Server Error" }, 500);

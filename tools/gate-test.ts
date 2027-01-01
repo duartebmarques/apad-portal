@@ -7,7 +7,7 @@ import { until } from "./wait";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve, join } from "node:path";
 import { gateFixture } from "./gate-fixture";
-import { beginRerun, codeKey, completeRerun, keepOutput, record, recordGreen, resultFor, storeOf, treeOf } from "./commit-gate";
+import { beginRerun, codeKey, completeRerun, keepOutput, record, recordGreen, recordHosted, resultFor, storeOf, treeOf } from "./commit-gate";
 import { isDoc } from "./doc-limits";
 import { FIXTURE, firstFailure, isGreen, seal, unseal } from "../server/devrecord";
 import { quietNetSelf } from "../server/os";
@@ -31,10 +31,15 @@ try {
   check("a fresh clone has no hooks; the development folder's command hook sets them before a `git commit` there (the session's folder, or one the command names), and so does any apad command run in it; `git status` does not",
     before === "" && h0 === "" && g0.code === 0 && g1.code === 0 && h1 === "tools/githooks" && h2 === "tools/githooks" && h3 === "tools/githooks", JSON.stringify({ before, h0, h1, h2, h3 }));
   const phases = await run(["git", "selftest", "--list"], join(clone3, "server")), direct = await run([process.execPath, join(clone3, "server", "cli.ts"), "selftest", "--list"], clone3);
-  check("there `git selftest` is APAD's selftest, from any folder of the clone (the playbook's bin/land asks for it)", phases.code === 0 && direct.code === 0 && phases.out.includes("gate") && phases.out.trim() === direct.out.trim(), JSON.stringify([phases, direct]).slice(0, 900));
+  check("there `git selftest` asks for GitHub's checks (tools/hosted-first.ts), from any folder of the clone: the playbook's bin/land runs it as the self-test of a landing", phases.code === 2 && /^hosted-first: ERROR — unknown argument "--list" \(it takes none\)$/m.test(phases.out) && direct.code === 0 && direct.out.includes("gate"), JSON.stringify([phases, direct]).slice(0, 900));
   const C = (...a: string[]) => run(["git", "config", "--local", ...a], clone3); await C("--unset", "alias.selftest"); await C("branch.selftest = x.merge", "refs/heads/selftest");
   await run([process.execPath, join(clone3, "server", "cli.ts"), "agents", "--help"], clone3); const again = await C("--get", "alias.selftest"), other1 = await run(["git", "apad", "selftest", "--list"], clone3);
-  check("an apad command also sets it in a checkout that has the hooks already; `git apad <command>` runs any other", again.out.includes("selftest") && other1.code === 0 && other1.out.trim() === direct.out.trim(), JSON.stringify([again, other1]).slice(0, 900));
+  check("an apad command also sets it in a checkout that has the hooks already; `git apad <command>` runs any other", again.out.includes("hosted-first") && other1.code === 0 && other1.out.trim() === direct.out.trim(), JSON.stringify([again, other1]).slice(0, 900));
+  { // what APAD set there before is replaced, and only exactly that
+    const now = again.out.replace(/\n$/, ""), before = now.replace("server/cli.ts hosted-first ", "server/cli.ts selftest "), own = before.replace("selftest ", "selftest -v "), got: string[] = [];
+    for (const was of [before, own]) { await C("alias.selftest", was); await run([process.execPath, join(clone3, "server", "cli.ts"), "agents", "--help"], clone3); got.push((await C("--get", "alias.selftest")).out.replace(/\n$/, "")); }
+    check("the `git selftest` an older APAD set is replaced by any apad command; one that reads otherwise stays", before !== now && got[0] === now && got[1] === own, JSON.stringify({ now, before, got }));
+  }
   const spaced = ["a 1", "a 2", "a 3"].map((n) => join(base, n)), slash = (p: string) => p.split("\\").join("/"); for (const c of spaced) await run(["git", "clone", "-q", src, c], base);
   await guard(`cd '${slash(spaced[0])}' && git commit -m x`, base); await guard(`git -C "${slash(spaced[1])}" commit -m x`, base); await guard(`cd ${slash(spaced[2]).replace(/ /g, "\\ ")} && git commit -m x`, base);
   const hs = await Promise.all(spaced.map(hooksOf)); check("the hooks are also set in a clone whose path holds a space, quoted either way or escaped", hs.every((h) => h === "tools/githooks"), JSON.stringify(hs));
@@ -136,6 +141,24 @@ try {
   await G("reset", "-q", "--hard"); const remote = join(base, "remote.git"); await run(["git", "init", "-q", "--bare", remote], base); await G("remote", "add", "o", remote);
   const pb = await G("push", "-q", "o", "feat/x"), pm = await G("push", "-q", "o", "feat/x:main");
   check("pushing a `wip:` commit to a topic branch passes, to main it is refused", pb.code === 0 && pm.code !== 0 && /main takes no unfinished commit/.test(pm.out), pb.out + pm.out);
+
+  { // ---- GitHub's checks in place of a run here (recordHosted, tools/hosted-first.ts) ----
+    const ho = join(base, "hosted"), H = (...a: string[]) => run(["git", ...a], ho); await run(["git", "clone", "-q", src, ho], base); await H("config", "core.hooksPath", "tools/githooks"); const hub = join(base, "hosted.git"); await run(["git", "clone", "-q", "--bare", ho, hub], base); await H("remote", "add", "hub", hub); await H("fetch", "-q", "hub");
+    const tip = async () => (await run(["git", "rev-parse", "main"], hub)).out.trim(), store = storeOf(ho), fileOf = (t: string) => join(store, `${codeKey(ho, t)}.json`), ran = (ago = 0) => ({ url: "https://example.invalid/runs/7", started: Date.now() - ago * 1000 });
+    await H("switch", "-q", "-c", "feat/h", "hub/main"); edit("server/new.ts", "export const h = 1;\n", ho); const w0 = await commit("wip: h", [], ho), tree = (await H("rev-parse", "HEAD^{tree}")).out.trim();
+    // as the playbook's bin/land makes the one commit: on main's newest, these files, a subject of its own
+    const land = async () => { await H("reset", "-q", "--soft", "hub/main"); const n = await commits(ho), c = await H("commit", "-q", "-m", "feat: h"), made = (await commits(ho)) === n + 1, p = await H("push", "-q", "hub", "HEAD:main"); return { made, out: c.out + p.out, there: made && await tip() === (await H("rev-parse", "HEAD")).out.trim() }; };
+    const at0 = await tip(), no0 = await land(), red: string[] = [];
+    mkdirSync(store, { recursive: true }); writeFileSync(fileOf(tree), JSON.stringify({ hosted: "https://example.invalid/runs/7", result: "pass", tree, at: new Date().toISOString(), failed: [], log: null }) + "\n"); const no1 = await land();
+    recordHosted(ho, "HEAD~0^{tree}", "pass", ran()); const other = resultFor(ho, tree); // another tree's: main's own
+    recordHosted(ho, tree, "fail", ran(60), ["uicheck"]); const no2 = await land(); if (!/failed \(uicheck; GitHub's run: https:\/\/example\.invalid\/runs\/7\)/.test(no2.out)) red.push(no2.out);
+    record(ho, tree, "fail", ["planted here"]); const back = recordHosted(ho, tree, "pass", ran(60)), no3 = await land(); if (back?.failed.join() !== "planted here" || !/planted here/.test(no3.out)) red.push(JSON.stringify(back) + no3.out);
+    for (const [name, n] of [["nothing", no0], ["by hand", no1], ["red on GitHub", no2], ["a newer failure here", no3]] as const) if (n.made || n.there) red.push(`${name}: ${n.out}`);
+    check("main takes nothing without GitHub's green or a whole selftest: no result, one written by hand, another tree's, a red run, a failure here that is newer than the green run", w0.done && !red.length && other === null && await tip() === at0, JSON.stringify([red, other]));
+    const taken = recordHosted(ho, tree, "pass", { ...ran(), started: Date.now() + 1000 }), yes = await land(), r = resultFor(ho, tree), rel = await run([process.execPath, join(ho, "tools", "release.ts"), "--dry-run"], ho);
+    check("GitHub's green run that began later brings exactly these files to main, and nothing ran here; it leaves no green record, so no release", taken === null && yes.there && r?.hosted === "https://example.invalid/runs/7" && !isGreen(join(ho, ".git"), tree) && !existsSync(join(store, "begun")) && /HEAD is not on origin|has not passed the selftest/.test(rel.out), yes.out + rel.out);
+    await H("fetch", "-q", "hub"); await H("remote", "set-url", "origin", hub); await H("fetch", "-q", "origin"); const rel2 = await run([process.execPath, join(ho, "tools", "release.ts"), "--dry-run"], ho); check("a release on GitHub's green alone is refused: it asks for a whole selftest here", /HEAD has not passed the selftest/.test(rel2.out), rel2.out);
+  }
 
   { // ---- a fresh clone on a computer whose Bun is not the pinned one ----
     const { bunMirror, fakeBin } = await import("./bun-mirror"), BUN_FILE = process.platform === "win32" ? "bun.exe" : "bun", mark = join(base, "ran-on-pinned");

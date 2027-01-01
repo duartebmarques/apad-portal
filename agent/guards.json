@@ -15,7 +15,7 @@
       "pattern": "(>|^(?i:tee|tee-object|touch|truncate|set-content|add-content|out-file|new-item|ni)\\b.*)\\s((\\S*[\\\\/])?apad-green|(\\S*(\\.git|\\$\\S*)[\\\\/](\\S*[\\\\/])?)?apad-selftest([\\\\/]\\S*)?)(\\s|$)",
       "action": "deny",
       "seen": "this command writes a record of the selftest",
-      "why": "Only the selftest writes them; a release and the commit gate trust them",
+      "why": "Only the selftest and `git selftest` (GitHub's checks) write them; a release and the commit gate trust them",
       "instead": "run the selftest in this checkout (`./apad selftest`, Windows: `apad.cmd selftest`)"
     },
     {
@@ -24,7 +24,7 @@
       "pattern": "^(?i:cp|mv|install|ln|copy|move|copy-item|move-item)\\b.*\\s((\\S*[\\\\/])?apad-green|(\\S*(\\.git|\\$\\S*)[\\\\/](\\S*[\\\\/])?)?apad-selftest([\\\\/]\\S*)?)$",
       "action": "deny",
       "seen": "this command writes a record of the selftest",
-      "why": "Only the selftest writes them; a release and the commit gate trust them",
+      "why": "Only the selftest and `git selftest` (GitHub's checks) write them; a release and the commit gate trust them",
       "instead": "run the selftest in this checkout (`./apad selftest`, Windows: `apad.cmd selftest`)"
     },
     {
@@ -33,7 +33,7 @@
       "pattern": "^(sed|perl)\\s(.*\\s)?(-[A-Za-z]*i|--in-place)\\S*\\s(.*\\s)?((\\S*[\\\\/])?apad-green|(\\S*(\\.git|\\$\\S*)[\\\\/](\\S*[\\\\/])?)?apad-selftest([\\\\/]\\S*)?)(\\s|$)|^dd\\b.*\\sof=((\\S*[\\\\/])?apad-green|(\\S*(\\.git|\\$\\S*)[\\\\/](\\S*[\\\\/])?)?apad-selftest([\\\\/]\\S*)?)(\\s|$)",
       "action": "deny",
       "seen": "this command writes a record of the selftest",
-      "why": "Only the selftest writes them; a release and the commit gate trust them",
+      "why": "Only the selftest and `git selftest` (GitHub's checks) write them; a release and the commit gate trust them",
       "instead": "run the selftest in this checkout (`./apad selftest`, Windows: `apad.cmd selftest`)"
     },
     {
@@ -43,7 +43,7 @@
       "pattern": "(^|/)\\.git/(worktrees/[^/]+/)?apad-(green$|selftest/)",
       "action": "deny",
       "seen": "this edit writes a record of the selftest",
-      "why": "Only the selftest writes them; a release and the commit gate trust them",
+      "why": "Only the selftest and `git selftest` (GitHub's checks) write them; a release and the commit gate trust them",
       "instead": "run the selftest in this checkout (`./apad selftest`, Windows: `apad.cmd selftest`)"
     },
     {

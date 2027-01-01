@@ -184,7 +184,7 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
         if (++looks > 100) stop.abort(); seen ||= heads().some((h) => h === `${own} ${sha}`); const v = views.length > 1 ? views.shift()! : views[0]; if (v === "down") throw new Error("error connecting to api.github.com"); return JSON.stringify(v);
       };
       const git = (...a: string[]) => { if (a[0] === "remote") return { code: 0, out: (a.includes("--push") && c.pushTo) || (c.origin ?? "https://github.com/o/r.git"), err: "" }; if (a[0] === "log" && c.message) return { code: 0, out: c.message, err: "" }; const was = heads().join(), r = T(...a); if (a[0] === "push" && !a.includes("--delete") && heads().join() !== was) pushes++; /* one that moves nothing starts no run */ return { code: r.code, out: r.toJSON().out, err: r.err }; };
-      const code = await hostedFirst({ dir: work, gh, git, say: (l) => said.push(l), stop: stop.signal, sleep: async () => { if (++slept === c.stopAt) stop.abort(); } });
+      const code = await hostedFirst({ dir: work, gh, git, say: (l) => said.push(l), stop: stop.signal, sleep: async () => { if (++slept === (c.stopAt ?? 300)) stop.abort(); } });
       const land = heads().filter((h) => h.startsWith("land/")).map((h) => h.split(" ")[0]), mainThere = heads().includes(`main ${main}`);
       if (c.dirty) T("checkout", "-q", "a.txt"); for (const l of land) T("push", "-q", "origin", "--delete", l);
       const kept = resultFor(work, tree), proof = existsSync(join(storeOf(work), "green")) || existsSync(join(work, ".git", "apad-green")); if (c.docs) { T("switch", "-q", "topic"); T("branch", "-qD", "docs"); }
