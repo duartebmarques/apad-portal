@@ -94,15 +94,32 @@ function dashedRe(folder: string): RegExp {
  *  cannot begin with, also one that can stand inside it (a quote, a dash, a dot); so a long line costs its length, at most 64 times. */
 const EMAIL = /(?<![\p{L}\p{N}_%+])(?!git@)[\p{L}\p{N}_%+][\p{L}\p{N}._%+'-]{0,63}@(?:[\p{L}\p{N}-]{1,63}\.){1,8}\p{L}[\p{L}\p{N}-]{1,23}/giu;
 
-/** A name that says its value is secret, and what leads to the value. */
-const SECRET = /(?:pass(?:word|wd|phrase)|secret(?:[_-]?(?:access[_-]?)?key)?|token|api[_ -]?key)\d*(?:\\*["'`])?\]?((?:\*\*|__)?\s*(?::=|=>|=|:)(?:\*\*|__)?\s*|\s+is\s+)|\bsshpass\s+-p\s*/gi;
-/** What stands there instead of a value: a placeholder, something shortened, a variable. */
-const NO_VALUE = /^[.*x•_#-]+$|…|\.\.\.|^\$\w+(?::\w+)?$|^\$\(|^%\w+%$/i, HOLDER = /^(?:<[^<>]*>|\$?\{+[^}]*\}+)/;
+/** Where a value that is secret begins: after a name that holds one of these words and what gives it the value (`gives`; after "is": `is`),
+ *  after an option with such a name and a space (`long`), after `-p` (`short`), after the user's name of curl's `-u` (`user`). */
+const SECRET = new RegExp([
+  "(?<![\\w-])--[\\w-]{0,40}(?:pass(?:word|wd|phrase)?|pwd|secret|token|api-?key)(?<long>[ \\t]+)(?!-)",
+  "(?:pass|pwd|secret|token|api[_ -]?key)[\\w-]{0,60}(?: (?:access )?key)?(?:\\\\*[\"'`])?\\]?(?:(?:\\*\\*|__)?(?<gives>\\s*(?:\\??:\\s*[A-Za-z]\\w{0,30}\\s*=(?=\\s*[\"'`])|=>|:=|:(?!:)|[?+]?=(?!=*[\\s\"'`])|[?+]?=(?!=)))(?:(?:\\*\\*|__)(?=\\s))?\\s*|(?<is>\\s+is\\s+))",
+  "(?<![\\w-])-p(?<short>[ \\t]*)",
+  "(?<![\\w-])(?:-[a-z]{0,5}u|--(?:proxy-)?user)[ \\t=]*[\"']?[^\\s:\"'/]{0,64}(?<user>:)",
+].join("|"), "gi");
+/** All that stands there instead of a value, always as the whole of it: words in `<>`, signs that leave it out, a variable, a command. */
+const HOLDER = /^(?:<[\p{L} _-]+>|…+|\.{3,}|\*{3,}|x{3,}|\$(?:(?:env|script|global|local|private|using):)?\w+|\$?\{\{\s*[\p{L}_$][\w.$\s|-]*\}\}|%\w+%|\$\([^]*\))$/iu;
+/** The begin of a value without quotes that may hold white space: `<your password>`, `{{ x }}`, `${X:-a b}`, `$(a b)`. */
+const WIDE = /^(?:<[\p{L} _-]+>|\$?\{\{[^{}]*\}\}|\$\{[^{}]*\}|\$\([^()]*(?:\([^()]*\)[^()]*)*\)|)\S*/u;
+/** A name in code: letters alone, or names with a dot or the like between them, each with one digit at most, at its end. `JOINED`: more
+ *  than one plain word. */
+const CODE_NAME = /^(?:[\p{L}_$]+|[\p{L}_$]+\d?(?:(?:[?!]?\.|->|::)[\p{L}_$]+\d?)+)[!?]?$/u, JOINED = /[_$.>:]|^\p{Ll}+\p{Lu}/u;
+/** Is the whole of it a placeholder? A variable with a value for the case that it is empty is one when that value is short or a placeholder. */
+function isHolder(v: string): boolean {
+  if (HOLDER.test(v)) return true;
+  const inner = /^\$\{([^]*)\}$/.exec(v)?.[1]; if (inner === undefined) return false;
+  const [, op, other = ""] = /^[!#]?[\w.$@*[\]]+(?::?([-=?+])([^]*))?$/.exec(inner) ?? [, null]; return op === null ? CODE_NAME.test(inner) || isCode(inner, inner) : op === undefined || op === "?" || other.length < 8 || isHolder(other);
+}
 /** Is this, without quotes round it, a call or a place in a list (`read(file)`, `env["X"]`) or the begin of a list of values?
  *  `rest`: the line from there on. A name with a digit before a letter, a sign that no such code has, or a letter right after the bracket is none. */
 function isCode(v: string, rest: string): boolean {
-  if (/^[[{(]+["'`]/.test(v)) return true;
-  const [open, name] = /^([\w$.:]+)[([]/.exec(v) ?? []; if (!open || /\d[a-z]/i.test(name) || /[#!@%^~*]/.test(v.slice(open.length))) return false;
+  if (/^[[{(]+[bfru]?["'`]/.test(v)) return true;
+  const [open, name] = /^((?:[\w$.:]|->|\?\.)+)[([]/.exec(v) ?? []; if (!open || /\d[a-z]/i.test(name) || /[#!@%^~*]/.test(v.slice(open.length))) return false;
   const after = rest.slice(open.length), end = /[)\]]+/.exec(after); return end ? !/^[\p{L}\p{N}#!@%^~*]/u.test(after.slice(end.index + end[0].length)) : /^$|[[({,+]$/.test(after.trim());
 }
 /** Words of a sentence or a name made of words: letters alone, each word in one case. */
@@ -113,21 +130,41 @@ function quoteEnd(s: string, q: string, n: number): number {
   const m = n ? new RegExp(`(?<!\\\\)\\\\{0,${n}}${q}(?![\\p{L}\\p{N}])`, "u").exec(s) : new RegExp(`^${q}(?!${q})|(?<!\\\\)(?:\\\\\\\\)*${q}(?![${q}\\p{L}\\p{N}])`, "u").exec(s);
   return !m ? -1 : n ? m.index : m.index + m[0].length - 1;
 }
+/** A value without quotes, without the signs of the text round it: a stop, a quote, a bracket that was not opened in it. */
+function unwrapped(v: string): string {
+  for (let c = v.at(-1); c; c = v.at(-1)) {
+    const open = { ")": "(", "]": "[", "}": "{" }[c]; if (open ? v.split(open).length >= v.split(c).length : !/["'`.:,;]/.test(c)) break;
+    v = v.slice(0, -1);
+  }
+  return v;
+}
+/** Is what follows `-p` a password? Most programs mean something else by it, a folder or a port. So it is one after a program that takes
+ *  one there, and else with letters and digits in it that are no path, port or version. `mysql -p name` names a database. */
+function afterP(before: string, v: string, tight: boolean): boolean {
+  const said = before.split(/[|;&]/).at(-1)!; if (/\bsshpass(?:\s+-\w+)*\s+$|\blogin\b/.test(said) || (tight && /\b(?:mysql|mariadb|7z|rar\b)/.test(said))) return true;
+  return /\p{L}/u.test(v) && /\d/.test(v) && !/[/=:]|^[a-z]+-?\d+(?:\.\w+)*$/i.test(v);
+}
 /** Where the value of a password or the like stands: up to its closing quote, or up to white space where none began it (or up to the
- *  end of the quotes that the whole stands in). It has 8 signs or more; words are one only right after `=` or as one word in quotes. */
+ *  end of the quotes that the whole stands in). Each one of 8 signs or more, but placeholders, code without quotes and a sentence. */
 function* secretRanges(t: string): Generator<Range> {
-  const open: Record<string, boolean> = { '"': false, "'": false, "`": false }; let seen = 0; // which quotes are open at `seen`; the one in "don't" is none
+  const open: Record<string, boolean> = { '"': false, "'": false, "`": false }; let seen = 0, last = 0; // which quotes are open at `seen`; the one in "don't" is none · the end of the value found before
   for (const m of t.matchAll(SECRET)) {
-    const at = m.index! + m[0].length; for (; seen < at; seen++) if (t[seen] in open && !(t[seen] === "'" && /^\p{L}'\p{L}$/u.test(t.slice(seen - 1, seen + 2)))) open[t[seen]] = !open[t[seen]];
+    if (m.index! < last) continue; // it stands in that value
+    const bold = /^\*\*(?=[^\s*].*\*\*)/.test(t.slice(m.index! + m[0].length, m.index! + m[0].length + 400)) ? 2 : 0, at = m.index! + m[0].length + bold, { gives, is, short, user } = m.groups!, before = t.slice(Math.max(0, m.index! - 1000), m.index!); for (; seen < at; seen++) if (t[seen] in open && !(t[seen] === "'" && /^\p{L}'\p{L}$/u.test(t.slice(seen - 1, seen + 2)))) open[t[seen]] = !open[t[seen]];
     const [began = "", q = ""] = /^\\*(["'`])/.exec(t.slice(at, at + 9)) ?? [], from = at + began.length, near = t.slice(from, from + 4096);
     if (q && open[q] && /^[\s+|,;)&%.]/.test(near)) continue; // it ends a text there: `"token: " + name`
     const end = q ? quoteEnd(near, q, began.length - 1) : -1; let v = near.slice(0, Math.max(end, 0));
-    if (end < 0) {
-      v = /^\S*/.exec(near)![0]; const out = [...v].findIndex((c) => open[c]); if (out >= 0) v = [...v].slice(0, out).join("").replace(/\\+$/, "");
-      v = v.replace(/[([{]/.test(v) ? /["'`.:,;]+$/ : /["'`.:,;)\]}]+$/, "");
+    if (end < 0) { v = WIDE.exec(near)![0]; const out = [...v].findIndex((c) => open[c]); if (out >= 0) v = [...v].slice(0, out).join("").replace(/\\+$/, ""); if (Object.values(open).some(Boolean)) v = v.split(/\\[nrt](?![\p{L}\p{N}])/u)[0]; v = unwrapped(bold ? v.split("**")[0] : v); }
+    if (v.length < 8 || isHolder(v) || (short !== undefined && !afterP(before, v, !short)) || (user && !/\bcurl\b|^\s*$/.test(before))) continue;
+    const rest = near.slice(v.length), tight = gives === "=" && at === m.index! + m[0].trimEnd().length;
+    if (is) { if (end < 0 ? WORDS.test(v) : /\s/.test(v)) continue; }
+    else if (!q && gives) { // code, or the words of a sentence
+      if (isCode(v, near)) continue;
+      const alone = /^\s*(?:#.*|\/\/.*)?$/.test(rest), ends = alone || /^(?:\s*[}\]]|[,;]\s*(?:$|["']?[\w-]+["']?\s*[:=]))/.test(rest);
+      const shell = tight && before.split("(").length <= before.split(")").length; // `X=value`, not `f(x=value)`
+      const name = v.replace(/^[(!]+(?=[\p{L}_$])/u, ""); if (CODE_NAME.test(name) ? (JOINED.test(name) ? !shell || v[0] === "$" : !shell && !alone) || v === "undefined" : WORDS.test(v) && !tight && !ends) continue;
     }
-    const holder = HOLDER.exec(q ? v : near)?.[0]; if (v.length < 8 || NO_VALUE.test(v) || (holder && (!q || holder === v)) || (!q && isCode(v, near))) continue;
-    if (m[1] === "=" || m[1] === undefined || (end >= 0 && !/\s/.test(v)) || !WORDS.test(v)) yield { from, to: from + v.length };
+    yield { from, to: last = from + v.length };
   }
 }
 
@@ -198,6 +235,7 @@ export async function search(given: Part[], known: Known, dir: string): Promise<
     const rules = flagged(() => { for (let i = 0; ; i += 90_000) { guard.line(i || t.length > 100_000 ? t.slice(i, i + 100_000) : t, line, of); if (i + 100_000 >= t.length) break; } }); guard.onValue = null; values.forEach(every); // the guard leaves out the middle of a longer line
     if (TOKEN_FILES.test(of)) for (const m of t.matchAll(SIGN_IN)) { const v = m[1] ?? m[2], from = m.index! + m[0].length - v.length; keys.push({ from, to: from + v.length }); }
     if (!keys.length && (holdsKey(t, of) || rules.length)) keys = [{ from: 0, to: t.length }]; // a rule that does not say where
+    keys = keys.filter((r) => !isHolder(t.slice(r.from, r.to))); // the guard takes a quoted placeholder for one
     keys.sort((a, b) => a.from - b.from || b.to - a.to);
     return keys.reduce<Range[]>((a, r) => { const l = a.at(-1); if (l && r.from < l.to) l.to = Math.max(l.to, r.to); else a.push({ ...r }); return a; }, []);
   };
