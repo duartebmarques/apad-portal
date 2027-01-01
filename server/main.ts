@@ -243,7 +243,7 @@ function hostOk(req: Request): boolean {
 
 // ---- projects / sessions / usage ----
 const looks = new ProjectLooks(() => claudeDir(cfg)); // D140: what Claude Code keeps of each project
-const projects = new Projects(cfg, { colours: new Colours(join(STATE, COLOURS_FILE)), looks, used: () => sessions.used(), away: (p) => awayNow.get(p) ?? null });
+const projects = new Projects(cfg, { colours: new Colours(join(STATE, COLOURS_FILE)), looks, used: () => sessions.used(), away: (p) => awayNow.get(p) ?? null, guard: (p) => pu.guard(p, holdsOwnPointers(p.path)) });
 let awayNow = new Map<string, Away>(); // D146: the folders of projects and sessions whose person is away, as last looked at
 // sessions get credentials from the config only (childEnv strips inherited ones), so the config decides billing
 const billing = () => (cfg.apiKey ? "api" : "subscription");
@@ -272,7 +272,7 @@ const sessions = new SessionManager(cfg, STATE, usage, opt("--state") ? join(dir
 // D124: the projects' rules files (the personal backups folder's project-updates; with --state: beside that folder)
 const PU_BACKUPS = join(opt("--state") ? join(dirname(STATE), "backups") : W.backups, "project-updates");
 const pu = new ProjectUpdates({ state: STATE, backups: PU_BACKUPS, pb: () => playbookDir(), busy: (d) => sessions.turnBusy(d), auto: () => cfg.updateRules, listed: (d) => !existsSync(d) || !!projects.resolve(d),
-  onChange: (e) => broadcast({ type: "project-update", project: e }) });
+  onChange: (e) => broadcast({ type: "project-update", project: e }), onGuard: () => broadcast({ type: "projects" }) });
 /** The projects whose rules files APAD keeps current: every listed one but APAD program folders and playbooks (D112). */
 const updatable = () => managedProjects(cfg).filter((p) => !holdsOwnPointers(p.path));
 async function scanRules(force = false) {
@@ -1551,6 +1551,12 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!path) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     try { if (b.on) setAway(path, null); else endAway(path); } catch (e) { return json({ error: `That could not be saved (${(e as any)?.code ?? "no reason given"}). Try again.` }, 500); }
     if (lookAway()) tellAway(); return json({ ok: true, path, away: awayNow.get(path) ?? null });
+  }
+  if (p === "/api/projects/guard" && req.method === "POST") { // D146: the safety checks of a project, switched on by the person
+    const b = await body(req); if (typeof b?.path !== "string") return json({ error: "Say which project." }, 400);
+    const proj = projects.resolve(b.path); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
+    if (holdsOwnPointers(proj.path)) return json({ error: pu.guard(proj, true).why ?? "APAD leaves the rules of this folder alone.", guard: pu.guard(proj, true) }, 409);
+    const r = await pu.switchOn({ name: proj.name, path: proj.path }); return "error" in r ? json({ error: r.error, guard: r.guard }, r.status) : json({ ok: true, path: proj.path, guard: r.guard });
   }
   if (p === "/api/personal" && req.method === "GET") return json(personalStatement()); // D60: counts and yes/no, never values
   /** QJ-13c: a folder the user typed must be a full path (or start at the home folder); a relative one is asked again */

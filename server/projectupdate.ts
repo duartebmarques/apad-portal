@@ -18,6 +18,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { gitEnv as baseEnv } from "./integrate";
 import { bornMark, ENDED, pythonArgv, writeAtomic, run as runProgram, stillRuns, WIN } from "./os";
 import { inside, samePath } from "./paths";
+import { guardSeen, HOOK_FILE, rulesOf } from "./guardstate";
 import { guardEnv, inFolder, literalPaths, NO_HOOKS, ofAnother, parseZ, REFUSE, refusal, repoGuardBasis, sameBasis } from "./gitsafe";
 import { GIT_FIX, RULES_FIX, type RulesWrong } from "./say";
 import { halfDone, halfWay, opProblem, type Problem } from "./problem";
@@ -85,6 +86,9 @@ export interface Entry {
   wrong?: RulesWrong;
 }
 type Proj = { name: string; path: string };
+/** D146 (i): has a project the safety checks (the playbook's guard)? on · old = they run from a copy of the rules that APAD leaves alone · not-set-up ·
+ *  off · python = nothing here can run them. `why`: one plain sentence, null where it is on. `press`: what helps, null = no press does. */
+export interface Guard { state: "on" | "old" | "not-set-up" | "off" | "python"; why: string | null; press: "set-up" | "switch-on" | "python" | null }
 
 /** Tool processes started (the cache test counts them). */
 export const stats = { spawns: 0 };
@@ -125,6 +129,12 @@ function failWhy(raw: string, file = "its files"): string {
   return "the tool that updates the rules stopped with an error (the details are in APAD's log). Press Check again; updating APAD brings a newer tool.";
 }
 
+const UNUSABLE = (file: string) => `APAD cannot read the settings file ${file} of this project, so it does not change it. Put it right, then press Switch on.`;
+/** The hook settings or their folder are a link: never written through (the tool's own rule). */
+function linkedHook(dir: string): string | null {
+  for (const f of [".claude", HOOK_FILE]) try { if (lstatSync(join(dir, ...f.split("/"))).isSymbolicLink()) return `${f} in this project is a link, and APAD does not write through a link. Put a file of its own there, then press Switch on.`; } catch {}
+  return null;
+}
 const NO_RIGHT = /EACCES|EPERM|permission denied|access is denied|not permitted/i;
 /** Those of `files` that the user's rights keep APAD from writing, tried as the tool writes them: a new file beside each (it is gone again at once), on
  *  Windows the file itself too, as nothing is put in the place of one that is read-only. A full disk or a drive that cannot be written is not among them. */
@@ -218,13 +228,13 @@ const zIn = (paths: string[]) => paths.map((p) => `${p}\0`).join(""), zOut = (ou
 const noPython = () => `Checking a project's rules files needs Python 3, which is not installed on this computer${WIN || process.platform === "linux" ? " (APAD menu → Check APAD → Install Python)" : " (install it with your system's own installer)"}.`;
 /** The playbook's tool on `dir`. It runs git there itself (`git status`), so it gets the overrides for every program the
  *  folder's own settings name too (R10-11); where those cannot all be read it is not started. */
-async function tool(pb: string, dir: string, args: string[], timeout = limit(60_000)) {
+async function tool(pb: string, dir: string, args: string[], timeout = limit(60_000), program = "update-project") {
   const py = process.env.APAD_TEST_NO_PYTHON ? null : pythonArgv();
   if (!py) return { code: -1, out: "", err: "", noPython: true };
   const over = await guardOf(dir, true), guard = guardEnv(over), no = guard ? "" : await ofAnother(dir) ? "git status fails: dubious ownership" : `${UNREAD}${refusal(over)}`;
   if (!guard) return { code: 2, out: JSON.stringify({ tool: "update-project", state: "error", error: no }), err: no, noPython: false };
   stats.spawns++;
-  return { ...(await run([...py, join(pb, "bin", "update-project"), dir, ...args], { env: gitEnv({ ...guard, PYTHONDONTWRITEBYTECODE: "1", PYTHONIOENCODING: "utf-8" }), timeout })), noPython: false };
+  return { ...(await run([...py, join(pb, "bin", program), ...(program === "update-project" ? [dir, ...args] : [...args, dir])], { env: gitEnv({ ...guard, PYTHONDONTWRITEBYTECODE: "1", PYTHONIOENCODING: "utf-8" }), timeout })), noPython: false };
 }
 /** The tool's verdict line (for a detail), never shown as the only reason. */
 const verdictOf = (s: string) => s.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("update-project:")).pop() ?? "";
@@ -492,6 +502,7 @@ export interface Opts {
   /** automatic updating is on: asked each time APAD is about to write by itself, and for what a wait's sentence promises (default yes) */ auto?: () => boolean;
   /** the project is still one APAD lists (default yes): one that is not is neither shown nor written */ listed?: (dir: string) => boolean;
   onChange?: (e: Entry) => void;
+  /** the safety checks of this project were switched on apart from an update */ onGuard?: (dir: string) => void;
   /** a waiting project is checked again after this long (default 35 s: past the lock's 30 s; 0 = never) */ retryMs?: number;
 }
 type Cached = { key: string; plan: Plan; pb: string; at: string };
@@ -527,7 +538,7 @@ export class ProjectUpdates {
   /** A project no longer listed is forgotten, its next try too (its record stays for its Undo, and for the end of an
    *  update cut off part-way once it is listed again). */
   forget(keep: Set<string>) { for (const k of new Set([...this.entries.keys(), ...this.cache.keys(), ...this.timers.keys()])) if (!keep.has(k)) this.drop(k); }
-  private drop(k: string) { this.entries.delete(k); this.cache.delete(k); this.failed.delete(k); clearTimeout(this.timers.get(k)); this.timers.delete(k); }
+  private drop(k: string) { this.entries.delete(k); this.cache.delete(k); this.failed.delete(k); this.guardFailed.delete(k); clearTimeout(this.timers.get(k)); this.timers.delete(k); }
   private publish(entry: Entry): Entry { const e = this.told(entry.state === "error" && entry.cause === "update" && this.denied.has(entry.path) ? { ...entry, fix: RULES_FIX } : entry); if (!this.still(e.path)) { this.drop(e.path); return e; } const old = this.entries.get(e.path); this.entries.set(e.path, e); if (JSON.stringify(old) !== JSON.stringify(e)) this.o.onChange?.(e); return e; }
 
   /** What the page's block says of a problem that a press solves. */
@@ -644,7 +655,63 @@ export class ProjectUpdates {
       if ("files" in a && a.failed && entry.counts.change) return this.publish(this.fail(p, plan, entry, a.failed));
       if (!("changed" in a)) break;
     }
+    // files the user has not saved hold the update back, not the safety checks: they are this computer's own file, outside the project's history
+    if (entry.state === "waiting" && entry.cause === "unsaved" && o.auto && this.may(p.path) && !this.o.busy?.(p.path)) {
+      const hook = plan.items?.find((i) => i.kind === "hook" && isChange(i) && !i.dirty), again = this.guardFailed.get(p.path);
+      if (hook && !this.holds(p.path, ch.pb, plan, hook) && (o.force || again?.have !== hook.have) && !(await this.tracked(p.path))) {
+        const why = await this.hookOn(p, ch.pb); if (why) this.guardFailed.set(p.path, { have: hook.have, why });
+        else { plan = await this.plan(p.path, ch.pb, true); entry = this.judge(p, ch.pb, plan); this.o.onGuard?.(p.path); }
+      }
+    }
     return this.publish(entry);
+  }
+
+  // ---- D146 (i): the safety checks of a project ----
+  /** Why they could not be switched on, and the settings file as it was then: not tried again by itself while that is the same. */
+  private guardFailed = new Map<string, { have: string | null; why: string }>();
+  /** The user undid the update that brought them. */
+  private holds(dir: string, pb: string, plan: Plan, hook: Item): boolean { const h = this.record(dir).hold; return typeof h === "object" && h.version === historyOf(pb) && changeKeys({ ...plan, items: [hook] }).every((k) => h.keys.includes(k)); }
+  /** Its settings file is part of the project's history here: a change of it is the update's, which makes a commit. */
+  private async tracked(dir: string): Promise<boolean> { return gitDir(dir) !== null && (await git(dir, ["ls-files", "-z", "--", HOOK_FILE])).out !== ""; }
+  /** The playbook's own switch: it keeps every other entry of the file and lets git ignore it. Null = they are on. */
+  private async hookOn(p: Proj, pb: string): Promise<string | null> {
+    const r = await tool(pb, p.path, ["--install"], limit(60_000), "route-gate"); if (r.noPython) return noPython();
+    const seen = guardSeen(p.path); if (r.code === 0 && seen.is === "on") { this.guardFailed.delete(p.path); return null; }
+    const raw = `${r.out}\n${r.err}`; console.error(`safety checks: ${p.path}: exit ${r.code}: ${r.err.trim().split("\n").pop() ?? ""}`);
+    return r.code !== 0 && /not usable|is not a JSON object/.test(raw) ? UNUSABLE(HOOK_FILE) : `The safety checks could not be switched on: ${NO_RIGHT.test(raw) ? `APAD is not allowed to write ${HOOK_FILE} in this project.` : "the tool for it stopped with an error (the details are in APAD's log)."}`;
+  }
+  /** The list asks for every project, often: whether there is a Python is looked up once a minute. */
+  private python = { at: -Infinity, is: false };
+  private pythonHere(): boolean { const t = performance.now(); if (t - this.python.at > 60_000) this.python = { is: !!pythonArgv(), at: t }; return this.python.is; }
+  /** What the page says of them, from what is known already; no process starts. `own`: an APAD folder or a playbook, whose rules APAD leaves alone. */
+  guard(p: Proj, own = false): Guard {
+    const seen = guardSeen(p.path), e = this.entries.get(p.path), set = e ? e.state !== "not-set-up" : setUpHint(p.path), off = (why: string, press: Guard["press"] = "switch-on"): Guard => ({ state: "off", why, press }), there = seen.at ? ` (${rulesOf(seen.at)})` : "";
+    if (process.env.APAD_TEST_NO_PYTHON || !this.pythonHere()) return { state: "python", why: "The safety checks need Python 3, which is not installed on this computer.", press: "python" };
+    if (seen.is === "on") return { state: "on", why: null, press: null };
+    if (seen.is === "old") return { state: "old", why: `The safety checks run from an older copy of the rules${there}, which does not know that you can be away. APAD leaves it alone.`, press: null };
+    if (seen.is === "gone") return { state: "old", why: `The safety checks of this project point to a copy of the rules that is not there${there}, so they do nothing.`, press: null };
+    if (own) return off("This is an APAD folder or a playbook: it keeps its own rules, and APAD leaves them alone.", null);
+    if (!set) return { state: "not-set-up", why: "This project is not set up, so its sessions have no safety checks.", press: "set-up" };
+    if (seen.is === "unreadable") return off(UNUSABLE(seen.file!));
+    if (!playbookFor(p.path, this.o.pb()).pb) return off(e?.sentence ?? "This project uses rules of its own, which APAD leaves alone.", null);
+    const failed = this.guardFailed.get(p.path); if (failed) return off(failed.why);
+    if (!this.auto()) return off("Automatic updating of the rules is off, so APAD does not switch them on by itself.");
+    if (e?.held) return off("You undid the update that brings them, so APAD does not switch them on by itself.");
+    if (this.o.busy?.(p.path)) return off("A session of this project is in the middle of its work. APAD switches them on by itself once it has finished.");
+    if (e && (e.state === "error" || (e.state === "waiting" && e.cause !== "unsaved"))) return off(e.sentence ?? "The last check of this project's rules failed.");
+    return off("APAD switches them on by itself at its next look, within a minute or two.");
+  }
+  /** The press: they are switched on now, also with automatic updating off, beside unsaved files and after an Undo. */
+  switchOn(p: Proj): Promise<{ ok: true; guard: Guard } | { error: string; status: number; guard: Guard }> {
+    return this.serial(p.path, async () => {
+      const g = this.guard(p), ch = playbookFor(p.path, this.o.pb()), no = (error: string, status = 409) => ({ error, status, guard: this.guard(p) });
+      if (g.state === "on") return { ok: true as const, guard: g };
+      if (!this.still(p.path)) return no("This project is not in the list any more.");
+      if (!ch.pb || g.press !== "switch-on") return no(g.why ?? "The safety checks cannot be switched on here.");
+      const link = linkedHook(p.path); if (link) return no(link);
+      const why = await this.hookOn(p, ch.pb); if (why) return no(why, /not allowed|stopped with an error/.test(why) ? 500 : 409);
+      this.o.onGuard?.(p.path); return { ok: true as const, guard: this.guard(p) };
+    });
   }
   private fail(p: Proj, plan: Plan, e: Entry, sentence: string): Entry {
     this.failed.set(p.path, { hash: plan.plan_hash ?? "", sentence });

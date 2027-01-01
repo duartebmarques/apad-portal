@@ -23,4 +23,15 @@ Log:
 - observed with Claude Code 2.1.358 (a session with a recording hook): `UserPromptSubmit` also runs for another agent's message, a helper's report and a timer's prompt; the first two come in their own tags, the last as bare text; no field names the sender. Documented at code.claude.com/docs/en/hooks.md#userpromptsubmit (read 2027-01-01): messages of other sessions too, and marked pastes in `<pasted_content>` lines
 - unknown: short or unmarked pastes look like typed words
 - not run: the whole selftest, anything on Windows (there Python's lower case of a path is checked by phase `away`); the comparison with the real guard needs the playbook, which the hosted checks do not fetch: run `bun tools/away-test.ts` in a full checkout on Windows
-- next: the page (frontend), from D146 (f)
+- next: the page (frontend), from D146 (f) and (i)
+- 2027-01-01 backend: Disagree with showing the mode on the page before Claude Code's own questions are refused. Answer: changed, the page lands together with steps 3 and 4, so its words are true.
+- 2027-01-01 backend: Disagree with a phase `away` that the hosted checks run without the playbook. Answer: changed, the hosted jobs get the playbook for it after the branch feat/hosted-proof has landed, which changes the same workflow file.
+- open: the hosted jobs of the phase `away` need the playbook's submodule (after feat/hosted-proof); until then the comparison with the real guard is skipped there
+- seen in a real session before building (D146 g): the `PermissionRequest` hook runs for a permission, for a question another hook raised, for a choice, a plan and a helper's permission; its refusal closes the dialog, the text reaches the model, the session goes on; `interrupt` ends the turn of who asked
+- built, step 3: `server/awayask.ts`, `server/turnhook.ts`, `server/turnmark.ts`; D146 (g), (h). Who asks for the same a third time, or for anything a thirtieth time, is stopped
+- seen with the built hook in a real session: a session told to ask for the same again and again was stopped the third time, its file was not made, and its state said why
+- traced, the set-up project without its hook: an unsaved change in one rules file made the whole rules update wait, the hook with it, though the hook's file is outside the project's history
+- built, server part of step 4: `server/guardstate.ts`, `ProjectUpdates.guard` and `switchOn`, the field `guard`, `POST /api/projects/guard`; D146 (i)
+- open: a hook whose copy of the rules is not there any more (a folder moved between two systems) counts as on for the playbook's `--install`, so no press mends it; better: `--install` replaces an entry of its own form whose file is gone (playbook, with step 5)
+- documented: code.claude.com/docs/en/hooks.md#permissionrequest-decision-control (read 2027-01-01): `behavior`, `message`, `interrupt`; a hook that times out gives no decision; none runs for a sandboxed command's network question
+- not run: the whole selftest, anything on Windows
