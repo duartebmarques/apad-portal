@@ -18,11 +18,38 @@ Design (D108 (c), (d); a new decision D145):
 - Taken: after a fetch, when merging the upstream with HEAD gives exactly the upstream's tree, the local commits are contained: the branch goes to the upstream, the old tip stays under `refs/apad/taken/<UTC time>`; only on a clean tree and never under an open playbook session (as `autoUpdate` already asks).
 - Tests: tools for D108 that exist, extended: pushed objects against the preview; no earlier message, address or time zone in any of them; a line put in and taken out again never leaves; each kind of find, the key's refusal, the one question; taken as another commit; Windows line ends; a file name with spaces and non-ASCII letters; a binary file.
 
-Step: the dialog `#suggest` as in the mockup, on the server's answers (the backend's report has their shapes), every state of it; `asked` as the mark of the finds that were shown, instead of `true` (server/suggest.ts, server/main.ts and tools/suggest-test.ts, a few lines). The list, the whole text of a file and the finds are a part of their own in web/app.js that another place that sends can use. *Fix it* opens the Playbook sync with the finds named. Checks in uicheck and the tour's states of this dialog renewed; D145 and the D108 texts follow. Each coherent part a `wip:` commit, pushed; no landing, no release, no whole selftest, no further agents.
-Screens: the dialog of "Suggest to the playbook's maintainers…" on the page Rules, all states of the mockup.
+Base: 39357c2
+
+## Step 1: what the search and the preview miss
+Design: in `server/suggest.ts`, `server/outgoing.ts`, `server/redact.ts`, `server/main.ts`.
+- First confirm: a key in a file name, with one new file alone (in the name, as a folder, in a rename), preview and then Send. It must be found, stand mostly hidden everywhere in the answer, and refuse the sending.
+- A git setting of the user (`url.*.pushInsteadOf`, `insteadOf`) that leads the push to another repository than the one shown: refused with a plain sentence. One that only changes the way to the same repository (https to ssh) stays allowed.
+- A file name that is not UTF-8 refuses the sending and is named as far as it can be shown.
+- Keys of fixed form are found too: npm (`npm_`), Hugging Face (`hf_`), JWT, `Authorization: Basic`. `password=...` in general stays out (too many false finds).
+- Two more finds: the git user name of this computer, and the home folder as Claude Code writes it (every other sign a dash).
+- Text that is not UTF-8 is read and shown: UTF-16 by its byte order mark, else Windows-1252 when it holds no NUL. The answer names the encoding; the lines are searched. What holds a NUL otherwise stays no text.
+- The answer says for a file that is not shown which of the two holds: no text, or too large. Names and private words are found across a no-break space, two spaces or a line end, and in the other Unicode form (NFC, NFD).
+- `GIT_DIFF_OPTS` and the like in the environment have no effect; APAD's own looks at a repository take no lock (`GIT_OPTIONAL_LOCKS=0`).
+- Title and text are no longer filled from commit subjects: both start empty, and an empty title refuses the sending with a sentence.
+Done-when: every point has a check in `tools/suggest-test.ts` that was red before the change; the preview still equals what is pushed, object by object.
+Start from: server/suggest.ts; server/outgoing.ts; server/redact.ts; tools/suggest-test.ts
+
+## Step 2: the dialog after its first judgement
+Design: in `web/app.js` (`openSuggest`, `outFinds`, `outFiles`, `outFile`), `web/app.css`, `web/index.html`, on the answers of step 1.
+- The question before sending: "Go back" stands where "Send..." was, "Send as it is" elsewhere, and a press within a moment after the change does nothing.
+- One status box on top at a time; an earlier suggestion that is replaced, and the result of the search, are one line each.
+- No answer, half done: the links to GitHub (the suggestions, the copy) stand in the box, with how to remove the copy. An error says whether something was sent, and what to do.
+- Sending: shown at the top with a moving sign, fields greyed, and said beside Close that closing does not stop it.
+- The red box holds the key alone; other finds stand in their own box below.
+- In a file: the found word is marked, the explanation stands once, "Next place (n of m)" leads on. Rows of the finds show the text of their line; a long list is cut with "show all".
+- Files that could not be searched are all named, each leads to its view; too large is called too large, with what to do.
+- Title and text start empty with a hint of what to write; Send says what is missing. The sentence that title and text are changed here, not by Fix it, comes back.
+- Small: "its 1 line taken out"; a mark "read" apart from the counts; a changed preview names the files that changed; space under the back link; the title stays in view; a short fixed mask for a key.
+- Fix it while a Playbook sync runs already: hand that session the places, if APAD has a way to send to a running session without typing into what the user writes; otherwise the note stays and names the places to copy.
+Done-when: each point has a check in `tools/ui-check-suggest.ts` or a picture in the tour, on phone and desktop; the check of the note on the first Fix it turns red on its planted fault.
+Screens: the dialog of "Suggest to the playbook's maintainers..." on the page Rules, every state, also a removed, a renamed and a two-sided changed file, a find in the title, finds while typing, a large picture.
 Sizes: phone (390 wide) and desktop, dark; Linux and Windows, Chromium.
-Base: 7307b3a
-Start from: web/index.html `#suggest`; web/app.js `openSuggest`, `suggestStop`, `openPbSync`, `ask`, `keepFocus`; web/app.css (the dialogs); server/suggest.ts, server/outgoing.ts; the uicheck and tour parts that name `suggest` (grep tools/ui-*.ts).
+Start from: web/app.js `openSuggest`; web/app.css (the dialogs); tools/ui-check-suggest.ts; the tour parts that name `suggest` in tools/ui-tour.ts
 
 Log:
 - 2026-12-31 design settled, mockup made; the server side goes first.
