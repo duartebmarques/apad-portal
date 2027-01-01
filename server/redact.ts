@@ -49,9 +49,12 @@ const hasAssigned = (line: string, plain: boolean) => !assigned(line, plain).nex
 /** Does a file's text hold a key that SECRET_SHAPES does not know? */
 export const holdsKey = (text: string, path = "") => KEY_SHAPES.test(text) || hasLogin(text) || (!NO_ASSIGN.test(path) && !NO_ASSIGN_CAMEL.test(path) && text.search(ASSIGN) >= 0 && text.split("\n").some((l) => hasAssigned(l, PLAIN_FILE.test(path)))) || (TOKEN_FILES.test(path) && TOKEN_LINE.test(text));
 
-/** More keys of a fixed form, for what others can read (outgoing.ts) alone: npm, Hugging Face, a signed login (JWT).
+/** More keys of a fixed form, for what others can read (outgoing.ts) alone: npm, Hugging Face, a signed login (JWT), age;
+ *  and the marks that begin a private key beside SECRET_SHAPES' own: SSH2, PuTTY's file and the part of it that is private.
  *  `holdsKey` does not know them, as it decides like the playbook's bin/gate. */
-const MORE_SHAPES = /\bnpm_[A-Za-z0-9]{36,}|\bhf_[A-Za-z0-9]{30,}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/;
+const MORE_SHAPES = /\bnpm_[A-Za-z0-9]{36,}|\bhf_[A-Za-z0-9]{30,}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|\bAGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]{30,}|---- BEGIN SSH2 (?:[A-Z0-9]+ )*PRIVATE KEY ----|\bPuTTY-User-Key-File-\d+:|\bPrivate-Lines:(?=\s*\d)/;
+/** Like KEY_FILES and for the same reader alone: PuTTY's private key. */
+export const MORE_KEY_FILES = /\.ppk$/i;
 /** `Authorization: Basic` and its value: a user name and a password, only written another way. */
 const BASIC = /\bauthorization["'`]?[ \t]*[:=][ \t]*["'`]?basic[ \t]+([A-Za-z0-9+\/_-]{8,}={0,2})/gi;
 /** The secret half of an AWS key: 40 signs without a form of their own, so only with its name beside it. AWS's own example is none. */

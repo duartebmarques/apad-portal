@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { holdsKey, KEY_FILES, keyRanges, TOKEN_FILES, type Range } from "./redact";
+import { holdsKey, KEY_FILES, keyRanges, MORE_KEY_FILES, TOKEN_FILES, type Range } from "./redact";
 import { gitEnv } from "./integrate";
 import { run } from "./os";
 import { limit } from "./testswitch";
@@ -168,23 +168,38 @@ function* secretRanges(t: string): Generator<Range> {
   }
 }
 
-const PEM = /^-----BEGIN /, PEM_END = /-----END [A-Z0-9 ]{0,60}-----/;
+/** The mark that begins a private key: PEM and PGP, SSH2, PuTTY's file or the private part of it (`PEM` by its first signs, `MARK` as a whole); what ends one. */
+const PEM = /^(?:-----BEGIN |---- BEGIN SSH2 |PuTTY-User-Key-File-|Private-Lines:)/, MARK = /^(?:-----BEGIN [A-Z0-9 ]{0,60}-----|---- BEGIN [A-Z0-9 ]{0,60} ----|PuTTY-User-Key-File-\d+:|Private-Lines:)/;
+const PEM_END = /-----END [A-Z0-9 ]{0,60}-----|---- END [A-Z0-9 ]{0,60} ----|Private-(?:MAC|Hash):\s*[0-9a-f]*/, ENDS = /(?:-----END |---- END |Private-(?:MAC|Hash):)(?!.*-----BEGIN )/;
 /** A key as it may be shown: its first signs, the rest as dots, as long as it was; of a private key its mark. */
-export const hideKey = (v: string) => { const n = PEM.test(v) ? /^-----BEGIN [A-Z0-9 ]{0,60}-----/.exec(v)?.[0].length ?? 11 : Math.min(6, Math.floor(v.length / 4)); return v.slice(0, n) + "•".repeat(v.length - n); };
+export const hideKey = (v: string) => { const n = PEM.test(v) ? MARK.exec(v)?.[0].length ?? 11 : Math.min(6, Math.floor(v.length / 4)); return v.slice(0, n) + "•".repeat(v.length - n); };
 const dots = (v: string) => "•".repeat(v.length);
-/** Is this line, which is new between the marks of a private key that stood there already, part of a key? `next`: the line before it was,
- *  so this can be its short last one. Base64 in letters of both cases and digits: 40 signs of it anywhere, or 16 that are all of the line. */
+/** A line without the quotes, comment signs and line ends that code or a text puts round it. */
+const unquoted = (line: string) => line.replace(/\\+[nr]/g, " ").replace(/^[\s"'`>#*|\/-]+|[\s"'`,;|+\\]+$/g, "");
+/** Is this line after a public mark of a private key part of a key? Base64 in letters of both cases and digits: 40 signs of it anywhere, or 16
+ *  that are all of the line (the first line of a key, `MII…`, also without a digit). `next`: the line before was part of one, so this can be its short last one: alone, or 16 signs up to a `=` anywhere. */
 function isBody(line: string, next: boolean): boolean {
-  const mixed = (v: string) => /[a-z]/.test(v) && /[A-Z]/.test(v) && /[\d+]/.test(v); if (line.match(/[A-Za-z0-9+\/]{40,}/g)?.some(mixed)) return true; if (line.length > 200) return false;
-  const v = line.replace(/\\+[nr]/g, " ").replace(/^[\s"'`>#*|\/-]+|[\s"'`,;|+\\]+$/g, ""); if (!/^=?[A-Za-z0-9+\/]+={0,2}$/.test(v)) return false;
-  return next || (v.length >= 16 && mixed(v) && !/your|example|xxxx/i.test(v));
+  const mixed = (v: string) => /[a-z]/.test(v) && /[A-Z]/.test(v) && /[\d+]/.test(v); if (line.match(/[A-Za-z0-9+\/]{40,}/g)?.some(mixed)) return true; if (next && line.match(/[A-Za-z0-9+\/]{14,}={1,2}/g)?.some(mixed)) return true; if (line.length > 200) return false;
+  const v = unquoted(line); if (!/^=?[A-Za-z0-9+\/]+={0,2}$/.test(v)) return false;
+  return next || (v.length >= 16 && (mixed(v) || /^M[CGHI].*[a-z]/.test(v)) && !/your|example|xxxx/i.test(v));
 }
 /** The value in a sign-in file (`.npmrc`, `.netrc`), on its line or on the next. */
 const SIGN_IN = /(?:_authToken|_auth|_password)[ \t]*=[ \t]*([^\s$]\S*)|\bpassword[ \t]+(\S+)/gi, SIGN_IN_OVER = /(?:_authToken|_auth|_password)\s*=\s*([^\s$]\S*)|\bpassword\s+(\S+)/gi;
 /** A shorter value is an ordinary word elsewhere: only its own place is named. From 8 signs on also inside other signs. */
 const LEAST = 4;
-/** An open private key while the lines are read. `old`: its mark is public already, so each new line that is part of a key is a find itself; `next`: the line before was part of it. */
-type Block = { id: string; is: string; value: string; old?: true; next?: boolean };
+/** An open private key while the lines are read. `old`: its mark is public already, so each new line that is part of a key is a find itself;
+ *  `next`: the line before was part of it, and no short last one; `off`: how many lines since then have nothing to do with a key. */
+type Block = { id: string; is: string; value: string; old?: { next: boolean; off: number } };
+/** The lines before the key itself in PEM, PGP, SSH2 and PuTTY's file. */
+const HEADER = /(?<![\w-])(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID|Subject|Encryption|Key-Derivation|Argon2-\w+|Public-Lines|[Xx]-[\w-]+):/;
+/** Reads the next line, new or public, after a public mark: is it part of a key, and is the block over with it? A mark that a sentence only
+ *  mentions has no end: over after the third line that is no part, header, placeholder or blank one, and where something public begins. */
+function after(b: NonNullable<Block["old"]>, line: string): { part: boolean; over: boolean } {
+  const part = isBody(line.split(/-{4,5} ?(?:BEGIN|END) /)[0], b.next), v = unquoted(line);
+  b.next = part && v.length >= 14; // a line of 16 can begin with `/` or end in `+`, which `unquoted` takes off
+  if (part) b.off = 0; else if (v && !HEADER.test(line) && !isHolder(v)) b.off++;
+  return { part, over: b.off >= 3 || /-{4,5} ?BEGIN (?!.*PRIVATE KEY)/.test(line) };
+}
 const crosses = (a: Range, b: Range) => a.from < b.to && b.from < a.to;
 
 // ---- a file that is no text ----
@@ -239,7 +254,7 @@ export async function search(given: Part[], known: Known, dir: string): Promise<
   /** Where the keys stand in a line or a name. */
   const keysIn = (t: string, line: number, of: string): Range[] => {
     // a private key from its mark to its end, or as far as the line goes
-    let keys = keyRanges(t, of).map((r) => { if (!PEM.test(t.slice(r.from, r.from + 11))) return r; const on = t.slice(r.to), end = PEM_END.exec(on); return { from: r.from, to: end ? r.to + end.index + end[0].length : /[A-Za-z0-9+\/=]{16}/.test(on) ? t.length : r.to }; });
+    let keys = keyRanges(t, of).map((r) => { if (!PEM.test(t.slice(r.from, r.from + 60))) return r; const on = t.slice(r.to), end = PEM_END.exec(on); return { from: r.from, to: end ? r.to + end.index + end[0].length : /[A-Za-z0-9+\/=]{16}/.test(on) ? t.length : r.to }; });
     const every = (s: string) => { for (let i = t.indexOf(s); i >= 0; i = t.indexOf(s, i + s.length)) keys.push({ from: i, to: i + s.length }); }; for (const s of known.secrets) every(s);
     const values = new Set<string>(); guard.onValue = (rule, v) => { if (!/^R[1-4]$/.test(rule) && v) values.add(v); };
     const rules = flagged(() => { for (let i = 0; ; i += 90_000) { guard.line(i || t.length > 100_000 ? t.slice(i, i + 100_000) : t, line, of); if (i + 100_000 >= t.length) break; } }); guard.onValue = null; values.forEach(every); // the guard leaves out the middle of a longer line
@@ -270,15 +285,13 @@ export async function search(given: Part[], known: Known, dir: string): Promise<
     await rest(); const of = p.path ?? "", id = idOfText(p), text = textOf(p);
     const l = texts.get(text); if (l) l.push(p); else texts.set(text, [p]);
     if (p.line && TOKEN_FILES.test(of)) { const f = signIns.get(id); if (f) f.push(p); else signIns.set(id, [p]); }
-    const on = pem as Block | null, inside = !!p.line && on?.id === id, ends = /-----END (?!.*-----BEGIN )/.test(p.t);
+    const on = pem as Block | null, inside = !!p.line && on?.id === id, { part, over } = inside && on!.old ? after(on!.old, p.t) : { part: inside, over: false }; if (inside && (over || ENDS.test(p.t))) pem = null;
     if (p.old) { // public itself, but it tells what the new lines after it are
-      if (inside && ends) pem = null; if (!p.line || !p.t.includes("-----BEGIN ")) continue;
-      const v = keysIn(p.t, p.line, of).map((r) => p.t.slice(r.from, r.to)).findLast((x) => PEM.test(x) && !PEM_END.test(x)); if (v) pem = { id, is: v, value: hideKey(v), old: true }; continue;
+      if (!p.line || !/-BEGIN |- BEGIN SSH2|PuTTY-User|Private-Lines/.test(p.t)) continue;
+      const v = keysIn(p.t, p.line, of).map((r) => p.t.slice(r.from, r.to)).findLast((x) => PEM.test(x) && !PEM_END.test(x)); if (v) pem = { id, is: v, value: hideKey(v), old: { next: false, off: 0 } }; continue;
     }
-    if (inside) { // the lines of a private key
-      const whole = { from: 0, to: p.t.length }, part = !on!.old || isBody(p.t.split("-----")[0], !!on!.next); if (ends) pem = null;
-      if (part) { if (on!.old && free(p, whole)) add("key", p, whole, on!.value, undefined, on!.is); on!.next = true; shown.set(itself(p), dots(itself(p).t)); take(p, whole); body(p.t, on!); continue; }
-      if (p.t.trim()) on!.next = false; // a placeholder, or a word about the key: searched as any other line
+    if (part) { // a line of a private key; any other one there, a placeholder or a word about the key, is searched as everywhere
+      const whole = { from: 0, to: p.t.length }; if (on!.old && free(p, whole)) add("key", p, whole, on!.value, undefined, on!.is); shown.set(itself(p), dots(itself(p).t)); take(p, whole); body(p.t, on!); continue;
     }
     for (const r of keysIn(p.t, p.line, of)) key(p, r);
   }
@@ -295,7 +308,7 @@ export async function search(given: Part[], known: Known, dir: string): Promise<
     if (again) for (const m of p.t.matchAll(again)) { const r = { from: m.index!, to: m.index! + m[0].length }, k = raw.get(m[0])!; if (free(p, r)) { take(p, r); add("key", p, r, k.value, undefined, k.is); into(keysOf, p, r); } }
     const keys = copies.has(p) ? undefined : keysOf.get(p)?.sort((a, b) => a.from - b.from);
     if (keys) { if (!shown.has(p)) shown.set(p, hidden(p.t, keys)); }
-    else if (!copies.has(p) && p.in === "file" && !p.line && (KEY_FILES.test(of) || flagged(() => guard.path(of)).some((r) => /^P(2|6|9|10)$/.test(r)))) { take(p, whole); add("key", p, whole); } // the name of a file that holds keys: no secret itself
+    else if (!copies.has(p) && p.in === "file" && !p.line && (KEY_FILES.test(of) || MORE_KEY_FILES.test(of) || flagged(() => guard.path(of)).some((r) => /^P(2|6|9|10)$/.test(r)))) { take(p, whole); add("key", p, whole); } // the name of a file that holds keys: no secret itself
     // one spot is named once: a key before all else, a folder before the project in it
     for (const [what, res] of rules) for (const at of res) for (const { from, to } of at(p.t)) {
       const r = { from, to: what === "folder" ? from + p.t.slice(from, to).replace(/[.:!?\\/]+$/, "").length : to };
