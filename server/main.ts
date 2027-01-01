@@ -1552,7 +1552,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     try { if (b.on) setAway(path, null); else endAway(path); } catch (e) { return json({ error: `That could not be saved (${(e as any)?.code ?? "no reason given"}). Try again.` }, 500); }
     if (lookAway()) tellAway(); return json({ ok: true, path, away: awayNow.get(path) ?? null });
   }
-  if (p === "/api/projects/guard" && req.method === "POST") { // D146: the safety checks of a project, switched on by the person
+  if (p === "/api/projects/guard" && req.method === "POST") { // D146: the checks of risky steps of a project, switched on by the person
     const b = await body(req); if (typeof b?.path !== "string") return json({ error: "Say which project." }, 400);
     const proj = projects.resolve(b.path); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
     if (holdsOwnPointers(proj.path)) return json({ error: pu.guard(proj, true).why ?? "APAD leaves the rules of this folder alone.", guard: pu.guard(proj, true) }, 409);

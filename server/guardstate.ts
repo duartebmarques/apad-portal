@@ -1,4 +1,4 @@
-// D146 (i): does a project have the playbook's guard (bin/route-gate, its "safety checks" on the page), read from its hook settings alone:
+// D146 (i): does a project have the playbook's guard (bin/route-gate, the "checks of risky steps" on the page), read from its hook settings alone:
 // no process starts and nothing is written. Who switches it on: projectupdate.ts.
 import { readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";

@@ -28,7 +28,7 @@ export interface Project {
   /** when it was used last (ms): the newest of APAD's own sessions there and of its conversations at Claude Code; null = never, or not known yet */ last: number | null;
   /** how many conversations Claude Code keeps of it, those of open sessions too; null = not counted yet */ conversations: number | null;
   /** D146: nobody answers its sessions' questions, until then (ms; null = until somebody ends it); null = somebody does */ away: Away | null;
-  /** D146: whether it has the safety checks, and why not */ guard: Guard | null;
+  /** D146: whether it has the checks of risky steps, and why not */ guard: Guard | null;
 }
 /** What the list says beside git, all of it known already: `used` = when APAD's own sessions used each folder last, by its key(). */
 export interface About { colours: Pick<Colours, "of">; looks: Pick<ProjectLooks, "of">; used: () => Map<string, number>; away?: (path: string) => Away | null; guard?: (p: { name: string; path: string }) => Guard | null }

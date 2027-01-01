@@ -86,7 +86,7 @@ export interface Entry {
   wrong?: RulesWrong;
 }
 type Proj = { name: string; path: string };
-/** D146 (i): has a project the safety checks (the playbook's guard)? on · old = they run from a copy of the rules that APAD leaves alone · not-set-up ·
+/** D146 (i): has a project the checks of risky steps (the playbook's guard)? on · old = they run from a copy of the rules that APAD leaves alone · not-set-up ·
  *  off · python = nothing here can run them. `why`: one plain sentence, null where it is on. `press`: what helps, null = no press does. */
 export interface Guard { state: "on" | "old" | "not-set-up" | "off" | "python"; why: string | null; press: "set-up" | "switch-on" | "python" | null }
 
@@ -502,7 +502,7 @@ export interface Opts {
   /** automatic updating is on: asked each time APAD is about to write by itself, and for what a wait's sentence promises (default yes) */ auto?: () => boolean;
   /** the project is still one APAD lists (default yes): one that is not is neither shown nor written */ listed?: (dir: string) => boolean;
   onChange?: (e: Entry) => void;
-  /** the safety checks of this project were switched on apart from an update */ onGuard?: (dir: string) => void;
+  /** the checks of risky steps of this project were switched on apart from an update */ onGuard?: (dir: string) => void;
   /** a waiting project is checked again after this long (default 35 s: past the lock's 30 s; 0 = never) */ retryMs?: number;
 }
 type Cached = { key: string; plan: Plan; pb: string; at: string };
@@ -655,7 +655,7 @@ export class ProjectUpdates {
       if ("files" in a && a.failed && entry.counts.change) return this.publish(this.fail(p, plan, entry, a.failed));
       if (!("changed" in a)) break;
     }
-    // files the user has not saved hold the update back, not the safety checks: they are this computer's own file, outside the project's history
+    // files the user has not saved hold the update back, not the checks of risky steps: they are this computer's own file, outside the project's history
     if (entry.state === "waiting" && entry.cause === "unsaved" && o.auto && this.may(p.path) && !this.o.busy?.(p.path)) {
       const hook = plan.items?.find((i) => i.kind === "hook" && isChange(i) && !i.dirty), again = this.guardFailed.get(p.path);
       if (hook && !this.holds(p.path, ch.pb, plan, hook) && (o.force || again?.have !== hook.have) && !(await this.tracked(p.path))) {
@@ -666,7 +666,7 @@ export class ProjectUpdates {
     return this.publish(entry);
   }
 
-  // ---- D146 (i): the safety checks of a project ----
+  // ---- D146 (i): the checks of risky steps of a project ----
   /** Why they could not be switched on, and the settings file as it was then: not tried again by itself while that is the same. */
   private guardFailed = new Map<string, { have: string | null; why: string }>();
   /** The user undid the update that brought them. */
@@ -677,8 +677,8 @@ export class ProjectUpdates {
   private async hookOn(p: Proj, pb: string): Promise<string | null> {
     const r = await tool(pb, p.path, ["--install"], limit(60_000), "route-gate"); if (r.noPython) return noPython();
     const seen = guardSeen(p.path); if (r.code === 0 && seen.is === "on") { this.guardFailed.delete(p.path); return null; }
-    const raw = `${r.out}\n${r.err}`; console.error(`safety checks: ${p.path}: exit ${r.code}: ${r.err.trim().split("\n").pop() ?? ""}`);
-    return r.code !== 0 && /not usable|is not a JSON object/.test(raw) ? UNUSABLE(HOOK_FILE) : `The safety checks could not be switched on: ${NO_RIGHT.test(raw) ? `APAD is not allowed to write ${HOOK_FILE} in this project.` : "the tool for it stopped with an error (the details are in APAD's log)."}`;
+    const raw = `${r.out}\n${r.err}`; console.error(`checks of risky steps: ${p.path}: exit ${r.code}: ${r.err.trim().split("\n").pop() ?? ""}`);
+    return r.code !== 0 && /not usable|is not a JSON object/.test(raw) ? UNUSABLE(HOOK_FILE) : `The checks of risky steps could not be switched on: ${NO_RIGHT.test(raw) ? `APAD is not allowed to write ${HOOK_FILE} in this project.` : "the tool for it stopped with an error (the details are in APAD's log)."}`;
   }
   /** The list asks for every project, often: whether there is a Python is looked up once a minute. */
   private python = { at: -Infinity, is: false };
@@ -686,12 +686,12 @@ export class ProjectUpdates {
   /** What the page says of them, from what is known already; no process starts. `own`: an APAD folder or a playbook, whose rules APAD leaves alone. */
   guard(p: Proj, own = false): Guard {
     const seen = guardSeen(p.path), e = this.entries.get(p.path), set = e ? e.state !== "not-set-up" : setUpHint(p.path), off = (why: string, press: Guard["press"] = "switch-on"): Guard => ({ state: "off", why, press }), there = seen.at ? ` (${rulesOf(seen.at)})` : "";
-    if (process.env.APAD_TEST_NO_PYTHON || !this.pythonHere()) return { state: "python", why: "The safety checks need Python 3, which is not installed on this computer.", press: "python" };
+    if (process.env.APAD_TEST_NO_PYTHON || !this.pythonHere()) return { state: "python", why: "The checks of risky steps need Python 3, which is not installed on this computer.", press: "python" };
     if (seen.is === "on") return { state: "on", why: null, press: null };
-    if (seen.is === "old") return { state: "old", why: `The safety checks run from an older copy of the rules${there}, which does not know that you can be away. APAD leaves it alone.`, press: null };
-    if (seen.is === "gone") return { state: "old", why: `The safety checks of this project point to a copy of the rules that is not there${there}, so they do nothing.`, press: null };
+    if (seen.is === "old") return { state: "old", why: `The checks of risky steps run from an older copy of the rules${there}, which does not know that you can be away. APAD leaves it alone.`, press: null };
+    if (seen.is === "gone") return { state: "old", why: `The checks of risky steps of this project point to a copy of the rules that is not there${there}, so they do nothing.`, press: null };
     if (own) return off("This is an APAD folder or a playbook: it keeps its own rules, and APAD leaves them alone.", null);
-    if (!set) return { state: "not-set-up", why: "This project is not set up, so its sessions have no safety checks.", press: "set-up" };
+    if (!set) return { state: "not-set-up", why: "This project is not set up, so its sessions have no checks of risky steps.", press: "set-up" };
     if (seen.is === "unreadable") return off(UNUSABLE(seen.file!));
     if (!playbookFor(p.path, this.o.pb()).pb) return off(e?.sentence ?? "This project uses rules of its own, which APAD leaves alone.", null);
     const failed = this.guardFailed.get(p.path); if (failed) return off(failed.why);
@@ -707,7 +707,7 @@ export class ProjectUpdates {
       const g = this.guard(p), ch = playbookFor(p.path, this.o.pb()), no = (error: string, status = 409) => ({ error, status, guard: this.guard(p) });
       if (g.state === "on") return { ok: true as const, guard: g };
       if (!this.still(p.path)) return no("This project is not in the list any more.");
-      if (!ch.pb || g.press !== "switch-on") return no(g.why ?? "The safety checks cannot be switched on here.");
+      if (!ch.pb || g.press !== "switch-on") return no(g.why ?? "The checks of risky steps cannot be switched on here.");
       const link = linkedHook(p.path); if (link) return no(link);
       const why = await this.hookOn(p, ch.pb); if (why) return no(why, /not allowed|stopped with an error/.test(why) ? 500 : 409);
       this.o.onGuard?.(p.path); return { ok: true as const, guard: this.guard(p) };
