@@ -17,6 +17,7 @@ import "./help";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { killChild } from "../server/os";
 
 export type Job = { id?: number; name: string; conclusion: string | null; steps: { name: string; conclusion: string | null }[] };
 export type Run = { databaseId: number; conclusion: string | null; status: string; headBranch: string; event?: string; createdAt?: string };
@@ -144,10 +145,29 @@ export function trimCache(dir: string, cap = CACHE_CAP, now = Date.now()) {
 }
 
 export type Gh = (...args: string[]) => Promise<string>;
-const jobsOf = (text: string): Job[] => JSON.parse(text).jobs.map((j: any) => ({ id: j.databaseId, name: j.name, conclusion: j.conclusion || null, steps: (j.steps ?? []).map((s: any) => ({ name: s.name, conclusion: s.conclusion || null })) }));
-const failedJobs = (jobs: Job[]) => jobs.filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out");
+/** the GitHub CLI, run in `cwd` (it names the repository unless the arguments do); a failure throws with the CLI's own
+ *  words, and so does a call without an answer after `ms`, which is ended with what it started */
+export const ghCli = (cwd?: string, { cmd = ["gh"], ms = 60_000 } = {}): Gh => async (...args) => {
+  const p = Bun.spawn([...cmd, ...args], { cwd, stdout: "pipe", stderr: "pipe" }), what = `gh ${args.slice(0, 3).join(" ")}`;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), ms); });
+  const got = await Promise.race([Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]), late]); clearTimeout(timer);
+  if (!got) { killChild(p); throw new Error(`${what}: no answer within ${ms / 1000} s, ended`); }
+  if (p.exitCode !== 0) throw new Error(`${what}: ${got[1].trim().slice(0, 300) || `exit ${p.exitCode}`}`);
+  return got[0];
+};
+/** a run as GitHub's own record has it: with the tree of its commit and its attempt, which `gh run list` and an older
+ *  `gh run view` lack. `own`: its files come from this repository, not from a fork (unknown = no); `started`: its newest attempt */
+export type HostedRun = { id: number; event: string; branch: string; tree: string; status: string; conclusion: string; url: string; own: boolean; attempt: number; created: number; started: number };
+const hostedRun = (r: any): HostedRun => ({ id: r.id, event: r.event, branch: r.head_branch ?? "", tree: r.head_commit?.tree_id ?? "", status: r.status, conclusion: r.conclusion ?? "", url: r.html_url,
+  own: !!r.head_repository?.full_name && r.head_repository.full_name === r.repository?.full_name, attempt: Number(r.run_attempt) || 1, created: Date.parse(r.created_at) || 0, started: Date.parse(r.run_started_at ?? r.created_at) || 0 });
+/** the runs of a workflow, newest first */
+export const hostedRuns = async (gh: Gh, workflow: string, query: string): Promise<HostedRun[]> =>
+  JSON.parse(await gh("api", `repos/{owner}/{repo}/actions/workflows/${workflow}/runs?${query}`)).workflow_runs.map(hostedRun);
+export const jobsOf = (text: string): Job[] => JSON.parse(text).jobs.map((j: any) => ({ id: j.databaseId, name: j.name, conclusion: j.conclusion || null, steps: (j.steps ?? []).map((s: any) => ({ name: s.name, conclusion: s.conclusion || null })) }));
+export const failedJobs = (jobs: Job[]) => jobs.filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out");
 /** each failed job's whole log (`gh run view --log-failed` prints nothing for some runs), its lines named by job */
-async function failedLog(gh: Gh, failed: Job[]): Promise<string> {
+export async function failedLog(gh: Gh, failed: Job[]): Promise<string> {
   // a newer GitHub CLI refuses an answer with colours in it unless told; an older one does not know the option
   const log = async (at: string) => { try { return await gh("api", at); } catch (e) { if (!/--allow-escape-sequences/.test((e as Error).message)) throw e; return await gh("api", "--allow-escape-sequences", at); } };
   let text = "";
@@ -157,11 +177,11 @@ async function failedLog(gh: Gh, failed: Job[]): Promise<string> {
 /** D126 (RU4): the failed jobs' output into a file of `dir`, then the rerun. Throws, with nothing rerun, when the run is
  *  still going, has no failed job or its output cannot be had. */
 export async function rerunSaved(gh: Gh, id: string, dir: string): Promise<{ file: string; jobs: string[] }> {
-  const v = await gh("run", "view", id, "--json", "jobs,status,attempt"), r = JSON.parse(v);
+  const r = hostedRun(JSON.parse(await gh("api", `repos/{owner}/{repo}/actions/runs/${id}`)));
   if (r.status !== "completed") throw new Error(`run ${id} is ${r.status}: nothing to save yet, nothing was rerun`);
-  const failed = failedJobs(jobsOf(v)); if (!failed.length) throw new Error(`run ${id} has no failed job: nothing was rerun`);
+  const failed = failedJobs(jobsOf(await gh("run", "view", id, "--json", "jobs"))); if (!failed.length) throw new Error(`run ${id} has no failed job: nothing was rerun`);
   let text = ""; for (const j of failed) { const one = await failedLog(gh, [j]); if (!one.split("\n").some((l) => logLine(l)?.text.trim())) throw new Error(`run ${id}: the output of "${j.name}" is empty, so nothing was rerun`); text += one; }
-  const file = join(dir, `${id}-attempt-${Number(r.attempt) || 1}.log`); mkdirSync(dir, { recursive: true }); writeFileSync(file, text);
+  const file = join(dir, `${id}-attempt-${r.attempt}.log`); mkdirSync(dir, { recursive: true }); writeFileSync(file, text);
   await gh("run", "rerun", id, "--failed");
   return { file, jobs: failed.map((j) => j.name) };
 }
@@ -188,12 +208,7 @@ if (import.meta.main) {
   const dir = cacheDir();
   if (o.clean) { rmSync(dir, { recursive: true, force: true }); console.log(`ci-ledger: cache emptied (${dir})`); process.exit(0); }
   if (process.env.APAD_NO_FETCH) { console.log("ci-ledger: refused in a test run (APAD_NO_FETCH): it reads GitHub"); process.exit(1); }
-  const gh: Gh = async (...args) => {
-    const p = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe" });
-    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-    if (p.exitCode !== 0) throw new Error(`gh ${args.slice(0, 3).join(" ")}: ${err.trim().slice(0, 300) || `exit ${p.exitCode}`}`);
-    return out;
-  };
+  const gh = ghCli();
   if (o.rerun) {
     try { const r = await rerunSaved(gh, o.rerun, dir); console.log(`ci-ledger: run ${o.rerun}: the output of ${r.jobs.join(", ")} is saved: ${r.file}; its failed jobs run again. Read that file.`); process.exit(0); }
     catch (e) { console.log(`ci-ledger: ${(e as Error).message}`); process.exit(1); }

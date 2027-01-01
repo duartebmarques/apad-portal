@@ -420,6 +420,7 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   agents [--project DIR] [--check]               the playbook's role profiles as agent types in .claude/agents/ (developer command)
   ci-ledger [-n N] [--workflow F] [--branch B] [--json] [--top K] [--clean]   failed checks per system over the last N hosted runs (developer command)
   ci-ledger --rerun <run id>                     save a failed hosted run's output, then rerun its failed jobs (developer command)
+  hosted-first                                   GitHub's checks of this commit before it reaches main (developer command)
   testnet <command…>                             run a command in the private test network on Android's Linux terminal (developer command)
   vendor-runtime                                 this system's Bun into runtime/ (a development checkout: the pinned version; the server keeps both systems' by itself)
   prepare windows|linux                          download Bun for that system into runtime/ (checksum verified)
@@ -499,6 +500,7 @@ export async function main(argv: string[]): Promise<number> {
     case "ui-tour": return testSub("tools/ui-tour.ts", a);
     case "launchtest": return testSub("tools/launch-test.ts", a);
     case "ci-ledger": return sub("tools/ci-ledger.ts", a); // the hosted runs' failure ledger (developer command)
+    case "hosted-first": return sub("tools/hosted-first.ts", a); // D126: GitHub's green before main (developer command)
     case "testnet": return a.length ? Bun.spawn(quietNetArgv(a), { stdio: ["inherit", "inherit", "inherit"] }).exited : (say("usage: ./apad testnet <command…>"), 2); // D109 (developer command)
     case "__guard": return cmdGuard();
     case "__rules": return cmdRules();
