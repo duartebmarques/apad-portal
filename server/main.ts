@@ -1172,9 +1172,9 @@ function scanPlaybook(fetch: boolean): Promise<void> {
       const other = [...ptrs.flatMap((p) => p.pointers.filter((x) => x.state === "other").map((x) => ({ project: p.name, file: x.file, line: x.line, text: x.text, target: x.resolved }))),
         ...g.other.map((x) => ({ project: null, file: g.file, line: x.line, text: x.text, target: x.target }))];
       // D108 (b): may this computer push the playbook's own commits? (asked only when there are some; kept 10 minutes)
-      let push: { right: string; why: string; open: string | null } | null = null;
+      let push: { right: string; why: string; open: string | null; half: string | null } | null = null;
       if (state.ahead === 0) (await import("./suggest")).forgetSent(STATE); // QA-3: nothing of ours waits any more: the sent suggestion is done
-      if (state.ahead && !state.moved) { const SG = await import("./suggest"), R = await import("./release"); const r = await SG.pushRight(state.path, R.auth(githubToken()), await SG.upstreamOf(state.path)).catch(() => ({ right: "unknown", why: "" })); push = { ...r, open: SG.loadSent(STATE)?.url ?? null }; }
+      if (state.ahead && !state.moved) { const SG = await import("./suggest"), R = await import("./release"); const r = await SG.pushRight(state.path, R.auth(githubToken()), await SG.upstreamOf(state.path)).catch(() => ({ right: "unknown", why: "" })); push = { ...r, open: SG.loadSent(STATE)?.url ?? null, half: SG.halfKnown(STATE) }; }
       pbCache = { at: Date.now(), state, stale, push, global: g.stale.map((x) => ({ file: g.file, hash: g.hash, ...x })), globalChanged: instructions.view(), other, target: preferredPath(),
         changed: changed.map((c) => ({ name: c.name, path: c.path })), mode: cfg.playbookSync, minHours: cfg.playbookSyncMinHours,
         sync: await needsSync(state), // the page leads to the Playbook sync, which is told of all this

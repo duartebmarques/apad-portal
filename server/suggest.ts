@@ -7,14 +7,14 @@
 // the one push (integrate.ts gitEnv) — never argv, a log, an answer or a session. No hook runs here: outgoing.ts
 // searches what goes, by the leak guard's rules for secrets too. Requests honour APAD_NO_FETCH; tests: APAD_TEST_GITHUB_API + APAD_TEST_GITHUB_BASE.
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { api, reason, whoami } from "./github";
 import type { Auth } from "./release";
 import { gitEnv, parseRepoLink, SAFE_GIT } from "./integrate";
-import { hideKey, isPicture, oneForm, personRe, readable, search, wholeWord, type Find, type Key, type Known, type Part } from "./outgoing";
+import { hideKey, isPicture, oneForm, personRe, readable, search, wholeWord, withoutHidden, type Find, type Key, type Known, type Part } from "./outgoing";
 import { run, writeAtomic } from "./os";
 import { keyRanges, maskUrls, redact } from "./redact";
 import { limit, testSwitch } from "./testswitch";
@@ -81,13 +81,12 @@ export type Kind = "new" | "changed" | "removed" | "renamed";
 export type Form = "file" | "program" | "link" | "repository";
 /** `n`: the line's number in the new file, of a removed one ("-") in the old. `noEnd`: the file ends there without a line end. */
 export interface Line { n: number; sign: " " | "+" | "-"; t: string; noEnd?: true }
-export type File = { path: string; from?: string; kind: Kind; /** only where it is not a plain file before and after */ form?: { was?: Form; is?: Form }; searched: Searched } & ({ text: true; lines: Line[]; /** only where a side is not UTF-8 */ encoding?: { was?: Encoding; is?: Encoding }; /** why the version before is not shown: it was no text, or it is too large. Then every line counts as new */ before?: "no-text" | "too-large" }
-  | { text: false; bytes: number; /** it holds no text, or it (or all together) is too large to be shown, or there are too many files: then nothing is sent */ why: "no-text" | "too-large" | "too-many";
-    /** what can be read in a file that holds no text, run by run, a key hidden */ strings?: string[]; /** how many runs more there are than `strings` has room for */ more?: number; /** it is a picture that a browser shows */ picture?: true });
-/** How the file was searched for what may be private: by its lines; by what can be read in its bytes, as it is no text; or not
+export type File = { path: string; from?: string; kind: Kind; /** only where it is not a plain file before and after */ form?: { was?: Form; is?: Form }; searched: Searched } & ({ text: true; lines: Line[]; /** why the version before is not shown: it was no plain text, or it is too large. Then every line counts as new */ before?: "no-text" | "too-large" }
+  | { text: false; bytes: number; /** it is no plain text (UTF-8 without a NUL), or it (or all together) is too large to be shown, or there are too many files: then nothing is sent */ why: "no-text" | "too-large" | "too-many";
+    /** what can be read in a file that is no plain text, run by run, a key hidden */ strings?: string[]; /** how many runs more there are than `strings` has room for */ more?: number; /** it is a picture that a browser shows */ picture?: true });
+/** How the file was searched for what may be private: by its lines; by what can be read in its bytes, as it is no plain text; or not
  *  at all: too large or one of too many (then nothing is sent), taken out (nothing of it leaves), the same bytes as the public version. */
 export type Searched = "text" | "bytes" | "too-large" | "too-many" | "taken-out" | "public";
-export type Encoding = "UTF-8" | "UTF-16LE" | "UTF-16BE" | "Windows-1252";
 const FORMS: Record<string, Form> = { "100755": "program", "120000": "link", "160000": "repository" };
 const formOf = (mode: string): Form | undefined => (/^0+$/.test(mode) ? undefined : FORMS[mode] ?? "file");
 /** Whole files or none: one that is over these is named (`left`), and then nothing is sent. */
@@ -107,9 +106,8 @@ async function contentsOf(pb: string, ids: string[]): Promise<Map<string, Buffer
   for (const id of ids) { const nl = raw.indexOf(10, at), size = Number(raw.toString("latin1", at, nl).split(" ")[2]); if (nl < 0 || !Number.isInteger(size)) throw new Error("git could not read the playbook's changes"); got.set(id, raw.subarray(nl + 1, nl + 1 + size)); at = nl + 2 + size; }
   return got;
 }
-const decode = (b: Buffer, as: Encoding) => { try { const t = new TextDecoder(as, { fatal: true, ignoreBOM: true }).decode(b); return t.includes("\0") ? null : { t, as }; } catch { return null; } };
-/** A file's text and how it is written: UTF-16 by the mark it begins with, else UTF-8, else Windows-1252. Null = no text. */
-const asText = (b: Buffer): { t: string; as: Encoding } | null => (b[0] === 0xff && b[1] === 0xfe ? decode(b, "UTF-16LE") : b[0] === 0xfe && b[1] === 0xff ? decode(b, "UTF-16BE") : null) ?? (b.includes(0) ? null : decode(b, "UTF-8") ?? decode(b, "Windows-1252"));
+/** A file's text: UTF-8 without a NUL. Anything else is null, no plain text: what its bytes say depends on who reads them, so a search of one reading would miss the others. */
+const asText = (b: Buffer): string | null => { if (b.includes(0)) return null; try { return new TextDecoder("UTF-8", { fatal: true, ignoreBOM: true }).decode(b); } catch { return null; } };
 /** A name's bytes as text. One that is not UTF-8 has its other bytes by their number, and is no name that can be sent. */
 function nameOf(bytes: Buffer): { name: string; whole: boolean } {
   const t = bytes.toString(); if (Buffer.from(t).equals(bytes)) return { name: t, whole: true };
@@ -117,20 +115,11 @@ function nameOf(bytes: Buffer): { name: string; whole: boolean } {
   return { name, whole: false };
 }
 const linesOf = (t: string, sign: Line["sign"]): Line[] => { if (!t) return []; const l = t.split("\n"), whole = l.at(-1) === ""; if (whole) l.pop(); return l.map((x, i) => ({ n: i + 1, sign, t: x, ...(!whole && i === l.length - 1 ? { noEnd: true as const } : {}) })); };
-/** Both versions of a file as one list of lines, nothing left out. `ids`: git's names of these texts; null = the file is
- *  written another way than UTF-8, so git compares copies of the texts, in a folder of their own. */
-async function bothOf(pb: string, ids: [string, string] | null, a: string, b: string): Promise<Line[]> {
+/** Both versions of a file as one list of lines, nothing left out. `was`, `is`: git's names of these texts. */
+async function bothOf(pb: string, was: string, is: string, a: string, b: string): Promise<Line[]> {
   if (a === b) return linesOf(b, " ");
-  if (!ids) {
-    const dir = mkdtempSync(join(tmpdir(), "apad-compare-")), env = { GIT_OBJECT_DIRECTORY: dir };
-    try { const put = async (t: string) => (await must(pb, ["hash-object", "-w", "--stdin"], { input: t, env })).out.trim(); return await compared(pb, [await put(a), await put(b)], a, b, env); }
-    finally { rmSync(dir, { recursive: true, force: true }); }
-  }
-  return compared(pb, ids, a, b);
-}
-async function compared(pb: string, [was, is]: [string, string], a: string, b: string, env?: Record<string, string>): Promise<Line[]> {
   const all = a.split("\n").length + b.split("\n").length;
-  const d = (await must(pb, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", `-U${all}`, was, is], { env })).out, at = d.search(/^@@ /m), out: Line[] = []; let o = 0, n = 0;
+  const d = (await must(pb, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", `-U${all}`, was, is])).out, at = d.search(/^@@ /m), out: Line[] = []; let o = 0, n = 0;
   if (at >= 0) for (const l of d.slice(d.indexOf("\n", at) + 1).replace(/\n$/, "").split("\n")) {
     const sign = l[0] as Line["sign"] | "\\"; if (sign === "\\") { out.at(-1)!.noEnd = true; continue; }
     if (sign !== "+") o++; if (sign !== "-") n++; out.push({ n: sign === "-" ? o : n, sign, t: l.slice(1) });
@@ -139,14 +128,8 @@ async function compared(pb: string, [was, is]: [string, string], a: string, b: s
   if (side("-") !== b || side("+") !== a) throw new Error("git did not show a changed file as a whole"); // what is shown is what is sent
   return out;
 }
-/** What may hold a key in the bytes of a text that is not UTF-8, whose lines can hide it: UTF-16 with a piece of 8 bits in it is
- *  shown as other letters there. What the public version (`was`) has too is left out, as a line that stays is. */
-function keyParts(path: string, b: Buffer, was: Buffer | null, known: Known): Part[] {
-  const k = { ...known, folders: [], names: [], people: [], words: [] }, had = new Set(was ? readable(path, was, k).map((p) => p.t) : []);
-  return readable(path, b, k).filter((p) => !had.has(p.t)).map((p) => ({ ...p, keysOnly: true as const }));
-}
-/** `unnamed`: names that go and that are no text, as far as they can be shown. `inBytes`: what can be read in a file that is no text. `forKeys`: `keyParts` of a text. */
-async function filesOf(pb: string, s: Sides, known: Known): Promise<{ files: File[]; left: string[]; unnamed: string[]; inBytes: Map<File, { parts: Part[]; picture: boolean }>; forKeys: Map<File, Part[]> }> {
+/** `unnamed`: names that go and that are no text, as far as they can be shown. `inBytes`: what can be read in a file that is no plain text. */
+async function filesOf(pb: string, s: Sides, known: Known): Promise<{ files: File[]; left: string[]; unnamed: string[]; inBytes: Map<File, Part[]> }> {
   const out = (await must(pb, ["diff-tree", "-r", "-z", "-M", "--raw", "--no-abbrev", "--ignore-submodules=none", s.baseTree, s.tree])).raw, raw = Buffer.from(out).toString("latin1").split("\0"), unnamed: string[] = [], rows: { was: string; is: string; a: string; b: string; kind: Kind; path: string; from?: string }[] = [];
   for (let i = 0; i + 1 < raw.length;) {
     const [was, is, a, b, st] = raw[i++].slice(1).split(" "), one = nameOf(Buffer.from(raw[i++], "latin1")), two = /^[RC]/.test(st) ? nameOf(Buffer.from(raw[i++], "latin1")) : one, first = one.name, path = two.name; if (!two.whole && st !== "D") unnamed.push(path);
@@ -159,7 +142,7 @@ async function filesOf(pb: string, s: Sides, known: Known): Promise<{ files: Fil
     const n = real(r.is) ? size.get(r.b)! : 0, whole = n <= MAX.bytes && total + n <= MAX.sum; if (whole) total += n;
     return [...(real(r.is) && whole ? [r.b] : []), ...(real(r.was) && size.get(r.a)! <= MAX.text && n <= MAX.text ? [r.a] : [])];
   });
-  const files: File[] = [], left: string[] = [], inBytes = new Map<File, { parts: Part[]; picture: boolean }>(), forKeys = new Map<File, Part[]>(); let sum = 0, old = 0, got = new Map<string, Buffer>(), upTo = 0;
+  const files: File[] = [], left: string[] = [], inBytes = new Map<File, Part[]>(); let sum = 0, old = 0, got = new Map<string, Buffer>(), upTo = 0;
   for (const [i, r] of rows.entries()) {
     if (i === upTo) { // the next files that are read together: never more at once than one file may have, and its old side
       const ids = new Set<string>(); let n = 0; do { for (const id of reads[upTo] ?? []) if (!ids.has(id)) { ids.add(id); n += size.get(id)!; } upTo++; } while (upTo < mine.length && n + reads[upTo].reduce((a, id) => a + size.get(id)!, 0) <= MAX.bytes);
@@ -171,20 +154,22 @@ async function filesOf(pb: string, s: Sides, known: Known): Promise<{ files: Fil
     const side = (f: Form | undefined, id: string): Buffer | null => (f === "repository" ? Buffer.from(`Subproject commit ${id}\n`) : reads[i].includes(id) ? got.get(id)! : null);
     const x = was ? side(was, r.a) : null, y = is ? side(is, r.b) : null, bytes = (is ? y : x)?.length ?? size.get(is ? r.b : r.a) ?? 0, a = x && asText(x), b = y && asText(y), fits = x !== null && old + x.length <= MAX.all; // the old side
     if (!is) { // taken out: nothing of it leaves
-      if (!a || !fits) { files.push({ ...of, text: false, bytes, why: x && !a ? "no-text" : "too-large", searched: "taken-out" }); continue; }
-      old += x!.length; files.push({ ...of, text: true, lines: linesOf(a.t, "-"), ...(a.as !== "UTF-8" ? { encoding: { was: a.as } } : {}), searched: "taken-out" }); continue;
+      if (a === null || !fits) { files.push({ ...of, text: false, bytes, why: x && a === null ? "no-text" : "too-large", searched: "taken-out" }); continue; }
+      old += x!.length; files.push({ ...of, text: true, lines: linesOf(a, "-"), searched: "taken-out" }); continue;
     }
-    if (!y || (b && (y.length > MAX.text || sum + y.length > MAX.all))) { left.push(r.path); files.push({ ...of, text: false, bytes, why: "too-large", searched: "too-large" }); continue; }
-    if (!b) { const same = r.a === r.b, f: File = { ...of, text: false, bytes, why: "no-text", searched: same ? "public" : "bytes" }; files.push(f); inBytes.set(f, { parts: readable(r.path, y, known).map((p) => (same ? { ...p, old: true as const } : p)), picture: isPicture(y) }); continue; }
-    sum += y.length; const before = !was ? undefined : x && !a ? "no-text" : !fits ? "too-large" : undefined; if (was && !before) old += x!.length;
-    const lines = !was || before ? linesOf(b.t, "+") : was === "repository" || is === "repository" ? [...linesOf(a!.t, "-"), ...linesOf(b.t, "+")] : await bothOf(pb, a!.as === "UTF-8" && b.as === "UTF-8" ? [r.a, r.b] : null, a!.t, b.t), wrote = was && !before ? a!.as : undefined;
-    files.push({ ...of, text: true, lines, ...(before ? { before } : {}), ...((wrote && wrote !== "UTF-8") || b.as !== "UTF-8" ? { encoding: { ...(wrote ? { was: wrote } : {}), is: b.as } } : {}), searched: "text" }); if (b.as !== "UTF-8") forKeys.set(files.at(-1)!, keyParts(r.path, y, x, known));
+    if (!y || (b !== null && (y.length > MAX.text || sum + y.length > MAX.all))) { left.push(r.path); files.push({ ...of, text: false, bytes, why: "too-large", searched: "too-large" }); continue; }
+    if (b === null) { // what the public version's bytes have too is public, as a line that stays is
+      const had = new Set(x ? readable(r.path, x, known).map((p) => p.t) : []), f: File = { ...of, text: false, bytes, why: "no-text", searched: r.a === r.b ? "public" : "bytes", ...(isPicture(y) ? { picture: true as const } : {}) };
+      files.push(f); inBytes.set(f, readable(r.path, y, known).map((p) => (had.has(p.t) ? { ...p, old: true as const } : p))); continue;
+    }
+    sum += y.length; const before = !was ? undefined : x && a === null ? "no-text" : !fits ? "too-large" : undefined; if (was && !before) old += x!.length;
+    files.push({ ...of, text: true, lines: !was || before ? linesOf(b, "+") : was === "repository" || is === "repository" ? [...linesOf(a!, "-"), ...linesOf(b, "+")] : await bothOf(pb, r.a, r.b, a!, b), ...(before ? { before } : {}), searched: "text" });
   }
-  return { files, left, unnamed, inBytes, forKeys };
+  return { files, left, unnamed, inBytes };
 }
 /** Of these names those that stand in `parts` and that the public playbook does not have yet (it tells nothing new then). */
 async function privateNames(pb: string, base: string, names: string[], re: (n: string) => RegExp, parts: Part[]): Promise<string[]> {
-  const all = oneForm(parts.map((p) => p.t).join("\n")), low = all.toLowerCase(), hit = names.filter((n) => low.includes(oneForm(n).trim().split(/\s+/)[0].toLowerCase()) && re(n).test(all)); if (!hit.length) return [];
+  const text = parts.map((p) => p.t).join("\n"), bare = withoutHidden(text), all = oneForm(bare === text ? text : `${text}\n${bare}`), low = all.toLowerCase(), hit = names.filter((n) => low.includes(oneForm(n).trim().split(/\s+/)[0].toLowerCase()) && re(n).test(all)); if (!hit.length) return [];
   const g1 = await own(pb, ["grep", "-I", "-i", "-h", "-F", "--no-color", ...hit.flatMap((n) => ["-e", n]), base]); if (g1.code > 1) throw new Error("git could not search the public playbook");
   const there = oneForm(`${g1.out.split("\n").join("\0")}\0${(await must(pb, ["ls-tree", "-r", "-z", "--name-only", base])).out}`);
   return hit.filter((n) => !re(n).test(there));
@@ -208,6 +193,25 @@ async function openOne(state: string, up: Upstream, a: Auth | null, login: strin
 export function forgetSent(state: string) { try { rmSync(sentFile(state), { force: true }); } catch {} }
 export function loadSent(state: string): { url: string; at: number } | null { try { const j = JSON.parse(readFileSync(sentFile(state), "utf8")); return typeof j?.url === "string" ? j : null; } catch { return null; } }
 function saveSent(state: string, v: { url: string; at: number }) { mkdirSync(state, { recursive: true }); writeAtomic(sentFile(state), JSON.stringify(v)); }
+
+// A sending that began and whose suggestion does not stand yet. Kept from before the push until it does, over a restart too: the files may be public meanwhile
+const begunFile = (state: string) => join(state, "playbook-sending.json");
+/** `commits`: what was pushed or tried, newest last; `open`: the suggestion it was to replace; `there`: one of them was seen on the copy */
+interface Begun { login: string; open: string | null; commits: string[]; there?: true }
+function loadBegun(state: string): Begun | null { try { const j = JSON.parse(readFileSync(begunFile(state), "utf8")); return typeof j?.login === "string" && Array.isArray(j.commits) ? j : null; } catch { return null; } }
+const keepBegun = (state: string, b: Begun | null) => { if (!b) return rmSync(begunFile(state), { force: true }); mkdirSync(state, { recursive: true }); writeAtomic(begunFile(state), JSON.stringify(b)); };
+/** The files of a sending that was not finished are on the public copy ("are"), or may be. */
+export type Half = "are" | "may";
+/** What is known of it without asking GitHub, for the page Rules. */
+export const halfKnown = (state: string): Half | null => { const b = loadBegun(state); return b && (b.there ? "are" : "may"); };
+/** The same, asked of GitHub: is one of these commits the end of the copy's branch? Where GitHub says no, it is forgotten; where it says nothing, it may be. */
+async function halfOf(state: string, a: Auth | null, login: string, copy: Copy | null, open: string | null): Promise<Half | null> {
+  const b = loadBegun(state); if (!b || (login && b.login !== login)) return null; if (!a || !copy) return halfKnown(state);
+  const r = copy.there ? await api("GET", `/repos/${login}/${copy.name}/git/ref/heads/${SUGGEST_BRANCH}`, a) : null;
+  if (r && !(r.ok && [200, 404, 409].includes(r.status))) return halfKnown(state);
+  if (!r || r.status !== 200 || !b.commits.includes(r.json?.object?.sha) || open !== b.open) { keepBegun(state, null); return null; } // gone from there, or its suggestion stands
+  keepBegun(state, { ...b, there: true }); return "are";
+}
 
 export interface Copy { name: string; url: string; there: boolean }
 const copyFile = (state: string) => join(state, "playbook-copy.json"), page = (owner: string, repo: string) => `https://github.com/${owner}/${repo}`;
@@ -253,7 +257,7 @@ export interface Preview {
   /** the content alone */ base: string | null; tree: string | null;
   files: File[]; /** the mark of `finds`: `send` gets the marks of all that the user was asked about */ asks: string[]; /** files too large to be shown whole: nothing is sent */ left: string[]; /** files that go and were not searched at all (`searched` of each says how or why not) */ unsearched: string[]; finds: Find[];
   who: { name: string; address: string; zone: string } | null; to: { name: string; url: string } | null; copy: Copy | null;
-  open: string | null; /** when that one was sent */ openAt: number | null;
+  open: string | null; /** when that one was sent */ openAt: number | null; /** the last sending was not finished: its files are, or may be, on the public copy */ half?: Half;
   dirty: number; /** the names of what is not saved, a key in one hidden */ unsaved: string[]; signedIn: boolean; right: Right; why: string; stop: Stop | null;
 }
 const ZONE = "+0000";
@@ -261,17 +265,17 @@ const ZONE = "+0000";
 const marks = (finds: Find[]) => (finds.length ? [createHash("sha256").update(JSON.stringify(finds)).digest("hex")] : []);
 /** The files that would go and what in them may be private; asks nobody but git. `keys`, `idOf`: as in `search`, never for an answer. */
 async function contentOf(pb: string, sides: Sides | null, known: Known): Promise<{ files: File[]; left: string[]; unnamed: string[]; finds: Find[]; keys: Key[]; idOf: Map<Find, string> }> {
-  const { files, left, unnamed, inBytes, forKeys } = sides ? await filesOf(pb, sides, known) : { files: [], left: [], unnamed: [], inBytes: new Map<File, { parts: Part[]; picture: boolean }>(), forKeys: new Map<File, Part[]>() };
+  const { files, left, unnamed, inBytes } = sides ? await filesOf(pb, sides, known) : { files: [], left: [], unnamed: [], inBytes: new Map<File, Part[]>() };
   // searched: what is new here. A line taken out, a line that stays and the name of a file that was there are public already
   const lines = new Map<Part, Line>(), parts: Part[] = [];
   for (const f of files) {
     if (f.kind === "new" || f.kind === "renamed") parts.push({ in: "file", path: f.path, line: 0, t: f.path });
     if (f.text) for (const l of f.lines) if (l.sign !== "-") { const p: Part = { in: "file", path: f.path, line: l.n, t: l.t, ...(l.sign === " " ? { old: true as const } : {}) }; parts.push(p); lines.set(p, l); }
-    for (const p of inBytes.get(f)?.parts ?? forKeys.get(f) ?? []) parts.push(p);
+    for (const p of inBytes.get(f) ?? []) parts.push(p);
   }
   const { finds, shown: hidden, hide, keys, idOf } = await searchIn(pb, sides?.base ?? null, known, parts); for (const [p, t] of hidden) { const l = lines.get(p); if (l) l.t = t; }
   if (finds.some((f) => f.what === "key")) for (const f of files) if (f.text) for (const l of f.lines) if (l.sign !== "+") l.t = hide(l.t); // a key that was there already, or moved
-  let room = MAX.all; for (const [f, { parts: runs }] of inBytes) if (!f.text) { // the parts of one run follow each other by their line
+  let room = MAX.all; for (const [f, runs] of inBytes) if (!f.text) { // the parts of one run follow each other by their line
     const all: string[][] = []; let was = -1; for (const p of runs) { const t = hidden.get(p) ?? (p.old ? hide(p.t, true) : p.t); if (p.line === was + 1) all.at(-1)!.push(t); else all.push([t]); was = p.line; }
     let own = MAX.text; f.strings = []; for (const x of all) { const t = x.join("\n"); if (t.length > own || t.length > room) { f.more = (f.more ?? 0) + 1; continue; } own -= t.length; room -= t.length; f.strings.push(t); }
   }
@@ -279,8 +283,7 @@ async function contentOf(pb: string, sides: Sides | null, known: Known): Promise
   const names = new Map<string, string>(), used = new Set<string>(); for (const f of files) { const n = hide(f.path, true); let one = n; for (let i = 2; used.has(one); i++) one = `${n} (${i})`; used.add(one); names.set(f.path, one); }
   const shownAs = (p: string) => names.get(p) ?? p;
   for (const f of files) { f.path = shownAs(f.path); if (f.from !== undefined) f.from = hide(f.from, true); } for (const f of finds) for (const p of f.places) if (p.path !== undefined) p.path = shownAs(p.path);
-  for (const [f, { picture }] of inBytes) if (picture && !f.text) f.picture = true;
-  for (const [f, { picture }] of inBytes) if (!picture && f.searched === "bytes") finds.push({ what: "unread", value: f.path, places: [{ in: "file", path: f.path, line: 0, from: 0, to: 0, bytes: true }] });
+  for (const f of files) if (f.searched === "bytes") finds.push({ what: "unread", value: f.path, places: [{ in: "file", path: f.path, line: 0, from: 0, to: 0, bytes: true }] });
   return { files, left: left.map(shownAs), unnamed: unnamed.map(shownAs), finds, keys, idOf };
 }
 /** The keys in the files of the content that was looked at last, so that each letter typed does not read them all again. */
@@ -294,11 +297,11 @@ async function wordFinds(pb: string, sides: Sides | null, known: Known, title: s
   const c = await contentOf(pb, sides, { ...known, found: mine }); for (const f of finds) if (f.what === "key") for (const o of c.finds) if (c.idOf.get(o) === idOf.get(f)) f.places.push(...o.places);
   return finds;
 }
-const NOUN: Record<Find["what"], string> = { key: "a key", email: "an e-mail address", folder: "a folder of this computer", project: "the name of one of the user's projects", word: "a word on the user's private list", name: "the user's name in git's settings", unread: "a file that is no text, so nobody can say what is in it" };
+const NOUN: Record<Find["what"], string> = { key: "a key", email: "an e-mail address", folder: "a folder of this computer", project: "the name of one of the user's projects", word: "a word on the user's private list", name: "the user's name in git's settings", password: "what looks like a password or another secret", unread: "a file that is no plain text (UTF-8), so nobody can say for sure what is in it" };
 /** The finds in the files, the names that cannot be sent and the files that are too large, for the session that puts them right: by their place, never by their value. */
 export async function findsTold(pb: string, known: Known): Promise<string> {
-  const up = await upstreamOf(pb, true), { files, finds, unnamed, left } = await contentOf(pb, up ? await sidesOf(pb) : null, known), many = files.length, led = aimed?.pb === pb ? (await goesTo(pb, aimed.aim)).to : "", away = aimed && led && !sameTarget(aimed.aim, led) ? ` The user is about to send the saved changes as a suggestion, and a git setting of this computer (url.<address>.insteadOf or pushInsteadOf, or a remote's pushurl) leads the push to ${maskUrls(led)} instead of ${aimed.url}, so APAD sends nothing. Show the user the setting, where it is set and what it is good for, and change it only when they say how.` : "", all = finds.flatMap((f) => f.places.map((p) => `${NOUN[f.what]}: ${JSON.stringify(p.path)}, ${f.what === "unread" ? "the file itself" : p.bytes ? (files.find((x) => x.path === p.path)?.text ? "in its bytes, not in a line that can be read: a piece of it is written in another encoding than the rest" : "somewhere in the file, which is no text") : p.line ? `line ${p.line}` : "its name"}`)), MOST = 60;
-  return away + (unnamed.length ? ` The user is about to send the saved changes as a suggestion, and these file names are not UTF-8, so they cannot be sent (a byte stands there as [0x…]): ${unnamed.slice(0, MOST).map((n) => JSON.stringify(n)).join(", ")}. Ask the user for other names, rename the files and commit.` : "") + (many > MAX.files ? ` The user is about to send the saved changes as a suggestion, and these are ${many} files, more than the ${MAX.files} that one suggestion can hold. Ask the user which of them belong in it, take the others out and commit.` : "") + (left.length ? ` The user is about to send the saved changes as a suggestion, and these files are too large for it (at most ${MAX.text / 1024 ** 2} MB for a text, ${MAX.bytes / 1024 ** 2} MB for any other file, ${MAX.all / 1024 ** 2} MB of text, ${MAX.sum / 1024 ** 2} MB and ${MAX.files} files in all): ${left.slice(0, MOST).map((n) => JSON.stringify(n)).join(", ")}${left.length > MOST ? ` and ${left.length - MOST} more` : ""}. Ask the user whether each shall be made smaller, split or taken out, do it and commit.` : "") + (all.length ? ` The user is about to send the saved changes as a suggestion, and APAD found ${all.length} place(s) in them that may be private (as of the last commit): ${all.slice(0, MOST).join("; ")}${all.length > MOST ? `; and ${all.length - MOST} more, mostly like these` : ""}. Do this before anything else: show the user each place, ask what shall stand there instead, change it and commit. Never repeat a key in your words.` : "");
+  const up = await upstreamOf(pb, true), { files, finds, unnamed, left } = await contentOf(pb, up ? await sidesOf(pb) : null, known), many = files.length, led = aimed?.pb === pb ? (await goesTo(pb, aimed.aim)).to : "", away = aimed && led && !sameTarget(aimed.aim, led) ? ` The user is about to send the saved changes as a suggestion, and a git setting of this computer (url.<address>.insteadOf or pushInsteadOf, or a remote's pushurl) leads the push to ${maskUrls(led)} instead of ${aimed.url}, so APAD sends nothing. Show the user the setting, where it is set and what it is good for, and change it only when they say how.` : "", all = finds.flatMap((f) => f.places.map((p) => `${NOUN[f.what]}: ${JSON.stringify(p.path)}, ${f.what === "unread" ? "the file itself" : p.bytes ? "somewhere in the file, which is no plain text" : p.line ? `line ${p.line}` : "its name"}`)), MOST = 60;
+  return away + (unnamed.length ? ` The user is about to send the saved changes as a suggestion, and these file names are not UTF-8, so they cannot be sent (a byte stands there as [0x…]): ${unnamed.slice(0, MOST).map((n) => JSON.stringify(n)).join(", ")}. Ask the user for other names, rename the files and commit.` : "") + (many > MAX.files ? ` The user is about to send the saved changes as a suggestion, and these are ${many} files, more than the ${MAX.files} that one suggestion can hold. Ask the user which of them belong in it, take the others out and commit.` : "") + (left.length ? ` The user is about to send the saved changes as a suggestion, and these files are too large for it (at most ${MAX.text / 1024 ** 2} MB for a text, ${MAX.bytes / 1024 ** 2} MB for any other file, ${MAX.all / 1024 ** 2} MB of text, ${MAX.sum / 1024 ** 2} MB and ${MAX.files} files in all): ${left.slice(0, MOST).map((n) => JSON.stringify(n)).join(", ")}${left.length > MOST ? ` and ${left.length - MOST} more` : ""}. Ask the user whether each shall be made smaller, split or taken out, do it and commit.` : "") + (all.length ? ` The user is about to send the saved changes as a suggestion, and APAD found ${all.length} place(s) in them that may be private (as of the last commit): ${all.slice(0, MOST).join("; ")}${all.length > MOST ? `; and ${all.length - MOST} more, mostly like these` : ""}. Do this before anything else: show the user each place, ask what shall stand there instead, change it and commit. Never repeat a key or a password in your words.` : "");
 }
 /** The bytes of a file that is no text, as they would be sent; null = `tree` does not hold it. */
 export async function bytesOf(pb: string, tree: string, path: string): Promise<Uint8Array | null> {
@@ -324,7 +327,7 @@ async function look(pb: string, a: Auth | null, state: string, known: Known): Pr
     else { login = me.login; who = { name: login, address: `${me.id}+${login}@users.noreply.github.com`, zone: ZONE }; const c = await copyOf(state, up, a, login); if (c.ok) copy = c.copy; else silent = c.why; }
   }
   const aim = copy && addressOf(login, copy.name), led = aim ? (await goesTo(pb, aim)).to : ""; aimed = aim ? { pb, aim, url: copy!.url } : null;
-  const open = up ? await openOne(state, up, a, login || null) : null, pr = await pushRight(pb, a, up), to = up && { name: `${up.owner}/${up.repo}`, url: page(up.owner, up.repo) };
+  const open = up ? await openOne(state, up, a, login || null) : null, half = await halfOf(state, a, login, copy, open?.url ?? null), pr = await pushRight(pb, a, up), to = up && { name: `${up.owner}/${up.repo}`, url: page(up.owner, up.repo) };
   const stop: Stop | null = !up ? { code: "no-github", why: "The playbook's own version is not on GitHub, so there is nowhere to send a suggestion." }
     : !sides ? { code: "no-base", why: "The playbook here and the one on GitHub have nothing in common yet. Get the newer playbook first.", sync: true }
     : unnamed.length ? { code: "bad-name", why: `The name of a file is not plain text, so it cannot be shown as it is, and nothing is sent: ${unnamed.slice(0, 5).join(", ")}${unnamed.length > 5 ? ` and ${unnamed.length - 5} more` : ""}. Give it another name and save the changes.`, sync: true }
@@ -337,7 +340,7 @@ async function look(pb: string, a: Auth | null, state: string, known: Known): Pr
     : aim && !sameTarget(aim, led) ? { code: "elsewhere", why: "A setting of this computer would send this to another place than the one shown here, so nothing is sent.", detail: `It would go to ${maskUrls(led)} instead of ${copy!.url}. For whoever set this computer up: git's setting insteadOf does that.`, sync: true } : null;
   const seen = createHash("sha256").update(JSON.stringify([sides?.base, sides?.tree, who, to, copy?.url, open?.url])).digest("hex");
   return { sides, up, login, number: open?.number ?? 0, shown: { seen, base: sides?.base ?? null, tree: sides?.tree ?? null, files, left, unsearched: files.filter((f) => f.searched === "too-large" || f.searched === "too-many").map((f) => f.path), finds, asks: marks(finds), who, to, copy,
-    open: open?.url ?? null, openAt: open?.at ?? null, dirty, unsaved, signedIn: !!a, right: pr.right, why: pr.why, stop } };
+    open: open?.url ?? null, openAt: open?.at ?? null, ...(half ? { half } : {}), dirty, unsaved, signedIn: !!a, right: pr.right, why: pr.why, stop } };
 }
 /** All that a suggestion would send but its title and text, and what of it may be private. Changes nothing. */
 export const preview = async (pb: string, a: Auth | null, state: string, known: Known): Promise<Preview> => (await look(pb, a, state, known)).shown;
@@ -365,7 +368,20 @@ export async function build(pb: string, s: { base: string; tree: string }, who: 
 
 export interface Text { title: string; body: string; /** of the preview the user looked at */ seen?: string; /** the marks (`asks`) of the finds the user was asked about and wants sent */ asked?: string[] }
 export type Sent = { ok: true; url: string; updated: boolean; /** what was sent, for a page that waited for another one's sending */ title: string; body: string; tree: string; /** the open suggestion that this one took the place of; it stays readable in its history on GitHub */ replaces: { url: string; at: number | null } | null }
-  | { ok: false; why: string; /** `key`: refused, `ask`: send again with `asked` · `part`: the files are on GitHub already, the rest failed */ code: Stop["code"] | "text" | "changed" | "key" | "ask" | "not-sent" | "part"; sync?: true; finds?: Find[]; asks?: string[] };
+  | { ok: false; why: string; /** `key`: refused, `ask`: send again with `asked` · `part`: the files are on GitHub already, the rest failed · `unknown`: they may be there */ code: Stop["code"] | "text" | "changed" | "key" | "ask" | "not-sent" | "part" | "unknown"; /** what git or a setting says, for whoever wants to know */ detail?: string; sync?: true; finds?: Find[]; asks?: string[] };
+/** Why git could not push, in plain words; `sure`: nothing arrived. What it says else can also come after the files did. */
+function pushFailed(t: string): { why: string; sure: boolean } {
+  if (/could not resolve|failed to connect|couldn't connect|connection refused|network is unreachable/i.test(t)) return { why: "GitHub could not be reached.", sure: true };
+  if (/authentication failed|could not read (username|password)|permission (to \S+ )?denied|returned error: 40[13]/i.test(t)) return { why: "GitHub did not accept your sign-in for your copy of the playbook. Look at it in APAD menu → Sign-in & secrets.", sure: true };
+  if (/\[(remote )?rejected\]/i.test(t)) return { why: "GitHub refused the files.", sure: true };
+  return { why: "The sending to GitHub broke off.", sure: false };
+}
+/** What git said, without a key or a folder of this computer, cut only between words. `dest`: the copy as git was given it, `url`: as the user knows it. */
+export function gitSaid(t: string, dest: string, url: string, folders: string[], secrets: string[]): string {
+  let x = t.split(dest).join(url); for (const f of [tmpdir(), ...folders].sort((a, b) => b.length - a.length)) x = x.split(f).join("[a folder]");
+  x = redact(maskUrls(x), secrets).replace(/\[a folder\][^\s'":]*|(?<![\w:/.~\]-])(?:file:\/{2,3})?(?:[A-Za-z]:)?(?:[\\/][^\s\\/'":]+){2,}[\\/]?/g, "[a folder]").replace(/[\u0000-\u001f\u007f]+(?:\[[0-9;]*[A-Za-z])?|\s+/g, " ").trim();
+  return x.length > 600 ? `${x.slice(0, 600).replace(/\s+\S*$/, "")} …` : x;
+}
 /** Make the commit, the fork (once), push that commit alone to the fork's suggestion branch, open the pull request or
  *  update the open one. Only what the user saw (`seen`), and what is found in it only when the user was asked. */
 export async function send(pb: string, a: Auth | null, state: string, text: Text, known: Known): Promise<Sent> {
@@ -389,18 +405,21 @@ export async function send(pb: string, a: Auth | null, state: string, text: Text
   const base = testSwitch("APAD_TEST_GITHUB_BASE"), dest = addressOf(login, name), way = await goesTo(pb, dest);
   if (!sameTarget(dest, way.to)) return { ok: false, code: "elsewhere", why: "A setting of this computer would send this to another place than was shown. Nothing was sent." }; // set since it was shown
   const proto = base ? ["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"] : ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always"], ssh = way.ssh || process.env.GIT_SSH || process.env.GIT_SSH_COMMAND ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=8" }; // ssh asks nobody
-  const push = await own(pb, [...proto, "push", "--force", "--quiet", "--no-follow-tags", "--recurse-submodules=no", dest, `${commit}:refs/heads/${SUGGEST_BRANCH}`], { env: { ...envFor(a.token), ...ssh, SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never" }, timeout: 120000 });
+  const was = loadBegun(state), before = was?.login === login ? was : null; keepBegun(state, { login, open: s.open, commits: [...(before?.commits ?? []), commit].slice(-20), ...(before?.there ? { there: true } : {}) });
+  const push = await own(pb, [...proto, "push", "--force", "--quiet", "--no-follow-tags", "--recurse-submodules=no", dest, `${commit}:refs/heads/${SUGGEST_BRANCH}`], { env: { ...envFor(a.token), ...ssh, LC_ALL: "C", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never" }, timeout: 120000 });
   if (push.code !== 0) {
-    const said = redact((push.err || push.out).trim().split("\n").slice(-3).join(" "), [a.token, Buffer.from(`x-access-token:${a.token}`).toString("base64")]).slice(0, 300);
-    return { ok: false, code: "not-sent", why: `Your changes could not be sent to your copy on GitHub: ${said || "git gave no reason"}. Nothing was suggested.` };
+    const said = (push.err || push.out).trim(), { why, sure } = pushFailed(said), detail = said && gitSaid(said, dest, page(login, name), [pb, ...known.folders], [a.token, Buffer.from(`x-access-token:${a.token}`).toString("base64"), ...known.secrets]), more = detail ? { detail } : {};
+    if (sure) keepBegun(state, before); const half = sure ? null : await halfOf(state, a, login, { ...s.copy, name, there: true }, s.open);
+    return !half ? { ok: false, code: "not-sent", why: `${why} Nothing was sent.`, ...more } : half === "are" ? { ok: false, code: "part", why: `${why} Your files are on your copy on GitHub, but the suggestion was not opened.`, ...more } : { ok: false, code: "unknown", why: `${why} Your files may have arrived before.`, ...more };
   }
+  keepBegun(state, { ...loadBegun(state)!, there: true });
   if (s.open && number) { // the title and text the user gave replace the earlier ones
     const ed = await api("PATCH", `/repos/${up.owner}/${up.repo}/pulls/${number}`, a, { title, body });
-    saveSent(state, { url: s.open, at: Date.now() });
-    return ed.ok && ed.status === 200 ? { ok: true, url: s.open, updated: true, title, body, tree: s.tree, replaces: { url: s.open, at: s.openAt } } : { ok: false, code: "part", why: `Your changes are on your suggestion, but its title and text could not be changed: ${reason(ed, "changing the suggestion")}` };
+    saveSent(state, { url: s.open, at: Date.now() }); const done = ed.ok && ed.status === 200; if (done) keepBegun(state, null);
+    return done ? { ok: true, url: s.open, updated: true, title, body, tree: s.tree, replaces: { url: s.open, at: s.openAt } } : { ok: false, code: "part", why: `Your changes are on your suggestion, but its title and text could not be changed: ${reason(ed, "changing the suggestion")}` };
   }
   const pr = await api("POST", `/repos/${up.owner}/${up.repo}/pulls`, a, { title, body, head: `${login}:${SUGGEST_BRANCH}`, base: up.branch, maintainer_can_modify: true });
   if (!(pr.ok && pr.status === 201 && isPrUrl(pr.json?.html_url))) return { ok: false, code: "part", why: `Your changes are on your copy on GitHub, but the suggestion could not be opened: ${reason(pr, "opening the suggestion (pull request)")}` };
-  saveSent(state, { url: pr.json.html_url, at: Date.now() });
+  saveSent(state, { url: pr.json.html_url, at: Date.now() }); keepBegun(state, null);
   return { ok: true, url: pr.json.html_url, updated: false, title, body, tree: s.tree, replaces: null };
 }

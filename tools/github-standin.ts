@@ -25,6 +25,7 @@ export function githubStandIn() {
   const fails: { method: string; re: RegExp; status: number; json: any; times: number }[] = [];
   /** D123 g: who the next comments are made as (the developer tools post as a maintainer) */
   let commenter = { login: "someone", assoc: "NONE" };
+  let refs: ((owner: string, name: string, branch: string) => string | null) | null = null;
   let onFork: ((from: StandInRepo, to: StandInRepo) => void) | null = null;
   let onCreate: ((r: StandInRepo) => void) | null = null, contents: ((owner: string, name: string, path: string) => Uint8Array | string[] | null) | null = null;
   const tokens = new Map<string, string | null>(); let making: Promise<unknown> | null = null; // a new repository's answer waits for this
@@ -118,6 +119,8 @@ export function githubStandIn() {
       if (!to) { if (repos.has(`${login}/${name}`.toLowerCase())) return j({ message: "Validation Failed" }, 422); to = { id: ++nextId, name, owner: { login }, private: false, description: from.description, permissions: { push: true }, fork: true, parent: { full_name: of } }; repos.set(`${login}/${name}`.toLowerCase(), to); onFork?.(from, to); }
       return j(to, 202);
     }
+    rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/git\/ref\/heads\/([^/]+)$/); // D145: the end of a branch, from the test's git side
+    if (rc && req.method === "GET") { const sha = refs?.(rc[1], rc[2], rc[3]); return sha ? j({ ref: `refs/heads/${rc[3]}`, object: { type: "commit", sha } }) : j({ message: "Not Found" }, 404); }
     rc = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/pulls$/);
     if (rc && req.method === "GET") { const head = u.searchParams.get("head"), st = u.searchParams.get("state") ?? "open"; return j(pulls.filter((p) => (!head || p.head === head) && (st === "all" || p.state === st))); }
     if (rc && req.method === "POST") {
@@ -154,6 +157,8 @@ export function githubStandIn() {
     clearFails() { fails.length = 0; },
     /** D123: an issue made by someone else (the link path's user, another reporter); returns it */
     issue(repo: string, title: string, body: string, o: Partial<StandInIssue> = {}): StandInIssue { const n = issues.filter((i) => i.repo === repo).length + 1; const i: StandInIssue = { repo, number: n, title, body, state: "open", labels: [], html_url: `https://github.com/${repo}/issues/${n}`, comments: [], ...o }; issues.push(i); return i; },
+    /** D145: what a branch of a repository ends with (`git/ref/heads/…`) */
+    onRef(f: typeof refs) { refs = f; },
     onFork(f: ((from: StandInRepo, to: StandInRepo) => void) | null) { onFork = f; },
     setMode(x: Mode) { mode = x; },
     /** GitHub answers only once `p` is done */

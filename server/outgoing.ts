@@ -12,12 +12,11 @@ import { limit } from "./testswitch";
 import { transcriptDirName } from "./projects";
 import { findNotes, loadTerms, Scanner } from "../tools/leak-check";
 
-export type What = "key" | "email" | "folder" | "project" | "word" | /** the user's name in git's settings */ "name" | /** a file that is no text and no picture: only what reads as letters in it was searched, so the user is asked about the file itself (`value`: its name). Made by the caller, not by `search` */ "unread";
+export type What = "key" | "email" | "folder" | "project" | "word" | /** the user's name in git's settings */ "name" | /** the value beside a name that says password, secret, token or API key */ "password" | /** a file that is no plain text: only what reads as letters in it was searched, so the user is asked about the file itself (`value`: its name). Made by the caller, not by `search` */ "unread";
 /** One line that leaves: of the title, the text or a file. Line 0 of a file is its name. `old`: public already, given only
  *  as the neighbour of a line that leaves: nothing is found in it alone. `bytes`: read out of a file that is no text
- *  (`readable`), from a run of that many signs; `line` only tells which of them follow each other. `keysOnly`: the bytes of a
- *  file whose lines are searched too: only keys count, and only where no line of that file shows the same one. */
-export interface Part { in: "title" | "text" | "file"; path?: string; line: number; t: string; old?: true; bytes?: number; keysOnly?: true }
+ *  (`readable`), from a run of that many signs; `line` only tells which of them follow each other. */
+export interface Part { in: "title" | "text" | "file"; path?: string; line: number; t: string; old?: true; bytes?: number }
 /** `from`, `to`: where the find stands in that line (as JavaScript counts: `t.slice(from, to)`). `till`: it goes on over the
  *  line's end, up to `to` in line `till.line`; then this `to` is the end of the first line. `bytes`: somewhere in a file that
  *  is no text, named once for the file (`line`, `from` and `to` are 0 and say nothing). */
@@ -39,6 +38,15 @@ function placeIn(raw: string, i: number, end = false): number {
   if (oneForm(raw) === raw) return i; let was = 0, is = 0;
   for (const [x] of raw.matchAll(LETTER)) { const n = x.normalize("NFC").length; if (is + n > i || (end && is >= i)) return end && is < i ? was + x.length : was; is += n; was += x.length; }
   return was;
+}
+/** Signs that cannot be seen or that turn the order of the text round: the page tells of them (web/app.js OUT_UNSEEN); here also the two that join or part letters. */
+const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\u{1d173}-\u{1d17a}\u{e0000}-\u{e01ef}]/gu;
+export const withoutHidden = (t: string) => t.replace(HIDDEN, "");
+/** `t` without its hidden signs, and the way back to where a piece of it stands in `t`; null where it has none. */
+function bare(t: string): { t: string; back: (r: Range) => Range } | null {
+  const gaps = [...t.matchAll(HIDDEN)].map((m) => ({ at: m.index!, n: m[0].length })); if (!gaps.length) return null;
+  const real = (i: number) => { for (const g of gaps) { if (g.at > i) break; i += g.n; } return i; };
+  return { t: withoutHidden(t), back: (r) => (r.to > r.from ? { from: real(r.from), to: real(r.to - 1) + 1 } : { from: 0, to: 0 }) };
 }
 /** `name` as a whole word in a text of `oneForm`, in any case, with any gap where it has a space: also a line end or a space that does not break. */
 export const wholeWord = (name: string, anyCase = true) => new RegExp(`${WORD_BEFORE}${oneForm(name).trim().split(/\s+/).map(esc).join("\\s+")}${WORD_AFTER}`, anyCase ? "giu" : "gu");
@@ -86,6 +94,21 @@ function dashedRe(folder: string): RegExp {
  *  cannot begin with, also one that can stand inside it (a quote, a dash, a dot); so a long line costs its length, at most 64 times. */
 const EMAIL = /(?<![\p{L}\p{N}_%+])(?!git@)[\p{L}\p{N}_%+][\p{L}\p{N}._%+'-]{0,63}@(?:[\p{L}\p{N}-]{1,63}\.){1,8}\p{L}[\p{L}\p{N}-]{1,23}/giu;
 
+/** A name that says its value is secret, and what leads to the value. */
+const SECRET = /(?:pass(?:word|wd|phrase)|secret(?:[_-]?(?:access[_-]?)?key)?|token|api[_ -]?key)\d*(?:\\*["'`])?\]?((?:\*\*|__)?\s*(?::=|=>|=|:)(?:\*\*|__)?\s*|\s+is\s+)|\bsshpass\s+-p\s*/gi;
+/** What stands there instead of a value: a placeholder, something shortened, a variable, a call. */
+const NO_VALUE = /^<|^[.*x•_#-]+$|…|\.\.\.|^\$\w+(?::\w+)?$|^\$?\{+[^}]*\}*$|^\$\(|^%\w+%$|^[\w$.:]+[([]/i;
+/** Words of a sentence or a name made of words: letters alone, each word in one case. */
+const WORDS = /^(?:\p{Lu}?\p{Ll}+|\p{Lu}+)(?:[\s\-_./'’,:;]+(?:\p{Lu}?\p{Ll}+|\p{Lu}+))*[.!?]?$/u;
+/** Where the value of a password or the like stands. It has 8 signs or more; words are one only right after `=` or as one word in quotes. */
+function* secretRanges(t: string): Generator<Range> {
+  for (const m of t.matchAll(SECRET)) {
+    const at = m.index! + m[0].length, [open = "", q = ""] = /^\\*(["'`])/.exec(t.slice(at, at + 9)) ?? [], from = at + open.length, end = q ? t.indexOf(q, from) : -1;
+    const v = end >= 0 ? t.slice(from, end).replace(/\\+$/, "") : (/^[^\s"'`,;]*/.exec(t.slice(from, from + 4096))![0]).replace(/[.:)]+$/, "");
+    if (v.length >= 8 && !NO_VALUE.test(v) && (m[1] === "=" || m[1] === undefined || (end >= 0 && !/\s/.test(v)) || !WORDS.test(v))) yield { from, to: from + v.length };
+  }
+}
+
 const PEM = /^-----BEGIN /, PEM_END = /-----END [A-Z0-9 ]{0,60}-----/;
 /** A key as it may be shown: its first signs, the rest as dots, as long as it was; of a private key its mark. */
 export const hideKey = (v: string) => { const n = PEM.test(v) ? /^-----BEGIN [A-Z0-9 ]{0,60}-----/.exec(v)?.[0].length ?? 11 : Math.min(6, Math.floor(v.length / 4)); return v.slice(0, n) + "•".repeat(v.length - n); };
@@ -109,10 +132,10 @@ export function readable(path: string, b: Buffer, known: Known): Part[] {
     const from = i; let high = 0; while (i < b.length && SIGN[b[i]]) if (b[i++] > 127) high++;
     if (i - from < RUN) continue; if (!high) { put(b.toString("latin1", from, i)); continue; }
     const t = b.toString("utf8", from, i); if (!t.includes("\ufffd")) { put(t); continue; }
-    if (high <= (i - from) * 0.15) put(new TextDecoder("windows-1252").decode(b.subarray(from, i))); else for (const x of t.split(/\ufffd+/)) if (Buffer.byteLength(x) >= RUN) put(x);
+    if (high <= (i - from) * 0.25) put(new TextDecoder("windows-1252").decode(b.subarray(from, i))); else for (const x of t.split(/\ufffd+/)) if (Buffer.byteLength(x) >= RUN) put(x);
   }
   // UTF-16 in Latin letters. Either way reads the other one's text too, all but a sign at its end: only the longer of two that cross counts
-  const wide = (sign: 0 | 1) => { const out: (Range & { sign: 0 | 1 })[] = []; for (let i = 0; i + 1 < b.length;) { const from = i; while (i + 1 < b.length && b[i + 1 - sign] === 0 && LATIN[b[i + sign]]) i += 2; if (i - from >= 8) out.push({ from, to: i, sign }); if (i === from) i++; } return out; };
+  const mark = (b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0xfe && b[1] === 0xff) ? 2 : 0, wide = (sign: 0 | 1) => { const out: (Range & { sign: 0 | 1 })[] = []; for (let i = mark; i + 1 < b.length;) { const from = i; while (i + 1 < b.length && b[i + 1 - sign] === 0 && LATIN[b[i + sign]]) i += 2; if (i - from >= 8) out.push({ from, to: i, sign }); if (i === from) i++; } return out; };
   const text = (x: Range & { sign: 0 | 1 }) => { const c = Buffer.from(b.subarray(x.from, x.to)); return (x.sign ? c.swap16() : c).toString("utf16le"); }, all = [...wide(0), ...wide(1)].sort((x, y) => x.from - y.from || y.to - x.to); let last: (typeof all)[number] | null = null;
   for (const x of all) { if (last && crosses(last, x)) { if (x.to - x.from > last.to - last.from) last = x; continue; } if (last) put(text(last), Infinity); last = x; } if (last) put(text(last), Infinity);
   // in other letters only what is known: these bytes are nearly all a letter of some kind
@@ -131,14 +154,16 @@ export const isPicture = (b: Buffer) => /^(?:\x89PNG\r\n\x1a\n|\xff\xd8\xff|GIF8
  *  `hide` does so with the same keys in any other text that is shown with them, in a name (`path`) with every key. `keys`, `idOf`: the
  *  values of the keys and which find is whose, for a second search of what goes with it; never for an answer.
  *  The lines of one text stand together, in their order. */
-export async function search(parts: Part[], known: Known, dir: string): Promise<{ finds: Find[]; shown: Map<Part, string>; hide: (t: string, path?: true) => string; keys: Key[]; idOf: Map<Find, string> }> {
-  const finds = new Map<string, Find>(), idOf = new Map<Find, string>(), shown = new Map<Part, string>(), withKey = new Set<string>(), byFile = new Map<string, Part[]>(), had = new Map<Part, Range[]>(), keysOf = new Map<Part, Range[]>(), raw = new Map<string, Key>((known.found ?? []).map((k) => [k.v, k])), nr = new Map(parts.map((p, i) => [p, i])), order = new Map<Place, number>(), spare = new Set<Place>();
-  const idOfText = (p: Part) => `${p.in}\0${p.path ?? ""}${p.keysOnly ? "\0bytes" : ""}`;
+export async function search(given: Part[], known: Known, dir: string): Promise<{ finds: Find[]; shown: Map<Part, string>; hide: (t: string, path?: true) => string; keys: Key[]; idOf: Map<Find, string> }> {
+  // a text with hidden signs is searched without them too, and so first: what such a sign cuts in two is found as a whole. Each place is told as it is in the text itself
+  const copies = new Map<Part, { of: Part; back: (r: Range) => Range }>(), idOfText = (p: Part) => `${p.in}\0${p.path ?? ""}${copies.has(p) ? "\0bare" : ""}`, textOf = (p: Part) => `${idOfText(p)}\0${p.in === "file" && !p.line ? "name" : ""}`, itself = (p: Part) => copies.get(p)?.of ?? p, real = (p: Part, r: Range) => copies.get(p)?.back(r) ?? r;
+  { const without = new Map(given.flatMap((p) => { const c = bare(p.t); return c ? [[p, c] as const] : []; })), some = new Set([...without.keys()].map(textOf)); if (some.size) for (const p of given) if (some.has(textOf(p))) { const c = without.get(p); copies.set({ ...p, t: c?.t ?? p.t }, { of: p, back: c?.back ?? ((r) => r) }); } }
+  const parts = [...copies.keys(), ...given], finds = new Map<string, Find>(), idOf = new Map<Find, string>(), shown = new Map<Part, string>(), withKey = new Set<string>(), byFile = new Map<string, Part[]>(), had = new Map<Part, Range[]>(), keysOf = new Map<Part, Range[]>(), raw = new Map<string, Key>((known.found ?? []).map((k) => [k.v, k])), nr = new Map(given.map((p, i) => [p, i])), order = new Map<Place, number>();
   const add = (what: What, p: Part, r: Range, value = p.t.slice(r.from, r.to), till?: Place["till"], is = value) => {
     const k = `${what}\0${what === "key" || what === "folder" ? is : is.toLowerCase()}`, f = finds.get(k) ?? { what, value, places: [] }; finds.set(k, f); idOf.set(f, k);
-    if (p.bytes && f.places.some((x) => x.bytes && x.path === p.path)) return;
-    const at: Place = { in: p.in, ...(p.path === undefined ? {} : { path: p.path }), ...(p.bytes ? { line: 0, from: 0, to: 0, bytes: true as const } : { line: p.line, from: r.from, to: r.to, ...(till ? { till } : {}) }) };
-    order.set(at, nr.get(p)! + r.from / 1e9); f.places.push(at); if (p.keysOnly) spare.add(at);
+    if (p.bytes && f.places.some((x) => x.bytes && x.path === p.path)) return; const o = real(p, r);
+    const at: Place = { in: p.in, ...(p.path === undefined ? {} : { path: p.path }), ...(p.bytes ? { line: 0, from: 0, to: 0, bytes: true as const } : { line: p.line, from: o.from, to: o.to, ...(till ? { till } : {}) }) };
+    order.set(at, nr.get(itself(p))! + o.from / 1e9); f.places.push(at);
   };
   const guard = new Scanner(dir, known.secrets, []); guard.pub = false; // the leak guard's rules for secrets
   const flagged = (f: () => void) => { guard.findings.length = 0; f(); return guard.findings.map((x) => x.rule); };
@@ -155,13 +180,14 @@ export async function search(parts: Part[], known: Known, dir: string): Promise<
     return keys.reduce<Range[]>((a, r) => { const l = a.at(-1); if (l && r.from < l.to) l.to = Math.max(l.to, r.to); else a.push({ ...r }); return a; }, []);
   };
   const hidden = (t: string, keys: Range[]) => keys.reduce((l, r) => l.slice(0, r.from) + hideKey(t.slice(r.from, r.to)) + l.slice(r.to), t);
-  const longest = (a: string[]) => [...a].sort((x, y) => y.length - x.length), free = (p: Part, r: Range) => r.to > r.from && !had.get(p)?.some((x) => crosses(x, r)), take = (p: Part, r: Range) => { const l = had.get(p); if (l) l.push(r); else had.set(p, [r]); };
+  const longest = (a: string[]) => [...a].sort((x, y) => y.length - x.length), into = (m: Map<Part, Range[]>, p: Part, r: Range) => { const l = m.get(itself(p)); if (l) l.push(real(p, r)); else m.set(itself(p), [real(p, r)]); }, take = (p: Part, r: Range) => into(had, p, r), free = (p: Part, r: Range) => { const o = real(p, r); return o.to > o.from && !had.get(itself(p))?.some((x) => crosses(x, o)); };
   /** In bytes a few letters stand side by side by chance too: only in a longer run, or when the find itself is long enough; what is `known` can be shorter than what only has a form. */
   const sure = (p: Part, v: string, known = false) => !p.bytes || (p.bytes >= READABLE && v.length > 1) || (known ? Buffer.byteLength(v) >= 6 : v.length >= 10);
   let t = performance.now(), pem: { id: string; is: string; value: string } | null = null; const rest = async () => { if (performance.now() - t > 30) { await Bun.sleep(0); t = performance.now(); } }; // the open sessions go on meanwhile
   const key = (p: Part, r: Range) => {
-    const v = p.t.slice(r.from, r.to), value = hideKey(v), k = { is: v, value }; take(p, r); add("key", p, r, value, undefined, v); const l = keysOf.get(p); if (l) l.push(r); else keysOf.set(p, [r]);
-    if (p.line) withKey.add(idOfText(p)); if (!PEM.test(v)) { if (v.length >= LEAST) raw.set(v, { v, ...k }); return; }
+    if (p.line) withKey.add(idOfText(p)); if (!free(p, r)) return; // the same text without its hidden signs had it
+    const v = p.t.slice(r.from, r.to), value = hideKey(v), k = { is: v, value }; take(p, r); add("key", p, r, value, undefined, v); into(keysOf, p, r);
+    if (!PEM.test(v)) { if (v.length >= LEAST) raw.set(v, { v, ...k }); return; }
     if (value !== v) raw.set(v, { v, ...k }); body(v, k); if (p.line && !PEM_END.test(v)) pem = { id: idOfText(p), ...k };
   };
   /** The lines of a private key, each long enough to be told from anything else. */
@@ -169,44 +195,43 @@ export async function search(parts: Part[], known: Known, dir: string): Promise<
   // first every key, then every other place where its value stands, then the rest
   const texts = new Map<string, Part[]>();
   for (const p of parts) {
-    await rest(); const of = p.path ?? "", id = idOfText(p), text = `${id}\0${p.in === "file" && !p.line ? "name" : ""}`;
+    await rest(); const of = p.path ?? "", id = idOfText(p), text = textOf(p);
     const l = texts.get(text); if (l) l.push(p); else texts.set(text, [p]); if (p.old) continue;
     if (p.in === "file" && p.line) { const f = byFile.get(id); if (f) f.push(p); else byFile.set(id, [p]); }
     const on = pem as { id: string; is: string; value: string } | null;
-    if (p.line && on?.id === id) { shown.set(p, hideKey(p.t)); take(p, { from: 0, to: p.t.length }); body(p.t, on); if (/-----END /.test(p.t)) pem = null; continue; } // the lines of a private key
+    if (p.line && on?.id === id) { shown.set(itself(p), hideKey(itself(p).t)); take(p, { from: 0, to: p.t.length }); body(p.t, on); if (/-----END /.test(p.t)) pem = null; continue; } // the lines of a private key
     for (const r of keysIn(p.t, p.line, of)) key(p, r);
   }
   // a key that only the whole file shows (a sign-in file with its value on the next line)
   for (const [id, ps] of byFile) { if (withKey.has(id)) continue; const all = ps.map((p) => p.t).join("\n"); if (!holdsKey(all, ps[0].path)) continue;
     const m = [...all.matchAll(SIGN_IN_OVER)][0], v = m && (m[1] ?? m[2]); let i = m ? m.index! + m[0].length - v.length : 0; const at = m ? ps.find((p) => { if (i <= p.t.length) return true; i -= p.t.length + 1; return false; }) : undefined;
-    if (at) key(at, { from: i, to: i + v.length }); else key(ps[0], { from: 0, to: ps[0].t.length }); for (const p of ps) shown.set(p, hideKey(p.t)); }
+    if (at) key(at, { from: i, to: i + v.length }); else key(ps[0], { from: 0, to: ps[0].t.length }); for (const p of ps) shown.set(itself(p), hideKey(itself(p).t)); }
   const again = raw.size ? new RegExp(longest([...raw.keys()]).map((v) => (v.length < 8 ? `${WORD_BEFORE}${esc(v)}${WORD_AFTER}` : esc(v))).join("|"), "gu") : null;
-  const rules: [What, RegExp[]][] = [["email", [EMAIL]], ["folder", longest(known.folders).flatMap((f) => [folderRe(f), dashedRe(f)])]];
+  const by = (re: RegExp) => (t: string): Range[] => [...t.matchAll(re)].map((m) => ({ from: m.index!, to: m.index! + m[0].length }));
+  const rules: [What, ((t: string) => Iterable<Range>)[]][] = [["email", [by(EMAIL)]], ["folder", longest(known.folders).flatMap((f) => [folderRe(f), dashedRe(f)]).map(by)], ["password", [secretRanges]]];
   for (const p of parts) {
     if (p.old) continue; await rest(); const of = p.path ?? "", whole = { from: 0, to: p.t.length };
-    if (again) for (const m of p.t.matchAll(again)) { const r = { from: m.index!, to: m.index! + m[0].length }, k = raw.get(m[0])!; if (free(p, r)) { take(p, r); add("key", p, r, k.value, undefined, k.is); const l = keysOf.get(p); if (l) l.push(r); else keysOf.set(p, [r]); } }
-    const keys = keysOf.get(p)?.sort((a, b) => a.from - b.from);
+    if (again) for (const m of p.t.matchAll(again)) { const r = { from: m.index!, to: m.index! + m[0].length }, k = raw.get(m[0])!; if (free(p, r)) { take(p, r); add("key", p, r, k.value, undefined, k.is); into(keysOf, p, r); } }
+    const keys = copies.has(p) ? undefined : keysOf.get(p)?.sort((a, b) => a.from - b.from);
     if (keys) { if (!shown.has(p)) shown.set(p, hidden(p.t, keys)); }
-    else if (p.in === "file" && !p.line && (KEY_FILES.test(of) || flagged(() => guard.path(of)).some((r) => /^P(2|6|9|10)$/.test(r)))) { take(p, whole); add("key", p, whole); } // the name of a file that holds keys: no secret itself
-    if (p.keysOnly) continue;
+    else if (!copies.has(p) && p.in === "file" && !p.line && (KEY_FILES.test(of) || flagged(() => guard.path(of)).some((r) => /^P(2|6|9|10)$/.test(r)))) { take(p, whole); add("key", p, whole); } // the name of a file that holds keys: no secret itself
     // one spot is named once: a key before all else, a folder before the project in it
-    for (const [what, res] of rules) for (const re of res) for (const m of p.t.matchAll(re)) {
-      const r = { from: m.index!, to: m.index! + (what === "folder" ? m[0].replace(/[.:!?\\/]+$/, "") : m[0]).length };
+    for (const [what, res] of rules) for (const at of res) for (const { from, to } of at(p.t)) {
+      const r = { from, to: what === "folder" ? from + p.t.slice(from, to).replace(/[.:!?\\/]+$/, "").length : to };
       if (free(p, r) && sure(p, p.t.slice(r.from, r.to), what === "folder")) { take(p, r); add(what, p, r); }
     }
   }
   // names and words: in a text as a whole, as they may go on over the end of a line; a file's name is a text of its own
   const phrases: [What, string, RegExp][] = [...longest(known.names).map((n): [What, string, RegExp] => ["project", n, wholeWord(n)]), ...longest(known.people).map((n): [What, string, RegExp] => ["name", n, personRe(n)]), ...longest(known.words).map((n): [What, string, RegExp] => ["word", n, wholeWord(n)])];
   for (const ps of texts.values()) {
-    if (ps[0].keysOnly) continue;
     const starts: number[] = []; let all = ""; for (const [i, p] of ps.entries()) { if (i) all += p.line === ps[i - 1].line + 1 ? "\n" : "\n\0\n"; starts.push(all.length); all += oneForm(p.t); }
     const low = all.toLowerCase(), lineAt = (i: number) => { let a = 0, b = starts.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (starts[m] <= i) a = m; else b = m - 1; } return a; };
     for (const [what, n, re] of phrases) {
       await rest(); if (!low.includes(oneForm(n).trim().split(/\s+/)[0].toLowerCase())) continue;
       for (const m of all.matchAll(re)) {
         const a = lineAt(m.index!), b = lineAt(m.index! + m[0].length - 1), p = ps[a], q = ps[b], from = placeIn(p.t, m.index! - starts[a]), to = placeIn(q.t, m.index! + m[0].length - starts[b], true), on = ps.slice(a, b + 1);
-        const spots = on.map((x, i): Range => ({ from: i ? 0 : from, to: a + i === b ? to : x.t.length })); if (on.every((x) => x.old) || !on.every((x, i) => x.t === "" || !had.get(x)?.some((h) => crosses(h, spots[i]))) || !sure(p, m[0], true)) continue;
-        on.forEach((x, i) => take(x, spots[i])); add(what, p, spots[0], m[0].replace(/\s+/g, " "), a === b ? undefined : { line: q.line, to });
+        const spots = on.map((x, i): Range => ({ from: i ? 0 : from, to: a + i === b ? to : x.t.length })); if (on.every((x) => x.old) || !on.every((x, i) => x.t === "" || spots[i].to <= spots[i].from || free(x, spots[i])) || !sure(p, m[0], true)) continue;
+        on.forEach((x, i) => take(x, spots[i])); add(what, p, spots[0], m[0].replace(/\s+/g, " "), a === b ? undefined : { line: q.line, to: real(q, { from: 0, to }).to });
       }
     }
     for (const p of ps) if (!p.old) for (const re of known.patterns) {
@@ -215,8 +240,8 @@ export async function search(parts: Part[], known: Known, dir: string): Promise<
       if (same !== p.t) for (const m of same.matchAll(re)) { const r = { from: placeIn(p.t, m.index!), to: placeIn(p.t, m.index! + m[0].length, true) }; if (free(p, r) && sure(p, m[0])) { take(p, r); add("word", p, r, m[0]); } }
     }
   }
-  const other = (x: string): Range[] => (again ? [...x.matchAll(again)].map((m) => ({ from: m.index!, to: m.index! + m[0].length })) : []), hide = (x: string, path?: true) => { const y = path ? hidden(x, keysIn(x, 0, x)) : x; return hidden(y, other(y)); };
-  const all = [...finds.values()]; if (spare.size) for (const f of all) f.places = f.places.filter((x) => !spare.has(x) || !f.places.some((y) => y.path === x.path && y.line > 0)); // the line says it
+  const other = (x: string): Range[] => (again ? [...x.matchAll(again)].map((m) => ({ from: m.index!, to: m.index! + m[0].length })) : []), hide = (x: string, path?: true) => { let y = x; const c = bare(x), each = (at: (t: string) => Range[]) => { if (c) y = hidden(y, at(c.t).map(c.back)); y = hidden(y, at(y)); }; if (path) each((t) => keysIn(t, 0, x)); each(other); return y; };
+  const all = [...finds.values()];
   for (const f of all) f.places.sort((a, b) => order.get(a)! - order.get(b)!);
   return { finds: all.sort((a, b) => Number(b.what === "key") - Number(a.what === "key") || order.get(a.places[0])! - order.get(b.places[0])!), shown, hide, keys: [...raw.values()], idOf };
 }
