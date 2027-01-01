@@ -122,6 +122,14 @@ Log:
 - 2027-01-01 hands-on test: 2 high (both the review's first one), 6 medium. Added to step 3: readable strings of a file that is no text, such a file is part of the one question unless it is a picture, `too-many` as a stop of its own, an AWS secret beside its name.
   Answer: changed, a file that APAD cannot show as text no longer leaves on a side line alone (steps 3 and 4).
   Answer: changed, deleting the copy is advised only with what it does to an open suggestion (step 4).
-  Answer: open, pictures of the page Rules after a suggestion was taken, answered or declined come with step 4's evidence.
+  Answer: changed, step 4's evidence has pictures of the page Rules while a suggestion is open, after it was declined and after it was taken.
   Answer: changed, all files that are neither text nor a picture are one row of the question, which opens to their list (step 4).
   Answer: changed, "Save it" is not offered for a file in which a key was found; the page names the key's kind and what to do (step 4).
+- 2027-01-01 Step 4 built: the page in web/app.js and web/app.css, its checks, the tour's states; D145 (b), (e).
+  Added to the server, each with a check in `tools/suggest-test.ts`: `picture` of a file without text, `unsaved` (the names of what is not saved), a stop `elsewhere` that a session can solve, which is told of the setting. `GET /api/playbook/suggest` names a sending that runs (`sending`), a second one is refused with it; that is checked through the page alone.
+  Corrections to the Design: the styles are in web/app.css; a title and text that hold a key are not kept over a reload; the question stands in a box above the footer.
+  Tested on Linux: `tools/suggest-test.ts` 82 of 82; `tools/ui-check-suggest.ts` 36 of 36; `tools/ui-check-fix.ts` 39 of 39, after its words for unsaved work were renewed; phases suggest, rules, leak, r10, m6, ci-tools, project-gate, fix, phase-m2m3, penpot 425 of 425, before the last edits of the two page checks.
+  Planted in a copy, in two rounds of several faults: 21 of the 36 checks were red, a few of them only as the consequence of another. Checks whose change is their expected words alone were not planted one by one; the one of the page Rules was red only by its own faults (it read too small a part, and it did not wait for APAD's new look), both mended.
+  The tour used the computer's own sign-in to GitHub, so its picture without one showed the signed-in state; it has none now, and its stand-in refuses a push without a sign-in.
+  Read: GitHub's pages "Deleting a repository" and "What happens to forks when a repository is deleted or changes visibility". Unknown: what GitHub does to an open suggestion when the copy is deleted (not in these pages; the page says "can also close").
+  Unknown: Windows, a real phone, the real GitHub, a real session behind the buttons, the whole uicheck, the whole tour with its coverage.
