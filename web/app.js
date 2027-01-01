@@ -572,7 +572,7 @@
   /** what stands in the bar: null = no session is open; `warn`: what needs a word, the weightiest first */
   function pageNow() {
     const s = current; if (!s) return null; const p = s.mode !== "task" && !!projOf(s.path), g = pageGit(), o = pageOthers(), stuck = !(info.claude && info.claude.usable); // "works in part" is the lightest word, "sign in again" the weightiest
-    return { name: s.name, title: s.title || (p ? "New session" : ""), project: p, state: panel.needs(s), warn: [stuck ? gsWaits : "", strangers(o) ? othersWords(o) : "", g && gitOdd(g) && (!g.movedElsewhere || g.state === "behind" || g.state === "diverged") ? gitWords(g) : "", stuck ? "" : gsWaits].filter(Boolean) };
+    return { name: s.name, title: s.title || (p ? "New session" : ""), project: p, state: panel.needs(s), away: s.mode === "task" ? null : awayAt(s.path, s.away, "session"), warn: [stuck ? gsWaits : "", strangers(o) ? othersWords(o) : "", g && gitOdd(g) && (!g.movedElsewhere || g.state === "behind" || g.state === "diverged") ? gitWords(g) : "", stuck ? "" : gsWaits].filter(Boolean) };
   }
   /** the open session's own numbers first, then Remote Control, git and who else is at work: a line says it, a press says more or does it */
   function pageMenu() {
@@ -582,10 +582,27 @@
     return { label: "This session", of: s.id, items: [
       ...(phone && s.running ? [{ label: "Attach files", sub: "Pictures or any other file, for this session", run: pickFiles }] : []), ...(phone ? [keys] : []),
       { label: (su && su.model) || "Model not known yet", sub: su && (su.ctxPct != null || cost) ? [su.ctxPct == null ? "" : `Context ${pct(su.ctxPct).replace("%", " %")} full`, cost].filter(Boolean).join(" · ") : "Context and cost come with the first answer", run: openUsageBox },
+      ...(s.running && s.mode !== "task" && !s.away ? [{ label: "I'm away", sub: "Questions are refused, in the whole project", run: () => sayAway(s.path, true, "session") }] : []),
       ...(gsWaits ? [{ label: "Get started", sub: gsWaits, tone: "warn", run: () => { gsOpen = true; renderGetStarted(); } }] : []),
       ...(o.n ? [{ label: "Others at work", sub: othersWords(o), tone: strangers(o) ? "warn" : "", run: othersNote }] : []),
       ...(g ? [{ label: "Git", sub: gitWords(g), tone: gitOdd(g) ? "warn" : "", run: () => { fixFresh("note", g.path); gitNote(g); } }] : []),
       ...(rc ? [{ label: "Remote Control", sub: !rc.on ? "Off for this session" : rc.link ? "On: use it in the Claude app" : "Asked for, not connected yet", run: () => rcSay(rc) }] : []), ...(phone ? [] : [keys]) ] };
+  }
+  // ---- D146: nobody is here: the questions of a project's sessions are refused. The server says where (`away` of a project and of a session);
+  // one press ends it, the other begins it, and the page shows what the server answered. Other folders of the same project follow with its next word ----
+  let awayBusy = false, awayNo = { path: "", at: "", text: "" }; // `at`: where the press was that failed: its reason stands there alone
+  const awaySays = (a) => { if (!a) return ""; if (a.until == null) return "You are away: questions are refused"; const days = Math.round((new Date(a.until).setHours(0, 0, 0, 0) - new Date(now()).setHours(0, 0, 0, 0)) / 86400e3); return `You are away: questions are refused until ${clock(a.until, days < 1 ? undefined : days < 7 ? { weekday: "short" } : { month: "short", day: "numeric" })}`; };
+  const awayWhy = (path, at) => (awayNo.at === at && awayNo.path === pkey(path) ? awayNo.text : "");
+  /** for web/panel.js: the words where somebody is away ("" = nobody is), why a press there failed, and the press */
+  const awayAt = (path, away, at) => ({ says: awaySays(away), no: awayWhy(path, at), busy: awayBusy, run: () => sayAway(path, false, at) });
+  const awayDraw = () => { panel.draw(); if ($("launch").open && launchProject) renderLaunchAway(launchProject); };
+  async function sayAway(path, on, at) {
+    if (awayBusy) return; awayBusy = true; awayNo = { path: "", at: "", text: "" }; awayDraw();
+    try {
+      const r = await api("/api/projects/away", { method: "POST", body: JSON.stringify({ path, on }) }), same = (x) => [path, r.path].some((y) => pkey(x) === pkey(y));
+      for (const x of [...lastProjects.projects, ...lastSessions, ...(current ? [current] : [])]) if (same(x.path)) x.away = r.away; delete shownAs.projects; // what comes next is drawn, also where it says the same as before the press
+    } catch (e) { if (e.message === "unauthorized") {} else if (at === "session" && on) actionTopnote(esc(e.message), [{ label: "I'm away", run: () => { setInfo(info); sayAway(path, on, at); } }]); /* the menu it was pressed in is shut */ else awayNo = { path: pkey(path), at, text: e.message }; }
+    awayBusy = false; awayDraw();
   }
   function rcSay(rc) {
     if (rc.on && rc.link) { if (/^https:\/\//.test(rc.link)) window.open(rc.link, "_blank", "noopener"); return; }
@@ -1026,6 +1043,28 @@
     panel.others();
     if ($("launch").open && launchProject) renderLaunchOthers(launchProject);
   }
+  /** D146 in the project's dialog: I'm away with what it does, or that one is away with the way back; then, where the checks of risky steps are missing, what still holds */
+  function renderLaunchAway(p) {
+    const x = projOf(p.path) || p, el = $("launch-away"), ui = { busy: awayBusy ? "away" : null }, a = x.away, no = awayWhy(p.path, "settings"), less = a && x.guard && ["off", "not-set-up", "python"].includes(x.guard.state);
+    const key = JSON.stringify([p.path, a, no, less, awayBusy]); if (el._as === key) return; el._as = key; // drawn anew it would be spoken anew
+    const go = nBtn(a ? "I'm here" : "I'm away", { k: "away", ui, post: true, cls: "banner-act quiet" }, () => sayAway(p.path, !a, "settings")), had = el.contains(document.activeElement);
+    el.replaceChildren(...[a ? nEl("b", "ln-head", awaySays(a)) : nEl("span", "ln-say", "While you are away, sessions of this project do not wait for an answer. What needs one is refused and named at the end."),
+      less && nEl("span", "ln-say", "Only Claude Code's own questions come up here, and they are refused: the checks of risky steps are missing."), nEl("span", "ln-acts", go), no && nEl("span", "ln-err", no)].filter(Boolean));
+    if (no) el.lastChild.setAttribute("role", "alert"); if (had) go.focus({ preventScroll: true });
+  }
+  /** D146 (i): the checks of risky steps, where they are missing or old: the server's sentence and the press that mends it */
+  const GUARD = "launch-guard", GUARD_DO = { "switch-on": "Switch on", "set-up": "Set it up…", python: "Check APAD…" };
+  function renderLaunchGuard(p) {
+    const el = $("launch-guard"), g = (projOf(p.path) || p).guard, ui = fixUi(GUARD, p.path), had = el.contains(document.activeElement), on = !!g && g.state === "on"; el.hidden = !g || (on && !ui.came); const key = JSON.stringify([p.path, g, ui]); if (el._as === key) return; el._as = key; if (el.hidden) { el.replaceChildren(); if (had) $("launch-cancel").focus({ preventScroll: true }); return; }
+    const head = on ? "Risky steps are checked now." : g.state === "old" ? "The checks of risky steps do not work as they should." : "The checks of risky steps are missing.", run = { "switch-on": () => guardOn(p), "set-up": () => { $("launch").close(); openInteg(p.path); }, python: shutFor(() => openMenu("health")) }[g.press];
+    const go = run && nBtn(GUARD_DO[g.press], { k: "guard", ui, post: true, wait: "Switching on…", cls: "banner-act quiet" }, run), err = ui.err && ui.err.text !== g.why && nEl("span", "ln-err", ui.err.text); if (err) err.setAttribute("role", "alert");
+    el.replaceChildren(...[nEl("b", "ln-head", on ? signEl("tick") : g.press ? signEl("warn") : null, head), g.why && nEl("span", "ln-say", g.why), go && nEl("span", "ln-acts", go), err].filter(Boolean)); if (had) (go || $("launch-cancel")).focus({ preventScroll: true });
+  }
+  async function guardOn(p) {
+    const ui = fixUi(GUARD, p.path), draw = () => { if ($("launch").open && launchProject === p) { renderLaunchGuard(p); renderLaunchAway(p); } }; ui.busy = "guard"; ui.err = null; draw(); let now = null;
+    try { now = (await api("/api/projects/guard", { method: "POST", body: JSON.stringify({ path: p.path }) })).guard; ui.came = true; } catch (e) { now = e.body && e.body.guard; if (e.message !== "unauthorized") ui.err = { text: e.message }; }
+    const x = projOf(p.path) || p; if (now) { x.guard = now; delete shownAs.projects; } ui.busy = null; draw();
+  }
   /** The project's dialog: one's own open sessions are the normal case, a calm line each that leads there; only who works here without this APAD is a warning. */
   function renderLaunchOthers(p) {
     const el = $("launch-others"), o = othersFor(p.path, null), line = (cls, text, ...more) => { const r = document.createElement("p"); r.className = cls; const s = document.createElement("span"); s.textContent = text; r.append(s, ...more); return r; };
@@ -1371,7 +1410,7 @@
     sessions: () => lastSessions, projects: () => lastProjects.projects, loaded: () => lastProjects !== NOT_ASKED, current: () => (current ? current.id : null), now, clock, key: pkey,
     project: (s) => (s.mode === "task" ? null : projOf(s.path)), care: (p) => [copyOf(p) && copyOf(p).needs && "Not backed up", p.git && p.git.fails && "Its test fails"].filter(Boolean).join(". "),
     open: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) attach(s); }, acts: entryActs, menu: apadMenu, askMenu, trail: () => workTrail(),
-    enter: enterProject, work: projWork, talks: projTalks, older: () => askTalks(true), goOn, resume: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) return resumeSession(s); }, others: (p) => { const o = othersFor(p.path, null); return strangers(o) ? othersWords({ ...o, here: [] }) : ""; }, startIn: (p) => startSession(p), openWork: (path) => { const p = projOf(path); if (p) openWork(p); }, settings: (path) => { const p = projOf(path); if (p) openLaunch(p); },
+    enter: enterProject, work: projWork, talks: projTalks, older: () => askTalks(true), goOn, resume: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) return resumeSession(s); }, others: (p) => { const o = othersFor(p.path, null); return strangers(o) ? othersWords({ ...o, here: [] }) : ""; }, away: awayAt, startIn: (p) => startSession(p), openWork: (path) => { const p = projOf(path); if (p) openWork(p); }, settings: (path) => { const p = projOf(path); if (p) openLaunch(p); },
     usage: footUsage, news: menuNews, openUsage: openUsageBox, page: pageNow, pageMenu, openPage: () => { const p = current && projOf(current.path); if (p) panel.project(p.path); }, newProject: () => newProject(),
   });
   function drawSessions() { seeTurn(); const n = lastSessions.filter(waits).length; document.title = n ? `(${n}) APAD` : "APAD"; panel.draw(); renderHome(); }
@@ -1451,7 +1490,7 @@
     // its history may be made while its dialog is open, first the branch and later a commit: asked again until there is a line
     const p = $("launch").open && launchProject, now = p && $("launch-copy").hidden && pr.projects.find((x) => x.path === p.path);
     if (now && now.git) { p.git = p.git || now.git; if (info.projectBackup) loadCopy(p); }
-    const none = !lastProjects.projects.length; lastProjects = pr; if (workWas) workAgain(pr.projects); if (none && pr.projects.length) setInfo(info); talksLook(); if (!changed("projects", pr)) return; panel.draw(); renderHome();
+    const none = !lastProjects.projects.length; lastProjects = pr; if (workWas) workAgain(pr.projects); if (none && pr.projects.length) setInfo(info); talksLook(); if (!changed("projects", pr)) return; panel.draw(); renderHome(); if ($("launch").open && launchProject) { renderLaunchGuard(launchProject); renderLaunchAway(launchProject); }
   }
   // QB-01, QC-02: what stands in a visible page stays current. `fresh` (the server looks into the folders now): when the
   // user comes back to the page, after a turn's end and after the user's own step; the timer only asks what the server knows
@@ -1918,6 +1957,7 @@
     renderCopy(copyOf(p)); loadCopy(p).finally(looked("copy")); // D132; asked for every project: the row may be older than its history
     renderGate(p.git && p.git.fails ? { path: p.path, test: "fails", fix: "apad:test", early: true } : null); loadGate(p).finally(looked("gate")); // D134; its row knows already that the self-test fails
     renderMockups(null); loadMockups(p); // D135
+    fixFresh(GUARD, p.path); fixUi(GUARD, p.path).came = false; awayNo = { path: "", at: "", text: "" }; renderLaunchGuard(p); renderLaunchAway(p); // D146
     { const g = gitStates.get(pkey(p.path)); renderLaunchGit(g || null); // D96: what is known now, then a fresh answer (asked once a minute at most)
       if (p.git && info && info.gitCheck !== false) { launchLooks.add("git"); launchFixes();
         api("/api/git?path=" + encodeURIComponent(p.path)).then((r) => { const now = gitStates.get(pkey(p.path)); if (r.git) { if (!now || !(now.at > r.git.at)) setGit(r.git); } else if (r.moved && launchProject === p) { gitStates.delete(pkey(p.path)); $("launch-gitstate").hidden = true; } else if (!r.checking) renderLaunchGit(null); if (!r.checking && !r.moved) looked("git")(); }).catch(() => { if (!g) renderLaunchGit(null); looked("git")(); });

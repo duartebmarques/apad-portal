@@ -1153,6 +1153,7 @@ try { parent.postMessage({ probe: r }, "*"); } catch {}
 
   await (await import("./ui-check-jobs")).jobsPageChecks({ b, tmp, check, shot }); // work that outlasts a request
   await (await import("./ui-check-sent")).sentPageChecks({ b, tmp, check, shot }); // D96 (g)
+  await (await import("./ui-check-away")).awayPageChecks({ b, tmp, check, shot }); // D146
 
   // D60: an update as its user sees it (an installed copy with a server of its own, real swaps)
   { const U = await import("./ui-check-update"); await U.updatePageChecks({ b, tmp, check, shot }); await U.offerPageChecks({ b, tmp, check, shot }); }

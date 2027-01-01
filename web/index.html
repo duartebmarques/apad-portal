@@ -33,6 +33,7 @@
     <div id="panel-list"></div>
     <div id="proj" hidden>
       <div class="p-id"><div class="p-hd"><span class="p-tile" aria-hidden="true"></span><h1 id="proj-name"></h1></div><p id="proj-where" hidden></p><p id="proj-lead" hidden></p><p id="proj-last" hidden></p></div>
+      <div id="proj-away" class="p-card" hidden><p></p><p class="err" role="alert" hidden></p><button type="button" class="n-fix">I'm here</button></div>
       <div id="proj-now"></div>
       <button id="proj-others" type="button" hidden><span></span><svg class="p-go" viewBox="0 0 20 16" aria-hidden="true"><path d="m13.5 3 5 5-5 5"/></svg></button>
       <div id="proj-go"><button id="proj-new" class="p-big go" type="button">New session</button><button id="proj-continue" class="p-big" type="button">Continue</button></div>
@@ -55,6 +56,7 @@
 </nav>
 <button id="panel-shut" type="button" tabindex="-1" aria-label="Close the side panel"></button>
 <div id="p-menu-under" hidden></div><div id="p-menu" tabindex="-1" hidden></div>
+<div id="away-here" hidden><p role="status"></p><p class="err" role="alert" hidden></p><button type="button" class="banner-act quiet">I'm here</button></div>
 <main id="main">
   <div id="term" inert></div>
   <div id="placeholder"><div id="rest" hidden><h2 id="rest-title"></h2><p id="rest-say"></p><div><button id="rest-go" type="button" hidden></button> <button id="rest-have" type="button" hidden>Use a folder or a GitHub link I already have</button></div></div></div>
@@ -96,7 +98,7 @@
   <p id="launch-gitstate" class="dim" hidden></p>
   <p id="launch-mockups" class="dim" role="status" hidden></p></section>
   <section class="launch-sec"><h3>Private copy on GitHub</h3><p id="launch-copy" class="dim" role="status" hidden></p></section>
-  <section class="launch-sec"><h3>Safety checks</h3><p id="launch-gate" class="dim" role="status" hidden></p></section>
+  <section class="launch-sec"><h3>Safety checks</h3><p id="launch-gate" class="dim" role="status" hidden></p><p id="launch-guard" class="dim" role="status" hidden></p></section>
   <section class="launch-sec"><h3>Set-up</h3><div id="launch-rules" hidden></div>
   <div id="launch-brain" hidden><p class="lb-text" id="launch-brain-text">This project is not set up yet: it has no place where sessions keep its status and lessons.</p>
     <p class="lb-opt"><label class="inline" id="launch-git-wrap"><input id="launch-git" type="checkbox"> also keep a history of its changes (git), so any change can be undone</label></p>
@@ -104,7 +106,7 @@
     <div class="row"><button id="launch-addbrain" type="button">Set it up</button></div>
     <p id="launch-brain-msg" class="dim"></p></div>
   <div id="launch-integrate-wrap"><p class="dim">A helper session can set this project up with the playbook (APAD's working rules for a project), step by step, with your approval.</p><button id="launch-integrate" type="button">Set it up with the playbook…</button></div></section>
-  <section class="launch-sec"><h3>Sessions</h3><div id="launch-others" hidden></div>
+  <section class="launch-sec"><h3>Sessions</h3><p id="launch-away" class="dim" role="status"></p><div id="launch-others" hidden></div>
   <details class="adv" id="launch-adv"><summary>Start a session with options</summary>
   <label>Name for the session <input id="launch-label" type="text" maxlength="80" placeholder="optional"></label>
   <label>Options for Claude Code <input id="launch-args" type="text" placeholder="for example --model sonnet" autocomplete="off" spellcheck="false"></label>

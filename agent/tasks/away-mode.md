@@ -23,7 +23,6 @@ Log:
 - observed with Claude Code 2.1.358 (a session with a recording hook): `UserPromptSubmit` also runs for another agent's message, a helper's report and a timer's prompt; the first two come in their own tags, the last as bare text; no field names the sender. Documented at code.claude.com/docs/en/hooks.md#userpromptsubmit (read 2027-01-01): messages of other sessions too, and marked pastes in `<pasted_content>` lines
 - unknown: short or unmarked pastes look like typed words
 - not run: the whole selftest, anything on Windows (there Python's lower case of a path is checked by phase `away`); the comparison with the real guard needs the playbook, which the hosted checks do not fetch: run `bun tools/away-test.ts` in a full checkout on Windows
-- next: the page (frontend), from D146 (f) and (i)
 - 2027-01-01 backend: Disagree with showing the mode on the page before Claude Code's own questions are refused. Answer: changed, the page lands together with steps 3 and 4, so its words are true.
 - 2027-01-01 backend: Disagree with a phase `away` that the hosted checks run without the playbook. Answer: changed, the hosted jobs get the playbook for it after the branch feat/hosted-proof has landed, which changes the same workflow file.
 - open: the hosted jobs of the phase `away` need the playbook's submodule (after feat/hosted-proof); until then the comparison with the real guard is skipped there
@@ -35,3 +34,4 @@ Log:
 - open: a hook whose copy of the rules is not there any more (a folder moved between two systems) counts as on for the playbook's `--install`, so no press mends it; better: `--install` replaces an entry of its own form whose file is gone (playbook, with step 5)
 - documented: code.claude.com/docs/en/hooks.md#permissionrequest-decision-control (read 2027-01-01): `behavior`, `message`, `interrupt`; a hook that times out gives no decision; none runs for a sandboxed command's network question
 - not run: the whole selftest, anything on Windows
+- built, the page of steps 1 and 4: D146 (k), `web/panel.js`, `web/app.js`; check `tools/ui-check-away.ts`, states `home-away*` and `project-dialog-no-checks`, `-away` of the tour
