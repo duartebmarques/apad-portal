@@ -64,6 +64,22 @@ Design: `server/suggest.ts`, `server/outgoing.ts`, `server/playbook.ts`, `server
 Done-when: each point has a check in `tools/suggest-test.ts` (or the test of its module) that is red without it; a table there holds each kind of find in each kind of file (UTF-8, Latin-1, UTF-16 with and without a mark, with a NUL, a picture's bytes), and each key cell refuses.
 Start from: server/suggest.ts (text or not, `filesOf`); server/outgoing.ts (`search`, the address pattern); tools/suggest-test.ts
 
+## Step 4: the page says what was searched, and each button says what it does
+Design: `web/app.js`, `web/style.css`, `tools/ui-check-suggest.ts`, the tour's sample data; after step 3, on its answers.
+- "Nothing found" stands only beside what was searched. Files that could not be read as text are named in every state; from three on as a number that leads to them, marked in the list. Their readable strings are shown in the file's view. A text too long to be searched shows no "nothing found".
+- The question before sending stands out above the footer. The button that leaves keeps the place of Close; "Send as it is" is neither the largest nor where a habitual press lands. It confirms only the finds the question showed: a find that came after asks again.
+- Each button names its result: "Fix in a session", "Show the place", "Save them in a session" with the unsaved files listed. Where a setting leads the sending elsewhere, the same way to a session is offered, and the fields are off.
+- Half done: the link names the earlier suggestion by its date. What deleting the copy on GitHub does to an open suggestion is said before it is advised.
+- Unknown: looking on GitHub is the main button, Try again the quiet one. A second page, or one reloaded during a sending, says that it is being sent and waits; it gives no advice to delete.
+- A marked place is in view, also far to the right in a long line. The count stands outside the buttons ("Place 7 of 13"), with previous and next.
+- Invisible signs in title, text and file names are shown as in contents, called "invisible character" in words; U+2800, U+3164, U+115F, U+180E and U+FE0F count as such.
+- Said once: what was searched, the value of a find with one place, a file's facts, the account rows without a sign-in. Without a sign-in the top says that one is needed and that what was written stays, and it does stay.
+- The message for a session that must be pasted is one sentence with Copy; the long part is folded.
+- Too many files is its own sentence with the number and the limit.
+- The tour's sample text holds the finds it names; no line on the phone begins with a comma. Of the low ones: S18 to S25.
+Done-when: `tools/ui-check-suggest.ts` has a check for each point that is red without it; a picture of each changed state at 1280x800 and 390x844, among them all kinds of finds at once, the last place, the tour without a sign-in and an unreadable file's strings.
+Start from: web/app.js (`sugSend`, `sugCheck`, `sugFinds`, `outText`, `outPath`); tools/ui-check-suggest.ts
+
 Log:
 - 2026-12-31 design settled, mockup made; the server side goes first.
 - Server side built: `server/outgoing.ts`, `server/suggest.ts`, `dropTaken` in `server/playbook.ts`, `POST /api/playbook/suggest/check`; D145, D108 amended.
@@ -96,3 +112,12 @@ Log:
 - 2027-01-01 review: 2 high, 4 medium, 6 low; the screens: 3 high, 14 medium.
   Answer: changed, a file that cannot be shown is searched by its bytes, and a key in it refuses the sending (step 3).
   Answer: changed, the project gets a review checklist of its own (agent/review/REVIEW_PROMPT.md).
+- 2027-01-01 Step 3 built: `readable` and the search in `server/outgoing.ts`, `filesOf` and `wordFinds` in `server/suggest.ts`, `dropTaken`, `openSync`; D145 (b), (c), (e), (f), (g).
+  Corrections to the Design: a file without text whose bytes are the public version's is not searched (`public`), as a line that stays is not; finds in bytes other than keys need a run long enough to be no chance; the limit for all files is 50 MB; `unsearched` now names only what was not searched at all.
+  Changed answers, for the page: each file has `searched`, a changed one may have `before`; a place may have `bytes: true` (line 0, not the name); `check` may name places in files.
+  Tested on Linux: `tools/suggest-test.ts` 75 of 75; on the old server code 18 of them red, each new check among them. No library or outside API is new.
+  Unknown: Windows; the page on these answers.
+- 2027-01-01 hands-on test: 2 high (both the review's first one), 6 medium. Added to step 3: readable strings of a file that is no text, such a file is part of the one question unless it is a picture, `too-many` as a stop of its own, an AWS secret beside its name.
+  Answer: changed, a file that APAD cannot show as text no longer leaves on a side line alone (steps 3 and 4).
+  Answer: changed, deleting the copy is advised only with what it does to an open suggestion (step 4).
+  Answer: open, pictures of the page Rules after a suggestion was taken, answered or declined come with step 4's evidence.
