@@ -45,6 +45,7 @@ import { lookUp, mainOf, noteHomes } from "./place";
 import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
+import { awayMany, endAway, setAway, type Away } from "./away";
 import { BOARD_FIX, OWN_TASK, SAY_MAX, sayText, STAMP_FIX, type LookFacts } from "./say";
 import { Fixes, kinds } from "./fixes";
 import { Instructions } from "./instructions";
@@ -242,7 +243,8 @@ function hostOk(req: Request): boolean {
 
 // ---- projects / sessions / usage ----
 const looks = new ProjectLooks(() => claudeDir(cfg)); // D140: what Claude Code keeps of each project
-const projects = new Projects(cfg, { colours: new Colours(join(STATE, COLOURS_FILE)), looks, used: () => sessions.used() });
+const projects = new Projects(cfg, { colours: new Colours(join(STATE, COLOURS_FILE)), looks, used: () => sessions.used(), away: (p) => awayNow.get(p) ?? null });
+let awayNow = new Map<string, Away>(); // D146: the folders of projects and sessions whose person is away, as last looked at
 // sessions get credentials from the config only (childEnv strips inherited ones), so the config decides billing
 const billing = () => (cfg.apiKey ? "api" : "subscription");
 const usage = new UsageStore(STATE, billing);
@@ -420,6 +422,11 @@ sessions.onChange = () => {
   // R12: a fix (install, sign-in…) just ended → re-check Claude Code so the checklist updates by itself
   for (const s of sessions.sessions.values()) if (s.meta.mode === "task" && !s.running && !tasksEnded.has(s.id)) { tasksEnded.add(s.id); void reprobe(); }
 };
+// D146: is somebody there? A session's guard, a message's words and this page all write the same file, so it is looked at again and again
+sessions.awayIn = (p) => awayNow.get(p) ?? null;
+const lookAway = () => { const was = JSON.stringify([...awayNow]); awayNow = awayMany(new Set([...projects.names().map((p) => p.path), ...[...sessions.sessions.values()].map((s) => s.meta.path)])); return JSON.stringify([...awayNow]) !== was; };
+const tellAway = () => { broadcast({ type: "projects" }); broadcast({ type: "sessions", sessions: sessions.list() }); };
+lookAway(); every("away-look", 1000, (awayFlow) => { if (!lookAway()) return "same"; awayFlow.step("tell"); tellAway(); return "done"; });
 setTimeout(() => void reprobe(), 50);
 projects.onChange = looks.onChange = () => broadcast({ type: "projects" });
 // D140: when each project was used last, its conversations counted, and the sessions' names: at the start and every 5 minutes; after a turn's end below
@@ -1536,6 +1543,14 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = await body(req), proj = typeof b?.path === "string" && b.path ? projects.resolve(resolve(b.path)) : null;
     if (!proj) return json({ error: "That is not one of the listed projects." }, 404);
     return (await openUrl(proj.path)) ? json({ ok: true, path: proj.path }) : json({ error: `The folder could not be opened here. It is at ${proj.path}` }, 500);
+  }
+  if (p === "/api/projects/away" && req.method === "POST") { // D146: nobody answers this project's questions, or somebody does again
+    const b = await body(req); if (typeof b?.path !== "string" || typeof b.on !== "boolean") return json({ error: "Say which project, and whether you are away." }, 400);
+    // a session's own folder too: its message may have switched it on where no project is listed
+    const path = projects.resolve(b.path)?.path ?? [...sessions.sessions.values()].find((s) => samePath(s.meta.path, b.path))?.meta.path;
+    if (!path) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
+    try { if (b.on) setAway(path, null); else endAway(path); } catch (e) { return json({ error: `That could not be saved (${(e as any)?.code ?? "no reason given"}). Try again.` }, 500); }
+    if (lookAway()) tellAway(); return json({ ok: true, path, away: awayNow.get(path) ?? null });
   }
   if (p === "/api/personal" && req.method === "GET") return json(personalStatement()); // D60: counts and yes/no, never values
   /** QJ-13c: a folder the user typed must be a full path (or start at the home folder); a relative one is asked again */

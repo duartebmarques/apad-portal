@@ -171,6 +171,7 @@ Web portal for direct control of Claude Code sessions on a host machine. The dev
 - D143 Fix it wherever APAD names a problem. [spec/D143.md](spec/D143.md)
 - D144 The update of APAD comes before the playbook sync sessions it opens by itself. [spec/D144.md](spec/D144.md)
 - D145 Whoever suggests playbook changes sees everything that is sent. [spec/D145.md](spec/D145.md)
+- D146 Nobody is here: questions are refused instead of waiting. [spec/D146.md](spec/D146.md)
 
 ## Process
 - Each milestone: Opus dev agent builds + extends `./apad selftest` → independent black-box QA agent (Sonnet; drives the real portal in a headless browser + raw HTTP/WS, never reads `server/`/`web/` source; its report is a working note in the private notes, `agent/private/review/`) → fixes → SPEC/brain updated → commit + push. Development runs autonomously, with independent QA along the way.

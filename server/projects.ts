@@ -10,6 +10,7 @@ import { resolvePath } from "./config";
 import { claudeDir } from "./usage";
 import { inFolder, repoGuard } from "./gitsafe";
 import { gitEnv } from "./integrate";
+import type { Away } from "./away";
 import { commonDir, findGitDir } from "./place";
 import { copyOf } from "./safecopy";
 import { run } from "./os";
@@ -25,9 +26,10 @@ export interface Project {
   /** D140: its colour, a number into HUES (projectlook.ts) */ colour: number;
   /** when it was used last (ms): the newest of APAD's own sessions there and of its conversations at Claude Code; null = never, or not known yet */ last: number | null;
   /** how many conversations Claude Code keeps of it, those of open sessions too; null = not counted yet */ conversations: number | null;
+  /** D146: nobody answers its sessions' questions, until then (ms; null = until somebody ends it); null = somebody does */ away: Away | null;
 }
 /** What the list says beside git, all of it known already: `used` = when APAD's own sessions used each folder last, by its key(). */
-export interface About { colours: Pick<Colours, "of">; looks: Pick<ProjectLooks, "of">; used: () => Map<string, number> }
+export interface About { colours: Pick<Colours, "of">; looks: Pick<ProjectLooks, "of">; used: () => Map<string, number>; away?: (path: string) => Away | null }
 
 const DIRTY_TTL = 25_000, FRESH_TTL = 5_000, GIT_TIMEOUT = 5_000, GIT_PARALLEL = 2;
 /** Never looks into a repository inside the project (a submodule): git would start there by its settings (gitsafe). */
@@ -120,7 +122,7 @@ export class Projects {
         out.push({ name, path: p, root, git: this.git(p),
           brain: existsSync(join(p, "agent", "STATUS.md")),
           claudeMd: existsSync(join(p, "CLAUDE.md")) || existsSync(join(p, ".claude", "CLAUDE.md")),
-          colour: colours?.[i] ?? 0, last: last || null, conversations: seen?.ids.size ?? null });
+          colour: colours?.[i] ?? 0, last: last || null, conversations: seen?.ids.size ?? null, away: this.about?.away?.(p) ?? null });
       }
     }
     return { roots, projects: out };
