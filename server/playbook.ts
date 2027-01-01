@@ -714,7 +714,9 @@ export async function bump(pb = playbookDir(), unchecked = "") {
     const copied = fixtureStale ? copyFixture(files, fixture) : [];
     if (fixtureStale && (await git(sup, "add", "-A", "--", FIXTURE)).code === 0) paths.push(FIXTURE);
     if (roles) for (const l of ag.writeAgents(sup, pb, false, files).lines.filter((x) => x.act !== "yours" && x.act !== "skip")) if ((await git(sup, "add", "-A", "--", l.file)).code === 0) paths.push(l.file);
-    const c = await sh(["git", "-C", sup, "commit", "-q", "-m", `chore: bump playbook to ${head.slice(0, 7)} (${subj})`, "--", ...paths], { timeout: limit(15000), env: literalPaths(["commit"]) });
+    // D126: APAD's own commit gate wants a run on this version first, which comes with the landing of the topic branch
+    const on = (await git(sup, "symbolic-ref", "-q", "--short", "HEAD")).out.trim(), kind = existsSync(join(sup, "server", "selftest.ts")) && on && !/^(main|master)$/.test(on) ? "wip" : "chore";
+    const c = await sh(["git", "-C", sup, "commit", "-q", "-m", `${kind}: bump playbook to ${head.slice(0, 7)} (${subj})`, "--", ...paths], { timeout: limit(15000), env: literalPaths(["commit"]) });
     const why = c.err.split("\n").find((l) => /Refused/.test(l))?.trim() || c.err.trim().split("\n")[0] || c.out.trim();
     if (c.code !== 0 && fixtureStale) return { ok: false, msg: `the pointer and the test fixture (${copied.length} files copied now) are staged, not committed yet: ${why}. Then bump again${leftOut}${warn}` };
     if (c.code !== 0) { await git(sup, "reset", "-q", "--", ...paths); return { ok: false, msg: `commit failed (pointer unstaged again): ${why}` }; }

@@ -2,10 +2,13 @@
 // the hosted checks (pr.yml) of the files of HEAD, asked for before they reach main. The playbook's bin/land runs it as the
 // self-test of every landing. What it saw, green or red, becomes the result the commit gate asks for (recordHosted,
 // tools/commit-gate.ts), never the green record a release asks for.
-// Documents alone (HEAD's code is that of origin/main) need no run: the gate itself judges them.
+// Documents alone (HEAD's code is that of origin/main, and so are the playbook's pointer and the role files, which the suites
+// run) need no run: the gate itself judges them.
 // A green run of the same files counts at once: one of a push, of the night or started by hand by the tree of its commit, one
 // of a pull request by the tree of the merge it checked out. Of several the newest decides (by the start of its last attempt,
-// so a rerun counts); a cancelled run and one whose jobs were skipped decide nothing, a run from a fork never counts. A pull
+// so a rerun counts); one with a failed job is red, also while it goes on or when it was cancelled then. A rerun that still
+// goes on is waited for, and after one that was cancelled no older green run counts. Any other cancelled run and one whose
+// jobs were skipped decide nothing, a run from a fork never counts. A pull
 // request's run of this very commit that still goes on is waited for, and counts when its merge has these files. Else HEAD is pushed to `land/<short id>`, on which pr.yml starts; the
 // tool waits for that run, ends at the first red job with that job's failed checks (the other jobs go on), and deletes the
 // branch. An interrupted landing leaves it: bin/run-checks ends its checks hard, so nothing here can run then. The next
@@ -21,7 +24,7 @@
 import "./help";
 import { resolve } from "node:path";
 import { failedJobs, failedLog, ghCli, hostedRuns, jobsOf, parseFailedLog, logLine, unproved, WHOLE_EVENTS, type Gh, type HostedRun, type Job } from "./ci-ledger";
-import { codeKey, recordHosted } from "./commit-gate";
+import { codeKey, recordHosted, samePlaybook } from "./commit-gate";
 
 const WORKFLOW = "pr.yml", REMOTE = "origin", OWN = /^land\/[0-9a-f]{12}$/;
 const START_LOOKS = 12, START_S = 5, LOOK_S = 15, LOST = 20, OLD_MS = 24 * 3600_000; // looks for a new run, the seconds between two, the failed ones in a row that end the wait; the age of a branch that gets no run any more
@@ -35,23 +38,26 @@ export const githubRepo = (url: string) => url.match(/^(?:https?:\/\/(?:[^@/]*@)
 
 /** the tree a pull request's run tested: that of the merge commit its checkout fetched, which the run's record does not
  *  name. "" when that cannot be read: such a run counts for nothing */
-async function mergedTree(gh: Gh, run: number): Promise<string> {
+async function mergedTree(gh: Gh, all: Job[]): Promise<string> {
   try {
-    const jobs = jobsOf(await gh("run", "view", String(run), "--json", "jobs")).filter((j) => j.steps.some((s) => s.name.includes("actions/checkout@"))), job = jobs.find((j) => j.conclusion === "success") ?? failedJobs(jobs)[0]; if (!job) return "";
+    const jobs = all.filter((j) => j.steps.some((s) => s.name.includes("actions/checkout@"))), job = jobs.find((j) => j.conclusion === "success") ?? failedJobs(jobs)[0]; if (!job) return "";
     const merge = (await failedLog(gh, [job])).match(/\+([0-9a-f]{40}):refs\/remotes\/pull\/\d+\/merge\b/)?.[1];
     return merge ? JSON.parse(await gh("api", `repos/{owner}/{repo}/git/commits/${merge}`)).tree.sha : "";
   } catch { return ""; }
 }
-/** the newest run that decided about these files, green or red. A red one whose files cannot be told may be theirs: no older
- *  green one counts then */
-async function decided(gh: Gh, tree: string, topic: string): Promise<HostedRun | undefined> {
+/** the newest run that decided about these files: green, red, or a rerun whose end is `open`. A red or open one whose files
+ *  cannot be told may be theirs, and a rerun that was cancelled took the place of an answer: no older green one counts then */
+async function decided(gh: Gh, tree: string, topic: string): Promise<{ run: HostedRun; is: "green" | "red" | "open" } | undefined> {
   let asked = 0;
-  for (const r of (await hostedRuns(gh, WORKFLOW, "status=completed&per_page=100")).sort((a, b) => b.started - a.started)) {
-    const green = r.conclusion === "success"; if (!r.own || r.status !== "completed" || !(green || RED.test(r.conclusion))) continue;
-    const pull = r.event === "pull_request" && (r.tree === tree || r.branch === topic); if (!pull && ![...WHOLE_EVENTS, "push"].includes(r.event)) continue;
-    const its = !pull ? r.tree : asked++ < 3 ? await mergedTree(gh, r.id) : "";
-    if (its === tree && (!green || !unproved(jobsOf(await gh("run", "view", String(r.id), "--json", "jobs"))))) return r;
-    if (!its && !green) return;
+  for (const r of (await hostedRuns(gh, WORKFLOW, "per_page=100")).sort((a, b) => b.started - a.started)) {
+    const pull = r.event === "pull_request"; if (!r.own || !(pull ? r.tree === tree || r.branch === topic : r.tree === tree && [...WHOLE_EVENTS, "push"].includes(r.event))) continue;
+    if (pull && asked++ >= 6) return; // what it says is not known then
+    const ended = r.status === "completed", jobs = jobsOf(await gh("run", "view", String(r.id), "--json", "jobs"));
+    const is = ended && r.conclusion === "success" ? "green" : RED.test(r.conclusion) || failedJobs(jobs).length ? "red" : r.attempt > 1 ? "open" : ""; if (!is) continue;
+    const its = pull ? await mergedTree(gh, jobs) : tree;
+    if (!its && is !== "green") return;
+    if (its !== tree || (is === "green" && unproved(jobs))) continue;
+    return is === "open" && ended ? undefined : { run: r, is };
   }
 }
 /** when GitHub got the last push of this commit to that branch; 0 when its record does not say (it can lag behind) */
@@ -83,17 +89,18 @@ async function judge({ dir, gh: cli, git, sleep, say, stop }: Deps, onBranch: (b
   const dirty = must("status", "--porcelain"); if (dirty) throw new Error(`uncommitted: ${dirty.split("\n")[0].trim()}; only a commit can be checked`);
   const sha = must("rev-parse", "HEAD"), tree = must("rev-parse", "HEAD^{tree}"), branch = `land/${sha.slice(0, 12)}`;
   const main = git("rev-parse", "-q", "--verify", `refs/remotes/${REMOTE}/main^{tree}`);
-  if (!main.code && codeKey(dir, main.out) === codeKey(dir, tree)) return [0, `OK — only documents differ from ${REMOTE}/main: there is no code for GitHub to check`];
+  if (!main.code && codeKey(dir, main.out) === codeKey(dir, tree) && samePlaybook(dir, main.out, tree)) return [0, `OK — only documents differ from ${REMOTE}/main: there is no code for GitHub to check`];
   const repo = githubRepo(must("remote", "get-url", REMOTE)); if (!repo || githubRepo(must("remote", "get-url", "--push", REMOTE)) !== repo) throw new Error(`${REMOTE} is not one repository on GitHub: its checks cannot be asked for`);
   const gh: Gh = (...a) => cli(...(a[0] === "api" ? [...a.map((x) => x.replace("{owner}/{repo}", repo)), "--hostname", "github.com"] : [...a, "-R", `github.com/${repo}`]));
+  const topic = git("symbolic-ref", "-q", "--short", "HEAD").out;
   /** Green, unless this code failed after that run began. null: in a later run on GitHub, so only a new one there can tell. */
   const passed = (r: HostedRun, what: string): [number, string] | null => {
     const no = recordHosted(dir, tree, "pass", r);
-    return !no ? [0, `OK — ${what}: ${r.url}`] : no.hosted ? null : [1, `FAIL — the whole selftest failed here on this code after GitHub's green run began (${no.failed.slice(0, 3).join("; ").slice(0, 300)}${no.log ? `; output: ${no.log}` : ""}): mend it, or let the selftest pass here. The run: ${r.url}`];
+    return !no ? [0, `OK — ${what}: ${r.url}`] : no.hosted ? null : [1, `FAIL — the whole selftest failed here on this code after GitHub's green run began (${no.failed.slice(0, 3).join("; ").slice(0, 300)}${no.log ? `; output: ${no.log}` : ""}): mend it, let the selftest pass here, or, if only the test slipped, push this branch and start GitHub's checks on it by hand (\`gh workflow run ${WORKFLOW} --ref ${topic || "<branch>"}\`): green, that later run counts. The run: ${r.url}`];
   };
-  const before = await decided(gh, tree, git("symbolic-ref", "-q", "--short", "HEAD").out);
-  if (before?.conclusion === "success") { const end = passed(before, `already green on these files (${before.event}, ${before.branch})`); if (end) return end; }
-  else if (before) recordHosted(dir, tree, "fail", before);
+  const before = await decided(gh, tree, topic), b = before?.run;
+  if (b && before.is === "green") { const end = passed(b, `already green on these files (${b.event}, ${b.branch})`); if (end) return end; }
+  else if (b && before.is === "red") recordHosted(dir, tree, "fail", b);
   /** Waits for the run's end, or its first red job; null when it decides nothing about these files. */
   const follow = async (r: HostedRun): Promise<[number, string] | null> => {
     const pull = r.event === "pull_request"; let its = pull ? "" : tree;
@@ -101,7 +108,7 @@ async function judge({ dir, gh: cli, git, sleep, say, stop }: Deps, onBranch: (b
     for (;;) {
       const now = await patient(async () => { const t = await gh("run", "view", String(r.id), "--json", "jobs,status,conclusion"), v = JSON.parse(t); return { ended: v.status === "completed", conclusion: String(v.conclusion || ""), jobs: jobsOf(t) }; });
       const red = failedJobs(now?.jobs ?? []), over = !!now && (now.ended || red.length > 0);
-      if (!its && now?.jobs.some((j) => j.conclusion)) its = await mergedTree(gh, r.id);
+      if (!its && now?.jobs.some((j) => j.conclusion)) its = await mergedTree(gh, now.jobs);
       if (pull && (its ? its !== tree : over)) return null;
       if (now?.ended && now.conclusion === "success") {
         const not = unproved(now.jobs); if (not) throw new Error(`the run is green, but this did not run in it: ${not}: ${r.url}`);
@@ -116,6 +123,7 @@ async function judge({ dir, gh: cli, git, sleep, say, stop }: Deps, onBranch: (b
       await wait(LOOK_S);
     }
   };
+  if (b && before.is === "open") { const end = await follow(b); if (end) return end; }
   const pull = (await hostedRuns(gh, WORKFLOW, `head_sha=${sha}&per_page=100`)).find((r) => r.own && r.event === "pull_request" && r.status !== "completed");
   if (pull) { const end = await follow(pull); if (end) return end; say("hosted-first: the pull request's run says nothing about these files"); }
   const skip = skipMark(must("log", "-1", "--format=%B")); if (skip) throw new Error(`the commit's message holds "${skip}", so GitHub starts no checks for it: take it out`);

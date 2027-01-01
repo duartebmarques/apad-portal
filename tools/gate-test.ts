@@ -30,15 +30,18 @@ try {
   const clone3 = join(base, "clone3"); await run(["git", "clone", "-q", src, clone3], base); await run([process.execPath, join(clone3, "server", "cli.ts"), "agents", "--help"], clone3); const h3 = await hooksOf(clone3);
   check("a fresh clone has no hooks; the development folder's command hook sets them before a `git commit` there (the session's folder, or one the command names), and so does any apad command run in it; `git status` does not",
     before === "" && h0 === "" && g0.code === 0 && g1.code === 0 && h1 === "tools/githooks" && h2 === "tools/githooks" && h3 === "tools/githooks", JSON.stringify({ before, h0, h1, h2, h3 }));
-  const phases = await run(["git", "selftest", "--list"], join(clone3, "server")), direct = await run([process.execPath, join(clone3, "server", "cli.ts"), "selftest", "--list"], clone3);
-  check("there `git selftest` asks for GitHub's checks (tools/hosted-first.ts), from any folder of the clone: the playbook's bin/land runs it as the self-test of a landing", phases.code === 2 && /^hosted-first: ERROR — unknown argument "--list" \(it takes none\)$/m.test(phases.out) && direct.code === 0 && direct.out.includes("gate"), JSON.stringify([phases, direct]).slice(0, 900));
+  const phases = await run(["git", "selftest"], join(clone3, "server"), { APAD_NO_FETCH: "1" }), direct = await run([process.execPath, join(clone3, "server", "cli.ts"), "selftest", "--list"], clone3);
+  check("there `git selftest` asks for GitHub's checks (tools/hosted-first.ts), from any folder of the clone: the playbook's bin/land runs it as the self-test of a landing", phases.code === 2 && /^hosted-first: ERROR — refused in a test run/m.test(phases.out) && direct.code === 0 && direct.out.includes("gate"), JSON.stringify([phases, direct]).slice(0, 900));
   const C = (...a: string[]) => run(["git", "config", "--local", ...a], clone3); await C("--unset", "alias.selftest"); await C("branch.selftest = x.merge", "refs/heads/selftest");
   await run([process.execPath, join(clone3, "server", "cli.ts"), "agents", "--help"], clone3); const again = await C("--get", "alias.selftest"), other1 = await run(["git", "apad", "selftest", "--list"], clone3);
-  check("an apad command also sets it in a checkout that has the hooks already; `git apad <command>` runs any other", again.out.includes("hosted-first") && other1.code === 0 && other1.out.trim() === direct.out.trim(), JSON.stringify([again, other1]).slice(0, 900));
-  { // what APAD set there before is replaced, and only exactly that
-    const now = again.out.replace(/\n$/, ""), before = now.replace("server/cli.ts hosted-first ", "server/cli.ts selftest "), own = before.replace("selftest ", "selftest -v "), got: string[] = [];
-    for (const was of [before, own]) { await C("alias.selftest", was); await run([process.execPath, join(clone3, "server", "cli.ts"), "agents", "--help"], clone3); got.push((await C("--get", "alias.selftest")).out.replace(/\n$/, "")); }
-    check("the `git selftest` an older APAD set is replaced by any apad command; one that reads otherwise stays", before !== now && got[0] === now && got[1] === own, JSON.stringify({ now, before, got }));
+  check("an apad command also sets it in a checkout that has the hooks already; `git apad <command>` runs any other", again.out.includes("server/cli.ts selftest ") && other1.code === 0 && other1.out.trim() === direct.out.trim(), JSON.stringify([again, other1]).slice(0, 900));
+  { // one setting for worktrees on different versions: each checkout's own find-bun.sh says what `git selftest` is there
+    const older = join(base, "older"), set = "!f() { here=\"$PWD/tools/githooks\"; . \"$here/find-bun.sh\" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX \"$BUN\" server/cli.ts selftest \"$@\"; }; f", now = again.out.replace(/\n$/, "");
+    await run(["git", "worktree", "add", "-q", older], clone3); const fb = join(older, "tools", "githooks", "find-bun.sh"), is = readFileSync(fb, "utf8"); writeFileSync(fb, is.split("\n").filter((l) => !l.includes("APAD_GIT_SELFTEST")).join("\n"));
+    const there = await run(["git", "selftest"], older, { APAD_NO_FETCH: "1" }), here = await run(["git", "selftest"], clone3, { APAD_NO_FETCH: "1" }), bare = await run(["git", "apad", "selftest"], clone3, { APAD_NO_FETCH: "1" });
+    check("`git selftest` reads as an older APAD set it, so nothing has to be set anew: a checkout of this version asks GitHub, a worktree on an older one runs its own selftest; `git apad selftest` is the selftest",
+      now === set && here.code === 2 && /^hosted-first: ERROR — refused in a test run/m.test(here.out) && [there, bare].every((r) => r.code === 0 && /^apad selftest: PASS/m.test(r.out) && !/hosted-first/.test(r.out)), JSON.stringify([now, here, there, bare]).slice(0, 2000));
+    await run(["git", "worktree", "remove", "--force", older], clone3);
   }
   const spaced = ["a 1", "a 2", "a 3"].map((n) => join(base, n)), slash = (p: string) => p.split("\\").join("/"); for (const c of spaced) await run(["git", "clone", "-q", src, c], base);
   await guard(`cd '${slash(spaced[0])}' && git commit -m x`, base); await guard(`git -C "${slash(spaced[1])}" commit -m x`, base); await guard(`cd ${slash(spaced[2]).replace(/ /g, "\\ ")} && git commit -m x`, base);
@@ -99,9 +102,10 @@ try {
   check("a partial commit is judged on its own tree: half of a tested change is refused, all of it passes", !c6.done && /no whole selftest/.test(c6.out) && c7.done, c6.out + c7.out);
 
   // ---- the playbook's pointer, worktrees, main, push ----
-  await G("update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},agentic-pipeline-playbook`); const n8 = await commits(); const c8 = await G("commit", "-q", "-m", "chore: bump playbook");
-  check("the playbook's pointer alone passes without a run of its own (the selftest cannot see it)", (await commits()) === n8 + 1, c8.out);
-  await G("rm", "-q", "--cached", "agentic-pipeline-playbook"); await G("commit", "-q", "-m", "chore: no playbook"); // the runs below have none to stand at
+  await G("update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},agentic-pipeline-playbook`); const n8 = await commits(); const c8 = await G("commit", "-q", "-m", "chore: bump playbook"), n8b = await commits(), c8b = await G("commit", "-q", "-m", "wip: bump playbook");
+  mkdirSync(join(src, ".claude", "agents"), { recursive: true }); edit(".claude/agents/r.md", "a role\n"); const c8c = await commit("docs: a role"); await G("reset", "-q", "--hard");
+  check("the playbook's pointer alone, or a role file made from it, is refused although this code passed (the suites run the playbook); it passes as `wip:`", n8b === n8 && (await commits()) === n8 + 1 && /no whole selftest and no run of GitHub's checks has passed on this playbook version .* with this code\. Commit it with a subject that starts with `wip:`/.test(c8.out) && !c8c.done && /on this playbook version/.test(c8c.out), c8.out + c8b.out + c8c.out);
+  await G("rm", "-q", "--cached", "agentic-pipeline-playbook"); await G("commit", "-q", "-m", "wip: no playbook"); // the runs below have none to stand at
   edit("server/new.ts", "export const a = 5;\n"); const c8w = await commit("wip: untested"), am = await G("commit", "-q", "--amend", "-m", "feat: done"), subj = (await G("log", "-1", "--format=%s")).out.trim();
   edit("agent/STATUS.md", "# STATUS\non a wip\n"); const onWip = await commit("docs: on a wip"); await G("reset", "-q", "--hard");
   check("a `wip:` commit amended under a normal subject is refused, and so is a normal commit of documents on top of it: its code was never tested; the text names that commit as the cause and both ways on", c8w.done && am.code !== 0 && subj === "wip: untested" && !onWip.done && [am.out, onWip.out].every((o) => /this change adds no code, but the code it stands on, the `wip:` commit [0-9a-f]{7,}, never passed a whole selftest\. Either start this subject with `wip:` too, or run `.*selftest` once and commit again\./.test(o)), am.out + onWip.out);
@@ -132,6 +136,9 @@ try {
     edit("server/new.ts", "export const a = 61;\n", pw); const pf = await selftest(pw, { PLANT: "1" }); await run(["git", "checkout", "-q", v1], nested); const pOther = await selftest(pw, {}, "--failed"), nOther = recorded();
     await run(["git", "checkout", "-q", v2], nested); const pSame = await selftest(pw, {}, "--failed");
     check("`--failed` runs nothing while the playbook stands at another version than the tree names, which uses up nothing; at that version it completes the run", pf.code === 1 && pOther.code === 2 && /ran nothing: the playbook stands at/.test(pOther.out) && !nOther && pSame.code === 0 && recorded(), pf.out + pOther.out + pSame.out);
+    await W("reset", "-q", "--hard"); put("templates/a.md", "three\n"); await P("commit", "-qam", "v3"); const v3 = (await P("rev-parse", "HEAD")).out.trim(); await run(["git", "checkout", "-q", "main"], nested); await run(["git", "pull", "-q"], nested); const m = await n();
+    const bump = await run([process.execPath, join(pw, "server", "cli.ts"), "playbook", "bump"], pw, { APAD_NO_FETCH: "1", APAD_PLAYBOOK_DIR: "" }), top = (await W("log", "-1", "--format=%s")).out.trim(), names = (await W("ls-tree", "HEAD", "agentic-pipeline-playbook")).out.includes(v3);
+    check("`playbook bump` in APAD's own checkout commits the new version and its test files on a topic branch as `wip:`, as no run has seen them yet", await n() === m + 1 && /^wip: bump playbook to /.test(top) && names, JSON.stringify([bump, top, names]));
     await G("worktree", "remove", "--force", pw);
   }
   await G("switch", "-q", "main"); edit("server/m.ts", "export {};\n"); const cm = await commit("wip: on main");
@@ -158,6 +165,21 @@ try {
     const taken = recordHosted(ho, tree, "pass", { ...ran(), started: Date.now() + 1000 }), yes = await land(), r = resultFor(ho, tree), rel = await run([process.execPath, join(ho, "tools", "release.ts"), "--dry-run"], ho);
     check("GitHub's green run that began later brings exactly these files to main, and nothing ran here; it leaves no green record, so no release", taken === null && yes.there && r?.hosted === "https://example.invalid/runs/7" && !isGreen(join(ho, ".git"), tree) && !existsSync(join(store, "begun")) && /HEAD is not on origin|has not passed the selftest/.test(rel.out), yes.out + rel.out);
     await H("fetch", "-q", "hub"); await H("remote", "set-url", "origin", hub); await H("fetch", "-q", "origin"); const rel2 = await run([process.execPath, join(ho, "tools", "release.ts"), "--dry-run"], ho); check("a release on GitHub's green alone is refused: it asks for a whole selftest here", /HEAD has not passed the selftest/.test(rel2.out), rel2.out);
+    { // only the playbook's version or a role file differs from main: that code has its green, these files do not
+      const off: string[] = [], from = tree;
+      for (const what of ["pointer", "roles"]) {
+        await H("fetch", "-q", "hub"); await H("switch", "-q", "-C", `feat/${what}`, "hub/main");
+        if (what === "pointer") await H("update-index", "--add", "--cacheinfo", `160000,${"2".repeat(40)},agentic-pipeline-playbook`); else { mkdirSync(join(ho, ".claude", "agents"), { recursive: true }); writeFileSync(join(ho, ".claude", "agents", "r.md"), "a role\n"); await H("add", "-A", "--", ".claude"); }
+        const w = await H("commit", "-q", "-m", "wip: playbook"), t = (await H("rev-parse", "HEAD^{tree}")).out.trim(), was = await tip();
+        if (w.code || codeKey(ho, t) !== codeKey(ho, from)) off.push(`${what}: set-up ${w.out}`);
+        const no = await land(); if (no.made || no.there || !/on this playbook version/.test(no.out)) off.push(`${what}: committed: ${no.out}`);
+        await H("-c", "core.hooksPath=", "commit", "-q", "-m", "feat: h"); const sent = await H("push", "-q", "hub", "HEAD:main"); if (await tip() !== was || !/Refused \(CO13\): in .* feat: h: no whole selftest and no run of GitHub's checks has passed on this playbook version/.test(sent.out)) off.push(`${what}: pushed: ${sent.out}`);
+        // a pass here on the other playbook that is newer than GitHub's run does not keep that run's result out
+        record(ho, from, "pass"); if (recordHosted(ho, t, "pass", ran(60)) !== null) off.push(`${what}: a failure was given back`);
+        const ok = await land(); if (!ok.there) off.push(`${what}: ${ok.out}`);
+      }
+      check("another playbook version or role file with the code main has: neither the commit nor, past the commit gate, the push to main goes through before GitHub's green for exactly these files, and then both do", !off.length, off.join(" | "));
+    }
   }
 
   { // ---- a fresh clone on a computer whose Bun is not the pinned one ----

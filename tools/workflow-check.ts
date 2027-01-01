@@ -12,14 +12,15 @@
 // a red run of it is its purpose, not a verdict on the commit. pr.yml is asked for its whole run (D129: at night on main, or
 // started by hand): --online names the newest one on main when it is red, whatever branch is checked out; --release wants
 // one of exactly HEAD, green with every job run; a landing's or a pull request's run, and one whose jobs were skipped, do
-// not count, and a red run of HEAD that is newer refuses. Sign-in: the GitHub CLI's login, as for releases (the token only in the Authorization header).
+// not count, and a red run of HEAD that is newer refuses; red is also one with a failed job that was cancelled then, and a
+// rerun that was cancelled leaves no answer. Sign-in: the GitHub CLI's login, as for releases (the token only in the Authorization header).
 // --release also asks for the hosted checks of the playbook's version that HEAD names, on the playbook's main branch: not
 // green is a problem, no answer only a WARNING line; `--playbook-unchecked <commit>`, the developer's own word, lets that one through.
 // One line per problem, then one verdict line; exit 1 on any problem.
 import "./help";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { unproved, WHOLE_EVENTS } from "./ci-ledger";
+import { failedJobs, unproved, WHOLE_EVENTS } from "./ci-ledger";
 
 const APAD_DIR = resolve(import.meta.dir, "..");
 const a = process.argv.slice(2), opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
@@ -177,10 +178,15 @@ async function onlinePart() {
     const rl = await get(`/repos/${repo}/actions/workflows/${id}/runs?${release ? `head_sha=${head}` : "branch=main"}&per_page=100`);
     if (rl.__error) return say(`${WHOLE}: its runs could not be read (${rl.__error})`);
     const whole = (r: any) => WHOLE_EVENTS.includes(r.event), at = (r: any) => Date.parse(r.run_started_at ?? r.created_at) || 0;
-    const list = (rl.workflow_runs ?? []).filter((r: any) => r.conclusion !== "cancelled" && (release ? r.head_sha === head : whole(r) && r.head_branch === "main")).sort((a: any, b: any) => at(b) - at(a));
+    const list = (rl.workflow_runs ?? []).filter((r: any) => release ? r.head_sha === head : whole(r) && r.head_branch === "main").sort((a: any, b: any) => at(b) - at(a));
     for (const run of list) { // the newest that decides
       const where = `${WHOLE} (${run.event}, ${String(run.head_sha).slice(0, 7)}, ${run.html_url})`;
       if (run.status !== "completed") { if (release) return say(`${where}: still running`); console.log(`workflow-check: note: ${where}: still running`); continue; }
+      if (run.conclusion === "cancelled") { // newer than any green one below: what it had found by then counts
+        const cut = await jobsOfRun(where, run), red = cut && failedJobs(cut).map((j) => j.name).join(", "); if (!cut) return;
+        if (red || run.run_attempt > 1) return say(`${where}: ${red ? `red (${red}), then cancelled` : "a rerun of it was cancelled, so its result is open"}: a new whole run that is green ends this`);
+        continue;
+      }
       if (run.conclusion !== "success") return say(`${where}: ${release ? "red" : "the newest whole run on main is red"} (${run.conclusion})${release ? "" : ": no release until a whole run is green; mend it with a new landing"}`);
       if (release && !whole(run)) continue;
       const jobs = await jobsOfRun(where, run); if (!jobs) return;

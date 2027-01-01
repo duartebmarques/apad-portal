@@ -153,6 +153,11 @@ jobs:
         env:
           APAD_BROWSER: google-chrome --no-sandbox
         run: bun tools/ui-check.ts -v --shots "$RUNNER_TEMP/uicheck" 2>&1 | tee "$RUNNER_TEMP/uicheck.log"
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        run: |
+          o="$(git status --porcelain --ignored --untracked-files=all)"
+          [ -z "$o" ] || { echo "$o"; exit 1; }
       - name: its log and shots (failed job only)
         if: failure()
         uses: actions/upload-artifact@v7
@@ -336,6 +341,11 @@ jobs:
       - name: program intact (D60)
         shell: bash
         run: bun tools/program-intact-test.ts -v 2>&1 | tee "$RUNNER_TEMP/program-intact.log"
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        run: |
+          o="$(git status --porcelain --ignored --untracked-files=all)"
+          [ -z "$o" ] || { echo "$o"; exit 1; }
       - name: its log (failed job only)
         if: failure()
         uses: actions/upload-artifact@v7
@@ -372,6 +382,12 @@ jobs:
           claude.exe --version
           bun tools/real-claude-test.ts --out "$env:RUNNER_TEMP\real-claude"
           exit $LASTEXITCODE
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        shell: pwsh
+        run: |
+          $o = git status --porcelain --ignored --untracked-files=all
+          if ($o) { $o; exit 1 }
       - name: its screens and logs (failed job only)
         if: failure()
         uses: actions/upload-artifact@v7
@@ -391,7 +407,7 @@ jobs:
       run: ${{ steps.due.outputs.run }}
       whole: ${{ steps.due.outputs.whole }}
     steps:
-      - name: everything, unless the night's commit has a green whole run already (no answer = everything)
+      - name: everything, unless the newest whole run of the night's commit is green (no answer = everything)
         id: due
         shell: bash
         env:
@@ -400,7 +416,7 @@ jobs:
           run=true whole=false last=""
           case "$GITHUB_EVENT_NAME" in schedule | workflow_dispatch) whole=true ;; esac
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            last="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr.yml/runs?head_sha=$GITHUB_SHA&per_page=100" --jq '[.workflow_runs[] | select((.event == "schedule" or .event == "workflow_dispatch") and .status == "completed" and .conclusion != "cancelled")] | sort_by(.run_started_at) | last | .conclusion')" || last=""
+            last="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr.yml/runs?head_sha=$GITHUB_SHA&per_page=100" --jq '[.workflow_runs[] | select((.event == "schedule" or .event == "workflow_dispatch") and .status == "completed")] | sort_by(.run_started_at) | last | .conclusion')" || last=""
             if [ "$last" = success ]; then run=false whole=false; fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
