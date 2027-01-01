@@ -381,7 +381,7 @@ function pushFailed(t: string): { why: string; sure: boolean } {
 }
 /** What git said, without a key or a folder of this computer, cut only between words. `dest`: the copy as git was given it, `url`: as the user knows it. */
 export function gitSaid(t: string, dest: string, url: string, folders: string[], secrets: string[]): string {
-  let x = t.split(dest).join(url); for (const f of [tmpdir(), ...folders].sort((a, b) => b.length - a.length)) x = x.split(f).join("[a folder]").replace(folderRe(f), "[a folder]"); // git and ssh write a Windows folder in other ways too
+  let x = t.split(dest).join(url); for (const f of [tmpdir(), ...folders].sort((a, b) => b.length - a.length)) x = x.split(f).join("[a folder]").replace(folderRe(f), (m) => `[a folder]${m.endsWith(":") ? ":" : ""}`); // git and ssh write a Windows folder in other ways too
   x = redact(maskUrls(x), secrets).replace(/\[a folder\][^\s'":]*|(?<![\w:/.~\]-])(?:file:\/{2,3})?(?:[A-Za-z]:)?(?:[\\/][^\s\\/'":]+){2,}[\\/]?/g, "[a folder]").replace(/[\u0000-\u001f\u007f]+(?:\[[0-9;]*[A-Za-z])?|\s+/g, " ").trim();
   return x.length > 600 ? `${x.slice(0, 600).replace(/\s+\S*$/, "")} …` : x;
 }
