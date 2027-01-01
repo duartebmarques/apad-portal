@@ -777,7 +777,7 @@ async function fullTour() {
     const { githubStandIn } = await import("./github-standin"); const gh = githubStandIn();
     gh.repo("keeper", "apad-playbook", { private: false, permissions: { push: false } }); gh.setLogin("sample-user");
     try {
-      const sL = await startServer(join(tmp, "stateL"), { APAD_PLAYBOOK_DIR: pbL, APAD_TEST_GITHUB_BASE: hub, APAD_TEST_GITHUB_API: gh.url }, cfg2);
+      const sL = await startServer(join(tmp, "stateL"), { APAD_PLAYBOOK_DIR: pbL, APAD_TEST_GITHUB_BASE: hub, APAD_TEST_GITHUB_API: gh.url, APAD_TEST_GH: "none" /* else this computer's own sign-in to GitHub is used, and no picture shows the state without one */ }, cfg2);
       await Bun.sleep(1500); await sL.api("/api/playbook?fresh=1");
       const pL = await b.page(sL.url);
       await pL.waitFor(`document.body && !document.body.classList.contains('locked')`, 10000); await hideGetStarted(pL);
@@ -786,8 +786,10 @@ async function fullTour() {
       const pbPage = async (pg: Page) => { await menuAt("playbook", true)(pg); }; // its maintainers' fold open // D124: the playbook's own upkeep is on the page Rules
       const SUG = "#suggest .out-view, #suggest .out-code", sugThere = async (pg: Page) => { await pg.waitFor(`!!document.querySelector('#suggest .out-files')`, 15000); };
       G(pbL, "stash", "-q", "-u"); // what is not saved would be said first
-      await shoot(pL, "suggest-no-signin", "the suggestion dialog before any GitHub sign-in on this computer: one is needed, and what is written stays", async (pg) => { await pbPage(pg); await pg.ev(clickText("Suggest to the playbook's maintainers…")); await sugThere(pg); }, SUG);
-      G(pbL, "stash", "pop", "-q");
+      G(pbL, "config", "remote.origin.receivepack", "false"); // without a sign-in git itself is asked: refused, as GitHub does (the stand-in is a folder, which takes every push)
+      await sL.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: null }) }); await sL.api("/api/playbook?fresh=1"); await pL.reload(); await Bun.sleep(2500); await hideGetStarted(pL); // the settings copied above hold the sample token
+      await shoot(pL, "suggest-no-signin", "the suggestion dialog before any GitHub sign-in on this computer: one is needed, and what is written stays", async (pg) => { await pbPage(pg); await pg.ev(clickText("Suggest to the playbook's maintainers…")); await sugThere(pg); await pg.waitFor(`/Sending needs a sign-in to GitHub/.test(document.getElementById('suggest').innerText)`, 8000); }, SUG);
+      G(pbL, "config", "--unset", "remote.origin.receivepack"); G(pbL, "stash", "pop", "-q");
       await sL.api("/api/secrets", { method: "POST", body: J({ key: "github_token", value: TOUR_GH_TOKEN }) });
       await sL.api("/api/playbook?fresh=1"); await pL.reload(); await Bun.sleep(2500); await hideGetStarted(pL);
       await shoot(pL, "home-playbook-local-changes", "the start screen: GitHub has a newer version, the playbook has a local commit (this computer may not push) and unsaved work, and a project (shop-api) set up with an older playbook whose rules update waits", async (pg) => { await pg.ev(closeAll); });
@@ -803,7 +805,7 @@ async function fullTour() {
       gh.onFork((_f, to) => { const d = join(hub, to.owner.login); mkdirSync(d, { recursive: true }); Bun.spawnSync(["git", "clone", "-q", "--bare", bare, join(d, `${to.name}.git`)]); });
       await sL.api("/api/playbook?fresh=1"); await pL.reload(); await Bun.sleep(2500);
       const openSug = async (pg: Page) => { await pbPage(pg); await pg.ev(clickText("Suggest to the playbook's maintainers…") + "||" + clickText("Update the suggestion…")); await sugThere(pg); };
-      const sugTitle = `(()=>{const e=document.getElementById('suggest-title-in');e.value='Two lessons from a small shop';e.dispatchEvent(new Event('input'));const t=document.getElementById('suggest-body');if(!window.__sugWords&&t.value){t.value='';t.dispatchEvent(new Event('input'))}return 1})()`, openTitled = async (pg: Page) => { await openSug(pg); await pg.ev(`window.__sugWords=false; 1`); await pg.ev(sugTitle); await pg.waitFor(`!/title is still missing/.test(document.getElementById('suggest').innerText)`, 8000); };
+      const sugTitle = `(()=>{const e=document.getElementById('suggest-title-in');e.value='Two lessons from a small shop';e.dispatchEvent(new Event('input'));const t=document.getElementById('suggest-body');if(!window.__sugWords&&t.value){t.value='';t.dispatchEvent(new Event('input'))}return 1})()`, openTitled = async (pg: Page) => { await openSug(pg); await pg.ev(`window.__sugWords=false; 1`); await pg.ev(sugTitle); await pg.waitFor(`/^Sending makes/.test(document.querySelector('#suggest .out-foot p').textContent)`, 8000); };
       await shoot(pL, "suggest-no-title", "Send pressed without a title: the field says what is missing", async (pg) => { await openSug(pg); await pg.ev(`document.querySelector('#suggest .out-foot .primary').click(); 1`); });
       await shoot(pL, "suggest-ready", "the suggestion dialog with two saved local commits and a title: ready to send", openTitled, SUG);
       await shoot(pL, "suggest-file", "one of its files opened: its whole text, every line that is sent marked", async (pg, size) => { await openSug(pg, size); await pg.ev(`document.querySelector('#suggest .out-files button').click(); 1`); }, SUG);

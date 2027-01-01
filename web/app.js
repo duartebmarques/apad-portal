@@ -3117,7 +3117,7 @@
   function outFile(files, path, finds, { at, marks, back, backText, next, picture }) {
     const i = files.findIndex((f) => f.path === path), f = files[i], all = marks ? finds.flatMap((x) => x.places.filter((p) => p.in === "file" && p.path === path).map((p) => ({ ...p, what: x.what, value: x.value }))) : [], mine = all.filter((p) => !p.bytes), inBytes = all.filter((p) => p.bytes && p.what !== "unread");
     const why = (p) => nEl("p", `out-why${p.what === "key" ? " out-bad" : ""}`, p.what === "key" ? `${outWhat(p)}. APAD hides most of it here and does not send it.` : `${outWhat(p)}. Everyone could read it.`), whys = (l) => [...new Map(l.map((p) => [outWhat(p), p])).values()].map(why);
-    const whyBytes = (p) => nEl("p", `out-why${p.what === "key" ? " out-bad" : ""}`, `${outWhat(p)}: `, nEl("code", "", outShort(p.value)), p.what === "key" ? ". It stands somewhere in this file, so nothing is sent, and APAD gives you no copy of the file to save. Take the key out, or leave the file out: the button Fix in a session in the list does that with you. If others may have seen the key already, make a new one where it came from." : ". It stands somewhere in this file. Everyone could read it.");
+    const whyBytes = (p) => nEl("p", `out-why${p.what === "key" ? " out-bad" : ""}`, `${outWhat(p)}: `, nEl("code", "", outShort(p.value)), p.what === "key" ? ". It stands somewhere in this file, so nothing is sent, and APAD gives you no copy of the file to save. Take the key out, or leave the file out: the list of all that is sent has a button for it. If others may have seen the key already, make a new one where it came from." : ". It stands somewhere in this file. Everyone could read it.");
     const places = mine.filter((p) => p.line).sort((a, b) => a.line - b.line || a.from - b.from), lineAt = (n) => f.lines.findIndex((l) => l.sign !== "-" && l.n === n), here = (l) => mine.map((p) => p.line && l.sign !== "-" && outMark(p, l.n, l.t.length)).filter(Boolean);
     const home = nBtn("", { k: "out:back", cls: "back" }, back); home.innerHTML = ic("back"); home.append(backText); const inName = mine.filter((p) => !p.line), form = f.form || {};
     const rows = [], starts = [], body = nEl("div", "out-code"); body.tabIndex = 0; body.setAttribute("role", "region"); body.setAttribute("aria-label", `The text of ${outSays(path)}`);
@@ -3151,7 +3151,7 @@
 
   // ---- D108 (d), D145: the suggestion to the playbook's maintainers. Its views: the list of all that is sent, and one file. sug = null: it was never opened ----
   // r: the server's answer · title, body: as they stand in the fields · words: the finds in these two, `of` the texts they were looked for in · asking: the one question stands, asked: the marks of the finds it shows, more: others were found since it was asked first
-  // failed: { title, say: [...], where: it says itself where things stand } · said: [...], above, after a new look · noTitle: Send was pressed without one · sending, waits: another page sends · sent: { url, updated, at } · at: the open file, { path, place } · seen, unfolded: what was opened · was: what the foot asked last
+  // failed: { title, say: [...], where: it says itself where things stand } · said: [...], above, after a new look, under the title saidOf · noTitle: Send was pressed without one · sending, waits: another page sends · sent: { url, updated, at } · at: the open file, { path, place } · seen, unfolded: what was opened · was: what the foot asked last
   let sug = null, sugGen = 0, sugKept = null; // sugKept: the title and the text that the user wrote, over closing it, and in this tab over loading the page again
   const sugKeep = (v) => { sugKept = v; try { if (v) sessionStorage.setItem("apad.suggest", JSON.stringify(v)); else sessionStorage.removeItem("apad.suggest"); } catch {} };
   try { const v = JSON.parse(sessionStorage.getItem("apad.suggest")); if (v && typeof v.title === "string" && typeof v.body === "string") sugKept = v; } catch {}
@@ -3167,22 +3167,22 @@
     if (sug && sug.sending) { if (!$("suggest").open) $("suggest").showModal(); sugList(); return; }
     await sugLoad();
   }
-  /** `said`: why it is looked at anew; then the files that are others than before are named, unless it `ended` on another page */
+  /** `said`: why it is looked at anew (or [title, text]); then the files that are others than before are named, unless it `ended` on another page */
   async function sugLoad(said = "", ended = false) {
     const old = said && sug && sug.r, read = old ? sug.seen : new Set(), gen = ++sugGen; sug = { r: null, err: "", title: "", body: "", words: { of: "", finds: [], asks: [], why: "" }, asking: false, asked: [], more: false, noTitle: false, failed: null, said: null, sending: false, waits: false, sent: null, at: null, seen: new Set(), unfolded: new Set(), was: "" };
     if (!$("suggest").open) $("suggest").showModal(); sugList();
     let r = null, err = ""; try { r = await api("/api/playbook/suggest"); } catch (e) { err = e.message; } if (gen !== sugGen) return;
     sug.err = err; sug.r = r; if (r) {
-      if (said) { const had = new Map(old ? old.files.map((f) => [f.path, JSON.stringify(f)]) : []), now = new Map(r.files.map((f) => [f.path, JSON.stringify(f)])), other = [...now].filter(([p, x]) => had.get(p) !== x).map(([p]) => p), gone = [...had.keys()].filter((p) => !now.has(p)); // what was read and is the same stays read
+      if (said) { if (Array.isArray(said)) sug.saidOf = said[0]; const had = new Map(old ? old.files.map((f) => [f.path, JSON.stringify(f)]) : []), now = new Map(r.files.map((f) => [f.path, JSON.stringify(f)])), other = [...now].filter(([p, x]) => had.get(p) !== x).map(([p]) => p), gone = [...had.keys()].filter((p) => !now.has(p)); // what was read and is the same stays read
         for (const p of read) if (now.has(p) && now.get(p) === had.get(p)) sug.seen.add(p);
-        sug.said = ended || !old || !(other.length || gone.length) ? [said] : ["Nothing was sent. ", ...(other.length ? ["Changed or new since you looked: ", ...sugNames(other), "."] : []), ...(gone.length ? [` No longer in it: ${nNames(gone.map(outSays))}.`] : [])]; }
+        sug.said = Array.isArray(said) ? [said[1]] : ended || !old || !(other.length || gone.length) ? [said] : ["Nothing was sent. ", ...(other.length ? ["Changed or new since you looked: ", ...sugNames(other), "."] : []), ...(gone.length ? [` No longer in it: ${nNames(gone.map(outSays))}.`] : [])]; }
       sug.title = sugKept ? sugKept.title : ""; sug.body = sugKept ? sugKept.body : ""; await sugCheck(); if (gen !== sugGen) return; }
     if (r && r.sending) return sugWait(r.sending); sugList();
   }
   /** Another page sends it, or this one did before it was loaded again: this page waits for that answer too. */
   async function sugWait(job) {
     const gen = sugGen; sug.sending = sug.waits = true; sug.asking = false; sugList(); let r = null, e = null; try { r = await jobEnd(job); } catch (x) { e = x; } if (gen !== sugGen) return; sug.sending = sug.waits = false;
-    const b = (e && e.body) || {}, found = b.code === "key" || b.code === "ask"; await sugLoad(r ? "It was sent from another page, or from this one before it was loaded again. What stands here now would replace it." : found ? "Another page tried to send it, and nothing was sent: something in it may be private." : `Another page tried to send it. ${b.why || (e && e.message)}`, true);
+    const b = (e && e.body) || {}, found = b.code === "key" || b.code === "ask"; await sugLoad(r ? ["It was sent", "From another page, or from this one before it was loaded again. What stands here now would replace it."] : found ? "Another page tried to send it, and nothing was sent: something in it may be private." : `Another page tried to send it. ${b.why || (e && e.message)}`, true);
   }
 
   /** Files by their names, each leads to its view; of many the first ten and a button. A sign after a name stays on its line. */
@@ -3257,7 +3257,7 @@
       return { say: "", btns: [close, ["Go back", () => { s.asking = s.more = false; sugFoot(); $("suggest").querySelector('.out-foot [data-k="sug:Send…"]')?.focus(); }], lead], ask: [`${s.more ? "More was found since. " : ""}${what} ${n + files === 1 ? "becomes" : "become"} public too. Everyone can read ${n + files === 1 ? "it" : "them"} then, for good.`, sugSend] }; }
     if (n + files) return { say: why || (inFiles(finds) ? `A session takes them out with you.${mine}` : "You change your title and text here yourself."), btns: [close, ["Send…", why ? null : !titled ? missing : sugAsk], lead] };
     const send = s.failed ? "Try again" : r.open ? "Send the update" : "Send"; if (why) return { say: why, btns: [close, [send, null, true]] }; if (!titled) return { say: "A title is still missing.", btns: [close, [send, missing, true]] };
-    return { say: "Sending makes this public. You can withdraw it later, but copies others made stay.", btns: [close, [send, sugSend, true]] };
+    return { say: s.failed && s.failed.where ? "" : "Sending makes this public. You can withdraw it later, but copies others made stay.", btns: [close, [send, sugSend, true]] };
   }
   /** The one question, for exactly the finds that stand there: what was typed last is searched first. */
   async function sugAsk() {
@@ -3286,13 +3286,13 @@
     if (r && !none) {
       const files = plural(r.files.length, "file"), who = r.who, toFiles = nBtn(files, { k: "sug:files", cls: "out-link" }, () => { $("suggest-files").scrollIntoView({ block: "start" }); view.querySelector(".out-files button")?.focus({ preventScroll: true }); });
       if (s.sent) { lead("The playbook's maintainers can see it now and decide whether to take it. Your changes go on working here either way."); lead(sugLink("Open it on GitHub", s.sent.url), " to read an answer, or to withdraw it."); }
-      else lead(nEl("b", "", "The title, the text and ", toFiles, " are published on GitHub, where anyone can read them"), who ? `, under your account name ${who.name}.` : ", under the name of your GitHub account.", ` The playbook's maintainers then decide whether to take it.${s.failed || s.sending ? "" : " Nothing is sent yet."}`);
+      else lead(nEl("b", "", "The title, the text and ", toFiles, " are published on GitHub, where anyone can read them"), who ? `, under your account name ${who.name}.` : ", under the name of your GitHub account.", ` The playbook's maintainers then decide whether to take it.${s.failed || s.sending || s.saidOf ? "" : " Nothing is sent yet."}`);
       if (!s.sent) {
         // one box at the top: what is going on or went wrong; else what was found has its place there
         const stop = r.stop && r.stop.code !== "no-sign-in" ? r.stop : null;
         if (s.waits) note("notes-good out-sending out-busy", "It is being sent", "Another page of APAD began this, or this one before it was loaded again. Wait here: this page says how it ended.");
         else if (s.sending) note("notes-good out-sending out-busy", "Sending…", "Making the copy in your account can take a minute.");
-        else if (s.failed) note("art-bad suggest-failed", s.failed.title, ...s.failed.say); else if (s.said) note("", "Look at it again", ...s.said);
+        else if (s.failed) note("art-bad suggest-failed", s.failed.title, ...s.failed.say); else if (s.said) note(s.saidOf ? "notes-good" : "", s.saidOf || "Look at it again", ...s.said);
         else if (stop && stop.code === "unsaved") { const names = (r.unsaved || []).map(outSays); note("", `${plural(r.dirty, "change")} ${r.dirty === 1 ? "is" : "are"} not saved yet`, `${r.dirty === 1 ? "It is" : "They are"} missing from this list, and ${r.dirty === 1 ? "has" : "have"} to be saved before anything can be sent${names.length ? `: ${nNames(names.slice(0, 10), names.length)}` : ""}.`); }
         else if (stop && stop.code === "too-many") note("", "Too many files for one suggestion", `There are ${stop.count} files in it, and at most ${stop.most} can go at once. Take some of them out and send those later.`);
         else if (stop && stop.code === "too-much") note("", "Too large to be sent", ...sugNames(r.left), `${r.left.length === 1 ? "is" : "are"} too large to be shown here as a whole, and APAD sends nothing that you cannot read first. Make ${r.left.length === 1 ? "it" : "them"} smaller or take ${r.left.length === 1 ? "it" : "them"} out.`);
@@ -3325,7 +3325,7 @@
   }
   /** A file without text: the picture as it is sent; any other one can be saved and looked at, but not where a key was found in it (`key`). */
   async function sugPicture(box, f, key) {
-    const say = (...kids) => box.replaceChildren(nEl("p", "out-plain", ...kids)); if (sug.r.left.includes(f.path)) return say("This file is too large to be shown whole, so nothing is sent while it is among the changes. Make it smaller or take it out: the button Fix in a session in the list does that with you.");
+    const say = (...kids) => box.replaceChildren(nEl("p", "out-plain", ...kids)); if (sug.r.left.includes(f.path)) return say("This file is too large to be shown whole, so nothing is sent while it is among the changes. Make it smaller or take it out: the list of all that is sent has a button for it.");
     if (f.why === "too-many") return say("There are too many files, so this one was not looked at, and nothing is sent.");
     if (f.kind === "removed") return say("This is no text. It is public already, and it is taken out.");
     const image = { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp", avif: "avif", bmp: "bmp", ico: "x-icon" }[f.path.split(".").at(-1).toLowerCase()] || (f.picture && "png"), what = f.searched === "public" ? "What is in this file is public already and stays the same." : f.picture ? "APAD cannot see what a picture shows: look for anything private in it yourself." : "This is no text, and no picture that APAD knows, so APAD cannot say all that is in it. If you do not know either, leave the file out."; say(what);
