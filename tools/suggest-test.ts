@@ -262,6 +262,11 @@ try {
     gh.repo("other-user", "my-rules", { private: false, fork: true, parent: { full_name: "keeper/apad-playbook" } }); const s = await SG.send(pb, A, st2, { title: "t", body: "", seen: a.seen, asked: a.asks }, known), b = await look();
     check("the copy is shown by the name it will have, and nothing goes to one with another name than was shown: that one is shown next", a.copy?.name === "apad-playbook-1" && !a.copy.there && !s.ok && s.code === "changed" && s.why.includes("github.com/other-user/my-rules") && b.copy?.name === "my-rules" && b.copy.there && gh.pulls.length === 1, J({ a: a.copy, s, b: b.copy })); gh.setLogin("helper-user");
   }
+  { // git that gives no answer is not "nothing is there"
+    const sure = async (dir: string) => SG.upstreamOf(dir, true).then((u) => (u ? "there" : "none"), (e) => `no answer: ${(e as Error).message}`), lone = join(base, "lone"); mkdirSync(lone); g(lone, "init", "-q"); const plain = join(base, "no-git-here");
+    const said = [await sure(pb), await sure(lone), await sure(plain)], shown = await SG.preview(plain, A, st, known).then((x) => x.stop?.code ?? "shown", () => "thrown");
+    check("when git does not answer, that is said: never that the playbook is not on GitHub", said[0] === "there" && said[1] === "none" && /^no answer: git could not read the playbook/.test(said[2]) && shown === "thrown" && await SG.upstreamOf(plain) === null, J([said, shown]));
+  }
   { // what the page asks, through a real server
     const cfg = join(base, "cfg.md"), ss = join(base, "server-state"); mkdirSync(ss); writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${roots}\n`);
     const srv = await startTestServer({ config: cfg, state: ss, env: { ...process.env, APAD_PLAYBOOK_DIR: pb, APAD_TEST_GH: "none", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });

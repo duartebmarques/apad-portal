@@ -39,12 +39,16 @@ async function must(pb: string, argv: string[], o: { env?: Record<string, string
   const r = await own(pb, argv, o); if (r.code !== 0) throw new Error(`git could not read the playbook's changes (${(r.err || r.out).trim().split("\n")[0].slice(0, 160) || "no reason given"})`); return r;
 }
 
-/** The GitHub repository and branch the playbook follows (its upstream), or null when that is not on GitHub. */
-export async function upstreamOf(pb: string): Promise<Upstream | null> {
-  const u = (await g(pb, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])).out.trim(); // origin/master
+/** A git answer that has to be there: one that failed is never taken for "nothing". */
+const answered = (r: { code: number; out: string; err: string }) => { if (r.code !== 0) throw new Error(`git could not read the playbook (${(r.err || r.out).trim().split("\n")[0].slice(0, 160) || `it ended with ${r.code}`})`); return r.out; };
+/** The GitHub repository and branch the playbook follows (its upstream), or null when that is not on GitHub. `sure`: null only
+ *  when git says so; when git did not answer it throws, as a page must not say "not on GitHub" then. */
+export async function upstreamOf(pb: string, sure = false): Promise<Upstream | null> {
+  const q = await g(pb, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { ...envFor(), LC_ALL: "C" }), u = q.out.trim(); // origin/master
+  if (sure && q.code !== 0 && !/no upstream configured|does not point to a branch|no such branch|not stored as a remote-tracking/i.test(q.err)) answered(q);
   const slash = u.indexOf("/"); if (slash < 1) return null;
   const remote = u.slice(0, slash), branch = u.slice(slash + 1);
-  const url = (await g(pb, ["remote", "get-url", remote])).out.trim();
+  const url = await g(pb, ["remote", "get-url", remote]).then((r) => (sure ? answered(r) : r.out)).then((x) => x.trim());
   const base = testSwitch("APAD_TEST_GITHUB_BASE");
   if (base && url.startsWith(base)) { const [owner, repo] = relative(base, url).split(sep).join("/").replace(/\.git$/, "").split("/"); return owner && repo ? { owner, repo, branch } : null; }
   const l = parseRepoLink(url);
@@ -251,7 +255,7 @@ async function contentOf(pb: string, sides: Sides | null, known: Known): Promise
 const NOUN: Record<Find["what"], string> = { key: "a key", email: "an e-mail address", folder: "a folder of this computer", project: "the name of one of the user's projects", word: "a word on the user's private list", name: "the user's name in git's settings" };
 /** The finds in the files, the names that cannot be sent and the files that are too large, for the session that puts them right: by their place, never by their value. */
 export async function findsTold(pb: string, known: Known): Promise<string> {
-  const up = await upstreamOf(pb), { finds, unnamed, left } = await contentOf(pb, up ? await sidesOf(pb) : null, known), all = finds.flatMap((f) => f.places.map((p) => `${NOUN[f.what]}: ${JSON.stringify(p.path)}, ${p.line ? `line ${p.line}` : "its name"}`)), MOST = 60;
+  const up = await upstreamOf(pb, true), { finds, unnamed, left } = await contentOf(pb, up ? await sidesOf(pb) : null, known), all = finds.flatMap((f) => f.places.map((p) => `${NOUN[f.what]}: ${JSON.stringify(p.path)}, ${p.line ? `line ${p.line}` : "its name"}`)), MOST = 60;
   return (unnamed.length ? ` The user is about to send the saved changes as a suggestion, and these file names are not UTF-8, so they cannot be sent (a byte stands there as [0x…]): ${unnamed.slice(0, MOST).map((n) => JSON.stringify(n)).join(", ")}. Ask the user for other names, rename the files and commit.` : "") + (left.length ? ` The user is about to send the saved changes as a suggestion, and these files are too large for it (at most ${MAX.text / 1024 ** 2} MB for a text, ${MAX.bytes / 1024 ** 2} MB for any other file, ${MAX.all / 1024 ** 2} MB of text and ${MAX.files} files in all): ${left.slice(0, MOST).map((n) => JSON.stringify(n)).join(", ")}${left.length > MOST ? ` and ${left.length - MOST} more` : ""}. Ask the user whether each shall be made smaller, split or taken out, do it and commit.` : "") + (all.length ? ` The user is about to send the saved changes as a suggestion, and APAD found ${all.length} place(s) in them that may be private (as of the last commit): ${all.slice(0, MOST).join("; ")}${all.length > MOST ? `; and ${all.length - MOST} more, mostly like these` : ""}. Do this before anything else: show the user each place, ask what shall stand there instead, change it and commit. Never repeat a key in your words.` : "");
 }
 /** The bytes of a file that is no text, as they would be sent; null = `tree` does not hold it. */
@@ -262,7 +266,7 @@ export async function bytesOf(pb: string, tree: string, path: string): Promise<U
 }
 interface Looked { shown: Preview; up: Upstream | null; login: string; number: number }
 async function look(pb: string, a: Auth | null, state: string, known: Known): Promise<Looked> {
-  const up = await upstreamOf(pb), sides = up ? await sidesOf(pb) : null, dirty = (await g(pb, ["status", "--porcelain"])).out.split("\n").filter(Boolean).length;
+  const up = await upstreamOf(pb, true), sides = up ? await sidesOf(pb) : null, dirty = answered(await g(pb, ["status", "--porcelain"])).split("\n").filter(Boolean).length;
   const { files, left, unnamed, finds } = await contentOf(pb, sides, known);
   let who: Preview["who"] = null, copy: Copy | null = null, login = "", silent = "";
   if (a && up) {
@@ -280,7 +284,7 @@ async function look(pb: string, a: Auth | null, state: string, known: Known): Pr
     : left.length ? { code: "too-much", why: `This is too large to be shown whole, so it is not sent: ${left.slice(0, 5).join(", ")}${left.length > 5 ? ` and ${left.length - 5} more` : ""}. Make it smaller or take it out, then save the changes.`, sync: true }
     : !a ? { code: "no-sign-in", why: "Sending a suggestion needs a GitHub sign-in: enter a GitHub token in APAD menu → Sign-in & secrets." }
     : silent ? { code: "no-answer", why: silent }
-    : aim && !sameTarget(aim, led) ? { code: "elsewhere", why: `Git on this computer is set to send what is meant for ${copy!.url} to another place: ${maskUrls(led)}. So nothing is sent. Ask whoever set this up, or take the setting (insteadOf) out of git's settings.` } : null;
+    : aim && !sameTarget(aim, led) ? { code: "elsewhere", why: `A setting of this computer would send this to another place than the one shown here: ${maskUrls(led)} instead of ${copy!.url}. So nothing is sent. Whoever set this computer up can change that (for them: git's setting insteadOf).` } : null;
   const seen = createHash("sha256").update(JSON.stringify([sides?.base, sides?.tree, who, to, copy?.url, open?.url])).digest("hex");
   return { up, login, number: open?.number ?? 0, shown: { seen, base: sides?.base ?? null, tree: sides?.tree ?? null, files, left, unsearched: files.filter((f) => !f.text && f.kind !== "removed").map((f) => f.path), finds, asks: marks(finds), who, to, copy,
     open: open?.url ?? null, openAt: open?.at ?? null, dirty, signedIn: !!a, right: pr.right, why: pr.why, stop } };
@@ -334,7 +338,7 @@ export async function send(pb: string, a: Auth | null, state: string, text: Text
   }
   for (let i = 0; i < 30; i++) { const r = await api("GET", `/repos/${login}/${name}`, a); if (r.ok && r.status === 200) break; await Bun.sleep(2000); }
   const base = testSwitch("APAD_TEST_GITHUB_BASE"), dest = addressOf(login, name), way = await goesTo(pb, dest);
-  if (!sameTarget(dest, way.to)) return { ok: false, code: "elsewhere", why: "Git on this computer is set to send this to another place than was shown. Nothing was sent." }; // set since it was shown
+  if (!sameTarget(dest, way.to)) return { ok: false, code: "elsewhere", why: "A setting of this computer would send this to another place than was shown. Nothing was sent." }; // set since it was shown
   const proto = base ? ["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"] : ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always"], ssh = way.ssh || process.env.GIT_SSH || process.env.GIT_SSH_COMMAND ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=8" }; // ssh asks nobody
   const push = await own(pb, [...proto, "push", "--force", "--quiet", "--no-follow-tags", "--recurse-submodules=no", dest, `${commit}:refs/heads/${SUGGEST_BRANCH}`], { env: { ...envFor(a.token), ...ssh, SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never" }, timeout: 120000 });
   if (push.code !== 0) {

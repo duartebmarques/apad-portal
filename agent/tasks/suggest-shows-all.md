@@ -77,3 +77,6 @@ Log:
   Answer: changed, title and text are not filled from the subjects of old commits; both start empty with a hint (the frontend's and the ux role's objection).
   Answer: changed, the ux role's high and medium findings are step 2, the QA's are step 1; the page gets a QA pass of its own, as the first one never opened it.
   Answer: kept as built, the new key forms stand in the search of what is sent only; the gate and the backups get them by a change of the playbook (agent/ideas/BACKLOG.md).
+  Answer: changed, the sentence about a push that a setting leads elsewhere says what happens in plain words; the setting's name stands in brackets for whoever set the computer up.
+  Answer: changed, each brief names a scratch folder of its own.
+- 2027-01-01 found by a check that failed once in several runs: a git that did not answer was taken for "the playbook is not on GitHub". Only what git says counts as that now; the rest is an error. Why git did not answer then is not known (twelve runs after it green).
