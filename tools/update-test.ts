@@ -302,7 +302,7 @@ async function swapCases() {
   // ---- another server of this folder still running (its own pid file, not the pid handed over) → nothing changes ----
   { const fs = require("node:fs"), d = join(base, "busy folder"), st = join(d, "PERSONAL", "state"); fs.mkdirSync(join(d, "PERSONAL", "update"), { recursive: true }); fs.mkdirSync(st, { recursive: true });
     const live = Bun.spawn([process.execPath, "-e", "await Bun.sleep(3600_000)", asServerOf(d)], { stdout: "ignore", stderr: "ignore" }); writeFileSync(join(st, "apad.pid"), `${live.pid}\n`);
-    writeFileSync(join(d, "PERSONAL", "update", "journal.json"), JSON.stringify({ state: "swapping", kind: "update", version: "new", fromVersion: "old", pid: Bun.spawnSync([process.execPath, "-e", ""]).pid, argv: [], bun: process.execPath, stateDir: st, steps: [], at: new Date().toISOString() }));
+    writeFileSync(join(d, "PERSONAL", "update", "journal.json"), JSON.stringify({ state: "swapping", kind: "update", version: "new", fromVersion: "old", pid: 2_147_483_644 /* no system gives this number out; that of a program just ended may be another's a moment later (Windows) */, argv: [], bun: process.execPath, stateDir: st, steps: [], at: new Date().toISOString() }));
     const prev = process.env.APAD_TEST_SWAP_RETRY_MS; process.env.APAD_TEST_SWAP_RETRY_MS = "600";
     const rc = await (await import("./swap")).run(d); process.env.APAD_TEST_SWAP_RETRY_MS = prev ?? ""; if (!prev) delete process.env.APAD_TEST_SWAP_RETRY_MS;
     const jj = JSON.parse(read(join(d, "PERSONAL", "update", "journal.json"))); live.kill(); await live.exited;
@@ -484,7 +484,7 @@ async function afterCases() {
     const coreO = (await api("/api/update/core")).j;
     if (!(sO.status === 200 && okO && cutO && existsSync(join(U, "staging")) && sj.version === version() && !coreO.staged)) i6.push(`I3 with an old record: stage ${said(sO)} apply ${JSON.stringify(lastApply)} applied ${okO} cut ${cutO} staging ${existsSync(join(U, "staging"))} record ${sj.version} running ${version()} offered ${JSON.stringify(coreO.staged ?? null)}`); }
   { // a journal in mid-swap whose swapper has ended (the next start puts it back): stage says so, the portal is told
-    const keep = read(join(U, "journal.json")), jj = JSON.parse(keep), dead = Bun.spawnSync([process.execPath, "-e", ""]).pid;
+    const keep = read(join(U, "journal.json")), jj = JSON.parse(keep), dead = 2_147_483_644 /* as above: nobody has it */;
     writeFileSync(join(U, "journal.json"), JSON.stringify({ ...jj, state: "placed", swapPid: dead }, null, 1) + "\n");
     const si = await api("/api/update/stage", "POST", { source: X }), ci = await api("/api/update/core");
     writeFileSync(join(U, "journal.json"), keep);
