@@ -42,3 +42,4 @@
 - [todo] [idea] A planted standstill in the tests of the recorder lasts until the test removes its file, not two minutes — no test races with a loaded computer
 - [todo] [idea] A report the user asked for that somebody else made meanwhile gets an OK and counts no longer as waiting — the count names only what the person can act on
 - [todo] [idea] update offer: a second open page keeps "Download" after another page downloaded that version or its download failed, until it asks again; and "Restart to update" stands both in the text and on the button — every page offers what is true, and nothing is said twice
+- [todo] [idea] npm, Hugging Face, JWT and Basic keys are found before a commit and in private copies too: the forms stand in the search of a suggestion only; `holdsKey` and the playbook's `bin/gate` must learn them together (`tests/gate-samples.json`) — a key is stopped before it is saved

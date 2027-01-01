@@ -67,3 +67,7 @@ Log:
   Tested on Linux: `tools/suggest-test.ts` 60 of 60; on the old server code its new checks were red, all but the one that the same repository on another way stays allowed; phases suggest, rules, leak, r10, m6, ci-tools, project-gate, backup, fix, update, phase-m2m3, paths 479 of 479.
   Git's order of `insteadOf` and `pushInsteadOf`: observed with git 2.47.3, its documentation not read. Unknown: Windows, macOS, a real push by ssh, the real forms of npm and Hugging Face keys (from the findings, not their documentation).
 - Next: step 2 (frontend); then review, ux on the pictures, QA; then the landing.
+- 2027-01-01 answers to the objections so far:
+  Answer: changed, title and text are not filled from the subjects of old commits; both start empty with a hint (the frontend's and the ux role's objection).
+  Answer: changed, the ux role's high and medium findings are step 2, the QA's are step 1; the page gets a QA pass of its own, as the first one never opened it.
+  Answer: kept as built, the new key forms stand in the search of what is sent only; the gate and the backups get them by a change of the playbook (agent/ideas/BACKLOG.md).
