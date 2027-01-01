@@ -3341,7 +3341,7 @@
         else if (stop) note(stop.code === "no-answer" ? "art-bad" : "", "This cannot be sent yet", stop.code === "no-answer" ? `${stop.why.replace(/\.?$/, ".")} Press Try again in a moment.` : stop.why);
         else if (r.stop) note("", "Sending needs a sign-in to GitHub", "What you write here stays while you sign in, and signing in sends none of it.");
         else if (half) halfNote(r.open ? " Sending it again finishes it." : " Send finishes it.");
-        if (half && (s.failed || s.said || r.stop)) view.append(nEl("p", "out-note", `${SUG_HALF}. ${half}`));
+        if (half && (s.failed || s.said || r.stop)) view.append(...[nEl("p", "out-note", `${SUG_HALF}. ${half}`), sugAway(r.half === "are")].filter(Boolean));
         const box = nEl("div", ""); box.id = "suggest-finds"; view.append(box);
         if (r.open && !half && !s.sending && !(s.failed && s.failed.where)) view.append(nEl("p", "out-note", r.openAt ? `This replaces the suggestion you sent on ${sugDay(r.openAt)}. ` : "This replaces the suggestion that is open. ", sugLink("The earlier one", r.open), " stays readable on GitHub."));
       }

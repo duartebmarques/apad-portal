@@ -184,3 +184,11 @@ Log:
   No library or outside API is new. Unknown: Windows, a real phone, the real GitHub, a real session behind the buttons, the whole uicheck, the whole tour with its coverage.
   Answer: kept, a page that only waited for another page's sending does not show that page's title and text: the other page still holds them.
   Answer: changed, a value beside a password's name is pointed out, and a file that is no plain text is always asked about; a search that can miss something says so (step 6).
+- 2027-01-01 Step 6 built: `server/outgoing.ts`, `server/suggest.ts`, `web/app.js`, their two checks, the tour's states; D145 (b), (c), (e), (g).
+  Taken out: the reading of UTF-16 and Windows-1252 as lines with `encoding`, the second search of such a file for keys alone, the line of its own for pictures.
+  Corrections to the Design: a text in another encoding than UTF-8 is no longer shown line by line, only as what reads as text in it; what the bytes of its public version have already is no find; the value after "password is" counts too; a quoted value in a settings file stays a key, as the rules for keys know it there.
+  `half` is asked of GitHub (the end of the copy's branch), so a copy that was deleted is no unfinished sending; while a sending runs there is none.
+  A page that waited cannot know which page began the sending, so it speaks of no other one.
+  The rules of the playbook give no find of the new kind (checked by `tools/suggest-test.ts`).
+  Read: GitHub REST 2022-11-28, "Get a reference" (path, `object.sha`, 404 where it is not there). Its 409 is taken for an empty repository (inferred); the right a token needs for it is not said there: refused, the page says "may be".
+  Unknown: Windows, a real phone, the real GitHub, the whole uicheck, the whole tour with its coverage.
