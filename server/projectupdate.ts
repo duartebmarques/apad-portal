@@ -88,7 +88,7 @@ export interface Entry {
 type Proj = { name: string; path: string };
 /** D146 (i): has a project the checks of risky steps (the playbook's guard)? on · old = they run from a copy of the rules that APAD leaves alone · not-set-up ·
  *  off · python = nothing here can run them. `why`: one plain sentence, null where it is on. `press`: what helps, null = no press does. */
-export interface Guard { state: "on" | "old" | "not-set-up" | "off" | "python"; why: string | null; press: "set-up" | "switch-on" | "python" | null }
+export interface Guard { state: "on" | "old" | "unknown" | "not-set-up" | "off" | "python"; why: string | null; press: "set-up" | "switch-on" | "python" | null }
 
 /** Tool processes started (the cache test counts them). */
 export const stats = { spawns: 0 };
@@ -130,6 +130,8 @@ function failWhy(raw: string, file = "its files"): string {
 }
 
 const UNUSABLE = (file: string) => `APAD cannot read the settings file ${file} of this project, so it does not change it. Put it right, then press Switch on.`;
+/** What a plan would do to switch the checks of risky steps on. */
+const hookItem = (plan: Plan) => plan.items?.find((i) => i.kind === "hook" && isChange(i));
 /** The hook settings or their folder are a link: never written through (the tool's own rule). */
 function linkedHook(dir: string): string | null {
   for (const f of [".claude", HOOK_FILE]) try { if (lstatSync(join(dir, ...f.split("/"))).isSymbolicLink()) return `${f} in this project is a link, and APAD does not write through a link. Put a file of its own there, then press Switch on.`; } catch {}
@@ -538,7 +540,7 @@ export class ProjectUpdates {
   /** A project no longer listed is forgotten, its next try too (its record stays for its Undo, and for the end of an
    *  update cut off part-way once it is listed again). */
   forget(keep: Set<string>) { for (const k of new Set([...this.entries.keys(), ...this.cache.keys(), ...this.timers.keys()])) if (!keep.has(k)) this.drop(k); }
-  private drop(k: string) { this.entries.delete(k); this.cache.delete(k); this.failed.delete(k); this.guardFailed.delete(k); clearTimeout(this.timers.get(k)); this.timers.delete(k); }
+  private drop(k: string) { this.entries.delete(k); this.cache.delete(k); this.failed.delete(k); this.guardFailed.delete(k); this.itself.delete(k); clearTimeout(this.timers.get(k)); this.timers.delete(k); }
   private publish(entry: Entry): Entry { const e = this.told(entry.state === "error" && entry.cause === "update" && this.denied.has(entry.path) ? { ...entry, fix: RULES_FIX } : entry); if (!this.still(e.path)) { this.drop(e.path); return e; } const old = this.entries.get(e.path); this.entries.set(e.path, e); if (JSON.stringify(old) !== JSON.stringify(e)) this.o.onChange?.(e); return e; }
 
   /** What the page's block says of a problem that a press solves. */
@@ -634,7 +636,7 @@ export class ProjectUpdates {
       const rec = this.record(p.path); base.last = rec.last ?? null;
       if (s.state === "back" && (rec.stops?.n ?? 0) > 1) this.failed.set(p.path, { hash: rec.stops!.hash, sentence: `APAD could not update ${p.name}'s rules files: the update was stopped part-way ${rec.stops!.n} times, so APAD put the files back as they were and does not try again by itself. Press Check again; updating APAD brings a newer tool.` });
     }
-    if (!maybeSetUp(p.path)) return this.publish(base);
+    this.itself.delete(p.path); if (!maybeSetUp(p.path)) return this.publish(base);
     const ch = playbookFor(p.path, this.o.pb());
     if (!ch.pb) return this.publish({ ...base, state: "other-playbook", playbook: ch.at, sentence: ch.kind === "too-old"
       ? `This project uses the rules of another APAD folder (${ch.at}), which is too old to update projects: update that APAD, or switch this project to this APAD's rules (APAD menu → Rules).`
@@ -642,6 +644,7 @@ export class ProjectUpdates {
     let plan = await this.plan(p.path, ch.pb, !!o.force);
     if (o.force) this.failed.delete(p.path);
     let entry = this.judge(p, ch.pb, plan);
+    this.itself.set(p.path, await this.byItself(p.path, ch.pb, plan, entry));
     // twice at most: a plan that changed while it was made is made anew once, then at the next check
     for (let n = 0; n < 2 && o.auto && this.may(p.path) && entry.counts.change && !entry.held && this.failed.get(p.path)?.hash !== plan.plan_hash && (entry.state === "can-update" || entry.state === "needs-you"); n++) {
       const why = await this.cannotWrite(p, plan);
@@ -657,22 +660,30 @@ export class ProjectUpdates {
     }
     // files the user has not saved hold the update back, not the checks of risky steps: they are this computer's own file, outside the project's history
     if (entry.state === "waiting" && entry.cause === "unsaved" && o.auto && this.may(p.path) && !this.o.busy?.(p.path)) {
-      const hook = plan.items?.find((i) => i.kind === "hook" && isChange(i) && !i.dirty), again = this.guardFailed.get(p.path);
-      if (hook && !this.holds(p.path, ch.pb, plan, hook) && (o.force || again?.have !== hook.have) && !(await this.tracked(p.path))) {
+      const hook = hookItem(plan), again = this.guardFailed.get(p.path);
+      if (hook && (o.force || again?.have !== hook.have) && await this.byItself(p.path, ch.pb, plan, entry)) {
         const why = await this.hookOn(p, ch.pb); if (why) this.guardFailed.set(p.path, { have: hook.have, why });
         else { plan = await this.plan(p.path, ch.pb, true); entry = this.judge(p, ch.pb, plan); this.o.onGuard?.(p.path); }
       }
     }
+    this.itself.set(p.path, await this.byItself(p.path, ch.pb, plan, entry));
     return this.publish(entry);
   }
 
   // ---- D146 (i): the checks of risky steps of a project ----
   /** Why they could not be switched on, and the settings file as it was then: not tried again by itself while that is the same. */
   private guardFailed = new Map<string, { have: string | null; why: string }>();
+  /** Would a look of APAD's own switch them on, as the last one found the project? Not there: it has not looked yet. */
+  private itself = new Map<string, boolean>();
+  private async byItself(dir: string, pb: string, plan: Plan, e: Entry): Promise<boolean> {
+    const hook = hookItem(plan); if (!hook || linkedHook(dir)) return false;
+    if (e.state === "waiting" && e.cause === "unsaved") return !hook.dirty && !this.holds(dir, pb, plan, hook) && !(await this.tracked(dir));
+    return (e.state === "can-update" || e.state === "needs-you") && !e.held && this.failed.get(dir)?.hash !== plan.plan_hash;
+  }
   /** The user undid the update that brought them. */
   private holds(dir: string, pb: string, plan: Plan, hook: Item): boolean { const h = this.record(dir).hold; return typeof h === "object" && h.version === historyOf(pb) && changeKeys({ ...plan, items: [hook] }).every((k) => h.keys.includes(k)); }
-  /** Its settings file is part of the project's history here: a change of it is the update's, which makes a commit. */
-  private async tracked(dir: string): Promise<boolean> { return gitDir(dir) !== null && (await git(dir, ["ls-files", "-z", "--", HOOK_FILE])).out !== ""; }
+  /** Its settings file is part of the project's history here, or git does not say: a change of it is the update's, which makes a commit. */
+  private async tracked(dir: string): Promise<boolean> { if (gitDir(dir) === null) return false; const r = await git(dir, ["ls-files", "-z", "--", HOOK_FILE]); return r.code !== 0 || r.out !== ""; }
   /** The playbook's own switch: it keeps every other entry of the file and lets git ignore it. Null = they are on. */
   private async hookOn(p: Proj, pb: string): Promise<string | null> {
     const r = await tool(pb, p.path, ["--install"], limit(60_000), "route-gate"); if (r.noPython) return noPython();
@@ -690,15 +701,18 @@ export class ProjectUpdates {
     if (seen.is === "on") return { state: "on", why: null, press: null };
     if (seen.is === "old") return { state: "old", why: `The checks of risky steps run from an older copy of the rules${there}, which does not know that you can be away. APAD leaves it alone.`, press: null };
     if (seen.is === "gone") return { state: "old", why: `The checks of risky steps of this project point to a copy of the rules that is not there${there}, so they do nothing.`, press: null };
+    if (seen.is === "unsure") return { state: "unknown", why: `The settings (${seen.file}) name the program of these checks in a way that APAD cannot follow. Claude Code may still find it.`, press: null };
     if (own) return off("This is an APAD folder or a playbook: it keeps its own rules, and APAD leaves them alone.", null);
     if (!set) return { state: "not-set-up", why: "This project is not set up, so its sessions have no checks of risky steps.", press: "set-up" };
     if (seen.is === "unreadable") return off(UNUSABLE(seen.file!));
     if (!playbookFor(p.path, this.o.pb()).pb) return off(e?.sentence ?? "This project uses rules of its own, which APAD leaves alone.", null);
-    const failed = this.guardFailed.get(p.path); if (failed) return off(failed.why);
+    const link = linkedHook(p.path); if (link) return off(link);
+    const failed = this.guardFailed.get(p.path), will = this.itself.get(p.path); if (failed) return off(failed.why);
     if (!this.auto()) return off("Automatic updating of the rules is off, so APAD does not switch them on by itself.");
     if (e?.held) return off("You undid the update that brings them, so APAD does not switch them on by itself.");
-    if (this.o.busy?.(p.path)) return off("A session of this project is in the middle of its work. APAD switches them on by itself once it has finished.");
+    if (will && this.o.busy?.(p.path)) return off("A session of this project is in the middle of its work. APAD switches them on by itself once it has finished.");
     if (e && (e.state === "error" || (e.state === "waiting" && e.cause !== "unsaved"))) return off(e.sentence ?? "The last check of this project's rules failed.");
+    if (!will) return off(will === false ? "APAD does not switch them on by itself here. Press Switch on." : "APAD has not looked at this project's rules yet. Press Switch on to have them now.");
     return off("APAD switches them on by itself at its next look, within a minute or two.");
   }
   /** The press: they are switched on now, also with automatic updating off, beside unsaved files and after an Undo. */

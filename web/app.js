@@ -572,7 +572,7 @@
   /** what stands in the bar: null = no session is open; `warn`: what needs a word, the weightiest first */
   function pageNow() {
     const s = current; if (!s) return null; const p = s.mode !== "task" && !!projOf(s.path), g = pageGit(), o = pageOthers(), stuck = !(info.claude && info.claude.usable); // "works in part" is the lightest word, "sign in again" the weightiest
-    return { name: s.name, title: s.title || (p ? "New session" : ""), project: p, state: panel.needs(s), away: s.mode === "task" ? null : awayAt(s.path, s.away, "session"), warn: [stuck ? gsWaits : "", strangers(o) ? othersWords(o) : "", g && gitOdd(g) && (!g.movedElsewhere || g.state === "behind" || g.state === "diverged") ? gitWords(g) : "", stuck ? "" : gsWaits].filter(Boolean) };
+    return { name: s.name, title: s.title || (p ? "New session" : ""), project: p, state: panel.needs(s), away: s.mode === "task" ? null : awayAt(s.path, s.away, "session", s.running && s.refused), warn: [stuck ? gsWaits : "", strangers(o) ? othersWords(o) : "", g && gitOdd(g) && (!g.movedElsewhere || g.state === "behind" || g.state === "diverged") ? gitWords(g) : "", stuck ? "" : gsWaits].filter(Boolean) };
   }
   /** the open session's own numbers first, then Remote Control, git and who else is at work: a line says it, a press says more or does it */
   function pageMenu() {
@@ -582,7 +582,7 @@
     return { label: "This session", of: s.id, items: [
       ...(phone && s.running ? [{ label: "Attach files", sub: "Pictures or any other file, for this session", run: pickFiles }] : []), ...(phone ? [keys] : []),
       { label: (su && su.model) || "Model not known yet", sub: su && (su.ctxPct != null || cost) ? [su.ctxPct == null ? "" : `Context ${pct(su.ctxPct).replace("%", " %")} full`, cost].filter(Boolean).join(" · ") : "Context and cost come with the first answer", run: openUsageBox },
-      ...(s.running && s.mode !== "task" && !s.away ? [{ label: "I'm away", sub: "Questions are refused, in the whole project", run: () => sayAway(s.path, true, "session") }] : []),
+      ...(s.running && s.mode !== "task" && !s.away ? [{ label: "I'm away", sub: s.refused === "all" ? (awayLeast(s.path) === "all" ? "Questions are refused, in the whole project" : "This session's questions are refused") : s.refused === "risky" ? "Risky steps are refused, other questions still wait" : "This session still waits for your answers", run: () => sayAway(s.path, true, "session") }] : []),
       ...(gsWaits ? [{ label: "Get started", sub: gsWaits, tone: "warn", run: () => { gsOpen = true; renderGetStarted(); } }] : []),
       ...(o.n ? [{ label: "Others at work", sub: othersWords(o), tone: strangers(o) ? "warn" : "", run: othersNote }] : []),
       ...(g ? [{ label: "Git", sub: gitWords(g), tone: gitOdd(g) ? "warn" : "", run: () => { fixFresh("note", g.path); gitNote(g); } }] : []),
@@ -591,10 +591,14 @@
   // ---- D146: nobody is here: the questions of a project's sessions are refused. The server says where (`away` of a project and of a session);
   // one press ends it, the other begins it, and the page shows what the server answered. Other folders of the same project follow with its next word ----
   let awayBusy = false, awayNo = { path: "", at: "", text: "" }; // `at`: where the press was that failed: its reason stands there alone
-  const awaySays = (a) => { if (!a) return ""; if (a.until == null) return "You are away: questions are refused"; const days = Math.round((new Date(a.until).setHours(0, 0, 0, 0) - new Date(now()).setHours(0, 0, 0, 0)) / 86400e3); return `You are away: questions are refused until ${clock(a.until, days < 1 ? undefined : days < 7 ? { weekday: "short" } : { month: "short", day: "numeric" })}`; };
+  // What is refused the server says too (`refused`): "all", "risky" = only what the checks of risky steps would ask, "none". Of a project: the least of a session started now and of those open there
+  const awayLeast = (path) => { const l = [projOf(path), ...lastSessions.filter((s) => (s.running || !projOf(path)) && s.mode !== "task" && pkey(s.path) === pkey(path))].filter(Boolean).map((x) => x.refused); return l.every((x) => x === "all") ? "all" : l.every((x) => x === "all" || x === "risky") ? "risky" : "none"; };
+  /** `own`: the words for one open session, else for a project */
+  const awaySays = (a, refused, own) => { if (!a) return ""; const end = awayEnd(a), can = own ? "" : "can "; return refused === "all" ? `You are away: questions are refused${end}` : refused === "risky" ? `You are away${end}: risky steps are refused, other questions ${can}still wait` : `You are away${end}, but ${own ? "this session still waits" : "sessions here can still wait"} for your answers`; };
+  const awayEnd = (a) => { if (a.until == null) return ""; const days = Math.round((new Date(a.until).setHours(0, 0, 0, 0) - new Date(now()).setHours(0, 0, 0, 0)) / 86400e3); return ` until ${clock(a.until, days < 1 ? undefined : days < 7 ? { weekday: "short" } : { month: "short", day: "numeric" })}`; };
   const awayWhy = (path, at) => (awayNo.at === at && awayNo.path === pkey(path) ? awayNo.text : "");
   /** for web/panel.js: the words where somebody is away ("" = nobody is), why a press there failed, and the press */
-  const awayAt = (path, away, at) => ({ says: awaySays(away), no: awayWhy(path, at), busy: awayBusy, run: () => sayAway(path, false, at) });
+  const awayAt = (path, away, at, own) => ({ says: awaySays(away, own || (away && awayLeast(path)), !!own), no: awayWhy(path, at), busy: awayBusy, run: () => sayAway(path, false, at) });
   const awayDraw = () => { panel.draw(); if ($("launch").open && launchProject) renderLaunchAway(launchProject); };
   async function sayAway(path, on, at) {
     if (awayBusy) return; awayBusy = true; awayNo = { path: "", at: "", text: "" }; awayDraw();
@@ -1041,22 +1045,23 @@
   }
   function renderParallel() {
     panel.others();
-    if ($("launch").open && launchProject) renderLaunchOthers(launchProject);
+    if ($("launch").open && launchProject) { renderLaunchOthers(launchProject); renderLaunchAway(launchProject); } // an open session may wait where a new one would not
   }
   /** D146 in the project's dialog: I'm away with what it does, or that one is away with the way back; then, where the checks of risky steps are missing, what still holds */
+  const AWAY_DOES = { all: "While you are away, sessions of this project do not wait for an answer. What needs one is refused and named at the end.", risky: "While you are away, risky steps are refused and named at the end. Other questions can still wait for your answer.", none: "Sessions of this project can still wait for your answers while you are away." };
   function renderLaunchAway(p) {
-    const x = projOf(p.path) || p, el = $("launch-away"), ui = { busy: awayBusy ? "away" : null }, a = x.away, no = awayWhy(p.path, "settings"), less = a && x.guard && ["off", "not-set-up", "python"].includes(x.guard.state);
-    const key = JSON.stringify([p.path, a, no, less, awayBusy]); if (el._as === key) return; el._as = key; // drawn anew it would be spoken anew
+    const x = projOf(p.path) || p, el = $("launch-away"), ui = { busy: awayBusy ? "away" : null }, a = x.away, refused = awayLeast(p.path), no = awayWhy(p.path, "settings"), less = a && x.guard && ["off", "not-set-up", "python"].includes(x.guard.state);
+    const key = JSON.stringify([p.path, a, refused, no, less, awayBusy]); if (el._as === key) return; el._as = key; // drawn anew it would be spoken anew
     const go = nBtn(a ? "I'm here" : "I'm away", { k: "away", ui, post: true, cls: "banner-act quiet" }, () => sayAway(p.path, !a, "settings")), had = el.contains(document.activeElement);
-    el.replaceChildren(...[a ? nEl("b", "away-head", awaySays(a)) : nEl("span", "ln-say", "While you are away, sessions of this project do not wait for an answer. What needs one is refused and named at the end."),
-      less && nEl("span", "ln-say", "Only Claude Code's own questions come up here, and they are refused: the checks of risky steps are missing."), nEl("span", "ln-acts", go), no && nEl("span", "ln-err", no)].filter(Boolean));
+    el.replaceChildren(...[a ? nEl("b", "away-head", awaySays(a, refused)) : nEl("span", "ln-say", AWAY_DOES[refused]),
+      less && nEl("span", "ln-say", "Only Claude Code's own questions come up here: the checks of risky steps are missing."), nEl("span", "ln-acts", go), no && nEl("span", "ln-err", no)].filter(Boolean));
     if (no) el.lastChild.setAttribute("role", "alert"); if (had) go.focus({ preventScroll: true });
   }
   /** D146 (i): the checks of risky steps, where they are missing or old: the server's sentence and the press that mends it */
   const GUARD = "launch-guard", GUARD_DO = { "switch-on": "Switch on", "set-up": "Set it up…", python: "Check APAD…" };
   function renderLaunchGuard(p) {
     const el = $("launch-guard"), g = (projOf(p.path) || p).guard, ui = fixUi(GUARD, p.path), had = el.contains(document.activeElement), on = !!g && g.state === "on"; el.hidden = !g || (on && !ui.came); const key = JSON.stringify([p.path, g, ui]); if (el._as === key) return; el._as = key; if (el.hidden) { el.replaceChildren(); if (had) $("launch-cancel").focus({ preventScroll: true }); return; }
-    const head = on ? "Risky steps are checked now." : g.state === "old" ? "The checks of risky steps do not work as they should." : "The checks of risky steps are missing.", run = { "switch-on": () => guardOn(p), "set-up": () => { $("launch").close(); openInteg(p.path); }, python: shutFor(() => openMenu("health")) }[g.press];
+    const head = on ? "Risky steps are checked now." : g.state === "old" ? "The checks of risky steps do not work as they should." : g.state === "unknown" ? "APAD cannot tell whether risky steps are checked here." : "The checks of risky steps are missing.", run = { "switch-on": () => guardOn(p), "set-up": () => { $("launch").close(); openInteg(p.path); }, python: shutFor(() => openMenu("health")) }[g.press];
     const go = run && nBtn(GUARD_DO[g.press], { k: "guard", ui, post: true, wait: "Switching on…", cls: "banner-act quiet" }, run), err = ui.err && ui.err.text !== g.why && nEl("span", "ln-err", ui.err.text); if (err) err.setAttribute("role", "alert");
     el.replaceChildren(...[nEl("b", "ln-head", on ? signEl("tick") : g.press ? signEl("warn") : null, head), g.why && nEl("span", "ln-say", g.why), go && nEl("span", "ln-acts", go), err].filter(Boolean)); if (had) (go || $("launch-cancel")).focus({ preventScroll: true });
   }

@@ -16,7 +16,7 @@ import { apadPython } from "./python";
 import type { Config } from "./config";
 import { APAD_DIR, splitCommand } from "./config";
 import { checkWrite, ensureWork, isApadFolder } from "./layout";
-import { OPENING, openingOf, type Away } from "./away";
+import { OPENING, openingOf, refusedOf, REFUSES, type Away } from "./away";
 import { OWN_TASK, type Others } from "./say";
 import { inside, key, permPath, plainText, real, samePath } from "./paths";
 
@@ -325,6 +325,7 @@ export class Session {
     const faultDir = join(this.mgr.usageDir, `${this.id}.faults`);
     try { mkdirSync(faultDir, { recursive: true, mode: 0o700 }); env.PLAYBOOK_FAULT_DIR = faultDir; env.PLAYBOOK_FAULT_PRODUCT = "apad"; this.mgr.faultDirs.add(this.id); } catch { delete env.PLAYBOOK_FAULT_DIR; delete env.PLAYBOOK_FAULT_PRODUCT; }
     const opening = this.meta.rawArgv ? "" : openingOf(this.argv); if (opening) env[OPENING] = opening; else delete env[OPENING]; // D146: words that APAD says, no person
+    if (this.turns) env[REFUSES] = "1"; else delete env[REFUSES];
     if (this.meta.mode === "task") Object.assign(env, TASKS.find((t) => t.id === this.meta.taskId)?.env);
     if (this.meta.mode === "helper") env.APAD_SESSION_KIND = "helper"; // config-cli then refuses --config
     // R15: no GitHub token reaches the integration helper, not even one inherited from the server's environment
@@ -630,7 +631,7 @@ export class Session {
     return { id: m.id, name: this.name, path: m.path, label: m.label, title: m.label || this.title, workTask: m.workTask ?? null, mode: m.mode, extra: m.extra,
       claudeSessionId: m.claudeSessionId, command: this.argv[0] ?? null, pid: this.proc?.pid ?? null, rc: m.mode === "task" ? null : m.rc ?? null, retryOf: m.retryOf ?? null,
       startedAt: m.startedAt, endedAt: m.endedAt, exitCode: m.exitCode, state: m.state, running: this.running,
-      turn: this.turnInfo(), /** this Claude Code tells what the session does: without a `turn` yet, it has only begun; false = it never will */ turns: this.turns, seenAt: m.seenAt ?? null, failed: this.failed(), /** D146: nobody answers the questions of its project */ away: this.mgr.awayIn(m.path),
+      turn: this.turnInfo(), /** this Claude Code tells what the session does: without a `turn` yet, it has only begun; false = it never will */ turns: this.turns, seenAt: m.seenAt ?? null, failed: this.failed(), /** D146: nobody answers the questions of its project */ away: this.mgr.awayIn(m.path), /** what of its questions is refused while that is so; of one that ended: as if it were resumed now */ refused: refusedOf(this.running ? this.turns : this.mgr.turnsKnown, () => this.mgr.checksIn(m.path)),
       canResume: this.canResume(), resumeWhy: this.resumeWhy(), endRemoves: this.returns(listed), quickExit: !!m.quickExit, unsaid: !!m.unsaid, ...(m.unsaid && m.say && m.workTask?.startsWith(OWN_TASK) ? { say: m.say } : {}) /* APAD's own words, without a key (server/fixes.ts): the page shows them to copy */, leftOut: m.leftOut ?? [], reached: !!m.reached, reduced: !!m.reduced, dropped: m.dropped ?? [], endReason: this.endReason(), exitSignal: m.exitSignal ?? null, taskId: m.taskId ?? null, tokenTask: m.taskId === "setup-token" ? (m.tokenShown ? "printed" : this.running ? "waiting" : "unfinished") : null, integrate: m.integrate ? { untrusted: m.integrate.untrusted } : null, hasScreen: this.ringBytes > 0, viewers: this.viewers.size, cols: this.cols, rows: this.rows };
   }
 }
@@ -647,6 +648,8 @@ export class SessionManager {
   onChange: () => void = () => {};
   /** D146: is the person away from the project of this folder? (main.ts looks every second) */
   awayIn: (path: string) => Away | null = () => null;
+  /** D146: does this folder's project have the checks of risky steps? */
+  checksIn: (path: string) => boolean = () => false;
   /** The listed projects; the server knows them. */
   listed: () => { path: string }[] = () => [];
 

@@ -12,6 +12,10 @@ import { writeAtomic } from "./atomic";
 const WIN = process.platform === "win32";
 /** `until`: when it ends by itself (ms), null = only when somebody ends it */
 export interface Away { until: number | null }
+/** What a session asks is refused while nobody is here: "all" = also Claude Code's own questions (APAD's hook `PermissionRequest` runs in it), "risky" = only what
+ *  the project's checks of risky steps would ask, "none" = every question waits. */
+export type Refused = "all" | "risky" | "none";
+export const refusedOf = (hook: boolean, checks: () => boolean): Refused => (hook ? "all" : checks() ? "risky" : "none");
 /** How long it holds when the words of a message switched it on. */
 export const WORDS_HOLD = 24 * 3600e3;
 
@@ -81,11 +85,13 @@ export const endAway = (folder: string): void => rmSync(join(awayDir(), awayName
 // ---- the words of a message ----
 /** What Claude Code itself puts into a prompt that no person wrote: a report of a helper, another session's message. */
 const MACHINE = /^[ \t]*<\/?(task-notification|agent-message|cross-session-message|teammate-message|channel|system-reminder)\b/m;
-/** Only the sentences that the person typed; what they quote or pasted becomes a sign that no phrase has. */
+/** What lies at the beginning of a message beside its words: the paths and pictures of attached files. */
+const ATTACHED = /^\s*(?:(?:"(?:~?\/|[A-Za-z]:[\\/]|\\\\)[^"\n]*"|'(?:~?\/|[A-Za-z]:[\\/]|\\\\)[^'\n]*'|@?(?:~?\/|[A-Za-z]:[\\/]|\\\\)(?:\\ |\S)*|\[Image #\d+\]|§§)(?:\s+|$))+/;
+/** Only the sentences that the person typed; what they quote becomes a sign that no phrase has, and what they pasted or attached one that a phrase may follow. */
 function typed(prompt: string): string {
-  if (/^\s*[</!]/.test(prompt) || MACHINE.test(prompt) || /^\s*Another \w+ session sent a message:/.test(prompt)) return "";
-  const gap = " § ";
-  return prompt.replace(/<pasted_content\b[^>]*>[^]*?(<\/pasted_content\b[^>]*>|$)/g, gap).slice(0, 4000)
+  const gap = " § ", own = prompt.replace(/<pasted_content\b[^>]*>[^]*?(<\/pasted_content\b[^>]*>|$)/g, " §§ ");
+  if (/^\s*([<!]|\/[\w:-]+(\s|$))/.test(own) || MACHINE.test(own) || /^\s*Another \w+ session sent a message:/.test(own)) return "";
+  return own.slice(0, 4000).replace(ATTACHED, "")
     .replace(/(```|~~~)[^]*?(\1|$)/g, gap).replace(/`[^`]*(`|$)/g, gap)
     .replace(/^[ \t]*[>#|].*$/gm, gap)
     .replace(/"[^"]*("|$)|[“„][^“”]*([“”]|$)|«[^»]*(»|$)|‘[^‘\n]*?’(?!\p{L})/gu, gap).replace(/[’`´]/g, "'")
@@ -110,8 +116,10 @@ const SAYS = [
   `${FILL}(?:(?:because|since|as|while) )?${ME}`, `${FILL}(?:going|off|heading) to bed${END}`,
   `${FILL}${TOLD}(?:${GO}|finish|do|${NO} ?stop)(?: (?!not\\b)[^ ]+){0,10}? (?:while|because|since) ${ME}`,
   `${FILL}(?:(?:because|since|as|while) )?(?:(?:there (?:is|will be)|there'll be|there's) (?:nobody|no one|no-one)|(?:nobody|no one|no-one|nobody else) (?:is|will be)) (?:here|there|around|home|at the computer|at the keyboard)${END}`,
-  `${FILL}${NO} ?(?:ever )?wait for (?:me|my (?:answers?|reply|replies|ok|okay|input|approval|confirmation))${END}`,
+  `${FILL}${NO} ?(?:ever )?wait for (?:me|my (?:answers?|reply|replies|ok|okay|input|approval|confirmation))(?! here\\b)${END}`,
 ].map((s) => new RegExp(`^${s}`, "iu"));
+/** The person says that they are there: a sentence with it switches nothing on, unless it also says that they leave. */
+const HERE = new RegExp(`^${FILL}(?:(?:because|since|as) )?i(?:'m|m| am) (?:(?:still|right|now|already|always|finally|just) )*(?:here|back|home|awake|around|at (?:the|my) (?:computer|keyboard|desk))(?= (?:now|again|and|so|already|too|anyway|today|if|when|whenever)\\b| §|$)`, "iu"), LEAVES = new RegExp(`^${FILL}(?:${ME}|(?:going|off|heading) to bed${END})`, "iu");
 /** A part of a sentence after which the rest is not said about now: a refusal that goes on after a comma, or somebody else's words. */
 const TURNS = /(?:^| )(?:do not|don't|dont|never|not|said|says|say|saying|wrote|writes|told \S+|asked|asks|answered|reads|called|titled|e\.?g\.?|for example|like|such as)$/i;
 /** Do the person's own words say that nobody will answer? A few whole phrases in English, each at the beginning of a part of a sentence, so that
@@ -119,10 +127,11 @@ const TURNS = /(?:^| )(?:do not|don't|dont|never|not|said|says|say|saying|wrote|
 export function saysAway(prompt: string): boolean {
   for (const sentence of typed(prompt).split(/(?<=[.!?…;])(?=\s|$)|\n|(?=\s[-–—]\s)/)) {
     const ask = /\?\s*$/.test(sentence);
-    const parts = sentence.replace(/^[\s\-–—*•]+(\d+[.)]\s)?/, "").split(/[,()]| [-–—] /).map((p) => p.replace(/[.!?…;:\s]+/g, " ").trim());
+    const parts = sentence.replace(/^[\s\-–—*•]+(\d+[.)]\s)?/, "").split(/[,()]| [-–—] /).map((p) => p.replace(/[.!?…;:\s]+/g, " ").trim()), says = (r: RegExp, p: string) => r.test(p) || r.test(p.replace(/^.*§§ /, ""));
+    if (parts.some((p) => says(HERE, p)) && !parts.some((p) => says(LEAVES, p))) continue;
     for (const [i, p] of parts.entries()) {
       if (i && TURNS.test(parts[i - 1])) break;
-      if (!(ask && i === parts.length - 1) && SAYS.some((r) => r.test(p))) return true;
+      if (!(ask && i === parts.length - 1) && SAYS.some((r) => says(r, p))) return true;
     }
   }
   return false;
@@ -131,6 +140,8 @@ export function saysAway(prompt: string): boolean {
 // ---- at a prompt ----
 /** How a session knows the words that APAD itself opened it with: no person typed them. Set for its program, read by the hook. */
 export const OPENING = "APAD_OPENING";
+/** Set for its program where the session's own questions are refused too ("all"). */
+export const REFUSES = "APAD_REFUSES";
 const mark = (t: string) => createHash("sha256").update(t.trim(), "utf8").digest("hex").slice(0, 16);
 export const openingOf = (argv: readonly string[]): string => argv.slice(1).filter((a) => /^[^-{]/.test(a) && /\s/.test(a)).map(mark).join(",");
 const TALK = 64 * 1024 * 1024;
@@ -160,6 +171,6 @@ export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?
   const was = awayOf(folder, now), until = was && (was.until === null || was.until > now + WORDS_HOLD) ? was.until : now + WORDS_HOLD;
   if (!was || was.until !== until) setAway(folder, until);
   const d = until === null ? null : new Date(until), two = (n: number) => String(n).padStart(2, "0");
-  return `APAD: the user's message says that nobody will answer for now, so what this project's sessions would ask is refused instead of waiting. This permits nothing. Where a step is refused, do not reach its effect another way: take a choice that can be undone or leave the step, go on with the rest, and name it in your report. `
+  return `APAD: the user's message says that nobody will answer for now${env[REFUSES] ? ", so what this session would ask is refused instead of waiting" : ". In this session Claude Code's own questions are not refused, they would wait for hours: ask nothing"}. This permits nothing. Where a step is refused or would ask, do not reach its effect another way: take a choice that can be undone or leave the step, go on with the rest, and name it in your report. `
     + `It ends ${d ? `on ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} at ${two(d.getHours())}:${two(d.getMinutes())} or ` : ""}when the user ends it in APAD; if they tell you that they are back, end it for them (route-gate --attended).`;
 }
