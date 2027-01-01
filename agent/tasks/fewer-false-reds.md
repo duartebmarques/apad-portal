@@ -1,0 +1,29 @@
+# Task: a red check means a fault, and it comes before main
+Goal: a check that fails points at a fault of the product, and is seen before the change reaches `main`; the causes of false reds go as a class, not one check at a time.
+Owner: coordinator
+State: open
+Measured (117 hosted red runs, 20 December to 1 January): 45 % the check itself (timing, its set-up, an outdated expectation), 22 % the product, 17 % never explained, 9 % a rule of the repository (a text too long, a picture missing), 6 % the environment. Of 46 updates of `main` that changed documents alone, 12 were red.
+Done-when:
+- red first runs on `main`: 0 of the next 20 (24 of 97 before)
+- false alarms: at most one run in twenty (about one in four before), counted by the ledger
+- a landing needs no page checks on the maintainer's computer
+
+## Step 1: GitHub's green comes before main
+Design: new `tools/hosted-first.ts` (as `git apad hosted-first`), `agent/land.json`, `.github/workflows/pr.yml`, D126.
+- The tool pushes the topic commit to `land/<short id>`, sees within a minute that `pr.yml` started on it, waits for its end, stops at the first red job with that job's failed checks, and deletes that branch in every case. `pr.yml` also starts on `land/**`.
+- A run of `pr.yml` that is already green for the same tree counts at once (the run record's `head_commit.tree_id`), also one of a pull request where its merge result has that tree.
+- In `agent/land.json` it takes the place of `uicheck`, with no `when`: due for every landing. `uicheck` stays a command for the part one works on.
+- Without a connection or a sign-in it ends with a reason in one line and exit 2; nothing is taken for green that was not seen green.
+- `bin/land` of the playbook stays as it is: other projects use it.
+Done-when: a landing whose page check is broken on purpose ends with `land: STOP` and `origin/main` is unchanged; tests with a stand-in for `gh` cover green, red, never started, cut off, already green, another tree.
+Start from: agent/land.json, .github/workflows/pr.yml, tools/ (the ledger of hosted runs), docs/spec/D126.md, agentic-pipeline-playbook/bin/land, agentic-pipeline-playbook/bin/run-checks
+
+## Later steps, each landing by itself
+2. Documents run the document checks alone, and a tree that is green already is not run twice.
+3. A nightly run of everything on an unchanged `main`; the ledger counts the false alarms and names each check that failed twice.
+4. The page checks run side by side on GitHub.
+5. A new or changed check passes ten times under load on both systems before it counts.
+6. One sealed stage for pretend screens: no word of the real server reaches it; each part keeps a check against the real server.
+7. Checks name things, not sentences; wording is tested once, without a browser.
+
+Log:
