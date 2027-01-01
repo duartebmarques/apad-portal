@@ -156,3 +156,10 @@ Log:
   Answer: changed, U+FE0F directly after an emoji is a normal part of it and gets no note (with what the next review finds).
   Answer: changed, the bytes are searched whatever is shown (step 5).
   Answer: open, what became of a suggestion gets a part of its own on the page Rules, "Your suggestions", as the next task (agent/ideas/BACKLOG.md); with it the picture of an answered one.
+- 2027-01-01 Step 5 built: `server/outgoing.ts`, `server/suggest.ts`, `web/app.js`, `web/app.css`, their two checks, the tour's states; D145 (b), (c), (e).
+  Corrections to the Design: the answer of a sending carries `title`, `body` and `tree`, so that a page that waited shows what was sent; `elsewhere` has its git words apart (`detail`), folded under Details; the yes for the marked places holds for Try again; a page that waited and has no title and text of its own says that they are to be written again, not that they are still there.
+  A key in bytes that are no UTF-8 is not named a second time where a line of the same file shows it.
+  Tested on Linux: `tools/suggest-test.ts` 86 of 86; `tools/ui-check-suggest.ts` 39 of 39; phases suggest, rules, leak, r10, m6, ci-tools, project-gate, fix, phase-m2m3, penpot 429 of 429, before the last edits of the page.
+  Red without it: the new server checks on the old server code or with the part taken out. On the page 19 faults planted in a copy, in two rounds: 20 of the 39 checks red, each fault with the check of its point; some checks were red only as the consequence of another. Not planted one by one: points that are new expected words or places alone (the order of the parts, one sentence for both states, the low ones). One fault, the colours of a marked place in a field, left its check green: it read a transparent ground as black; mended, then red.
+  The note above the session lay over its text on a wide window: its rule stood in the cascade layer `place`, where the rule for wide windows wins. Found by its own check.
+  No library or outside API is new. Unknown: Windows, a real phone, the real GitHub, a real session behind the buttons, the whole uicheck, the whole tour with its coverage.
