@@ -32,7 +32,7 @@ export interface GitState {
   /** why git was not started in the sub-folders (a setting of theirs, gitsafe (d)): then `submodules` says nothing */
   unasked?: string;
   submodules: string[]; // sub-folders (submodules) not at the version the project records, or not set up
-  /** the page offers Get the newer version; never for work sent from here, as the page would show it as a problem (D96 g) */ canUpdate: boolean; busy: string | null;
+  /** the page offers Get the newer version in the block of a problem; never for work sent from here, which has a quiet button beside its line (D96 g) */ canUpdate: boolean; busy: string | null;
   /** state "behind": who made the newer work */ from?: From;
   /** the server branch's commit as last fetched, and the folder's git directory (D98) */
   tip: string | null; gitDir: string;
