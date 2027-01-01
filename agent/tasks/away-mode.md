@@ -1,7 +1,7 @@
 # Task: "nobody is here" holds in every project, and the person can see it
 Goal: when the person says they are away, no question of the guard stalls a session, in every project of every APAD; they see that it is so in the portal and end it there.
 Owner: coordinator
-State: open
+State: in progress
 Found (2027-01-01), from the code and one computer:
 - the mode is in the playbook's `bin/route-gate` (`--unattended`, `--attended`), so every project whose routing hook runs has it
 - it is switched on only by an agent that knows rule AU2; nothing in the page shows it, switches it or ends it
@@ -10,8 +10,12 @@ Found (2027-01-01), from the code and one computer:
 Done-when:
 - a design settles who switches it on and off, where the person sees it, and what a project without the hook says
 - the portal shows the mode at the session and the project and ends it with one press, on both systems
-- a session told to work alone has it on without the agent having to remember a rule, proven by a test
+- the listed phrases and the press switch it on without the agent having to remember a rule, proven by a test; for other wording rule AU2 remains
 - a project without the guard is named in Project settings, with the press that sets it up
 Start from: agentic-pipeline-playbook/bin/route-gate, its `route-gate-part`, server/projectupdate.ts, server/playbook.ts, docs/spec/D124.md, D126.md, D134.md
 
 Log:
+- decided: the playbook's mode file stays the only truth (one for each project and computer); APAD shows, sets and ends it. On: a press, listed phrases in the person's own message (ends after 24 hours), or the agent. Off: the press, the end time, or the agent when told; not the next message, since a person on a phone writes a line and is gone again
+- decided: being away only refuses, it never permits; Claude Code's own questions are refused through the hook APAD gives each session it starts, so a project without the guard is covered too; first seen in a real session, before it is built
+- decided: a project without the guard is named in Project settings with the press that mends it; each APAD sees only its own computer
+- steps: 1 page and switch, 2 phrases, 3 Claude Code's own questions, 4 projects without the guard, 5 the file's form as a contract in the playbook, 6 a black-box pass on each system
