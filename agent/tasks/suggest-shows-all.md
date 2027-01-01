@@ -80,6 +80,26 @@ Design: `web/app.js`, `web/style.css`, `tools/ui-check-suggest.ts`, the tour's s
 Done-when: `tools/ui-check-suggest.ts` has a check for each point that is red without it; a picture of each changed state at 1280x800 and 390x844, among them all kinds of finds at once, the last place, the tour without a sign-in and an unreadable file's strings.
 Start from: web/app.js (`sugSend`, `sugCheck`, `sugFinds`, `outText`, `outPath`); tools/ui-check-suggest.ts
 
+## Step 5: the last gaps, in the server and on the page
+Design: `server/suggest.ts`, `web/app.js`, `web/app.css`, their tests.
+Server:
+- The bytes of every file are searched for keys, whatever is shown, but for a file that is plain UTF-8 and was searched as text in full.
+- The running sending and the 409 for a second one have a check in `tools/suggest-test.ts`. `too-many` carries how many files were searched and how many there are.
+Page:
+- A waiting page that loses APAD, or whose sending is not known any more, says that it does not know whether it was sent, with looking on GitHub first. Title and text are kept only when the check gave no reason against them.
+- One sentence on what is public for good, the same in both states: "Everyone can read it then; you can withdraw it, but copies others made stay."
+- The question is a part of the bottom bar, without a frame of its own, with only its own two buttons.
+- After "Fix in a session" the note holds a button "Back to the suggestion", lies above the session's text, and title and text are kept. The message of the other page's sending ("It was sent") is the same view as after an own one.
+- "What else is public" stands above the files. Of more than ten files the first ten are shown, then "Show all 38 files"; files with a place to check come first. Too many: no tick, "1000 of 1203 files searched, nothing found" with the real numbers.
+- Where a box says it, "Nothing is sent yet" and the bar's line are left out. Half done and unknown: what happened and the next step; how to remove the copy is folded.
+- An opened file's remark turns to plain text, its tick says "Opened" in one column. The name of a file with several places stands once. Amber is only for places to check; a picture is "picture".
+- The marked place in a field is read well (contrast 4.5:1). "hidden character" in words with a button that takes them out; the code only in the file's view. U+FE0F directly after an emoji is none.
+- From the moment of sending nothing asks to look at a file.
+- In a file: with a key "Nothing is sent while this key is in the file."; "Fix in a session" stands there by its name; one stepper through places and changes; none with one file.
+- The button for unsaved changes is "Save in a session". The low ones: D15 to D19, F5, F6.
+Done-when: each server point has a check that is red without it; each page point one in `tools/ui-check-suggest.ts`; new pictures of the states that changed.
+Start from: server/suggest.ts (`asText`, `filesOf`); web/app.js (`sugWait`, `sugList`, `sugCheck`, `OUT_UNSEEN`); tools/ui-check-suggest.ts
+
 Log:
 - 2026-12-31 design settled, mockup made; the server side goes first.
 - Server side built: `server/outgoing.ts`, `server/suggest.ts`, `dropTaken` in `server/playbook.ts`, `POST /api/playbook/suggest/check`; D145, D108 amended.
@@ -134,3 +154,5 @@ Log:
   Read: GitHub's pages "Deleting a repository" and "What happens to forks when a repository is deleted or changes visibility". Unknown: what GitHub does to an open suggestion when the copy is deleted (not in these pages; the page says "can also close").
   Unknown: Windows, a real phone, the real GitHub, a real session behind the buttons, the whole uicheck, the whole tour with its coverage.
   Answer: changed, U+FE0F directly after an emoji is a normal part of it and gets no note (with what the next review finds).
+  Answer: changed, the bytes are searched whatever is shown (step 5).
+  Answer: open, what became of a suggestion gets a part of its own on the page Rules, "Your suggestions", as the next task (agent/ideas/BACKLOG.md); with it the picture of an answered one.
