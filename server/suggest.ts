@@ -200,14 +200,16 @@ const begunFile = (state: string) => join(state, "playbook-sending.json");
 interface Begun { login: string; open: string | null; commits: string[]; there?: true }
 function loadBegun(state: string): Begun | null { try { const j = JSON.parse(readFileSync(begunFile(state), "utf8")); return typeof j?.login === "string" && Array.isArray(j.commits) ? j : null; } catch { return null; } }
 const keepBegun = (state: string, b: Begun | null) => { if (!b) return rmSync(begunFile(state), { force: true }); mkdirSync(state, { recursive: true }); writeAtomic(begunFile(state), JSON.stringify(b)); };
+/** a push is under way: what is remembered of it is no leftover yet */
+let pushing = false;
 /** The files of a sending that was not finished are on the public copy ("are"), or may be. */
 export type Half = "are" | "may";
 /** What is known of it without asking GitHub, for the page Rules. */
-export const halfKnown = (state: string): Half | null => { const b = loadBegun(state); return b && (b.there ? "are" : "may"); };
+export const halfKnown = (state: string): Half | null => { const b = pushing ? null : loadBegun(state); return b && (b.there ? "are" : "may"); };
 /** The same, asked of GitHub: is one of these commits the end of the copy's branch? Where GitHub says no, it is forgotten; where it says nothing, it may be. */
 async function halfOf(state: string, a: Auth | null, login: string, copy: Copy | null, open: string | null): Promise<Half | null> {
-  const b = loadBegun(state); if (!b || (login && b.login !== login)) return null; if (!a || !copy) return halfKnown(state);
-  const r = copy.there ? await api("GET", `/repos/${login}/${copy.name}/git/ref/heads/${SUGGEST_BRANCH}`, a) : null;
+  const b = pushing ? null : loadBegun(state); if (!b || (login && b.login !== login)) return null; if (!a || !copy) return halfKnown(state);
+  const r = copy.there ? await api("GET", `/repos/${login}/${copy.name}/git/ref/heads/${SUGGEST_BRANCH}`, a) : null; if (pushing) return null; // it began meanwhile
   if (r && !(r.ok && [200, 404, 409].includes(r.status))) return halfKnown(state);
   if (!r || r.status !== 200 || !b.commits.includes(r.json?.object?.sha) || open !== b.open) { keepBegun(state, null); return null; } // gone from there, or its suggestion stands
   keepBegun(state, { ...b, there: true }); return "are";
@@ -406,11 +408,11 @@ export async function send(pb: string, a: Auth | null, state: string, text: Text
   if (!sameTarget(dest, way.to)) return { ok: false, code: "elsewhere", why: "A setting of this computer would send this to another place than was shown. Nothing was sent." }; // set since it was shown
   const proto = base ? ["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"] : ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always"], ssh = way.ssh || process.env.GIT_SSH || process.env.GIT_SSH_COMMAND ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=8" }; // ssh asks nobody
   const was = loadBegun(state), before = was?.login === login ? was : null; keepBegun(state, { login, open: s.open, commits: [...(before?.commits ?? []), commit].slice(-20), ...(before?.there ? { there: true } : {}) });
-  const push = await own(pb, [...proto, "push", "--force", "--quiet", "--no-follow-tags", "--recurse-submodules=no", dest, `${commit}:refs/heads/${SUGGEST_BRANCH}`], { env: { ...envFor(a.token), ...ssh, LC_ALL: "C", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never" }, timeout: 120000 });
+  pushing = true; const push = await own(pb, [...proto, "push", "--force", "--quiet", "--no-follow-tags", "--recurse-submodules=no", dest, `${commit}:refs/heads/${SUGGEST_BRANCH}`], { env: { ...envFor(a.token), ...ssh, LC_ALL: "C", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never" }, timeout: 120000 }).finally(() => { pushing = false; });
   if (push.code !== 0) {
     const said = (push.err || push.out).trim(), { why, sure } = pushFailed(said), detail = said && gitSaid(said, dest, page(login, name), [pb, ...known.folders], [a.token, Buffer.from(`x-access-token:${a.token}`).toString("base64"), ...known.secrets]), more = detail ? { detail } : {};
     if (sure) keepBegun(state, before); const half = sure ? null : await halfOf(state, a, login, { ...s.copy, name, there: true }, s.open);
-    return !half ? { ok: false, code: "not-sent", why: `${why} Nothing was sent.`, ...more } : half === "are" ? { ok: false, code: "part", why: `${why} Your files are on your copy on GitHub, but the suggestion was not opened.`, ...more } : { ok: false, code: "unknown", why: `${why} Your files may have arrived before.`, ...more };
+    return !half ? { ok: false, code: "not-sent", why: why, ...more } : half === "are" ? { ok: false, code: "part", why: `${why} Your files are on your copy on GitHub, but the suggestion was not opened.`, ...more } : { ok: false, code: "unknown", why: `${why} Your files may have arrived before.`, ...more };
   }
   keepBegun(state, { ...loadBegun(state)!, there: true });
   if (s.open && number) { // the title and text the user gave replace the earlier ones

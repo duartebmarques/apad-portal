@@ -160,7 +160,7 @@ export async function search(given: Part[], known: Known, dir: string): Promise<
   { const without = new Map(given.flatMap((p) => { const c = bare(p.t); return c ? [[p, c] as const] : []; })), some = new Set([...without.keys()].map(textOf)); if (some.size) for (const p of given) if (some.has(textOf(p))) { const c = without.get(p); copies.set({ ...p, t: c?.t ?? p.t }, { of: p, back: c?.back ?? ((r) => r) }); } }
   const parts = [...copies.keys(), ...given], finds = new Map<string, Find>(), idOf = new Map<Find, string>(), shown = new Map<Part, string>(), withKey = new Set<string>(), byFile = new Map<string, Part[]>(), had = new Map<Part, Range[]>(), keysOf = new Map<Part, Range[]>(), raw = new Map<string, Key>((known.found ?? []).map((k) => [k.v, k])), nr = new Map(given.map((p, i) => [p, i])), order = new Map<Place, number>();
   const add = (what: What, p: Part, r: Range, value = p.t.slice(r.from, r.to), till?: Place["till"], is = value) => {
-    const k = `${what}\0${what === "key" || what === "folder" ? is : is.toLowerCase()}`, f = finds.get(k) ?? { what, value, places: [] }; finds.set(k, f); idOf.set(f, k);
+    const k = `${what}\0${what === "key" || what === "folder" || what === "password" ? is : is.toLowerCase()}`, f = finds.get(k) ?? { what, value, places: [] }; finds.set(k, f); idOf.set(f, k);
     if (p.bytes && f.places.some((x) => x.bytes && x.path === p.path)) return; const o = real(p, r);
     const at: Place = { in: p.in, ...(p.path === undefined ? {} : { path: p.path }), ...(p.bytes ? { line: 0, from: 0, to: 0, bytes: true as const } : { line: p.line, from: o.from, to: o.to, ...(till ? { till } : {}) }) };
     order.set(at, nr.get(itself(p))! + o.from / 1e9); f.places.push(at);
