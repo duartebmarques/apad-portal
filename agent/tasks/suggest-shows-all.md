@@ -133,3 +133,4 @@ Log:
   The tour used the computer's own sign-in to GitHub, so its picture without one showed the signed-in state; it has none now, and its stand-in refuses a push without a sign-in.
   Read: GitHub's pages "Deleting a repository" and "What happens to forks when a repository is deleted or changes visibility". Unknown: what GitHub does to an open suggestion when the copy is deleted (not in these pages; the page says "can also close").
   Unknown: Windows, a real phone, the real GitHub, a real session behind the buttons, the whole uicheck, the whole tour with its coverage.
+  Answer: changed, U+FE0F directly after an emoji is a normal part of it and gets no note (with what the next review finds).
