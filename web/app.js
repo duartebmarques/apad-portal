@@ -1203,7 +1203,7 @@
   function setSessions(list) {
     const ends = list.map((s) => `${s.id} ${s.running} ${s.turn && s.turn.s === "done" ? s.turn.at : ""}`).join(); // a session started or ended, or a turn did
     const moved = endsSeen !== null && endsSeen !== ends; if (moved) lookAgain(); endsSeen = ends;
-    if (actionNote && actionNote.of && list.some((s) => s.id === actionNote.of && ((actionNote.works ? s.turn && s.turn.s !== "work" : s.turn) || !s.running))) dropSay();
+    if (actionNote && actionNote.of && list.some((s) => s.id === actionNote.of && ((actionNote.after ? s.turn && s.turn.s === "work" && s.turn.at > actionNote.after /* it went on since, and has it */ : actionNote.works ? s.turn && s.turn.s !== "work" : s.turn) || !s.running))) dropSay();
     const had = !!current && lastSessions.some((s) => s.id === current.id); const fixers = nFixers(); lastSessions = list; if (fixers !== nFixers()) { if (notes) nDraw(); drawFixes(); } if (info.update) renderUpdateNote(); // how many the restart paused
     // R10: a finished "Update APAD" task → offer the restart right away
     const upd = list.find((s) => s.taskId === "update" && s.state === "ended" && s.exitCode === 0 && (!info.startedAt || s.endedAt > info.startedAt)); // QE-10: not after the restart
@@ -3058,8 +3058,8 @@
   }
   /** The text round a find, on one row. */
   function outSnip(t, m) {
-    const text = t.replace(/\r$/, ""), a = m.from > 34 ? m.from - 28 : 0, z = Math.min(text.length, Math.max(m.to, a) + 60), cut = { ...m, from: m.from - a, to: m.to - a };
-    return nEl("small", "out-snip", a ? "…" : "", ...outMarked(text.slice(a, z), [cut]), z < text.length ? "…" : "");
+    const text = t.replace(/\r$/, ""), near = m.from > 30 ? text.indexOf(" ", m.from - 26) + 1 : 0, a = near > 0 && near <= m.from ? near : Math.max(0, m.from - 26), far = text.length > m.to + 50 ? text.lastIndexOf(" ", m.to + 44) : text.length, z = far > m.to ? far : Math.min(text.length, m.to + 44), cut = { ...m, from: m.from - a, to: m.to - a };
+    return nEl("small", "out-snip", a ? "… " : "", ...outMarked(text.slice(a, z), [cut]), z < text.length ? " …" : "");
   }
   /** The first `most` of a long list, and a button for the rest. `all`: a Set that the caller keeps */
   function outCut(rows, most, key, words, all) {
@@ -3069,7 +3069,7 @@
   }
   /** Each find with the way to its place and the text of its line; one with several places unfolds them. `unfolded`: a Set that the caller keeps; `go(place)`; `line(place)`: the text it stands in. */
   function outFinds(finds, { unfolded, go, line }) {
-    const to = (p, label, ...kids) => { const b = nBtn("", { k: `out:${label}`, cls: "out-row" }, () => go(p)); b.append(...kids); return b; };
+    const to = (p, label, ...kids) => { const b = nBtn("", { k: `out:${label}`, cls: "out-row" }, () => go(p)); b.append(...kids.filter(Boolean)); return b; };
     const rows = outRows(finds).map((f) => {
       const what = [`${OUT_WHAT[f.what] || "Maybe private"}: `, nEl("code", "", outShort(f.value))], at = new Map(); for (const p of f.places) { const l = outAt(p), had = at.get(l); if (had) had.n++; else at.set(l, { p, n: 1 }); }
       const say = ([l, x]) => (x.n > 1 ? `${l}, ${x.n} times` : l), spots = [...at], snip = (p) => { const t = p.in === "file" && !p.line ? null : line(p); return typeof t === "string" ? outSnip(t, outMark({ ...p, what: f.what }, p.line, t.length)) : null; };
@@ -3115,7 +3115,7 @@
     const show = (n, group) => { for (const r of rows) r.classList.remove("now"); for (let m = n; m < rows.length && (m === n || (group && f.lines[m].sign !== " ")); m++) rows[m].classList.add("now"); body.scrollTop = rows[n].offsetTop - body.offsetTop - body.clientHeight / 4; };
     // why it may be private stands once: below the place that was pressed, else below the first; the button leads on to the next
     let spot = at && at.line ? places.findIndex((p) => p.line === at.line && p.from === at.from) : -1, told = []; const explain = () => { for (const e of told) e.remove(); const p = places[Math.max(spot, 0)], i = p ? lineAt(p.line) : -1; told = i < 0 ? [] : [why(p.what)]; if (told.length) rows[i].after(...told); }; explain();
-    const spotSays = () => (spot < 0 ? (places.length === 1 ? "Show the marked place" : `Show the marked places (${places.length})`) : `Next place (${spot + 1} of ${places.length})`), onward = (spot < 0 ? places.length > 0 : places.length > 1) && nBtn(spotSays(), { k: "out:place" }, () => { spot = (spot + 1) % places.length; explain(); show(lineAt(places[spot].line)); onward.textContent = spotSays(); });
+    const spotSays = () => (spot < 0 ? (places.length === 1 ? "Marked place" : `Marked places (${places.length})`) : `Next place (${spot + 1} of ${places.length})`), onward = (spot < 0 ? places.length > 0 : places.length > 1) && nBtn(spotSays(), { k: "out:place" }, () => { spot = (spot + 1) % places.length; explain(); show(lineAt(places[spot].line)); onward.textContent = spotSays(); });
     const target = at && at.line ? lineAt(at.line) : -1; let now = target < 0 ? 0 : Math.max(0, starts.findLastIndex((n) => n <= target));
     const label = () => `Next change (${now + 1} of ${starts.length})`, step = starts.length > 1 && nBtn(label(), { k: "out:next" }, () => { now = (now + 1) % starts.length; show(starts[now], true); step.textContent = label(); });
     const other = f.encoding && f.encoding.was && f.encoding.is && f.encoding.was !== f.encoding.is, key = !f.text ? "" : other && f.lines.every((l) => l.sign === " ") ? `Only the way the file is written changes, from ${f.encoding.was} to ${f.encoding.is}. Every line reads the same.` : ends ? "Only the way the lines end changes: each of these lines stands here twice and reads the same." : f.kind === "new" ? (f.lines.length ? "The whole file is new: every line is sent." : "") : f.kind === "removed" ? "This text is public already. It is taken out." : "+ added, − taken out. Grey lines stay as they are and are public already.";
@@ -3144,7 +3144,7 @@
     sug.err = err; sug.r = r; if (r) {
       if (said) { const had = new Map(old ? old.files.map((f) => [f.path, JSON.stringify(f)]) : []), now = new Map(r.files.map((f) => [f.path, JSON.stringify(f)])), other = [...now].filter(([p, x]) => had.get(p) !== x).map(([p]) => p), gone = [...had.keys()].filter((p) => !now.has(p)); // what was read and is the same stays read
         for (const p of read) if (now.has(p) && now.get(p) === had.get(p)) sug.seen.add(p);
-        sug.said = !old || !(other.length || gone.length) ? [said] : ["Nothing was sent. ", ...(other.length ? [other.length === 1 ? "This file is another than you saw: " : "These files are others than you saw: ", ...sugNames(other), "."] : []), ...(gone.length ? [` No longer in it: ${nNames(gone.map(outShort))}.`] : [])]; }
+        sug.said = !old || !(other.length || gone.length) ? [said] : ["Nothing was sent. ", ...(other.length ? ["Changed or new since you looked: ", ...sugNames(other), "."] : []), ...(gone.length ? [` No longer in it: ${nNames(gone.map(outShort))}.`] : [])]; }
       sug.title = sugKept ? sugKept.title : ""; sug.body = sugKept ? sugKept.body : ""; await sugCheck(); if (gen !== sugGen) return; }
     sugList();
   }
@@ -3206,7 +3206,7 @@
   function sugFoot() {
     const foot = $("suggest").querySelector(".out-foot"), s = sug; if (!foot || s.at) return; const [say, ...btns] = sugNow();
     // the buttons changed under a finger that just pressed: for a moment none of them does anything
-    const mode = s.sending ? "sending" : s.asking ? "asking" : ""; if (mode && mode !== s.was) { s.hold = true; setTimeout(() => { s.hold = false; for (const b of $("suggest").querySelectorAll(".out-foot [data-held]")) { delete b.dataset.held; b.removeAttribute("aria-disabled"); } }, 700); } s.was = mode;
+    const mode = s.sending ? "sending" : s.asking ? "asking" : ""; if (mode && mode !== s.was) { clearTimeout(s.hold); s.hold = setTimeout(() => { s.hold = 0; if (sug === s) for (const b of $("suggest").querySelectorAll(".out-foot [data-held]")) { delete b.dataset.held; b.removeAttribute("aria-disabled"); } }, 700); } s.was = mode;
     foot._go = btns.map((b) => b[1]); const now = JSON.stringify([say, btns.map(([t, go, main]) => [t, !!go, !!main])]); if (foot._now === now) return; foot._now = now;
     const p = foot.querySelector("p"); if (p.textContent !== say) p.textContent = say; foot.classList.toggle("out-three", btns.length === 3); foot.classList.toggle("out-asks", mode === "asking" && btns.length === 3);
     const had = foot.contains(document.activeElement); keepFocus(foot, () => foot.replaceChildren(p, ...btns.map(([t, go, main], i) => { const b = nBtn(t, { k: `sug:${t}`, main }, () => { if (!s.hold) foot._go[i](); }); b.disabled = !go; if (s.hold) { b.dataset.held = ""; b.setAttribute("aria-disabled", "true"); } return b; })));
@@ -3226,7 +3226,7 @@
       if (!s.sent) {
         // one box at the top: what is going on or went wrong; else what was found has its place there
         const stop = r.stop && r.stop.code !== "no-sign-in" ? r.stop : null;
-        if (s.sending) note("out-sending", "Sending…", "Making the copy in your account can take a minute.");
+        if (s.sending) note("notes-good out-sending", "Sending…", "Making the copy in your account can take a minute.");
         else if (s.failed) note("art-bad suggest-failed", s.failed.title, ...s.failed.say); else if (s.said) note("", "Look at it again", ...s.said);
         else if (stop && stop.code === "unsaved") note("", `${plural(r.dirty, "change")} ${r.dirty === 1 ? "is" : "are"} not saved yet`, `${r.dirty === 1 ? "It is missing from this list. It has" : "They are missing from this list. They have"} to be saved before anything can be sent.`);
         else if (stop && stop.code === "too-much") note("", "Too large to be sent", ...sugNames(r.left), ` ${r.left.length === 1 ? "is" : "are"} too large to be shown here as a whole, and APAD sends nothing that you cannot read first. Make ${r.left.length === 1 ? "it" : "them"} smaller or take ${r.left.length === 1 ? "it" : "them"} out.`);
@@ -3240,7 +3240,7 @@
         const l = nEl("label", "", text), e = document.createElement(tag); l.htmlFor = e.id = id; if (tag === "input") { e.type = "text"; e.autocomplete = "off"; } e.value = s[k]; e.placeholder = hint; e.readOnly = s.sending; e.oninput = () => { s[k] = e.value; sugTyped(); }; view.append(l, e);
         if (tag === "input") { const w = nEl("p", "out-missing"); w.id = "suggest-title-why"; w.setAttribute("role", "status"); e.setAttribute("aria-describedby", w.id); view.append(w); }
       }
-      const head = nEl("h3", "", files); head.id = "suggest-files"; view.append(head, nEl("p", "dim", `Press a file to read all of it, with every line that is added or taken out.${s.sent ? "" : ` APAD searched for ${OUT_LOOKS}. It cannot know what else is private to you: open whatever you are unsure about.`}`), outFiles(r.files, s.sent ? [] : r.finds, { seen: s.seen, marks: !s.sent, go: (path) => sugFile(path) }));
+      const head = nEl("h3", "", files); head.id = "suggest-files"; view.append(head, nEl("p", "dim", `Press a file to read all of it, with every line that is added or taken out.${s.sent ? "" : ` APAD searched for ${OUT_LOOKS}. It cannot know what else is private to you: open whatever you are unsure about.`}`), outFiles(r.files, s.sent ? [] : r.finds, { seen: s.seen, marks: !s.sent && !s.sending, go: (path) => sugFile(path) }));
       const facts = nEl("dl", "out-facts"), fact = (k, v, more) => facts.append(nEl("dt", "", k), nEl("dd", "", v, nEl("small", "", more))), web = (u) => u.replace(/^https:\/\//, ""), there = s.sent || (r.copy && r.copy.there);
       fact("Your name", who ? who.name : "Your GitHub account's name", "The name of your GitHub account. Its page may show more about you."); fact("Address", who ? who.address : "An address that GitHub makes for your account", "GitHub makes it so that your own e-mail address is not shown.");
       fact("Time", s.sent ? `${new Date(s.sent.at).toLocaleString(undefined, { timeZone: "UTC", dateStyle: "long", timeStyle: "short" })}, world time` : "The moment you press Send", "In world time (UTC), so it does not show where you are.");
@@ -3325,7 +3325,7 @@
   $("repoint-cancel").onclick = () => $("repoint").close();
   const openSpecial = (path, more) => async () => {
     try { fit.fit(); const r = await api(path, { method: "POST", body: JSON.stringify({ cols: term.cols, rows: term.rows, ...more }) }); attach(r.session);
-      if (r.told) { actionTopnote("This Playbook sync was open already. APAD hands it the marked places with your next message: ask it to take them out.", []); actionNote.of = r.session.id; } else if (r.say) findsNote(r.session, r.say); }
+      if (r.told) { actionTopnote("This Playbook sync was open already. APAD hands it the marked places with your next message: ask it to take them out.", []); actionNote.of = r.session.id; actionNote.after = r.session.turn.at; } else if (r.say) findsNote(r.session, r.say); }
     catch (e) { if (e.message === "unauthorized") return; if (e.body && /^task:/.test(e.body.fix || "")) { if (await ask(`${e.message} Update Claude Code?`, "Update Claude Code…")) confirmTask(e.body.fix.slice(5)); } else alert(e.message); }
   };
   /** the session that is told what is not saved, shared or finished in the playbook, and solves it with the person */

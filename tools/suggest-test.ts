@@ -254,7 +254,7 @@ try {
   { // too large to be shown whole: named, and not sent
     writeFileSync(join(pb, "huge.md"), "a line of a large file\n".repeat(100_000)); g(pb, "add", "-A"); g(pb, "commit", "-qm", "docs: huge");
     const p = await see(), s = await send({ title: "t", body: "", seen: p.seen, asked: p.asks }), f = p.files.find((x) => x.path === "huge.md") as any;
-    check("a file too large to be shown whole is named, with its size, and nothing is sent", p.left.join() === "huge.md" && f.text === false && f.why === "too-large" && f.bytes === 2_300_000 && p.stop?.code === "too-much" && !s.ok && s.code === "too-much" && /huge\.md/.test(s.why), J([p.stop, s])); g(pb, "reset", "-q", "--hard", "HEAD~1");
+    check("a file too large to be shown whole is named, with its size, nothing is sent, and the session of Fix it is told", p.left.join() === "huge.md" && f.text === false && f.why === "too-large" && f.bytes === 2_300_000 && p.stop?.code === "too-much" && p.stop.sync === true && /these files are too large for it \(at most 2 MB for a text.*"huge\.md"\. Ask the user/.test(await SG.findsTold(pb, known)) && !s.ok && s.code === "too-much" && /huge\.md/.test(s.why), J([p.stop, s])); g(pb, "reset", "-q", "--hard", "HEAD~1");
   }
   { // the account's copy: another repository has its name; and a copy whose name GitHub alone knows
     const st2 = join(base, "state2"), look = () => SG.preview(pb, A, st2, known); mkdirSync(st2);
