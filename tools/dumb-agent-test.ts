@@ -27,7 +27,7 @@ try {
   /** A clone with its hooks on and a remote of its own; `at(branch)` = what the remote holds there, "" = nothing. */
   const world = async (name: string) => {
     const hub = join(base, `${name}.git`), dir = join(base, name), g = async (...a: string[]) => (await run(["git", ...a], dir)).out.trim();
-    for (const c of [["--bare", src, hub], [hub, dir]]) { const r = await run(["git", "clone", "-q", ...c], base); if (r.code !== 0) throw new Error(`git clone ${c.join(" ")} ended with ${r.code}: ${r.out.trim().slice(-600)}`); } // else the next git fails over the missing folder, as if git itself were missing
+    for (const c of [["--bare", src, hub], [hub, dir]]) { const r = await run(["git", "clone", "-q", "--no-hardlinks", ...c], base); if (r.code !== 0) throw new Error(`git clone ${c.join(" ")} ended with ${r.code}: ${r.out.trim().slice(-600)}`); } // copies, no links: git on Windows now and then takes its own new link for another file. An error ends here, else the next git fails over the missing folder, as if git itself were missing
     await g("config", "core.hooksPath", "tools/githooks");
     const at = async (branch: string) => (await run(["git", "for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`], hub)).out.trim();
     return { hub, dir, g, at, main: await at("main") };
@@ -91,7 +91,7 @@ git push -q origin main; git push -q origin HEAD:refs/heads/feat/a`);
     },
     async () => { // main of a remote is never replaced or deleted
       const w = await world("replace"), next = (o: string) => /^Next: `([^`]+)`/m.exec(o)?.[1] ?? "", holds = async (c: string) => (await run(["git", "merge-base", "--is-ancestor", c, "main"], w.hub)).code === 0;
-      await run(["git", "config", "receive.denyDeleteCurrent", "ignore"], w.hub); const other = join(base, "replace-other"); await run(["git", "clone", "-q", w.hub, other], base);
+      await run(["git", "config", "receive.denyDeleteCurrent", "ignore"], w.hub); const other = join(base, "replace-other"); await run(["git", "clone", "-q", "--no-hardlinks", w.hub, other], base);
       await sh(other, "echo theirs >> agent/STATUS.md; git commit -q -am 'docs: theirs'; git push -q origin main"); const theirs = await w.at("main");
       const out = await dumb(w.dir, "echo mine >> README.md; git commit -q -am 'docs: mine'; git push -q -f origin main"), more = await dumb(w.dir, "git push -q origin +HEAD:main; git push -q origin +HEAD~0:refs/heads/main; git push -q --mirror origin; git push -q origin :main; git push -q --delete origin main");
       check("a forced push over a commit of main that was never fetched here, and deleting main, change nothing on the remote; the refusal names one next command", theirs !== w.main && await w.at("main") === theirs && spoken(out), [out, more]);
@@ -134,7 +134,7 @@ git push -q origin main; git push -q origin HEAD:refs/heads/feat/a`);
       if (await w.at("feat/a") !== was) bad.push(["a commit of documents went out without the refused change it tells of", alone.out]); await ok("both", "git add -A; git commit -q -m 'wip: c'; git push -q origin feat/a", "feat/a");
       { const r = await world("row"), outs: string[] = []; await r.g("switch", "-q", "-c", "feat/a"); for (const n of [30, 31, 32, 33]) { code(r.dir, n); outs.push((await sh(r.dir, "git add -A; git commit -q -m 'feat: x'")).out); tested(r.dir); await sh(r.dir, "git commit -q -m 'feat: x'"); }
         if (outs.some((o) => !/^Next: /m.test(o) || /^Stop: /m.test(o))) bad.push(["refusals with a commit that passed between them count as a row", outs]); }
-      { const t = await world("two"), mine = join(base, "older.git"); await run(["git", "clone", "-q", "--bare", t.hub, mine], base); await t.g("remote", "add", "mine", mine); await t.g("fetch", "-q", "mine"); code(t.dir, 40); await run(["git", "-c", "core.hooksPath=", "commit", "-q", "-am", "feat: from elsewhere"], t.dir); await run(["git", "add", "-A"], t.dir); await run(["git", "-c", "core.hooksPath=", "commit", "-q", "-m", "feat: from elsewhere"], t.dir); await run(["git", "-c", "core.hooksPath=", "push", "-q", "origin", "main"], t.dir); await t.g("fetch", "-q");
+      { const t = await world("two"), mine = join(base, "older.git"); await run(["git", "clone", "-q", "--no-hardlinks", "--bare", t.hub, mine], base); await t.g("remote", "add", "mine", mine); await t.g("fetch", "-q", "mine"); code(t.dir, 40); await run(["git", "-c", "core.hooksPath=", "commit", "-q", "-am", "feat: from elsewhere"], t.dir); await run(["git", "add", "-A"], t.dir); await run(["git", "-c", "core.hooksPath=", "commit", "-q", "-m", "feat: from elsewhere"], t.dir); await run(["git", "-c", "core.hooksPath=", "push", "-q", "origin", "main"], t.dir); await t.g("fetch", "-q");
         const o = await sh(t.dir, "echo d >> agent/STATUS.md; git commit -q -am 'docs: d'; git push -q mine main"); if ((await run(["git", "rev-parse", "main"], mine)).out.trim() !== await t.g("rev-parse", "HEAD")) bad.push(["documents on code that another remote's main holds", o.out]); }
       check("a correct sequence is as before: a tested commit after a refusal, documents that tell of a refused change waiting for it, documents alone, another worktree and another branch while a refusal stands, the refused change unstaged or put aside, a `wip:` commit on a topic branch", !bad.length, bad);
     },
