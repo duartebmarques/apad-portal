@@ -264,7 +264,9 @@ heard.login = (a, login) => { if (a.from === "settings") account.known(a.token, 
 const gitc = new GitChecker(() => githubToken() || (cfg.projectBackup ? signIn("", ghCli.gh)?.token ?? "" : ""), testSwitch("APAD_TEST_GIT") || "git");
 const GIT_MODES = new Set(["new", "continue", "resume", "pick", "integrate"]);
 const gitPush = (g: GitState) => broadcast({ type: "git", git: g });
-function gitAfterStart(path: string) { if (cfg.gitCheck) void gitc.check(path, { fetch: true }).then(gitPush, () => {}); }
+/** After a check of its own APAD brings in what was sent from this computer (D96 g); not in safe mode, which does not know the settings. */
+const gitHome = async (s: GitState): Promise<GitState> => { if (SAFE) return s; const now = await gitc.follow(s); if (s.from === "here" && now.state === "up-to-date") copyAgain(s.path); return now; };
+function gitAfterStart(path: string) { if (cfg.gitCheck) void gitc.check(path, { fetch: true }).then(gitHome).then(gitPush, () => {}); }
 // D60: the helper's and the tasks' working folder — PERSONAL/work (with --state: beside that folder; never the program part)
 const sessions = new SessionManager(cfg, STATE, usage, opt("--state") ? join(dirname(STATE), "work") : W.work);
 // D124: the projects' rules files (the personal backups folder's project-updates; with --state: beside that folder)
@@ -285,7 +287,7 @@ const looked = (what: string) => { if (testSwitch("APAD_TEST_BACKUP_MS")) consol
 const BACKUP_MS = Number(testSwitch("APAD_TEST_BACKUP_MS")) || (inTestRun() || process.env.APAD_NO_FETCH ? 0 : 30_000);
 const backups = new Backups({ apadDir: APAD_DIR, token: () => githubToken(), secrets: logSecrets, ...ghCli, unused: unusedSignIn, on: () => cfg.projectBackup, may: () => safety.may("backup"), ending: () => stopping,
   projects: () => projects.names().map((p) => p.path).filter((p) => DEV || !samePath(p, APAD_DIR)), say: (path, copy) => broadcast({ type: "backup", path, copy }),
-  ...(testSwitch("APAD_TEST_BACKUP_MS") ? { gap: BACKUP_MS } : {}), changed: (p) => { if (cfg.gitCheck) void gitc.check(p).then((s) => (s.state === "no-remote" ? gitc.check(p) : s)).then(gitPush, () => {}); },
+  ...(testSwitch("APAD_TEST_BACKUP_MS") ? { gap: BACKUP_MS } : {}), changed: (p) => { if (cfg.gitCheck) void gitc.check(p).then((s) => (s.state === "no-remote" ? gitc.check(p) : s)).then(gitHome).then(gitPush, () => {}); },
   kick: (p) => { if (BACKUP_MS && !SAFE) void backups.round([p]); },
   done: (copied, held) => { if (!ghSign() || copiesOffline() || safety.view().parts.backup.again !== undefined) return; const names = projects.names(); notes.copied(); backupDone = { copied, held: held.map((path) => ({ path, name: names.find((n) => samePath(n.path, path))?.name ?? path })) }; broadcast({ type: "config", info: configInfo() }); } }); // again: a check that had begun before the copy was there
 const backupTimers = new Map<string, Timer>();
@@ -466,10 +468,11 @@ setInterval(/* flow: git-check */ async () => { // D96: the folders sessions wor
   const paths = new Map<string, string>(); for (const s of sessions.sessions.values()) if (s.running && (GIT_MODES.has(s.meta.mode) || s.meta.integrate)) paths.set(dirKey(s.meta.path), s.meta.path);
   for (const path of paths.values()) {
     try {
-      const before = gitc.get(path); if (!before) { gitPush(await gitc.check(path, { fetch: true })); continue; }
+      const before = gitc.get(path); if (!before) { gitPush(await gitHome(await gitc.check(path, { fetch: true }))); continue; }
       const t = before.upstream ? await gitc.remoteTip(path) : null;
       let after = await gitc.check(path, { fetch: !!t && (!!t.reach || (!!t.tip && t.tip !== t.local)) });
       if (cfg.parallelCheck && before.tip && after.tip && after.tip !== before.tip) after = await gitc.markMoved(after, before.tip); // D98
+      after = await gitHome(after);
       if (JSON.stringify({ ...after, at: 0, text: "" }) !== JSON.stringify({ ...before, at: 0, text: "" })) gitPush(after);
     } catch {}
   }
@@ -502,7 +505,7 @@ const rulesNow = async (path: string) => { const p = updatable().find((x) => sam
 /** The private copy waits for what was put right: its round comes now, not in a quarter of an hour. */
 const copyAgain = (path: string) => { if (backups.view(path)?.fix) void backups.round([path]).catch((e) => console.error("apad: private copies:", (e as Error).message)); };
 /** Everything that can name a problem of a project's history looks anew, and the open pages get what it finds. */
-const gitAgain = (path: string) => { if (cfg.gitCheck) void gitc.check(path, { anew: true }).then(gitPush, () => {}); void rulesNow(path).catch((e) => console.error("apad: rules files:", (e as Error).message)); copyAgain(path); };
+const gitAgain = (path: string) => { if (cfg.gitCheck) void gitc.check(path, { anew: true }).then(gitHome).then(gitPush, () => {}); void rulesNow(path).catch((e) => console.error("apad: rules files:", (e as Error).message)); copyAgain(path); };
 /** The newest run of a project's self-test, when it failed. */
 async function testFacts(path: string) {
   if (keepsChecks(path)) return null; const v = await gates.look(path); if (!v) throw Object.assign(new Error("APAD could not read how this project's test stands just now. Try again in a moment."), { status: 409 });
@@ -1283,7 +1286,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const known = gitc.get(proj.path), fresh = !!known && Date.now() - known.at < 60e3 && url.searchParams.get("force") !== "1";
     // a commit made since then: what is known is no longer so. Looked at again here first, which needs no server
     const moved = known?.state === "up-to-date" && !!known.tip && await backups.head(proj.path) !== known.tip;
-    void (async () => { if (moved) gitPush(await gitc.check(proj.path)); if (!fresh) gitPush(await gitc.check(proj.path, { fetch: true })); })().catch(() => {});
+    void (async () => { if (moved) gitPush(await gitHome(await gitc.check(proj.path))); if (!fresh) gitPush(await gitHome(await gitc.check(proj.path, { fetch: true }))); })().catch(() => {});
     return json({ git: moved ? null : known, checking: moved || !fresh, moved });
   }
   if (p === "/api/git/update" && req.method === "POST") { // D96 "Get the newer version": a fast-forward of a clean folder only
