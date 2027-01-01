@@ -183,8 +183,11 @@ export class Scanner {
   /** Public-grade rules (D101): off = secrets only (an install's copy or update). `pending` = files whose existing lines are exempt from the wording rules. */
   pub = true; notesF: Notes | null = null; pending = new Set<string>(); pendingSeen = new Set<string>();
   constructor(public dir: string, public values: string[] = [], homes?: RegExp[]) { this.allow = loadAllow(dir); this.homes = homes ?? homeForms(); }
+  /** Gets each value found, which no finding holds: for a caller that hides it where it stands (server/outgoing.ts). */
+  onValue: ((rule: string, value: string) => void) | null = null;
   private hit(where: string, line: number, rule: string, path: string, value: string | null, label?: string) {
     if (value !== null && this.allow.has(`${sha(value)} ${path}`)) return;
+    if (value !== null) this.onValue?.(rule, value);
     this.findings.push({ where, line, rule, ...(label ? { label } : {}) });
   }
   /** T1-T3, G1, G3, N1 on one line (G2 too for a commit message). The term itself is never printed: its line number in terms.txt. */
