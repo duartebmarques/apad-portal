@@ -14,7 +14,7 @@ import { GIT_FIX, HISTORY_FIX, type HistoryFacts } from "./say";
 import type { Problem } from "./problem";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { checkEnv, reachOf } from "./gitcheck";
+import { checkEnv, reachOf, source } from "./gitcheck";
 import { api, getRepo, LOGIN, NOTES_REPO, reason, signIn, whoami } from "./github";
 import { inFolder, literalPaths, netRisk, refusal, repoGuard } from "./gitsafe";
 import { remoteUrl } from "./notes";
@@ -67,7 +67,7 @@ export const copyStopped = (dir: string) => /^\s*backup-off = \S/m.test(noted(di
 export const repoName = (folder: string) => folder.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "").replace(/\.git$/i, "").slice(0, 80) || "project";
 
 type Git = (cmd: string[], o?: { input?: string; ms?: number; started?: (p: Bun.Subprocess) => void }) => ReturnType<typeof run>;
-interface Ready { dir: string; branch: string; head: string; remotes: string[]; /** `<id> <owner>/<name>` */ mark: string; off: boolean; reviewed: string; /** the last copy, ms; 0 = none */ at: number; git: Git; /** git with the GitHub token, for the server alone */ net: (a: Auth) => Git; argv: (cmd: string[]) => string[] }
+interface Ready { dir: string; branch: string; head: string; remotes: string[]; /** `<id> <owner>/<name>` */ mark: string; off: boolean; reviewed: string; /** the last copy, ms; 0 = none */ at: number; git: Git; /** the copy is further than this folder, by this computer's own work: nothing to send, and nothing to note */ ahead?: boolean; /** git with the GitHub token, for the server alone */ net: (a: Auth) => Git; argv: (cmd: string[]) => string[] }
 type Me = { a: Auth; login: string };
 interface Search { unsearched: number; found: string; own: string }
 /** Why a copy waits. `head`: it is a find at that commit; `refused`: GitHub took the whole push and said no. */
@@ -121,7 +121,9 @@ export class Backups {
     if (!r.remotes.length) return ""; const at = (await r.git(["config", "--local", "--get", "remote.origin.url"])).out.trim(), repo = r.mark.split(" ")[1] ?? "", [o, n] = repo.split("/");
     return !repo || r.remotes.length > 1 || !at || (at !== remoteUrl(o, n) && remoteRepo(at) !== repo.toLowerCase()) ? null : `https://github.com/${repo}`;
   }
-  private same = async (r: Ready) => r.remotes.length > 0 && (await r.git(["rev-parse", "-q", "--verify", `refs/remotes/origin/${r.branch}`])).out.trim() === r.head;
+  private same = async (r: Ready) => { const tip = r.remotes.length ? (await r.git(["rev-parse", "-q", "--verify", `refs/remotes/origin/${r.branch}`])).out.trim() : ""; return !!tip && (tip === r.head || (await this.sentHere(r, tip) && !await this.hadHere(r, tip))); };
+  /** D96 (g): does the copy hold all that is here, and beyond it only what another folder of this project sent from this computer? */
+  private sentHere = async (r: Ready, tip: string) => (await r.git(["merge-base", "--is-ancestor", r.head, tip])).code === 0 && await source((...a) => r.git(a), (await r.git(["rev-parse", "--absolute-git-dir"])).out.trim(), tip) === "here";
   /** A look at every project (or these), one after the other; the switch off: nothing. */
   private backupFlow?: Flow;
   async round(paths?: string[]): Promise<void> {
@@ -254,14 +256,14 @@ export class Backups {
     await this.go(r, me.login); const g = await getRepo(me.a, owner, name); if (!g.ok) throw new Wait(g.status === 301 ? `${repo} has another name on GitHub now.` : g.why);
     if (!g.repo || g.repo.id !== id) throw new Wait(`GitHub no longer has ${repo}, or this sign-in cannot open it.`, USER);
     if (!g.repo.private) throw new Wait(notPrivate(repo), USER);
-    const unsearched = await this.bring(r, me, remoteUrl(owner, name)); await this.note(r, []); return { url: `https://github.com/${repo}`, unsearched };
+    const unsearched = await this.bring(r, me, remoteUrl(owner, name)); if (!r.ahead) await this.note(r, []); return { url: `https://github.com/${repo}`, unsearched };
   }
 
   /** The branch on GitHub becomes what it is here. Rewritten here: the old version is kept there under a name of its own and
    *  seen to be there, before the branch moves, and it moves only from that very commit. */
   private async bring(r: Ready, me: Me, url: string): Promise<number> {
     const tips = await this.tips(r, me.a, url), old = tips.get(r.branch); if (old === r.head) return 0;
-    const rewritten = !!old && !await this.has(r, old); if (rewritten && !await this.hadHere(r, old!)) throw new Wait(THEIRS, { ...USER, ...BOTH });
+    const rewritten = !!old && !await this.has(r, old); if (rewritten && !await this.hadHere(r, old!)) { if (await this.sentHere(r, old!)) { r.ahead = true; return 0; } throw new Wait(THEIRS, { ...USER, ...BOTH }); }
     const known: string[] = []; for (const t of new Set(tips.values())) if (await this.here(r, t)) known.push(t);
     const { unsearched } = await this.clean(r, known), before = `${r.branch}-before-`;
     if (rewritten && ![...tips].some(([n, id]) => id === old && n.startsWith(before))) {

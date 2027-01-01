@@ -1,8 +1,7 @@
 // D96: is a project up to date with its git server? Checked when a session starts in it (never delaying the start), when
 // its launch dialog opens, and every few minutes while a session works in it. Reads only: a fetch of the branch's own
 // remote (or just `ls-remote` when nothing seems to have moved), never a prompt, never a window (D84), git in English.
-// The one change it can make is a fast-forward of a clean folder, nothing else: at the owner's "Get the newer version", and
-// by itself (`follow`) when all that is newer was sent from this computer.
+// The one change it can make is the owner's own "Get the newer version": a fast-forward of a clean folder, nothing else.
 // OS-neutral (git is the same program on both systems; the per-OS parts are `windowsHide` and NO_HOOKS in SAFE_GIT).
 import { limit } from "./testswitch";
 import { existsSync, readFileSync } from "node:fs";
@@ -33,7 +32,7 @@ export interface GitState {
   /** why git was not started in the sub-folders (a setting of theirs, gitsafe (d)): then `submodules` says nothing */
   unasked?: string;
   submodules: string[]; // sub-folders (submodules) not at the version the project records, or not set up
-  /** the page offers Get the newer version; never for work sent from here, which comes by itself */ canUpdate: boolean; busy: string | null;
+  /** the page offers Get the newer version; never for work sent from here, as the page would show it as a problem (D96 g) */ canUpdate: boolean; busy: string | null;
   /** state "behind": who made the newer work */ from?: From;
   /** the server branch's commit as last fetched, and the folder's git directory (D98) */
   tip: string | null; gitDir: string;
@@ -98,7 +97,7 @@ export function words(s: GitState): { text: string; short: string } {
     case "gone": return { text: `The branch ${up.slice(rem.length + 1)} no longer exists on ${rem} (it was deleted there), so this folder's ${s.branch} has nothing to compare with.${dirty}${sub}`, short: "git ?" };
     case "up-to-date": return { text: `${lead}${lead ? "u" : "U"}p to date with ${up}${lead ? "" : ` (checked ${ago(s.fetchedAt ?? s.at)})`}.${dirty}${sub}${moved}`, short: s.reach ? "git ?" : "✓ git" };
     // work of this computer's own is no news: no word in the bar or its menu (`short`), one calm line in the project's dialog
-    case "behind": if (s.from === "here") return { text: `Newer work that was sent from this computer ${s.dirty ? "comes into this folder once the changes here are saved." : "is not in this folder yet. APAD brings it in by itself as soon as nothing here is in the way."}${dirty}${sub}`, short: "" };
+    case "behind": if (s.from === "here") return { text: `${lead}${lead ? "newer" : "Newer"} work that was sent from this computer is not in this folder yet.${dirty}${s.dirty ? " It can come in once they are saved." : ""}${sub}`, short: "" };
       return { text: `${lead}${lead ? "its" : "Its"} server has ${plural(s.behind, "newer saved change")} that ${s.behind === 1 ? "is" : "are"} not in this folder${latest}.${dirty}${sub}${s.canUpdate ? "" : s.dirty ? " Get the newer version is offered once the changes here are saved in the project's history." : ""}${moved}`, short: `↓${s.behind}` };
     case "ahead": return { text: `${lead}${plural(s.ahead, "saved change")} here ${s.ahead === 1 ? "is" : "are"} not on the project's server yet. That is no problem: ${s.ahead === 1 ? "it stays" : "they stay"} on this computer until ${s.ahead === 1 ? "it is" : "they are"} sent there.${dirty}${sub}${moved}`, short: `↑${s.ahead}` };
     case "diverged": return { text: `${lead}${lead ? "this" : "This"} project was changed here and on another device (${plural(s.ahead, "saved change")} here, ${s.behind} there${latest}). The two have to be put together.${dirty}${sub}${moved}`, short: `↓${s.behind}↑${s.ahead}` };
@@ -121,7 +120,6 @@ export class GitChecker {
   private inflight = new Map<string, Promise<GitState>>();
   private fetchedAt = new Map<string, number>();
   private moving = new Map<string, Promise<string | null>>(); // fast-forwards under way
-  private told = new Map<string, string>(); // what was last logged of one that did not go by itself
   /** limit: how long one git command may take (a server that never answers); the selftest gives its local stand-in servers, which always answer, a hang guard instead */
   constructor(private token: () => string = () => "", private git = "git", private limit = LIMIT_MS) {}
   get(path: string): GitState | null { return this.cache.get(key(path)) ?? null; }
@@ -205,23 +203,9 @@ export class GitChecker {
       if (l.length === 4) s.latest = { hash: l[0], subject: l[1].slice(0, 120), author: l[2].slice(0, 60), at: Number(l[3]) * 1000 };
     }
     s.state = s.ahead && s.behind ? "diverged" : s.behind ? "behind" : s.ahead ? "ahead" : "up-to-date";
-    if (s.state === "behind") s.from = await this.source(g, s.gitDir, s.tip);
+    if (s.state === "behind") s.from = await source(g, s.gitDir, s.tip);
     s.canUpdate = s.state === "behind" && s.dirty === 0 && s.from !== "here";
     return s;
-  }
-
-  /** Whose the commits between the folder's version and `tip` are: the ref's log, read back to a version the folder has. */
-  private async source(g: (...a: string[]) => Promise<{ code: number; out: string }>, gitDir: string, tip: string | null): Promise<From> {
-    const log = tip ? refLog(gitDir, (await g("rev-parse", "--symbolic-full-name", "@{u}")).out.trim()) : null;
-    if (!log || log.at(-1)?.now !== tip) return "unknown";
-    const l = await g("rev-list", `HEAD..${tip}`); if (l.code !== 0) return "unknown";
-    const missing = new Set(l.out.split("\n")); let ours = false, theirs = false, whole = false;
-    for (let i = log.length - 1; i >= 0 && !whole; i--) {
-      const e = log[i]; if (i < log.length - 1 && log[i + 1].was !== e.now) break; // a part of the log is gone
-      if (e.was !== e.now) { if (e.push) ours = true; else theirs = true; }
-      whole = /^0+$/.test(e.was) ? !e.push : !missing.has(e.was) && (await g("merge-base", "--is-ancestor", e.was, "HEAD")).code === 0; // a first fetch brought all there is; a first push says nothing of what was there
-    }
-    return ours && theirs ? "mixed" : !whole ? "unknown" : theirs ? "elsewhere" : "here";
   }
 
   /** What is in no commit; null = git did not answer. */
@@ -251,25 +235,16 @@ export class GitChecker {
   }
 
   /** "Get the newer version": only a fast-forward of a clean folder that is only behind. null = done, else why not. One at a time in a
-   *  folder: a second caller waits, and tries itself only when the first did not do it. `own`: only work sent from this computer. */
-  fastForward(path: string, own = false): Promise<string | null> {
-    const k = key(path), before = this.moving.get(k), go = () => this.forward(path, own);
+   *  folder: a second caller waits, and tries itself only when the first did not do it. */
+  fastForward(path: string): Promise<string | null> {
+    const k = key(path), before = this.moving.get(k), go = () => this.forward(path);
     const p: Promise<string | null> = (before ? before.then((why) => (why === null ? null : go()), go) : go()).finally(() => { if (this.moving.get(k) === p) this.moving.delete(k); });
     this.moving.set(k, p); return p;
   }
 
-  /** After a check: work sent from this computer comes into a clean folder by itself. The state as it is then; a try that did not go is made again at the next check. */
-  async follow(st: GitState): Promise<GitState> {
-    if (st.from !== "here" || st.dirty) return st;
-    const why = await this.fastForward(st.path, true), now = this.get(st.path) ?? st, k = key(st.path), said = `${now.tip} ${why}`;
-    if (why && now.from === "here" && this.told.get(k) !== said) { this.told.set(k, said); console.error(`apad: work sent from this computer did not come into a project's folder yet: ${why}`); }
-    return now;
-  }
-
-  private async forward(path: string, own: boolean): Promise<string | null> {
+  private async forward(path: string): Promise<string | null> {
     const s = await this.check(path);
     if (s.state !== "behind") return s.state === "up-to-date" ? "It is already up to date." : `Not offered: ${s.text}`;
-    if (own && s.from !== "here") return "Not done: not all of it was sent from this computer.";
     if (s.dirty) return `Not done: ${plural(s.dirty, "file")} here ${s.dirty === 1 ? "has" : "have"} changes that are not saved in the project's history (new files are not counted), and APAD never risks them. It can be done once they are saved there.`;
     if (locked(s.gitDir, s.branch!)) return "Not done: another program is changing this project's history just now. Try again in a moment.";
     const env = checkEnv(); // a fast-forward is local: no token
@@ -330,4 +305,17 @@ function refLog(gitDir: string, ref: string): { was: string; now: string; push: 
 export function pushedFromHere(gitDir: string, upstream: string, sha: string): boolean | null {
   const l = refLog(gitDir, `refs/remotes/${upstream}`)?.filter((e) => e.now === sha);
   return l?.length ? l.some((e) => e.push) : null;
+}
+/** Whose the commits between the folder's version and `tip` are: the ref's log, read back to a version the folder has. */
+export async function source(g: (...a: string[]) => Promise<{ code: number; out: string }>, gitDir: string, tip: string | null): Promise<From> {
+  const all = tip ? refLog(gitDir, (await g("rev-parse", "--symbolic-full-name", "@{u}")).out.trim()) : null, log = all?.slice(0, all.findLastIndex((e) => e.now === tip) + 1); // the ref may have moved on since the tip was read
+  if (!log?.length) return "unknown";
+  const l = await g("rev-list", `HEAD..${tip}`); if (l.code !== 0) return "unknown";
+  const missing = new Set(l.out.split("\n")); let ours = false, theirs = false, whole = false;
+  for (let i = log.length - 1; i >= 0 && !whole; i--) {
+    const e = log[i]; if (i < log.length - 1 && log[i + 1].was !== e.now) break; // a part of the log is gone
+    if (e.was !== e.now) { if (e.push) ours = true; else theirs = true; }
+    whole = /^0+$/.test(e.was) ? !e.push : !missing.has(e.was) && (await g("merge-base", "--is-ancestor", e.was, "HEAD")).code === 0; // a first fetch brought all there is; a first push says nothing of what was there
+  }
+  return ours && theirs ? "mixed" : !whole ? "unknown" : theirs ? "elsewhere" : "here";
 }
