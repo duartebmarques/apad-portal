@@ -1,7 +1,7 @@
 # Task: work that this computer sent itself is no news
 Goal: when a session pushes from a second working folder of a project, APAD never calls that work somebody else's and raises no alarm for it; it changes no file by itself.
 Owner: backend
-State: in progress
+State: done but for Windows by hand
 Files: server/gitcheck.ts, server/backup.ts, tools/own-push-test.ts, tools/backup-test.ts, server/selftest.ts, web/app.js, tools/ui-check-sent.ts, tools/ui-check.ts, tools/ui-tour.ts, agent/tools/screens.md, docs/spec/D96.md, docs/spec/D98.md, docs/spec/D132.md
 Done-when:
 - who made the newer work is known from the log of the server branch's ref; unknown is never claimed (D96 g)

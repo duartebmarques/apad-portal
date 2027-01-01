@@ -1,7 +1,7 @@
 # Task: every session's row in the side panel has one order
 Goal: in a list of sessions of several projects the project's name stands first in every row, then the title, then what Claude says, so that no two rows differ in their order.
 Owner: frontend
-State: in progress
+State: done
 Done-when:
 - under every heading and in History the first line is the project's name, also with several sessions of one project, a question, an error, a result, and no listed project
 - what Claude asks stays whole; a title may end after two lines
@@ -20,3 +20,4 @@ Log:
 - left: a run of both checks, the ux judge, the whole checks, the landing
 - how to check: `bun tools/ui-check-panel.ts`, with `--shots DIR` for the pictures
 - a browser notification is headed by the project's name too, the session's own name below it (D131 e)
+- the exception for "New session" is gone: it needed three mends in a row; each row of a listed project shows its title, whatever stands below
