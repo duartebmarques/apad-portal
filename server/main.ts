@@ -22,7 +22,7 @@ import { checkKept, cliAuth, forgetSignIn, guardCli, heard, installed } from "./
 import { UpdateFirst } from "./updatefirst";
 import { GitHubAccount } from "./ghaccount";
 import { living, machineSessions, projectOf, repoKey, sessionsAlive, type Foreign } from "./parallel";
-import { cleanLabel, parseExtra, SessionManager, type Mode, type ViewerData } from "./sessions";
+import { cleanLabel, parseExtra, SessionManager, type Mode, type Session, type ViewerData } from "./sessions";
 import { bunCommand, UsageStore } from "./usage";
 import { NotesPortal, type Listed } from "./notes-portal";
 import { Artifacts, COMMIT_RE, FOLDER_RE, LATEST, ViewKeys } from "./artifacts";
@@ -1202,10 +1202,15 @@ let lastPbFetch = Date.now(), pbAsked = 0;
 const PB_SCAN = Number(process.env.APAD_PB_SCAN_MS) || 60_000;
 setInterval(/* flow: playbook-scan */ () => { const f = !process.env.APAD_NO_FETCH && Date.now() - lastPbFetch > 15 * 60_000; if (f) lastPbFetch = Date.now(); if (f || Date.now() - pbAsked < PB_SCAN / 2 || Date.now() - (pbCache.at ?? 0) > PB_SCAN * 0.9) void scanPlaybook(f); }, PB_SCAN / 2).unref?.();
 
-/** `finds`: the user pressed Fix it on what may be private in a suggestion; a session that is open already is not told */
-async function openSync(cols?: unknown, rows?: unknown, finds = false) {
+/** `finds`: the user pressed Fix it on what may be private in a suggestion. A session that is open already gets the places by its
+ *  hook, with its next message or step (D145 e), once its hooks have spoken; else `say` is what the user can copy into it */
+async function openSync(cols?: unknown, rows?: unknown, finds = false): Promise<{ s: Session; created: boolean; told?: boolean; say?: string }> {
   const live = [...sessions.sessions.values()].find((x) => x.meta.mode === "sync" && x.running);
-  if (live) return { s: live, created: false };
+  if (live) {
+    const say = finds ? (await (await import("./suggest")).findsTold(pbDir(), await privateHere())).trim() : ""; if (!say) return { s: live, created: false };
+    if (!live.info().turn) return { s: live, created: false, told: false, say };
+    addNote(STATE, live.meta.id, live.meta.path, `APAD: the user pressed Fix it in the suggestion to the playbook's maintainers. This is how it stands now. ${say}`); return { s: live, created: false, told: true };
+  }
   const changed = await changedProjects(cfg, loadSync(STATE));
   const runId = crypto.randomUUID().slice(0, 8);
   const sync = loadSync(STATE);
@@ -1897,7 +1902,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = (await body(req)) ?? {};
     if (!existsSync(join(pbDir(), "README.md"))) return json({ error: playbookMissingMsg() }, 409);
     const why = await safeguardsMissing("sync"); if (why) return json({ error: why, fix: "task:install-claude" }, 409);
-    try { const { s, created } = await openSync(b.cols, b.rows, b.finds === true); pbDue = false; pbHeldTell(); return json({ session: s.info(), created }, created ? 201 : 200); }
+    try { const { s, ...how } = await openSync(b.cols, b.rows, b.finds === true); pbDue = false; pbHeldTell(); return json({ session: s.info(), ...how }, how.created ? 201 : 200); }
     catch (e) { return startError(e); }
   }
   if (p.startsWith("/api/integrat")) { const r = await integrateApi(req, p); if (r) return r; }
