@@ -2118,7 +2118,7 @@
       $("int-menu-label").textContent = "Add APAD to the Start menu and the desktop";
       $("stopped-how").innerHTML = "To start it again, double-click <b>Start APAD (Windows)</b> in the APAD folder (or the APAD shortcut in your Start menu, if you added one).";
     }
-    { const c = info.claude || {}; if (changed("claude-settings", [c.settingsIssue, c.settingsFix]) || (healthFix && c.state && !c.settingsFix)) { /* Check APAD looks by itself and can know of it first */ if ($("menu").open && menuPage === "health") loadHealth(true); else healthAt = 0; if (current && endFile.has(current.id)) endedBanner(current); } }
+    { const c = info.claude || {}; if (changed("claude-settings", [c.settingsIssue, c.settingsFix]) || (healthFix && c.state && !c.settingsFix)) { /* Check APAD looks by itself and can know of it first */ if ($("menu").open && menuPage === "health") loadHealth(true); else healthAt = 0; if (current && (endFile.has(current.id) || endLooked.has(current.id))) endedBanner(current); } }
     renderGetStarted(); renderHome(); renderSafety(); choiceMoved(); if (backed !== info.projectBackup && $("launch").open && launchProject) loadCopy(launchProject);
     renderUpdateNote();
     showNotice();
