@@ -327,7 +327,7 @@ export async function bytesOf(pb: string, tree: string, path: string): Promise<U
 /** The names in `git status --porcelain -z`; a renamed one has its old name as an entry of its own after it. */
 function unsavedIn(out: string, known: Known): string[] {
   const l = out.split("\0").filter(Boolean), names: string[] = []; for (let i = 0; i < l.length; i++) { names.push(l[i].slice(3)); if (/^[RC]|^.[RC]/.test(l[i])) i++; }
-  return names.map((n) => keyRanges(n, n).reduce((t, r) => t.slice(0, r.from) + hideKey(t.slice(r.from, r.to)) + t.slice(r.to), redact(n, known.secrets)));
+  return names.map((n) => redact(keyRanges(n, n).reduce((t, r) => t.slice(0, r.from) + hideKey(t.slice(r.from, r.to)) + t.slice(r.to), n), known.secrets)); // first what goes by place: it keeps the length
 }
 /** Where the last look would have sent it, so that the session of the page's button can be told of a setting that leads elsewhere. */
 let aimed: { pb: string; aim: string; url: string } | null = null;
