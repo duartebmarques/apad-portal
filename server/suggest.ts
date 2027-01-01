@@ -7,27 +7,33 @@
 // the one push (integrate.ts gitEnv) — never argv, a log, an answer or a session. No hook runs here: outgoing.ts
 // searches what goes, by the leak guard's rules for secrets too. Requests honour APAD_NO_FETCH; tests: APAD_TEST_GITHUB_API + APAD_TEST_GITHUB_BASE.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { api, reason, whoami } from "./github";
 import type { Auth } from "./release";
 import { gitEnv, parseRepoLink, SAFE_GIT } from "./integrate";
-import { search, wholeWord, type Find, type Known, type Part } from "./outgoing";
+import { oneForm, personRe, search, wholeWord, type Find, type Known, type Part } from "./outgoing";
 import { run, writeAtomic } from "./os";
-import { redact } from "./redact";
+import { maskUrls, redact } from "./redact";
 import { limit, testSwitch } from "./testswitch";
 
 /** The branch of the user's fork that carries the suggestion; one open suggestion per copy, updated in place. */
 export const SUGGEST_BRANCH = "apad-suggestions";
 export interface Upstream { owner: string; repo: string; branch: string }
 
-const g = (pb: string, argv: string[], env = gitEnv(), timeout = 15000) => run(["git", "-C", pb, ...argv], { env, timeout: limit(timeout) });
+/** What of git's own variables counts here: where its settings are and how it reaches GitHub. Any other one in APAD's
+ *  environment (GIT_DIFF_OPTS, GIT_OBJECT_DIRECTORY, GIT_NAMESPACE …) would change what is shown or sent. */
+const KEPT = /^GIT_(CONFIG_(GLOBAL|SYSTEM|NOSYSTEM|COUNT|KEY_\d+|VALUE_\d+)|TERMINAL_PROMPT|OPTIONAL_LOCKS|ASKPASS|EXEC_PATH|(SSH|SSL|HTTP|PROXY|LFS)(_\w+)?)$/i;
+const envFor = (token?: string) => Object.fromEntries(Object.entries(gitEnv(token)).filter(([k]) => !/^GIT_/i.test(k) || KEPT.test(k)));
+const g = (pb: string, argv: string[], env = envFor(), timeout = 15000) => run(["git", "-C", pb, ...argv], { env, timeout: limit(timeout) });
 
 /** git for what goes out: no hook, no setting of this computer in the result (a signature, another encoding, tags or
  *  submodules sent along, commit names told while asking), and each object as it is, not a local stand-in for it. */
 const OWN = [...SAFE_GIT, "-c", "i18n.commitEncoding=UTF-8", "-c", "diff.suppressBlankEmpty=false", "-c", "push.gpgSign=false", "-c", "push.negotiate=false", "-c", "push.pushOption="];
 async function own(pb: string, argv: string[], o: { env?: Record<string, string>; input?: string; timeout?: number } = {}) {
-  return run(["git", "-C", pb, ...OWN, ...argv], { env: { ...gitEnv(), ...o.env, GIT_NO_REPLACE_OBJECTS: "1" }, input: o.input, timeout: limit(o.timeout ?? 60000) });
+  return run(["git", "-C", pb, ...OWN, ...argv], { env: { ...envFor(), ...o.env, GIT_NO_REPLACE_OBJECTS: "1" }, input: o.input, timeout: limit(o.timeout ?? 60000) });
 }
 async function must(pb: string, argv: string[], o: { env?: Record<string, string>; input?: string } = {}) {
   const r = await own(pb, argv, o); if (r.code !== 0) throw new Error(`git could not read the playbook's changes (${(r.err || r.out).trim().split("\n")[0].slice(0, 160) || "no reason given"})`); return r;
@@ -61,7 +67,7 @@ export async function pushRight(pb: string, a: Auth | null, up: Upstream | null)
     return put("unknown", reason(r, `access to ${up.owner}/${up.repo}`));
   }
   if (process.env.APAD_NO_FETCH && !testSwitch("APAD_TEST_GITHUB_BASE")) return put("unknown", "Talking to GitHub is switched off (test run).");
-  const d = await g(pb, ["push", "--dry-run", "--force", "--quiet", "--no-verify", "origin", `HEAD:refs/heads/${up.branch}`], { ...gitEnv(), GIT_ASKPASS: "", SSH_ASKPASS: "" }, 20000);
+  const d = await g(pb, ["push", "--dry-run", "--force", "--quiet", "--no-verify", "origin", `HEAD:refs/heads/${up.branch}`], { ...envFor(), GIT_ASKPASS: "", SSH_ASKPASS: "" }, 20000);
   return d.code === 0 ? put("yes") : put("no", "No GitHub sign-in on this computer can push to the playbook's repository.");
 }
 
@@ -71,7 +77,9 @@ export type Kind = "new" | "changed" | "removed" | "renamed";
 export type Form = "file" | "program" | "link" | "repository";
 /** `n`: the line's number in the new file, of a removed one ("-") in the old. `noEnd`: the file ends there without a line end. */
 export interface Line { n: number; sign: " " | "+" | "-"; t: string; noEnd?: true }
-export type File = { path: string; from?: string; kind: Kind; /** only where it is not a plain file before and after */ form?: { was?: Form; is?: Form } } & ({ text: true; lines: Line[] } | { text: false; bytes: number });
+export type File = { path: string; from?: string; kind: Kind; /** only where it is not a plain file before and after */ form?: { was?: Form; is?: Form } } & ({ text: true; lines: Line[]; /** only where a side is not UTF-8 */ encoding?: { was?: Encoding; is?: Encoding } }
+  | { text: false; bytes: number; /** it holds no text, or it (or all together) is too large to be shown: then nothing is sent */ why: "no-text" | "too-large" });
+export type Encoding = "UTF-8" | "UTF-16LE" | "UTF-16BE" | "Windows-1252";
 const FORMS: Record<string, Form> = { "100755": "program", "120000": "link", "160000": "repository" };
 const formOf = (mode: string): Form | undefined => (/^0+$/.test(mode) ? undefined : FORMS[mode] ?? "file");
 /** Whole files or none: one that is over these is named (`left`), and then nothing is sent. */
@@ -91,13 +99,30 @@ async function contentsOf(pb: string, ids: string[]): Promise<Map<string, Buffer
   for (const id of ids) { const nl = raw.indexOf(10, at), size = Number(raw.toString("latin1", at, nl).split(" ")[2]); if (nl < 0 || !Number.isInteger(size)) throw new Error("git could not read the playbook's changes"); got.set(id, raw.subarray(nl + 1, nl + 1 + size)); at = nl + 2 + size; }
   return got;
 }
-const asText = (b: Buffer): string | null => { if (b.includes(0)) return null; try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b); } catch { return null; } };
+const decode = (b: Buffer, as: Encoding) => { try { const t = new TextDecoder(as, { fatal: true, ignoreBOM: true }).decode(b); return t.includes("\0") ? null : { t, as }; } catch { return null; } };
+/** A file's text and how it is written: UTF-16 by the mark it begins with, else UTF-8, else Windows-1252. Null = no text. */
+const asText = (b: Buffer): { t: string; as: Encoding } | null => (b[0] === 0xff && b[1] === 0xfe ? decode(b, "UTF-16LE") : b[0] === 0xfe && b[1] === 0xff ? decode(b, "UTF-16BE") : null) ?? (b.includes(0) ? null : decode(b, "UTF-8") ?? decode(b, "Windows-1252"));
+/** A name's bytes as text. One that is not UTF-8 has its other bytes by their number, and is no name that can be sent. */
+function nameOf(bytes: Buffer): { name: string; whole: boolean } {
+  const t = bytes.toString(); if (Buffer.from(t).equals(bytes)) return { name: t, whole: true };
+  let name = ""; for (let i = 0; i < bytes.length;) { let n = 1; while (n <= 4 && !Buffer.from(bytes.subarray(i, i + n).toString()).equals(bytes.subarray(i, i + n))) n++; if (n > 4 || i + n > bytes.length) { name += `[0x${bytes[i].toString(16).toUpperCase().padStart(2, "0")}]`; i++; } else { name += bytes.subarray(i, i + n).toString(); i += n; } }
+  return { name, whole: false };
+}
 const linesOf = (t: string, sign: Line["sign"]): Line[] => { if (!t) return []; const l = t.split("\n"), whole = l.at(-1) === ""; if (whole) l.pop(); return l.map((x, i) => ({ n: i + 1, sign, t: x, ...(!whole && i === l.length - 1 ? { noEnd: true as const } : {}) })); };
-/** Both versions of a file as one list of lines, nothing left out. */
-async function bothOf(pb: string, was: string, is: string, a: string, b: string): Promise<Line[]> {
-  if (was === is) return linesOf(b, " ");
+/** Both versions of a file as one list of lines, nothing left out. `ids`: git's names of these texts; null = the file is
+ *  written another way than UTF-8, so git compares copies of the texts, in a folder of their own. */
+async function bothOf(pb: string, ids: [string, string] | null, a: string, b: string): Promise<Line[]> {
+  if (a === b) return linesOf(b, " ");
+  if (!ids) {
+    const dir = mkdtempSync(join(tmpdir(), "apad-compare-")), env = { GIT_OBJECT_DIRECTORY: dir };
+    try { const put = async (t: string) => (await must(pb, ["hash-object", "-w", "--stdin"], { input: t, env })).out.trim(); return await compared(pb, [await put(a), await put(b)], a, b, env); }
+    finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+  return compared(pb, ids, a, b);
+}
+async function compared(pb: string, [was, is]: [string, string], a: string, b: string, env?: Record<string, string>): Promise<Line[]> {
   const all = a.split("\n").length + b.split("\n").length;
-  const d = (await must(pb, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", `-U${all}`, was, is])).out, at = d.search(/^@@ /m), out: Line[] = []; let o = 0, n = 0;
+  const d = (await must(pb, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", `-U${all}`, was, is], { env })).out, at = d.search(/^@@ /m), out: Line[] = []; let o = 0, n = 0;
   if (at >= 0) for (const l of d.slice(d.indexOf("\n", at) + 1).replace(/\n$/, "").split("\n")) {
     const sign = l[0] as Line["sign"] | "\\"; if (sign === "\\") { out.at(-1)!.noEnd = true; continue; }
     if (sign !== "+") o++; if (sign !== "-") n++; out.push({ n: sign === "-" ? o : n, sign, t: l.slice(1) });
@@ -106,10 +131,11 @@ async function bothOf(pb: string, was: string, is: string, a: string, b: string)
   if (side("-") !== b || side("+") !== a) throw new Error("git did not show a changed file as a whole"); // what is shown is what is sent
   return out;
 }
-async function filesOf(pb: string, s: Sides): Promise<{ files: File[]; left: string[] }> {
-  const raw = (await must(pb, ["diff-tree", "-r", "-z", "-M", "--raw", "--no-abbrev", s.baseTree, s.tree])).out.split("\0"), rows: { was: string; is: string; a: string; b: string; kind: Kind; path: string; from?: string }[] = [];
+/** `unnamed`: names that go and that are no text, as far as they can be shown. */
+async function filesOf(pb: string, s: Sides): Promise<{ files: File[]; left: string[]; unnamed: string[] }> {
+  const out = (await must(pb, ["diff-tree", "-r", "-z", "-M", "--raw", "--no-abbrev", "--ignore-submodules=none", s.baseTree, s.tree])).raw, raw = Buffer.from(out).toString("latin1").split("\0"), unnamed: string[] = [], rows: { was: string; is: string; a: string; b: string; kind: Kind; path: string; from?: string }[] = [];
   for (let i = 0; i + 1 < raw.length;) {
-    const [was, is, a, b, st] = raw[i++].slice(1).split(" "), first = raw[i++], path = /^[RC]/.test(st) ? raw[i++] : first;
+    const [was, is, a, b, st] = raw[i++].slice(1).split(" "), one = nameOf(Buffer.from(raw[i++], "latin1")), two = /^[RC]/.test(st) ? nameOf(Buffer.from(raw[i++], "latin1")) : one, first = one.name, path = two.name; if (!two.whole && st !== "D") unnamed.push(path);
     rows.push({ was, is, a, b, path, kind: st === "A" ? "new" : st === "D" ? "removed" : st[0] === "R" ? "renamed" : "changed", ...(path === first ? {} : { from: first }) });
   }
   const real = (mode: string) => !/^0+$/.test(mode) && mode !== "160000", ids = [...new Set(rows.slice(0, MAX.files).flatMap((r) => [...(real(r.was) ? [r.a] : []), ...(real(r.is) ? [r.b] : [])]))];
@@ -121,22 +147,22 @@ async function filesOf(pb: string, s: Sides): Promise<{ files: File[]; left: str
     const side = (f: Form | undefined, id: string): Buffer | null => (!f ? Buffer.alloc(0) : f === "repository" ? Buffer.from(`Subproject commit ${id}\n`) : got.get(id) ?? null);
     const x = i < MAX.files ? side(was, r.a) : null, y = i < MAX.files ? side(is, r.b) : null, bytes = (is ? y : x)?.length ?? size.get(is ? r.b : r.a) ?? 0;
     const a = x && asText(x), b = y && asText(y);
-    if (!x || !y || (a !== null && b !== null && (Math.max(x.length, y.length) > MAX.text || (sum += x.length + y.length) > MAX.all))) { left.push(r.path); files.push({ ...of, text: false, bytes }); continue; }
-    if (a === null || b === null) { files.push({ ...of, text: false, bytes }); continue; }
-    const lines = !was ? linesOf(b, "+") : !is ? linesOf(a, "-") : was === "repository" || is === "repository" ? [...linesOf(a, "-"), ...linesOf(b, "+")] : await bothOf(pb, r.a, r.b, a, b);
-    files.push({ ...of, text: true, lines });
+    if (!x || !y || (a !== null && b !== null && (Math.max(x.length, y.length) > MAX.text || (sum += x.length + y.length) > MAX.all))) { left.push(r.path); files.push({ ...of, text: false, bytes, why: "too-large" }); continue; }
+    if (a === null || b === null) { files.push({ ...of, text: false, bytes, why: "no-text" }); continue; }
+    const lines = !was ? linesOf(b.t, "+") : !is ? linesOf(a.t, "-") : was === "repository" || is === "repository" ? [...linesOf(a.t, "-"), ...linesOf(b.t, "+")] : await bothOf(pb, a.as === "UTF-8" && b.as === "UTF-8" ? [r.a, r.b] : null, a.t, b.t);
+    files.push({ ...of, text: true, lines, ...((was && a.as !== "UTF-8") || (is && b.as !== "UTF-8") ? { encoding: { ...(was ? { was: a.as } : {}), ...(is ? { is: b.as } : {}) } } : {}) });
   }
-  return { files, left };
+  return { files, left, unnamed };
 }
-/** The names of projects that stand in `parts` and that the public playbook does not have yet (they tell nothing new). */
-async function privateNames(pb: string, base: string, names: string[], parts: Part[]): Promise<string[]> {
-  const all = parts.map((p) => p.t).join("\n"), low = all.toLowerCase(), hit = names.filter((n) => low.includes(n.toLowerCase()) && wholeWord(n).test(all)); if (!hit.length) return [];
+/** Of these names those that stand in `parts` and that the public playbook does not have yet (it tells nothing new then). */
+async function privateNames(pb: string, base: string, names: string[], re: (n: string) => RegExp, parts: Part[]): Promise<string[]> {
+  const all = oneForm(parts.map((p) => p.t).join("\n")), low = all.toLowerCase(), hit = names.filter((n) => low.includes(oneForm(n).trim().split(/\s+/)[0].toLowerCase()) && re(n).test(all)); if (!hit.length) return [];
   const g1 = await own(pb, ["grep", "-I", "-i", "-h", "-F", "--no-color", ...hit.flatMap((n) => ["-e", n]), base]); if (g1.code > 1) throw new Error("git could not search the public playbook");
-  const there = `${g1.out}\n${(await must(pb, ["ls-tree", "-r", "-z", "--name-only", base])).out.split("\0").join("\n")}`;
-  return hit.filter((n) => !wholeWord(n).test(there));
+  const there = oneForm(`${g1.out.split("\n").join("\0")}\0${(await must(pb, ["ls-tree", "-r", "-z", "--name-only", base])).out}`);
+  return hit.filter((n) => !re(n).test(there));
 }
 /** What may be private in `parts` (outgoing.ts). */
-const searchIn = async (pb: string, base: string | null, known: Known, parts: Part[]) => search(parts, { ...known, names: base ? await privateNames(pb, base, known.names, parts) : known.names }, pb);
+const searchIn = async (pb: string, base: string | null, known: Known, parts: Part[]) => search(parts, base ? { ...known, names: await privateNames(pb, base, known.names, wholeWord, parts), people: await privateNames(pb, base, known.people, personRe, parts) } : known, pb);
 const wordParts = (title: string, body: string): Part[] => [{ in: "title", line: 1, t: title }, ...body.split("\n").map((t, i): Part => ({ in: "text", line: i + 1, t }))];
 
 // ---- where it goes ----
@@ -172,38 +198,61 @@ async function copyOf(state: string, up: Upstream, a: Auth, login: string): Prom
 }
 const REPO = /^[A-Za-z0-9._-]{1,100}$/;
 
+/** Where git would really send what is meant for `dest`: a setting of the user's (`url.*.insteadOf`, `pushInsteadOf`, a remote
+ *  of that name) can lead it elsewhere. By git's own rules: the longest beginning counts, one for pushing before the other. */
+async function goesTo(pb: string, dest: string): Promise<{ to: string; ssh: string }> {
+  const r = await own(pb, ["config", "-z", "--get-regexp", "^(url\\..*\\.(insteadof|pushinsteadof)|remote\\..*\\.(url|pushurl|vcs)|core\\.sshcommand)$"]); if (r.code !== 0 && r.code !== 1) throw new Error("git's settings could not be read, so it is not known where it would send this");
+  const set = r.out.split("\0").filter(Boolean).map((x) => { const nl = x.indexOf("\n"), k = nl < 0 ? x : x.slice(0, nl), a = k.indexOf("."), z = k.lastIndexOf("."); return { kind: `${k.slice(0, a)}.${k.slice(z + 1)}`, of: k.slice(a + 1, z), v: nl < 0 ? "" : x.slice(nl + 1) }; });
+  const led = (u: string, kind: string) => { const by = set.filter((s) => s.kind === kind && s.v && u.startsWith(s.v)).reduce<(typeof set)[number] | null>((a, s) => (a && a.v.length >= s.v.length ? a : s), null); return by && by.of + u.slice(by.v.length); };
+  const mine = (kind: string) => set.find((s) => s.kind === kind && s.of === dest)?.v, push = mine("remote.pushurl"), url = mine("remote.url") ?? dest;
+  return { to: mine("remote.vcs") !== undefined ? "another program" : push !== undefined ? led(push, "url.insteadof") ?? push : led(url, "url.pushinsteadof") ?? led(url, "url.insteadof") ?? url, ssh: set.findLast((s) => s.kind === "core.sshcommand")?.v ?? "" };
+}
+/** Is `to` the repository `dest`, perhaps on another way (https, ssh)? */
+export function sameTarget(dest: string, to: string): boolean {
+  if (to === dest) return true;
+  const repo = (u: string) => { const l = parseRepoLink(u.replace(/^(https:\/\/)[^@/]*@/i, "$1").replace(/^ssh:\/\/git@(?:ssh\.github\.com:443|github\.com:22)\//i, "ssh://git@github.com/")); return "error" in l ? null : `${l.owner}/${l.repo}`.toLowerCase(); }, a = repo(dest);
+  if (a) return a === repo(to);
+  const folder = (u: string) => { try { return resolve(/^file:/i.test(u) ? fileURLToPath(u) : u); } catch { return u; } };
+  return !!testSwitch("APAD_TEST_GITHUB_BASE") && folder(dest) === folder(to);
+}
+const addressOf = (login: string, name: string) => { const base = testSwitch("APAD_TEST_GITHUB_BASE"); return base ? join(base, login, `${name}.git`) : `https://github.com/${login}/${name}.git`; };
+
 // ---- the preview and the sending ----
 /** Why nothing can be sent now. `sync`: the Playbook sync puts it right with the user. */
-export interface Stop { code: "no-github" | "no-base" | "unsaved" | "none" | "too-much" | "no-sign-in" | "no-answer"; why: string; sync?: true }
+export interface Stop { code: "no-github" | "no-base" | "unsaved" | "none" | "bad-name" | "too-much" | "no-sign-in" | "no-answer" | "elsewhere"; why: string; sync?: true }
 export interface Preview {
   /** names all that is shown: `send` gets it back and sends nothing when it is no longer true */ seen: string;
   /** the content alone */ base: string | null; tree: string | null;
-  files: File[]; /** the mark of `finds`: `send` gets the marks of all that the user was asked about */ asks: string[]; /** files too large to be shown whole: nothing is sent */ left: string[]; /** files that are no text, so not searched */ unsearched: string[]; finds: Find[];
+  files: File[]; /** the mark of `finds`: `send` gets the marks of all that the user was asked about */ asks: string[]; /** files too large to be shown whole: nothing is sent */ left: string[]; /** files that could not be searched (`why` of each says the reason) */ unsearched: string[]; finds: Find[];
   who: { name: string; address: string; zone: string } | null; to: { name: string; url: string } | null; copy: Copy | null;
   open: string | null; /** when that one was sent */ openAt: number | null;
-  /** to fill in a title and a text; not sent */ commits: { hash: string; subject: string }[];
   dirty: number; signedIn: boolean; right: Right; why: string; stop: Stop | null;
 }
 const ZONE = "+0000";
 /** Names exactly these finds, with all their places: the user's one yes is for them and for no other. */
 const marks = (finds: Find[]) => (finds.length ? [createHash("sha256").update(JSON.stringify(finds)).digest("hex")] : []);
 /** The files that would go and what in them may be private; asks nobody but git. */
-async function contentOf(pb: string, sides: Sides | null, known: Known): Promise<{ files: File[]; left: string[]; finds: Find[] }> {
-  const { files, left } = sides ? await filesOf(pb, sides) : { files: [], left: [] };
+async function contentOf(pb: string, sides: Sides | null, known: Known): Promise<{ files: File[]; left: string[]; unnamed: string[]; finds: Find[] }> {
+  const { files, left, unnamed } = sides ? await filesOf(pb, sides) : { files: [], left: [], unnamed: [] };
   // searched: what is new here. A line taken out, a line that stays and the name of a file that was there are public already
   const lines = new Map<Part, Line>(), parts: Part[] = [];
   for (const f of files) {
     if (f.kind === "new" || f.kind === "renamed") parts.push({ in: "file", path: f.path, line: 0, t: f.path });
-    if (f.text) for (const l of f.lines) if (l.sign === "+") { const p: Part = { in: "file", path: f.path, line: l.n, t: l.t }; parts.push(p); lines.set(p, l); }
+    if (f.text) for (const l of f.lines) if (l.sign !== "-") { const p: Part = { in: "file", path: f.path, line: l.n, t: l.t, ...(l.sign === " " ? { old: true as const } : {}) }; parts.push(p); lines.set(p, l); }
   }
-  const { finds, shown: hidden } = await searchIn(pb, sides?.base ?? null, known, parts); for (const [p, t] of hidden) { const l = lines.get(p); if (l) l.t = t; }
-  return { files, left, finds };
+  const { finds, shown: hidden, hide } = await searchIn(pb, sides?.base ?? null, known, parts); for (const [p, t] of hidden) { const l = lines.get(p); if (l) l.t = t; }
+  if (finds.some((f) => f.what === "key")) for (const f of files) if (f.text) for (const l of f.lines) if (l.sign !== "+") l.t = hide(l.t); // a key that was there already, or moved
+  // a key in a name: hidden wherever the name stands; two names that then look alike are told apart
+  const names = new Map<string, string>(), used = new Set<string>(); for (const f of files) { const n = hide(f.path, true); let one = n; for (let i = 2; used.has(one); i++) one = `${n} (${i})`; used.add(one); names.set(f.path, one); }
+  const shownAs = (p: string) => names.get(p) ?? p;
+  for (const f of files) { f.path = shownAs(f.path); if (f.from !== undefined) f.from = hide(f.from, true); } for (const f of finds) for (const p of f.places) if (p.path !== undefined) p.path = shownAs(p.path);
+  return { files, left: left.map(shownAs), unnamed: unnamed.map(shownAs), finds };
 }
-const NOUN: Record<Find["what"], string> = { key: "a key", email: "an e-mail address", folder: "a folder of this computer", project: "the name of one of the user's projects", word: "a word on the user's private list" };
-/** The finds in the files, for the session that takes them out: by their place, never by their value. */
+const NOUN: Record<Find["what"], string> = { key: "a key", email: "an e-mail address", folder: "a folder of this computer", project: "the name of one of the user's projects", word: "a word on the user's private list", name: "the user's name in git's settings" };
+/** The finds in the files and the names that cannot be sent, for the session that puts them right: by their place, never by their value. */
 export async function findsTold(pb: string, known: Known): Promise<string> {
-  const up = await upstreamOf(pb), { finds } = await contentOf(pb, up ? await sidesOf(pb) : null, known), all = finds.flatMap((f) => f.places.map((p) => `${NOUN[f.what]}: ${JSON.stringify(p.path)}, ${p.line ? `line ${p.line}` : "its name"}`)), MOST = 60;
-  return all.length ? ` The user is about to send the saved changes as a suggestion, and APAD found ${all.length} place(s) in them that may be private (as of the last commit): ${all.slice(0, MOST).join("; ")}${all.length > MOST ? `; and ${all.length - MOST} more, mostly like these` : ""}. Do this before anything else: show the user each place, ask what shall stand there instead, change it and commit. Never repeat a key in your words.` : "";
+  const up = await upstreamOf(pb), { finds, unnamed } = await contentOf(pb, up ? await sidesOf(pb) : null, known), all = finds.flatMap((f) => f.places.map((p) => `${NOUN[f.what]}: ${JSON.stringify(p.path)}, ${p.line ? `line ${p.line}` : "its name"}`)), MOST = 60;
+  return (unnamed.length ? ` The user is about to send the saved changes as a suggestion, and these file names are not UTF-8, so they cannot be sent (a byte stands there as [0x…]): ${unnamed.slice(0, MOST).map((n) => JSON.stringify(n)).join(", ")}. Ask the user for other names, rename the files and commit.` : "") + (all.length ? ` The user is about to send the saved changes as a suggestion, and APAD found ${all.length} place(s) in them that may be private (as of the last commit): ${all.slice(0, MOST).join("; ")}${all.length > MOST ? `; and ${all.length - MOST} more, mostly like these` : ""}. Do this before anything else: show the user each place, ask what shall stand there instead, change it and commit. Never repeat a key in your words.` : "");
 }
 /** The bytes of a file that is no text, as they would be sent; null = `tree` does not hold it. */
 export async function bytesOf(pb: string, tree: string, path: string): Promise<Uint8Array | null> {
@@ -214,25 +263,27 @@ export async function bytesOf(pb: string, tree: string, path: string): Promise<U
 interface Looked { shown: Preview; up: Upstream | null; login: string; number: number }
 async function look(pb: string, a: Auth | null, state: string, known: Known): Promise<Looked> {
   const up = await upstreamOf(pb), sides = up ? await sidesOf(pb) : null, dirty = (await g(pb, ["status", "--porcelain"])).out.split("\n").filter(Boolean).length;
-  const commits = sides ? (await must(pb, ["log", "--no-color", "--no-show-signature", "--format=%h%x09%s", `${sides.base}..${sides.head}`])).out.split("\n").filter(Boolean).map((l) => { const i = l.indexOf("\t"); return { hash: l.slice(0, i), subject: l.slice(i + 1) }; }) : [];
-  const { files, left, finds } = await contentOf(pb, sides, known);
+  const { files, left, unnamed, finds } = await contentOf(pb, sides, known);
   let who: Preview["who"] = null, copy: Copy | null = null, login = "", silent = "";
   if (a && up) {
     const me = await whoami(a);
     if (!me.ok) silent = me.why; else if (!me.id) silent = "GitHub did not say the number of your account, which its address for you is made of.";
     else { login = me.login; who = { name: login, address: `${me.id}+${login}@users.noreply.github.com`, zone: ZONE }; const c = await copyOf(state, up, a, login); if (c.ok) copy = c.copy; else silent = c.why; }
   }
+  const aim = copy && addressOf(login, copy.name), led = aim ? (await goesTo(pb, aim)).to : "";
   const open = up ? await openOne(state, up, a, login || null) : null, pr = await pushRight(pb, a, up), to = up && { name: `${up.owner}/${up.repo}`, url: page(up.owner, up.repo) };
   const stop: Stop | null = !up ? { code: "no-github", why: "The playbook's own version is not on GitHub, so there is nowhere to send a suggestion." }
     : !sides ? { code: "no-base", why: "The playbook here and the one on GitHub have nothing in common yet. Get the newer playbook first.", sync: true }
+    : unnamed.length ? { code: "bad-name", why: `The name of a file is not plain text, so it cannot be shown as it is, and nothing is sent: ${unnamed.slice(0, 5).join(", ")}${unnamed.length > 5 ? ` and ${unnamed.length - 5} more` : ""}. Give it another name and save the changes.`, sync: true }
     : dirty ? { code: "unsaved", why: "The playbook has unsaved changes. They have to be saved first, then they can be sent.", sync: true }
     : !files.length ? { code: "none", why: "There are no changes saved here but not shared yet to suggest." }
     : left.length ? { code: "too-much", why: `This is too large to be shown whole, so it is not sent: ${left.slice(0, 5).join(", ")}${left.length > 5 ? ` and ${left.length - 5} more` : ""}.` }
     : !a ? { code: "no-sign-in", why: "Sending a suggestion needs a GitHub sign-in: enter a GitHub token in APAD menu → Sign-in & secrets." }
-    : silent ? { code: "no-answer", why: silent } : null;
+    : silent ? { code: "no-answer", why: silent }
+    : aim && !sameTarget(aim, led) ? { code: "elsewhere", why: `Git on this computer is set to send what is meant for ${copy!.url} to another place: ${maskUrls(led)}. So nothing is sent. Ask whoever set this up, or take the setting (insteadOf) out of git's settings.` } : null;
   const seen = createHash("sha256").update(JSON.stringify([sides?.base, sides?.tree, who, to, copy?.url, open?.url])).digest("hex");
   return { up, login, number: open?.number ?? 0, shown: { seen, base: sides?.base ?? null, tree: sides?.tree ?? null, files, left, unsearched: files.filter((f) => !f.text && f.kind !== "removed").map((f) => f.path), finds, asks: marks(finds), who, to, copy,
-    open: open?.url ?? null, openAt: open?.at ?? null, commits, dirty, signedIn: !!a, right: pr.right, why: pr.why, stop } };
+    open: open?.url ?? null, openAt: open?.at ?? null, dirty, signedIn: !!a, right: pr.right, why: pr.why, stop } };
 }
 /** All that a suggestion would send but its title and text, and what of it may be private. Changes nothing. */
 export const preview = async (pb: string, a: Auth | null, state: string, known: Known): Promise<Preview> => (await look(pb, a, state, known)).shown;
@@ -265,7 +316,7 @@ export type Sent = { ok: true; url: string; updated: boolean; /** the open sugge
 /** Make the commit, the fork (once), push that commit alone to the fork's suggestion branch, open the pull request or
  *  update the open one. Only what the user saw (`seen`), and what is found in it only when the user was asked. */
 export async function send(pb: string, a: Auth | null, state: string, text: Text, known: Known): Promise<Sent> {
-  const title = text.title.trim(), body = text.body.trimEnd(), bad = !title ? "Give the suggestion a title." : textProblem(text.title, text.body); if (bad) return { ok: false, code: "text", why: bad };
+  const title = text.title.trim(), body = text.body.trimEnd(), bad = !/[\p{L}\p{N}\p{P}\p{S}]/u.test(title) ? "Give the suggestion a title." : textProblem(text.title, text.body); if (bad) return { ok: false, code: "text", why: bad };
   const { shown: s, up, login, number } = await look(pb, a, state, known); if (s.stop) return { ok: false, ...s.stop };
   if (!a || !up || !s.who || !s.copy || !s.base || !s.tree) return { ok: false, code: "not-sent", why: "APAD could not find out what would be sent. Nothing was sent." };
   if (text.seen !== s.seen) return { ok: false, code: "changed", why: "What would be sent changed since it was shown. Look at it again, then press Send." };
@@ -282,10 +333,10 @@ export async function send(pb: string, a: Auth | null, state: string, text: Text
     return { ok: false, code: "changed", why: `Your copy of the playbook on GitHub has another name than was shown: ${page(login, name)}. Nothing was sent. Look at it again, then press Send.` };
   }
   for (let i = 0; i < 30; i++) { const r = await api("GET", `/repos/${login}/${name}`, a); if (r.ok && r.status === 200) break; await Bun.sleep(2000); }
-  const base = testSwitch("APAD_TEST_GITHUB_BASE");
-  const dest = base ? join(base, login, `${name}.git`) : `https://github.com/${login}/${name}.git`;
-  const proto = base ? ["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"] : ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always"];
-  const push = await own(pb, [...proto, "push", "--force", "--quiet", "--no-follow-tags", "--recurse-submodules=no", dest, `${commit}:refs/heads/${SUGGEST_BRANCH}`], { env: gitEnv(a.token), timeout: 120000 });
+  const base = testSwitch("APAD_TEST_GITHUB_BASE"), dest = addressOf(login, name), way = await goesTo(pb, dest);
+  if (!sameTarget(dest, way.to)) return { ok: false, code: "elsewhere", why: "Git on this computer is set to send this to another place than was shown. Nothing was sent." }; // set since it was shown
+  const proto = base ? ["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"] : ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always"], ssh = way.ssh || process.env.GIT_SSH || process.env.GIT_SSH_COMMAND ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=8" }; // ssh asks nobody
+  const push = await own(pb, [...proto, "push", "--force", "--quiet", "--no-follow-tags", "--recurse-submodules=no", dest, `${commit}:refs/heads/${SUGGEST_BRANCH}`], { env: { ...envFor(a.token), ...ssh, SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never" }, timeout: 120000 });
   if (push.code !== 0) {
     const said = redact((push.err || push.out).trim().split("\n").slice(-3).join(" "), [a.token, Buffer.from(`x-access-token:${a.token}`).toString("base64")]).slice(0, 300);
     return { ok: false, code: "not-sent", why: `Your changes could not be sent to your copy on GitHub: ${said || "git gave no reason"}. Nothing was suggested.` };

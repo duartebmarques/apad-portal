@@ -1238,7 +1238,7 @@ async function openSync(cols?: unknown, rows?: unknown, finds = false) {
 }
 
 // ---- R10: health, tasks, git identity, stop, machine integration, update ----
-const runCapture = (argv: string[], timeout = limit(30000)) => run(argv, { cwd: APAD_DIR, env: process.env, timeout });
+const runCapture = (argv: string[], timeout = limit(30000)) => run(argv, { cwd: APAD_DIR, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, timeout }); // a look takes no lock
 /** D145: what is private on this computer, for the search of what is sent */
 const privateHere = async () => (await import("./outgoing")).knownHere({ pb: pbDir(), folders: cfg.roots, projects: managedProjects(cfg), secrets: logSecrets() });
 const IDENTITY_SCOPES: Record<string, () => string[]> = {
