@@ -1346,7 +1346,7 @@
         if (t.kind === "ask" && info.doneSound !== false) doneSound.play(); // a finished turn has its own signal (D111)
         if (!on()) continue;
         try {
-          const n = new (N())(sessionTitle(s), { body: `${t.kind === "done" && t.text === "finished" ? "Finished, and waits for you" : t.kind === "done" ? "Stopped by an error" : `The session ${t.text}`}.`, tag: `apad-${s.id}`, icon: "apad.svg" });
+          const n = new (N())(s.name, { body: `${s.label ? `${s.label}\n` : ""}${t.kind === "done" && t.text === "finished" ? "Finished, and waits for you" : t.kind === "done" ? "Stopped by an error" : `The session ${t.text}`}.`, tag: `apad-${s.id}`, icon: "apad.svg" });
           n.onclick = () => { window.focus(); n.close(); const x = lastSessions.find((y) => y.id === s.id); if (x && !(current && current.id === x.id)) attach(x); };
           st.shown++;
         } catch {}

@@ -62,7 +62,7 @@ export const sessionList = byId("panel-list");
 export const sessionRows = all("#panel-list li.p-now");
 export const sessionButtons = all("#panel-list .p-main");
 /** What stands under a heading: a line `project | what it says | time` for each session, `name | time` for each project. */
-export const under = (heading: string) => `(()=>{const g=${all("#panel-list .p-g")}.find((e)=>e.querySelector('h2').textContent===${J(heading)});return g?[...g.querySelectorAll('li')].map((l)=>l.matches('.p-now')?[...l.querySelectorAll('.p-name, .p-lead, .p-say, .p-when')].sort((a,b)=>a.matches('.p-when')-b.matches('.p-when')).map((e)=>e.textContent).join(' | '):[l.querySelector('.nm'),l.querySelector('.p-r')].map((e)=>e.textContent).join(' | ')):[]})()`;
+export const under = (heading: string) => `(()=>{const g=${all("#panel-list .p-g")}.find((e)=>e.querySelector('h2').textContent===${J(heading)});return g?[...g.querySelectorAll('li')].map((l)=>l.matches('.p-now')?[...l.querySelectorAll('.p-name, .p-say, .p-when')].sort((a,b)=>a.matches('.p-when')-b.matches('.p-when')).map((e)=>e.textContent).join(' | '):[l.querySelector('.nm'),l.querySelector('.p-r')].map((e)=>e.textContent).join(' | ')):[]})()`;
 /** The heading a session with these words stands under ("" = none). */
 export const headingOf = (text: string) => `(${sessionRow(text)}?.closest('.p-g').querySelector('h2').textContent??'')`;
 /** The entry of the session whose words hold `text`. */
@@ -174,7 +174,7 @@ export const HISTORY_BUTTON = "#proj-past-more";
 export const historyButton = `[${byId("proj-past-more")}.textContent,${byId("proj-past-more")}.getAttribute('aria-expanded')]`;
 export const openHistory = `(()=>{const b=${byId("proj-past-more")};if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`;
 const pastItems = `${all("#proj-past li, #talks li")}.filter((l)=>l.getClientRects().length)`;
-export const history = `${pastItems}.map((l)=>[l.querySelector('.p-lead, .nm'),l.querySelector('.p-when, .p-r')].map((e)=>e.textContent).join(' | '))`;
+export const history = `${pastItems}.map((l)=>[l.querySelector('.p-name, .nm'),l.querySelector('.p-when, .p-r')].map((e)=>e.textContent).join(' | '))`;
 export const historyRow = (text: string) => `${pastItems}.find((l)=>l.textContent.includes(${J(text)}))?.querySelector('button')`;
 export const historyAll = byId("proj-all");
 export const pressHistoryAll = `(()=>{${openHistory};${click(byId("proj-all"))};return 1})()`;

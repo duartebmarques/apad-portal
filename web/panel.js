@@ -42,14 +42,14 @@ window.apadPanel = (app) => {
   // ---- a session's place: under which heading, since when, what its second line says ----
   const HEAD = { asks: "Needs your answer", failed: "Stopped by an error", new: "New result", ready: "Ready to go on", held: "Paused", runs: "APAD is working", idle: "Open sessions" }; // what ended is history: below the projects, closed
   function placeOf(s) {
-    const t = s.running ? s.turn : null, said = (t && t.text) || [];
+    const t = s.running ? s.turn : null, said = (t && t.text) || [], claude = said.length > 0; // `claude`: what stands there are its words, not APAD's
     if (!s.running) { const end = Date.parse(s.endedAt || s.startedAt); return s.failed && (s.seenAt || 0) < end ? { is: "failed", at: end, says: ["Claude Code ended with an error. Open the session to see its last screen."] } : { is: "stopped", at: end }; }
     if (!t) return { is: "idle", at: Date.parse(s.startedAt) };
-    if (t.s === "ask") { const from = t.since || t.at; return { is: "asks", at: from, lasts: true, says: [...(said.length ? said : ["The session has a question for you. Open it to read the question."]), ...(t.cut ? ["Open the session to read all of it."] : [])] }; }
+    if (t.s === "ask") { const from = t.since || t.at; return { is: "asks", at: from, lasts: true, claude, says: [...(said.length ? said : ["The session has a question for you. Open it to read it."]), ...(t.cut ? ["Open the session to read all of it."] : [])] }; }
     if (t.s === "work") { return { is: "runs", at: t.from || t.at, lasts: true }; }
     if (t.what === "error" && t.until && !t.reset) return { is: "held", until: t.until, at: t.at, lasts: true, then: s.rc && s.rc.on ? "Then open the session and tell it to go on." : "It may then wait for a word from you." }; // with Remote Control Claude Code does not go on by itself; without it that is not known
     const at = Math.max(t.at, t.reset || 0);
-    if (t.s === "done" && (s.seenAt || 0) < at) return t.what === "error" && t.reset ? { is: "ready", at, says: said.length ? said : ["The limit has reset. Open the session and tell it to go on."] } : t.what === "error" ? { is: "failed", at, says: said.length ? said : ["The work stopped because of an error. The session says which."] } : { is: "new", at, says: said.length ? said : null };
+    if (t.s === "done" && (s.seenAt || 0) < at) return t.what === "error" && t.reset ? { is: "ready", at, claude, says: said.length ? said : ["The limit has reset. Open the session and tell it to go on."] } : t.what === "error" ? { is: "failed", at, claude, says: said.length ? said : ["The work stopped because of an error. The session says which."] } : { is: "new", at, claude, says: said.length ? said : null };
     if (t.s === "done" && t.beside) return { is: "runs", at, lasts: true, says: [t.beside === 1 ? "A background task is still running." : `${t.beside} background tasks are still running.`] }; // read, but not at rest: Claude may go on when they end
     return { is: "idle", at };
   }
@@ -61,29 +61,28 @@ window.apadPanel = (app) => {
   const HUE = (c) => Math.round(160 + (c * 195) / 9); // the server's HUES (projectlook.ts)
   function tile(e, n, p) { cls(e, `p-tile${p ? "" : " grey"}`); text(e, letters(n)); const h = p ? String(HUE(p.colour || 0)) : ""; if (e.style.getPropertyValue("--h") !== h) e.style.setProperty("--h", h); }
 
-  // ---- one entry: a bold first line that tells it apart, then what it asks or does ----
+  // ---- one entry: a bold first line, then its title and what it asks or does ----
   const entries = new Map(), rows = new Map(), groups = new Map(); let made = 0;
   function entry(s) {
     let l = entries.get(s.id); if (l) return l;
     const when = mk("span", "p-when"), first = mk("span", "p-name"), line = mk("span", "p-one", when, first), tx = mk("span", "p-tx", line), t = mk("span", "p-tile"), main = button("p-main", t, tx), dots = button("p-dots", drawn(DOTS));
     t.setAttribute("aria-hidden", "true"); dots.setAttribute("aria-haspopup", "menu"); dots.setAttribute("aria-expanded", "false");
     main.onclick = () => app.open(s.id); dots.onclick = () => menuAt(dots, `s ${s.id}`, () => app.acts(s.id, !!page), l);
-    l = mk("li", "", main, dots, mk("div", "p-answer")); l.dataset.sid = s.id; l._p = { when, first, line, tx, t, main, dots }; // .p-answer: the place where the choices of a question can be offered later
+    l = mk("li", "", main, dots, mk("div", "p-answer")); l.dataset.sid = s.id; l._p = { when, first, tx, t, main, dots }; // .p-answer: the place where the choices of a question can be offered later
     entries.set(s.id, l); return l;
   }
-  /** `bare`: on the project's own page its name and tile are not repeated */
-  function drawEntry(s, at, many, bare) {
-    const l = entry(s), p = l._p, proj = app.project(s), title = s.title || (proj ? "New session" : ""), own = bare || many || !proj, on = app.current() === s.id;
-    // the first line is the project's name; where that does not tell it apart (several of one project, none in the list) its title, and for a
-    // session that asks what it asks. A title may end after two lines; what Claude says never does
-    const says = at.says || [], asked1 = own && (at.is === "asks" || !title) ? says[0] : "", lead = own ? asked1 || title || s.name : s.name;
-    const named = !at.says || at.is === "runs", rest = [...(!own && named && title ? [{ t: title, cls: " two" }] : []), ...says.slice(asked1 ? 1 : 0).map((t) => ({ t, cls: "" })), ...(at.then ? [{ t: at.then, cls: "" }] : []), ...(own && !bare && lead !== s.name ? [{ t: s.name, cls: " of" }] : [])];
+  /** One order in every list: the project's name, the title, what Claude says; `bare`: on the project's own page its name and tile are not
+   *  repeated, the title stands first. A title may end after two lines; what Claude says never does */
+  function drawEntry(s, at, bare) {
+    const l = entry(s), p = l._p, proj = app.project(s), title = s.title || (proj ? "New session" : ""), on = app.current() === s.id, says = [...(at.says || []), ...(at.then ? [at.then] : [])];
+    const seen = s.title || bare || !at.claude ? title : "", rest = [...(!bare && seen ? [{ t: seen, cls: " two" }] : []), ...says.map((t) => ({ t, cls: "" }))]; // "New session" tells nothing where Claude's own words stand
     cls(l, `p-now ${at.is}${bare ? " bare" : ""}${on ? " on" : ""}${popped && popped.hold === l ? " hold" : ""}`); tile(p.t, s.name, proj); hide(p.t, !!bare);
-    cls(p.line, `p-one${own && !asked1 ? " two" : ""}`); cls(p.first, own ? "p-lead" : "p-name"); name(p.first, lead); text(p.when, at.time);
+    name(p.first, bare ? title || s.name : s.name); text(p.when, at.time);
     while (p.tx.children.length - 1 > rest.length) p.tx.lastChild.remove();
     while (p.tx.children.length - 1 < rest.length) p.tx.append(mk("span", "p-say"));
-    rest.forEach(({ t, cls: c }, i) => { const e = p.tx.children[i + 1]; cls(e, `p-say${c}`); if (c === " of") name(e, t); else { e._name = undefined; text(e, t); } });
-    attr(p.main, "aria-current", on ? "true" : null); const what = [...(!named && !(own && title) ? [] : [title]), ...says, at.then].filter(Boolean).join(" "); attr(p.main, "aria-label", `${s.name}${what ? `: ${what}` : ""}${/[.?!…]$/.test(what) ? "" : "."} ${headOf(at)}, ${at.time}`);
+    rest.forEach(({ t, cls: c }, i) => { const e = p.tx.children[i + 1]; cls(e, `p-say${c}`); text(e, t); });
+    const end = (t) => (/[.?!…]$/.test(t) ? t : `${t}.`), what = [seen, ...says].filter(Boolean).map(end).join(" "); // spoken in the order the eye sees
+    attr(p.main, "aria-current", on ? "true" : null); attr(p.main, "aria-label", `${what ? `${s.name}: ${what}` : end(s.name)} ${headOf(at)}, ${at.time}`);
     attr(p.dots, "aria-label", `More for ${s.name}${title ? `, ${title}` : ""}`);
     return l;
   }
@@ -146,7 +145,7 @@ window.apadPanel = (app) => {
     const out = [];
     for (const is of Object.keys(HEAD)) {
       const mine = ses.filter((x) => x.at.is === is).sort((a, b) => (SORT[is] || ((c, d) => d.at - c.at))(a.at, b.at) || a.s.id.localeCompare(b.s.id)); if (!mine.length) continue;
-      const put = (key, head, l, more) => out.push(group(key, head, is, l.map((x) => drawEntry(x.s, x.at, ses.filter((y) => app.key(y.s.path) === app.key(x.s.path)).length > 1, bare)), more)), fold = `${bare ? "one " : ""}${is}`;
+      const put = (key, head, l, more) => out.push(group(key, head, is, l.map((x) => drawEntry(x.s, x.at, bare)), more)), fold = `${bare ? "one " : ""}${is}`;
       if (is === "held") for (const u of [...new Set(mine.map((x) => x.at.until))].sort((a, b) => a - b)) put(`held ${u}`, `Paused until ${until(u)}`, mine.filter((x) => x.at.until === u));
       else if (mine.length >= FOLDS[is]) { const on = whole.has(fold); put(is, HEAD[is], on ? mine : mine.filter((x, i) => i < 3 || x.s.id === app.current()), [on ? "Show fewer" : `Show all ${mine.length}`, on, () => { if (!whole.delete(fold)) whole.add(fold); draw(); }]); }
       else put(is, is === "new" && mine.length > 1 ? "New results" : HEAD[is], mine);
@@ -164,7 +163,7 @@ window.apadPanel = (app) => {
       if (all.length) out.push(group("projects", "Projects", "", [...all].sort(latest).map(rowOf))); // every one, also those with sessions above: who looks for a project looks here
       // sessions that ended: a project goes on best in a new session, these are for the rare time one is needed again
       const past = ses.filter((x) => x.at.is === "stopped").sort((a, b) => b.at.at - a.at.at || a.s.id.localeCompare(b.s.id)), on = whole.has("past");
-      if (past.length) out.push(group("past", "History", "", on ? past.map((x) => drawEntry(x.s, x.at, past.filter((y) => app.key(y.s.path) === app.key(x.s.path)).length > 1)) : [], [on ? "Hide past sessions" : past.length === 1 ? "Show 1 past session" : `Show ${past.length} past sessions`, on, () => { if (!whole.delete("past")) whole.add("past"); draw(); }]));
+      if (past.length) out.push(group("past", "History", "", on ? past.map((x) => drawEntry(x.s, x.at, false)) : [], [on ? "Hide past sessions" : past.length === 1 ? "Show 1 past session" : `Show ${past.length} past sessions`, on, () => { if (!whole.delete("past")) whole.add("past"); draw(); }]));
       text(calm, loaded && !all.length ? "No projects yet." : ""); cls(calm, "p-calm phone");
     }
     return out;
@@ -214,7 +213,7 @@ window.apadPanel = (app) => {
     }
     // its history: what ended in APAD's own list, with its last screen and its dots, and the conversations Claude Code keeps, the newest first
     const row1 = (c) => lineOf({ key: `talk ${c.id}`, title: c.title, says: stamp(c.at), name: `${c.title}, ${stamp(c.at)}. Go on with this session`, starts: true, run: () => app.goOn(p, c.id) }), past = $("proj-past"), left = !T.next ? rest.length : p.conversations === null ? null : Math.max(rest.length, p.conversations - T.shown - (talk && !kept ? 1 : 0)), n = left === null ? null : left + over.length, open = page.history, unfold = $("proj-past-more");
-    const all = [...over.map((x) => ({ at: x.at.at, li: () => drawEntry(x.s, x.at, false, true) })), ...rest.map((c) => ({ at: c.at, li: () => row1(c) }))].sort((a, b) => b.at - a.at);
+    const all = [...over.map((x) => ({ at: x.at.at, li: () => drawEntry(x.s, x.at, true) })), ...rest.map((c) => ({ at: c.at, li: () => row1(c) }))].sort((a, b) => b.at - a.at);
     hide(past, !all.length); text($("proj-past-h").querySelector("span"), n === null ? "" : String(n)); hide($("proj-all"), !open || (all.length <= PAST && !T.next)); $("proj-all").onclick = () => pastPage(true);
     text(unfold, `${open ? "Hide" : "Show"} past session${n === 1 ? "" : "s"}`); attr(unfold, "aria-expanded", String(open)); unfold.onclick = () => { page.history = !open; draw(); };
     const box = $("talks"), more = box.querySelector(".p-more") || button("p-more"), note = box.querySelector(".p-note"), say = T.failed ? "The past sessions could not be read. APAD tries again by itself." : ""; if (!more.isConnected) note.before(more);

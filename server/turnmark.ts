@@ -92,7 +92,7 @@ function planOf(message: unknown): Pick<Turn, "plan"> {
   return hit ? { plan: hit[1].toLowerCase() } : /\bnot your usage limit\b/i.test(m) ? { plan: "none" } : {};
 }
 
-const ASKED: Record<string, string> = { permission: "The session needs your permission to go on.", question: "The session has a question for you. Open it to read the question.", form: "A connected tool asks you something." };
+const ASKED: Record<string, string> = { permission: "The session needs your permission to go on.", question: "The session has a question for you. Open it to read it.", form: "A connected tool asks you something." };
 const FAILED = { away: "Claude could not be reached. Open the session to try again.", sign: "Claude is not signed in any more. Menu, More, Sign-in.", account: "There is a problem with your Claude account. The session says which.", other: "The work stopped because of an error. The session says which.", plan: "Your plan's limit is reached. The session says when it resets." };
 const WHY: Record<TurnError, string> = { server_error: FAILED.away, unknown: FAILED.away, rate_limit: FAILED.away, authentication_failed: FAILED.sign, oauth_org_not_allowed: FAILED.sign, cloud_credential_error: FAILED.sign,
   billing_error: FAILED.account, account_on_hold: FAILED.account, max_output_tokens: FAILED.other, invalid_request: FAILED.other, model_not_found: FAILED.other };
