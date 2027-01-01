@@ -582,7 +582,7 @@
     return { label: "This session", of: s.id, items: [
       ...(phone && s.running ? [{ label: "Attach files", sub: "Pictures or any other file, for this session", run: pickFiles }] : []), ...(phone ? [keys] : []),
       { label: (su && su.model) || "Model not known yet", sub: su && (su.ctxPct != null || cost) ? [su.ctxPct == null ? "" : `Context ${pct(su.ctxPct).replace("%", " %")} full`, cost].filter(Boolean).join(" · ") : "Context and cost come with the first answer", run: openUsageBox },
-      ...(s.running && s.mode !== "task" && !s.away ? [{ label: "I'm away", sub: s.refused === "all" ? (awayLeast(s.path) === "all" ? "Questions are refused, in the whole project" : "This session's questions are refused") : s.refused === "risky" ? "Risky steps are refused, other questions still wait" : "This session still waits for your answers", run: () => sayAway(s.path, true, "session") }] : []),
+      ...(s.running && s.mode !== "task" && !s.away ? [{ label: "I'm away", sub: `For the whole project. ${AWAY_HERE[s.refused] || AWAY_HERE.none}`, run: () => sayAway(s.path, true, "session") }] : []),
       ...(gsWaits ? [{ label: "Get started", sub: gsWaits, tone: "warn", run: () => { gsOpen = true; renderGetStarted(); } }] : []),
       ...(o.n ? [{ label: "Others at work", sub: othersWords(o), tone: strangers(o) ? "warn" : "", run: othersNote }] : []),
       ...(g ? [{ label: "Git", sub: gitWords(g), tone: gitOdd(g) ? "warn" : "", run: () => { fixFresh("note", g.path); gitNote(g); } }] : []),
@@ -590,22 +590,25 @@
   }
   // ---- D146: nobody is here: the questions of a project's sessions are refused. The server says where (`away` of a project and of a session);
   // one press ends it, the other begins it, and the page shows what the server answered. Other folders of the same project follow with its next word ----
-  let awayBusy = false, awayNo = { path: "", at: "", text: "" }; // `at`: where the press was that failed: its reason stands there alone
+  let awayBusy = false, awayNo = { path: "", at: "", text: "", on: false }; const AWAY_OK = awayNo; // `at`: where the press was that failed: its reason stands there alone
   // What is refused the server says too (`refused`): "all", "risky" = only what the checks of risky steps would ask, "none". Of a project: the least of a session started now and of those open there
-  const awayLeast = (path) => { const l = [projOf(path), ...lastSessions.filter((s) => (s.running || !projOf(path)) && s.mode !== "task" && pkey(s.path) === pkey(path))].filter(Boolean).map((x) => x.refused); return l.every((x) => x === "all") ? "all" : l.every((x) => x === "all" || x === "risky") ? "risky" : "none"; };
-  /** `own`: the words for one open session, else for a project */
-  const awaySays = (a, refused, own) => { if (!a) return ""; const end = awayEnd(a), can = own ? "" : "can "; return refused === "all" ? `You are away: questions are refused${end}` : refused === "risky" ? `You are away${end}: risky steps are refused, other questions ${can}still wait` : `You are away${end}, but ${own ? "this session still waits" : "sessions here can still wait"} for your answers`; };
+  const AWAY_LESS = ["none", "risky", "all"], awayLeast = (path) => { const l = [projOf(path), ...lastSessions.filter((s) => (s.running || !projOf(path)) && s.mode !== "task" && pkey(s.path) === pkey(path))].filter(Boolean).map((x) => AWAY_LESS.indexOf(x.refused)); return AWAY_LESS[l.length ? Math.max(0, Math.min(...l)) : 0]; }; // not known = nothing is promised
+  const AWAY_HERE = { all: "This session's questions are refused.", risky: "Only risky steps are refused here.", none: "This session's questions will wait for you." };
+  /** after "You are away": of the open session, of a project (one of its sessions can have more refused than the least), and short, for a project's row: two lines on a phone, its end stands on the project's page */
+  const AWAY_SAYS = { session: { risky: ", but only risky steps are refused", none: ", but this session's questions will wait for you" }, project: { risky: ", but only risky steps are sure to be refused", none: ", but questions here may wait for you" }, row: { risky: ": not all questions are refused", none: ", but you may be asked" } };
+  const awaySays = (a, refused, where) => { if (!a) return ""; const end = where === "row" ? "" : awayEnd(a); return refused === "all" ? `You are away: questions are refused${end}` : `You are away${end}${AWAY_SAYS[where][refused] || AWAY_SAYS[where].none}`; };
   const awayEnd = (a) => { if (a.until == null) return ""; const days = Math.round((new Date(a.until).setHours(0, 0, 0, 0) - new Date(now()).setHours(0, 0, 0, 0)) / 86400e3); return ` until ${clock(a.until, days < 1 ? undefined : days < 7 ? { weekday: "short" } : { month: "short", day: "numeric" })}`; };
-  const awayWhy = (path, at) => (awayNo.at === at && awayNo.path === pkey(path) ? awayNo.text : "");
-  /** for web/panel.js: the words where somebody is away ("" = nobody is), why a press there failed, and the press */
-  const awayAt = (path, away, at, own) => ({ says: awaySays(away, own || (away && awayLeast(path)), !!own), no: awayWhy(path, at), busy: awayBusy, run: () => sayAway(path, false, at) });
+  /** why the press there failed, until what it was to change is so by other means: an end time passed, another page, the person's own words */
+  const awayWhy = (path, at, away) => { if (awayNo.at !== at || awayNo.path !== pkey(path)) return ""; if (awayNo.on === !!away) awayNo = AWAY_OK; return awayNo.text; };
+  /** for web/panel.js: the words where somebody is away ("" = nobody is), why a press there failed, and the press. `at`: under the bar ("session"), on the project's page ("project"), or nothing: in its row */
+  const awayAt = (path, away, at, own) => ({ says: awaySays(away, own || (away && awayLeast(path)), own ? "session" : at ? "project" : "row"), no: awayWhy(path, at, away), busy: awayBusy, run: () => sayAway(path, false, at) });
   const awayDraw = () => { panel.draw(); if ($("launch").open && launchProject) renderLaunchAway(launchProject); };
   async function sayAway(path, on, at) {
-    if (awayBusy) return; awayBusy = true; awayNo = { path: "", at: "", text: "" }; awayDraw();
+    if (awayBusy) return; awayBusy = true; awayNo = AWAY_OK; awayDraw();
     try {
       const r = await api("/api/projects/away", { method: "POST", body: JSON.stringify({ path, on }) }), same = (x) => [path, r.path].some((y) => pkey(x) === pkey(y));
       for (const x of [...lastProjects.projects, ...lastSessions, ...(current ? [current] : [])]) if (same(x.path)) x.away = r.away; setProjects({ ...lastProjects }); // drawn as an answer of the server, so that the next one is compared with it
-    } catch (e) { if (e.message === "unauthorized") {} else if (at === "session" && on) actionTopnote(esc(e.message), [{ label: "I'm away", run: () => { setInfo(info); sayAway(path, on, at); } }]); /* the menu it was pressed in is shut */ else awayNo = { path: pkey(path), at, text: e.message }; }
+    } catch (e) { if (e.message === "unauthorized") {} else if (at === "session" && on) actionTopnote(esc(e.message), [{ label: "I'm away", run: () => { setInfo(info); sayAway(path, on, at); } }]), actionNote.away = pkey(path); /* the menu it was pressed in is shut */ else awayNo = { path: pkey(path), at, text: e.message, on }; }
     awayBusy = false; awayDraw();
   }
   function rcSay(rc) {
@@ -1048,12 +1051,12 @@
     if ($("launch").open && launchProject) { renderLaunchOthers(launchProject); renderLaunchAway(launchProject); } // an open session may wait where a new one would not
   }
   /** D146 in the project's dialog: I'm away with what it does, or that one is away with the way back; then, where the checks of risky steps are missing, what still holds */
-  const AWAY_DOES = { all: "While you are away, sessions of this project do not wait for an answer. What needs one is refused and named at the end.", risky: "While you are away, risky steps are refused and named at the end. Other questions can still wait for your answer.", none: "Sessions of this project can still wait for your answers while you are away." };
+  const AWAY_DOES = { all: "While you are away, sessions of this project do not wait for an answer. What needs one is refused and named at the end.", risky: "While you are away, risky steps are refused and named at the end. Other questions may wait for your answer.", none: "While you are away, questions of this project's sessions may wait for your answer." };
   function renderLaunchAway(p) {
-    const x = projOf(p.path) || p, el = $("launch-away"), ui = { busy: awayBusy ? "away" : null }, a = x.away, refused = awayLeast(p.path), no = awayWhy(p.path, "settings"), less = a && x.guard && ["off", "not-set-up", "python"].includes(x.guard.state);
-    const key = JSON.stringify([p.path, a, refused, no, less, awayBusy]); if (el._as === key) return; el._as = key; // drawn anew it would be spoken anew
+    const x = projOf(p.path) || p, el = $("launch-away"), ui = { busy: awayBusy ? "away" : null }, a = x.away, refused = awayLeast(p.path), says = awaySays(a, refused, "project"), no = awayWhy(p.path, "settings", a), less = a && x.guard && ["off", "not-set-up", "python"].includes(x.guard.state);
+    const key = JSON.stringify([p.path, says, refused, no, less, awayBusy]); if (el._as === key) return; el._as = key; // drawn anew it would be spoken anew
     const go = nBtn(a ? "I'm here" : "I'm away", { k: "away", ui, post: true, cls: "banner-act quiet" }, () => sayAway(p.path, !a, "settings")), had = el.contains(document.activeElement);
-    el.replaceChildren(...[a ? nEl("b", "away-head", awaySays(a, refused)) : nEl("span", "ln-say", AWAY_DOES[refused]),
+    el.replaceChildren(...[a ? nEl("b", "away-head", says) : nEl("span", "ln-say", AWAY_DOES[refused]),
       less && nEl("span", "ln-say", "Only Claude Code's own questions come up here: the checks of risky steps are missing."), nEl("span", "ln-acts", go), no && nEl("span", "ln-err", no)].filter(Boolean));
     if (no) el.lastChild.setAttribute("role", "alert"); if (had) go.focus({ preventScroll: true });
   }
@@ -1322,6 +1325,7 @@
     const ends = list.map((s) => `${s.id} ${s.running} ${s.turn && s.turn.s === "done" ? s.turn.at : ""}`).join(); // a session started or ended, or a turn did
     const moved = endsSeen !== null && endsSeen !== ends; if (moved) lookAgain(); endsSeen = ends;
     if (actionNote && actionNote.of && !actionNote.stays && list.some((s) => s.id === actionNote.of && ((actionNote.after ? s.turn && s.turn.s === "work" && s.turn.at > actionNote.after /* it went on since, and has it */ : actionNote.works ? s.turn && s.turn.s !== "work" : s.turn) || !s.running))) { const s = list.find((x) => x.id === actionNote.of); dropSay(); if (s.id === sugOver && current && current.id === s.id) backNote(s); }
+    if (actionNote && actionNote.away && list.some((s) => s.away && pkey(s.path) === actionNote.away)) { actionNote = null; setInfo(info); } // D146: I'm away was not taken, and now it is so
     const had = !!current && lastSessions.some((s) => s.id === current.id); const fixers = nFixers(); lastSessions = list; if (fixers !== nFixers()) { if (notes) nDraw(); drawFixes(); } if (info.update) renderUpdateNote(); // how many the restart paused
     // R10: a finished "Update APAD" task → offer the restart right away
     const upd = list.find((s) => s.taskId === "update" && s.state === "ended" && s.exitCode === 0 && (!info.startedAt || s.endedAt > info.startedAt)); // QE-10: not after the restart
@@ -1962,7 +1966,7 @@
     renderCopy(copyOf(p)); loadCopy(p).finally(looked("copy")); // D132; asked for every project: the row may be older than its history
     renderGate(p.git && p.git.fails ? { path: p.path, test: "fails", fix: "apad:test", early: true } : null); loadGate(p).finally(looked("gate")); // D134; its row knows already that the self-test fails
     renderMockups(null); loadMockups(p); // D135
-    fixFresh(GUARD, p.path); fixUi(GUARD, p.path).came = false; awayNo = { path: "", at: "", text: "" }; renderLaunchGuard(p); renderLaunchAway(p); // D146
+    fixFresh(GUARD, p.path); fixUi(GUARD, p.path).came = false; awayNo = AWAY_OK; renderLaunchGuard(p); renderLaunchAway(p); // D146
     { const g = gitStates.get(pkey(p.path)); renderLaunchGit(g || null); // D96: what is known now, then a fresh answer (asked once a minute at most)
       if (p.git && info && info.gitCheck !== false) { launchLooks.add("git"); launchFixes();
         api("/api/git?path=" + encodeURIComponent(p.path)).then((r) => { const now = gitStates.get(pkey(p.path)); if (r.git) { if (!now || !(now.at > r.git.at)) setGit(r.git); } else if (r.moved && launchProject === p) { gitStates.delete(pkey(p.path)); $("launch-gitstate").hidden = true; } else if (!r.checking) renderLaunchGit(null); if (!r.checking && !r.moved) looked("git")(); }).catch(() => { if (!g) renderLaunchGit(null); looked("git")(); });
