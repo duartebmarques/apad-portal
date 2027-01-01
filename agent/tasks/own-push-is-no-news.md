@@ -21,3 +21,4 @@ Done-when:
   3. `./apad ui-tour --shots project-dialog-git-sent-here --out <folder>`; then a whole tour, as only that one judges the coverage.
   4. The existing checks of the same dialog: `bun tools/ui-check-fix.ts --git`.
   5. The whole checks on both systems, the ux stage, the review. feat/own-checks changes the same dialog: rebase once it has landed.
+- 2027-01-01: reviewed, passed; three rare cases are named under Limits in D96 (g). Left: the page's checks on both systems, a look at the pictures.
