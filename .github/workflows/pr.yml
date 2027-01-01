@@ -43,9 +43,11 @@ jobs:
       - name: leak check (tracked files + the new commits)
         if: matrix.shard == 1
         env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
           # a new branch has no commit before it: a landing's commits are those main lacks
-          BASE: ${{ github.event.pull_request.base.sha || (startsWith(github.ref, 'refs/heads/land/') && 'origin/main') || github.event.before }}
-        run: bun tools/leak-check.ts -v --tracked --range "${BASE}..${GITHUB_SHA}"
+          case "$GITHUB_REF" in refs/heads/land/*) BASE=origin/main ;; esac
+          bun tools/leak-check.ts -v --tracked --range "${BASE}..${GITHUB_SHA}"
       - name: selftest
         shell: bash
         env: # the runner image's Chrome cannot use its sandbox there (no user namespaces for it): headless, own pages only
