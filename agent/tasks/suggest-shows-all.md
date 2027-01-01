@@ -100,6 +100,25 @@ Page:
 Done-when: each server point has a check that is red without it; each page point one in `tools/ui-check-suggest.ts`; new pictures of the states that changed.
 Start from: server/suggest.ts (`asText`, `filesOf`); web/app.js (`sugWait`, `sugList`, `sugCheck`, `OUT_UNSEEN`); tools/ui-check-suggest.ts
 
+## Step 6: one rule for what was not searched as text, and no sending forgotten
+Design: `server/outgoing.ts`, `server/suggest.ts`, `web/app.js`, D145, their tests. Simplify where a special case of steps 3 to 5 falls away.
+Server:
+- Only a file that is valid UTF-8 without a NUL counts as searched text. Every other file (UTF-16 and other encodings, a mixed file, a picture, an archive) is always part of the one question, with what was found in its bytes. Its bytes are searched for every kind of find, not for keys alone, as 8-bit text and as UTF-16 of both orders; a key found there still refuses.
+- The value beside a name that says password, passwd, secret, token or api key (`password=`, `DB_PASSWORD:`, `"client_secret": "…"`, `export API_KEY=`, `sshpass -p`) is a find of its own kind: pointed out at its line and part of the question, not a refusal. Not for an empty or short value (under 8 signs), a placeholder (`<…>`, `…`, `***`, `xxx`), a variable (`$X`, `${X}`, `%X%`, `{{x}}`) or a plain word of a sentence. The rules of today's playbook give no such find, or a handful that are right.
+- A search also runs on the text without its hidden signs; the find stands at the line where it is.
+- Before the push APAD keeps, in the playbook clone's own git settings or beside its other state, that a sending began, and forgets it when the pull request stands. The preview says so (`half`: the files may be, or are, on the public copy without a suggestion), also after a restart.
+- A failed push is answered with a reason in plain words; what git said is a detail apart, without paths of this computer, never cut in the middle of a word.
+Page:
+- With `half`, the dialog begins: "The last sending was not finished. Its files are on your public copy already, but the playbook has not been told. Send finishes it." and the way to delete the copy as it stands today; never "Nothing is sent yet.". The page Rules says it too.
+- "Nothing found" is said as what it is: "Nothing found. A search can miss something, so read what is sent." The list of what was searched for names passwords too.
+- A failure after a wait says what is so and what to do; "another page" only where it was another one; git's words under Details.
+- After a sending no session says that the suggestion waits.
+- A page that waited and whose files are not the ones that were sent shows no list of files, but the link to GitHub.
+- U+034F, U+17B4, U+17B5, U+1D173 to U+1D17A and U+FFFC are shown by number like the other hidden signs.
+Not now: what was sent readable later in APAD, and the place of the button for somebody who keeps no playbook (agent/ideas/BACKLOG.md, "Your suggestions").
+Done-when: each point has a check that is red without it; the table of finds in `tools/suggest-test.ts` has the mixed UTF-16 file of even and odd length, a compressed text in a picture, and the password forms with their counter-examples; new pictures of the states that changed.
+Start from: server/outgoing.ts (`readable`, `search`), server/suggest.ts, web/app.js (`sugWait`, `sugDone`, `sugFail`), tools/suggest-test.ts, tools/ui-check-suggest.ts, docs/spec/D145.md
+
 Log:
 - 2026-12-31 design settled, mockup made; the server side goes first.
 - Server side built: `server/outgoing.ts`, `server/suggest.ts`, `dropTaken` in `server/playbook.ts`, `POST /api/playbook/suggest/check`; D145, D108 amended.
@@ -164,3 +183,4 @@ Log:
   The note above the session lay over its text on a wide window: its rule stood in the cascade layer `place`, where the rule for wide windows wins. Found by its own check.
   No library or outside API is new. Unknown: Windows, a real phone, the real GitHub, a real session behind the buttons, the whole uicheck, the whole tour with its coverage.
   Answer: kept, a page that only waited for another page's sending does not show that page's title and text: the other page still holds them.
+  Answer: changed, a value beside a password's name is pointed out, and a file that is no plain text is always asked about; a search that can miss something says so (step 6).
