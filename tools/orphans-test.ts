@@ -40,7 +40,7 @@ const profiles = (d: string): string[] => { try { return readdirSync(d, { recurs
 
 /** Once `up`, `end` the program; then all that names its temp folder must end by itself, with all of that's own programs. */
 async function endsWith(what: string, file: string, args: string[], t: string, up: () => boolean, end: (p: Bun.Subprocess) => unknown) {
-  const mark = t, p = start(file, args, t), ready = await until(() => up() || p.exitCode !== null) && p.exitCode === null, early = ready ? "" : said(p); await Bun.sleep(500);
+  const mark = t, p = start(file, args, t), seen = await until(() => up() || hasEnded(p)); await Bun.sleep(500); const ready = seen && !hasEnded(p), early = ready ? "" : said(p);
   const before = allOf(mark, p.pid), t0 = Date.now(); await end(p); await p.exited;
   const quiet = await until(() => !named(mark).length && !before.some((b) => sameProcess(b.pid, b.mark))), ms = Date.now() - t0, left = named(mark), clean = await until(() => !profiles(t).length && !guards(t).length);
   check(what, ready && before.length > 1 && quiet && clean, J({ ready, ...(early ? { early } : {}), programs: before.length, ms, left: show(left), profiles: profiles(t), guards: guards(t) }));

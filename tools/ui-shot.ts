@@ -14,7 +14,7 @@
 // typeface lacks still come from the system.
 import "./help";
 import { until } from "./wait";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { killChild, quietNetSelf } from "../server/os";
 import { endNaming, tie } from "./test-guard";
@@ -36,11 +36,6 @@ export function browserCmd(profile: string, port: number, read: string[] = [], m
   if (which("flatpak")) for (const id of FLATPAK_IDS)
     if (Bun.spawnSync(["flatpak", "info", id], { stdout: "ignore", stderr: "ignore" }).exitCode === 0) return ["flatpak", "run", "--env=ZYPAK_ZYGOTE_STRATEGY_SPAWN=0" /* see ZYPAK in server/penpotmake.ts */, `--filesystem=${profile}`, ...read.map((d) => `--filesystem=${resolve(d)}:ro`), id, ...flags]; // a Flatpak browser reads only the folders it is given (Chrome's gets no /tmp)
   throw new Error("no Chromium-family browser found (set APAD_BROWSER)");
-}
-
-async function freePort(): Promise<number> {
-  const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-  const p = s.port; s.stop(true); return p;
 }
 
 /** Every `Page.waitFor` that gave up. It waits until what is awaited is there, so giving up is a failure also where the
@@ -69,14 +64,13 @@ export interface Page {
 export async function launchBrowser(scratch: string, o: { read?: string[]; pictures?: boolean } = {}) {
   mkdirSync(scratch, { recursive: true });
   const profile = mkdtempSync(join(resolve(scratch), "ui-shot-profile-"));
-  const port = await freePort();
   tie("browser", profile);
   // setsid: own process group, so close() can take the whole browser tree down by pgid
   // Windows: no process groups — close() ends the tree with taskkill /T
-  const cmd = browserCmd(profile, port, o.read, o.pictures ? ["--disable-features=IsolateSandboxedIframes"] : []);
+  const cmd = browserCmd(profile, 0, o.read, o.pictures ? ["--disable-features=IsolateSandboxedIframes"] : []);
   const proc = Bun.spawn(process.platform === "win32" ? cmd : ["setsid", ...cmd], { stdout: "ignore", stderr: "ignore", stdin: "ignore", env: process.env /* as it is now, not as it was at the start */ });
-  const base = `http://127.0.0.1:${port}`;
-  if (!(await until(async () => (await fetch(`${base}/json/version`)).ok, 20000, 150, "the browser answers"))) throw new Error("the test browser did not start");
+  let base = ""; // the browser picks its port and writes it down: one picked for it and let go may be another test's by then, and it never answers
+  if (!(await until(async () => { base = `http://127.0.0.1:${readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]}`; return (await fetch(`${base}/json/version`)).ok; }, 20000, 150, "the browser answers"))) throw new Error("the test browser did not start");
   const pages: Page[] = [];
   const browser = {
     async page(url: string, init?: string): Promise<Page> { // init: a script run in the page before its own scripts
@@ -97,7 +91,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[]; pictu
         send, ev, key,
         async shot(file) { await ev("document.fonts.ready.then(()=>1)"); const c = send("Page.captureScreenshot", { format: "png" }), late = setTimeout(() => void send("Page.bringToFront"), 3000), r = await c.finally(() => clearTimeout(late)); /* a page behind another is sometimes not drawn, and its picture then never comes; never once it came: that would hide the page opened since */ await Bun.write(file, Buffer.from(r.result.data, "base64")); },
         // a throwing/syntax-error expression counts as false (ev() would return the error text, which is truthy)
-        async waitFor(expr, ms = 10000) { const ok = await until(async () => (await ev(`(()=>{try{return !!(${expr})}catch(e){return false}})()`)) === true, ms, 100, expr); if (!ok) gaveUp.push(expr.replace(/\s+/g, " ").slice(0, 200)); return ok; },
+        async waitFor(expr, ms = 10000) { const ok = await until(async () => (await ev(`(()=>{try{return !!(${expr})}catch(e){return false}})()`)) === true, ms, 100, expr); if (!ok) { gaveUp.push(expr.replace(/\s+/g, " ").slice(0, 200)); console.log(`  the page then: ${String(await ev("[location.href,document.readyState,innerWidth+'x'+innerHeight,document.title,document.body?document.body.innerText.trim().slice(0,160):'no body'].join(' | ')")).replace(/token=[^&#\s]+/g, "token=…").replace(/\s+/g, " ")}`); } return ok; },
         async reload(ready = "true", ms = 20000) { await ev("window.__old=1;location.reload();1"); return p.waitFor(`!window.__old&&document.readyState==='complete'&&(${ready})`, ms); },
         async viewport(w, h, dpr = 1, mobile = false) { await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: dpr, mobile }); },
         async type(s) { for (const ch of s) { if (ch === "\n") await key("Enter", { vk: 13, text: "\r" }); else await key(ch, { code: "", text: ch }); } },
@@ -108,7 +102,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[]; pictu
       await send("Page.enable"); await send("Runtime.enable");
       await p.viewport(1280, 800);
       if (init) await send("Page.addScriptToEvaluateOnNewDocument", { source: init });
-      await send("Page.navigate", { url });
+      const nav = (await send("Page.navigate", { url })).result?.errorText; if (nav) console.log(`ui-shot: a page did not open: ${nav} (${url.replace(/token=[^&#\s]+/g, "token=…")})`); // else all its checks fail over an empty page, without a word why
       pages.push(p);
       return p;
     },

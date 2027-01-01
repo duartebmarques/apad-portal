@@ -27,7 +27,8 @@ try {
   /** A clone with its hooks on and a remote of its own; `at(branch)` = what the remote holds there, "" = nothing. */
   const world = async (name: string) => {
     const hub = join(base, `${name}.git`), dir = join(base, name), g = async (...a: string[]) => (await run(["git", ...a], dir)).out.trim();
-    await run(["git", "clone", "-q", "--bare", src, hub], base); await run(["git", "clone", "-q", hub, dir], base); await g("config", "core.hooksPath", "tools/githooks");
+    for (const c of [["--bare", src, hub], [hub, dir]]) { const r = await run(["git", "clone", "-q", ...c], base); if (r.code !== 0) throw new Error(`git clone ${c.join(" ")} ended with ${r.code}: ${r.out.trim().slice(-600)}`); } // else the next git fails over the missing folder, as if git itself were missing
+    await g("config", "core.hooksPath", "tools/githooks");
     const at = async (branch: string) => (await run(["git", "for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`], hub)).out.trim();
     return { hub, dir, g, at, main: await at("main") };
   };

@@ -5049,15 +5049,17 @@
       }
       return out;
     }
-    let ctx = null, buf = null, rest = null, playing = 0;
+    let ctx = null, buf = null, rest = null, until = 0;
     const st = { played: 0, samples, state: () => (ctx ? ctx.state : "none") };
     // D114: a running context holds an audio stream open (the sound device stays awake and the computer looks as if it
     // plays sound), so it is suspended shortly after each tap and each fanfare; a page touched once may resume it later
-    const sleepSoon = (ms) => { clearTimeout(rest); rest = setTimeout(() => { if (ctx && !playing && ctx.state === "running") ctx.suspend().catch(() => {}); }, ms); };
+    // Looked at again until it sleeps: the end of a sound may never be told, and a context may start long after it was asked to.
+    const doze = () => { clearTimeout(rest); rest = setTimeout(() => { if (ctx && ctx.state === "running") { ctx.suspend().catch(() => {}); until = performance.now() + 1000; doze(); } }, Math.max(0, until - performance.now())); };
+    const sleepSoon = (ms) => { until = Math.max(until, performance.now() + ms); doze(); };
     function unlock() {
       if (!AC) return;
       try {
-        if (!ctx) { ctx = new AC(); const s = ctx.createBufferSource(); s.buffer = ctx.createBuffer(1, 1, 22050); s.connect(ctx.destination); s.start(0); } // a silent sample: what some phones need to count the tap
+        if (!ctx) { ctx = new AC(); ctx.onstatechange = () => { if (ctx.state === "running") sleepSoon(500); }; const s = ctx.createBufferSource(); s.buffer = ctx.createBuffer(1, 1, 22050); s.connect(ctx.destination); s.start(0); } // a silent sample: what some phones need to count the tap
         if (ctx.state !== "running") ctx.resume().catch(() => {});
         sleepSoon(2000);
       } catch {}
@@ -5070,8 +5072,9 @@
         try {
           if (!buf) { const a = samples(); buf = ctx.createBuffer(1, a.length, RATE); buf.getChannelData(0).set(a); }
           const s = ctx.createBufferSource(); s.buffer = buf; s.connect(ctx.destination);
-          playing++; clearTimeout(rest); s.onended = () => { playing = Math.max(0, playing - 1); sleepSoon(500); };
-          s.start(); st.played++;
+          const end = until = performance.now() + buf.duration * 1000 + 3000; // told of its end or not
+          s.onended = () => { if (until === end) until = 0; sleepSoon(500); };
+          s.start(); st.played++; doze();
         } catch {}
       };
       if (ctx.state === "running") go(); else ctx.resume().then(go, () => {});

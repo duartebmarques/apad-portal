@@ -7,6 +7,7 @@
 // (the selftest's scratch, inherited by the tests it starts), so two of them never pick the same one.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { BROWSER_REFUSES } from "../server/os";
 
 // D109: in the private test network (Android's Linux terminal) the system's range is 600–1023 and the forwarder
 // skips ports below 1024: these then come from below that range
@@ -18,7 +19,7 @@ export function testPort(): number {
   if (dir) mkdirSync(dir, { recursive: true });
   for (let i = 0; i < 500; i++) {
     const p = LOW + Math.floor(Math.random() * (HIGH - LOW));
-    if (mine.has(p)) continue;
+    if (mine.has(p) || BROWSER_REFUSES.includes(p)) continue;
     mine.add(p);
     if (dir) { try { mkdirSync(join(dir, String(p))); } catch { continue; } } // claimed by another test process
     try { const l = Bun.listen({ hostname: "127.0.0.1", port: p, socket: { data() {} } }); l.stop(true); return p; }

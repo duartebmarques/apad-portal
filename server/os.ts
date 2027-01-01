@@ -912,7 +912,9 @@ export function addUserBin(): void {
 // below 1024 (which the forwarder skips), as the user's own id again. With pasta (package passt) that network reaches
 // the internet (outgoing only: no port of the VM is opened for it); without, it has none. Anything missing → as it is.
 export const ANDROID_VM = !WIN && existsSync("/usr/bin/linux_vm_manager");
-const LOW_PORTS = `printf 0 > /proc/sys/net/ipv4/ip_unprivileged_port_start && printf "600 1023" > /proc/sys/net/ipv4/ip_local_port_range`;
+/** The ports below 1024 that a browser opens no page on (Chromium's net::ERR_UNSAFE_PORT, measured from 100 up): a test server that got one showed an empty page. */
+export const BROWSER_REFUSES = [101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995];
+const LOW_PORTS = `printf 0 > /proc/sys/net/ipv4/ip_unprivileged_port_start && printf "600 1023" > /proc/sys/net/ipv4/ip_local_port_range && { printf "${BROWSER_REFUSES.join(",")}" > /proc/sys/net/ipv4/ip_local_reserved_ports || :; }`;
 const BACK_TO_USER = `u=$1 g=$2 net=$3; shift 3; exec unshare -U --map-user="$u" --map-group="$g" env APAD_QUIET_NET="$net" "$@"`;
 const PASTA = ["pasta", "--config-net", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "-q", "--"]; // no forwards in either direction
 type Quiet = { wrap: (a: string[]) => string[]; internet: boolean } | null;

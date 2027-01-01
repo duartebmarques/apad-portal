@@ -910,6 +910,17 @@ echo HELPER-STANDIN; exec cat > /dev/null
     await Bun.sleep(600); mark(); await Bun.sleep(2000); const pOff = await played();
     await flip("done_sound", true);
     const dsBack = await until(() => !/- done_sound: no/.test(readFileSync(cfg, "utf8")), 4000);
+    { // the same code over a sound device that misbehaves: the end of a sound is never told; the context starts only long after the tap
+      const js = readFileSync(join(import.meta.dir, "..", "web", "app.js"), "utf8"), a = js.indexOf("const doneSound = (() => {"), code = js.slice(a, js.indexOf("window.apad.doneSound = doneSound", a));
+      const dev = (late: number) => { const on: Record<string, () => void> = {}; class AC { state = "suspended"; onstatechange = () => {}; destination = {}; suspends = 0;
+        to(s: string) { if (this.state !== s) { this.state = s; this.onstatechange(); } }
+        resume() { return new Promise<void>((r) => setTimeout(() => { this.to("running"); r(); }, late)); } suspend() { this.suspends++; this.to("suspended"); return Promise.resolve(); }
+        createBuffer(_: number, n: number, rate: number) { return { duration: n / rate, getChannelData: () => new Float32Array(n) }; } createBufferSource() { return { connect() {}, start() {} }; } }
+        return { on, st: new Function("window", "document", `${code}; return doneSound;`)({ AudioContext: AC }, { addEventListener: (e: string, f: () => void) => { on[e] = f; } }) as { play(): void; played: number; state(): string } }; };
+      const mute = dev(0), slow = dev(2600); mute.on.keydown(); slow.on.keydown(); await Bun.sleep(50); mute.st.play(); await Bun.sleep(100); const during = mute.st.state();
+      const woke = await until(() => slow.st.state() === "running"), slept = await until(() => mute.st.state() === "suspended" && slow.st.state() === "suspended", 0, 50, "the audio sleeps over a sound device that misbehaves");
+      check("Done sound: its audio sleeps again also when the end of the sound is never told or it started long after the tap (D114)", during === "running" && mute.st.played === 1 && woke && slept, JSON.stringify([during, mute.st.played, woke, mute.st.state(), slow.st.state()]));
+    }
     check("Done sound: the page's audio is suspended again shortly after the fanfare, so no audio stream stays open (D114)", asleep, String(await p1.ev(`window.apad.doneSound.state()`)));
   check("Settings: done sound is on by default with what it does; the fanfare is C5 E5 G5 C6 as specified; a finished turn plays it once on the open page; switched off → silent; back to the default (D111)",
       dsRow?.on === true && /finished/.test(dsRow.help) && same && !!live && playedOn && dsSaved && pOff === p0 + 1 && dsBack,

@@ -21,7 +21,7 @@ import { transcriptDirName } from "../server/projects";
 import { NOTES_FIX, SAY_MAX } from "../server/say";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
-import { showPanel, hidePanel, panelInView, panelAway, inProjects, menuButton, openMenu, openMenuPage, IN_REACH, notesPlaced, EVENTS_INIT, connected } from "./ui-panel";
+import { showPanel, hidePanel, panelInView, panelAway, inProjects, menuButton, openMenu, openMenuPage, IN_REACH, notesPlaced, EVENTS_INIT, connected, momentJs } from "./ui-panel";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const J = JSON.stringify;
@@ -206,7 +206,7 @@ const NO = { status: 409, body: { error: "This is solved already.", solved: true
     why.push(await rowOf(wait1({})), await rowOf(wait1({ every: 0 })), await rowOf(wait1({}, { waits: new Date(Date.now() - 9 * 60e3).toISOString() })), await rowOf(wait1({ trouble: STATES.offline.trouble })));
     check("private notes page: what is not sent stands in amber; it and what waits open the list at the project they are about; a row that waits says why", amber === true && J(why) === J(["website", "website", "waiting: the next sync sends it", "waiting: Sync now sends it", "waiting since WHEN: the next sync sends it", "waiting: GitHub cannot be reached"]), J([amber, why]));
     // a change that waits is said, with since when, also while GitHub cannot be reached; one time for the last sync, the newest
-    const T0 = Date.now(), ago = (min: number) => new Date(T0 - min * 60e3).toISOString(), when = (x: string) => pg.ev(`(()=>{const d=new Date(${J(x)}),n=new Date(),t={hour:'numeric',minute:'2-digit'};return d.toDateString()===n.toDateString()?'today '+d.toLocaleTimeString(undefined,t):d.toLocaleString(undefined,{month:'short',day:'numeric',...t})})()`).then(String), unsent = (name: string, min: number) => project(name, { state: "waiting", text: "waiting to be sent", waits: ago(min) }), synced = STATES.on.projects.slice(0, 2);
+    const T0 = Date.now(), ago = (min: number) => new Date(T0 - min * 60e3).toISOString(), when = (x: string) => pg.ev(momentJs(x)).then(String), unsent = (name: string, min: number) => project(name, { state: "waiting", text: "waiting to be sent", waits: ago(min) }), synced = STATES.on.projects.slice(0, 2);
     const sends: Record<string, [NotesState, string]> = { "sends": [{ ...STATES.on, projects: [unsent("website", 7), ...synced] }, `${SAFE}|1 has changes waiting to be sent, since ${await when(ago(7))}.`], "sends-alone": [{ ...STATES.on, projects: [unsent("website", 7)] }, `1 project has changes waiting to be sent, since ${await when(ago(7))}.`], "sends-two": [{ ...STATES.on, projects: [unsent("website", 7), unsent("apad", 95), STATES.offline.projects[0]] }, `2 projects have changes waiting to be sent, the oldest since ${await when(ago(95))}.|1 is still waiting to sync`],
       "sends-offline": [{ ...STATES.offline, projects: [unsent("website", 7), ...synced] }, `1 project has changes waiting to be sent, since ${await when(ago(7))}.`] }, unsaid: string[] = [];
     for (const [n, [st, want]] of Object.entries(sends)) { await open(st); const l = await line(), all = await text(); if (l !== want || /the same here and on GitHub/.test(all) || /GitHub cannot be reached\./.test(all) !== (n === "sends-offline")) unsaid.push(`${n}: ${l}`);
