@@ -723,6 +723,13 @@ async function fullTour() {
   await shoot(p, "session-parallel", "the same session while another session of this APAD and a Claude Code session started in a terminal work in the same project: the chip with the warning sign and 2 (D97)");
   await shoot(p, "session-parallel-note", "Others at work in the session's menu pressed: who else works on the project, with Open it (D97)", async (q) => { await q.ev(`${pressPage("Others at work")}; 0`); await still(q); });
   await p.ev(`[...document.querySelectorAll('#topnote button')].pop()?.click(); 0`);
+  // a Playbook sync that was open already and cannot be told the places a suggestion marks: its message to copy (the answer staged once, over the open session)
+  const openNow = (await s.api("/api/sessions")).sessions.find((x: any) => x.id === live.id), toCopy = { session: openNow, say: "The user wants to suggest the playbook's changes, and a search marked these places:\n- patterns/shop.md, line 4: the name of a project\n- patterns/shop.md, line 9: a file path\nShow the user each place and take out what should stay private." };
+  await shoot(p, "session-message-to-copy", "\"Fix in a session\" when the Playbook sync is open already and cannot be told: its message, unfolded, to copy (staged over this session)", async (q) => {
+    await q.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>{if(String(u)!=='/api/playbook/sync'||!o||o.method!=='POST')return f(u,o);window.fetch=f;return Promise.resolve(new Response(${J(J(toCopy))},{status:200,headers:{'content-type':'application/json'}}))};document.getElementById('pbm-sync').click();return 1})()`);
+    if (!(await q.waitFor(`!!document.getElementById('say-text')&&/was open already: copy the message/.test(document.getElementById('topnote').textContent)`, 8000))) throw new Error("the note with the message to copy did not come");
+    await q.ev(`document.getElementById('say-text').parentNode.open=true; 1`); });
+  await p.ev(`[...document.querySelectorAll('#topnote button')].pop()?.click(); 0`);
   await shoot(p, "project-dialog-parallel", "Project settings when sessions already work in it: each named, Open it for this APAD's (D97); the git line (D96)", async (q) => {
     await q.ev(`${projectDialogOpen} || ${openProjectSettings("apad")}; 0`); await still(q); }, PROJECT_DIALOG);
   await p.ev(`${closeProject}; 0`);
@@ -835,6 +842,14 @@ async function fullTour() {
       await shoot(pL, "suggest-refuses", "a key in it (staged): it cannot be sent", sugFound("key", "ghp_7f••••••••••••"), SUG);
       await shoot(pL, "suggest-sent", "after Send: the suggestion is on GitHub (a stand-in), with its link (the phone shot sends again after the desktop one: updated)", async (pg) => { await openTitled(pg); await pg.ev(`document.querySelector('#suggest .out-foot .primary').click(); 1`); await pg.waitFor(`/^Suggestion (sent|updated)/.test(document.getElementById('suggest').innerText)`, 30000); }, SUG);
       await shoot(pL, "suggest-open", "the dialog opened again while that suggestion is open: sending updates it", openSug, SUG);
+      // two ends of a sending that a real one shows only now and then (staged once for each picture; then the page has the server's own answers again)
+      const sugEnds = async (pg: Page, says: string) => { if (!(await pg.waitFor(`document.getElementById('suggest').innerText.includes(${J(says)})`, 15000))) throw new Error(`the suggestion dialog did not say "${says}"`); };
+      await shoot(pL, "suggest-half-done", "GitHub did not answer after the files were there (staged): what is public already, where to see it, and Try again", async (pg) => { await openTitled(pg);
+        await pg.ev(`(()=>{const f=window.fetch;window.fetch=(u,o)=>{if(String(u)!=='/api/playbook/suggest'||!o||o.method!=='POST')return f(u,o);window.fetch=f;return Promise.resolve(new Response(${J(J({ ok: false, code: "part", why: "GitHub did not answer." }))},{status:502,headers:{'content-type':'application/json'}}))};document.querySelector('#suggest .out-foot .primary').click();return 1})()`);
+        await sugEnds(pg, "It is only half done"); }, SUG);
+      await shoot(pL, "suggest-sent-others", "another page sent it, with other files than this page shows (staged): none is listed, and a link leads to them on GitHub", async (pg) => { await pbPage(pg);
+        await pg.ev(`(()=>{const f=window.fetch;window.fetch=async(u,o)=>{const w=String(u),json=(t)=>new Response(t,{status:200,headers:{'content-type':'application/json'}});if(w==='/api/job?id=staged'){window.fetch=f;return json(${J(J({ ok: true, url: "https://github.com/keeper/apad-playbook/pull/9", updated: false, title: "Two lessons from a small shop", body: "", tree: "0".repeat(40) }))})}const r=await f(u,o);if(w!=='/api/playbook/suggest'||(o&&o.method))return r;return json(JSON.stringify({...await r.json(),sending:'staged'}))};return 1})()`);
+        await pg.ev(clickText("Suggest to the playbook's maintainers…") + "||" + clickText("Update the suggestion…")); await sugEnds(pg, "They are not the ones this page showed"); }, SUG);
       await pL.close(); await stop(sL);
     } finally { gh.stop(); } }
   // 3d) D124 rules files kept current: projects made from the playbook's age fixtures (alpha updated by itself, beta
