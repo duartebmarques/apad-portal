@@ -146,7 +146,7 @@ async function filesOf(pb: string, s: Sides, known: Known): Promise<{ files: Fil
   }
   const real = (mode: string) => !/^0+$/.test(mode) && mode !== "160000", mine = rows.slice(0, MAX.files), ids = [...new Set(mine.flatMap((r) => [...(real(r.was) ? [r.a] : []), ...(real(r.is) ? [r.b] : [])]))];
   const size = new Map<string, number>(); if (ids.length) for (const l of (await must(pb, ["cat-file", "--batch-check"], { input: ids.join("\n") + "\n" })).out.trim().split("\n")) { const [id, , n] = l.split(" "); size.set(id, Number(n)); }
-  // the new side decides what a file is and whether it can be sent; the old one is public, and is left out where it is too large
+  // the new side decides what a file is and whether it can be sent; the old one is public, and is left out where it is too large for a text
   let total = 0; const reads = mine.map((r) => {
     const n = real(r.is) ? size.get(r.b)! : 0, whole = n <= MAX.bytes && total + n <= MAX.sum; if (whole) total += n;
     return [...(real(r.is) && whole ? [r.b] : []), ...(real(r.was) && size.get(r.a)! <= MAX.text && n <= MAX.text ? [r.a] : [])];
@@ -167,8 +167,8 @@ async function filesOf(pb: string, s: Sides, known: Known): Promise<{ files: Fil
       old += x!.length; files.push({ ...of, text: true, lines: linesOf(a, "-"), searched: "taken-out" }); continue;
     }
     if (!y || (b !== null && (y.length > MAX.text || sum + y.length > MAX.all))) { left.push(r.path); files.push({ ...of, text: false, bytes, why: "too-large", searched: "too-large" }); continue; }
-    if (b === null) { // what the public version's bytes have too is public, as a line that stays is
-      const had = new Set(x ? readable(r.path, x, known).map((p) => p.t) : []), f: File = { ...of, text: false, bytes, why: "no-text", searched: r.a === r.b ? "public" : "bytes", ...(isPicture(y) ? { picture: true as const } : {}) };
+    if (b === null) { // what the public version's bytes have too is public, as a line that stays is. One too large for a text is read here, alone
+      const before = x ?? (was && size.get(r.a)! <= MAX.bytes ? (await contentsOf(pb, [r.a])).get(r.a)! : null), had = new Set(before ? readable(r.path, before, known).map((p) => p.t) : []), f: File = { ...of, text: false, bytes, why: "no-text", searched: r.a === r.b ? "public" : "bytes", ...(isPicture(y) ? { picture: true as const } : {}) };
       files.push(f); inBytes.set(f, readable(r.path, y, known).map((p) => (had.has(p.t) ? { ...p, old: true as const } : p))); continue;
     }
     sum += y.length; const before = !was ? undefined : x && a === null ? "no-text" : !fits ? "too-large" : undefined; if (was && !before) old += x!.length;

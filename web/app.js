@@ -3178,8 +3178,9 @@
   const OUT_UNSEEN = /(?:[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0e\ufeff\uffa0\ufffc\u{1d173}-\u{1d17a}\u{e0000}-\u{e01ef}]|(?<!\p{Extended_Pictographic})\ufe0f(?!\u20e3))+/gu, OUT_UNSEEN_NAME = new RegExp(OUT_UNSEEN.source.replace("-\\u0008\\u000b", ""), "gu");
   const outUnseen = (x, code) => { const l = [...x]; return `[${l.length > 1 ? `${l.length} hidden characters` : "hidden character"}${code ? ` ${l.map((c) => `U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`).join(" ")}` : ""}]`; };
   function outText(t, name, code) { const out = []; let at = 0; for (const m of t.matchAll(name ? OUT_UNSEEN_NAME : OUT_UNSEEN)) { out.push(t.slice(at, m.index), nEl("span", "out-unseen", outUnseen(m[0], code))); at = m.index + m[0].length; } out.push(t.slice(at)); return out; }
-  /** a name as plain words, its unseen signs told too */
-  const outSays = (t, code) => outShort(t).replace(OUT_UNSEEN_NAME, (x) => outUnseen(x, code));
+  /** a name as plain words, its unseen signs told too; in the file's view with their numbers. Two functions: `.map` gives a second argument of its own */
+  const outSays = (t) => outShort(t).replace(OUT_UNSEEN_NAME, (x) => outUnseen(x));
+  const outSaysCode = (t) => outShort(t).replace(OUT_UNSEEN_NAME, (x) => outUnseen(x, true));
   /** the last part of a path stands out; it breaks only where it must */
   const outPath = (tag, cls, whole, code) => { const path = outShort(whole), i = path.lastIndexOf("/") + 1; return nEl(tag, cls, i ? nEl("span", "out-dir", ...outText(path.slice(0, i), true, code)) : null, ...outText(path.slice(i), true, code)); };
   /** Finds of one kind and value are one row, also when one stands in the title and one in a file. */
@@ -3250,7 +3251,7 @@
     const rowOf = new Map(); if (f.text) f.lines.forEach((l, n) => { if (l.sign !== "-") rowOf.set(l.n, n); });
     const places = mine.filter((p) => p.line && rowOf.has(p.line)).sort((a, b) => a.line - b.line || a.from - b.from), here = (l) => mine.map((p) => p.line && l.sign !== "-" && outMark(p, l.n, l.t.length)).filter(Boolean);
     const home = nBtn("", { k: "out:back", cls: "back" }, back); home.innerHTML = ic("back"); home.append(backText); const inName = mine.filter((p) => !p.line), form = f.form || {};
-    const rows = [], starts = [], body = nEl("div", "out-code"); body.tabIndex = 0; body.setAttribute("role", "region"); body.setAttribute("aria-label", `The text of ${outSays(path, true)}`);
+    const rows = [], starts = [], body = nEl("div", "out-code"); body.tabIndex = 0; body.setAttribute("role", "region"); body.setAttribute("aria-label", `The text of ${outSaysCode(path)}`);
     const same = (s) => f.lines.filter((l) => l.sign === s).map((l) => l.t.replace(/\r$/, "")).join("\n"), ends = f.text && f.kind !== "new" && f.kind !== "removed" && f.lines.some((l) => l.sign === "+") && same("+") === same("-"); // only how its lines end differs
     if (f.text) f.lines.forEach((l, n) => {
       if (l.sign !== " " && (!n || f.lines[n - 1].sign === " ")) starts.push(n);
@@ -3271,7 +3272,7 @@
     const moved = f.text && f.lines.some((l) => l.sign !== " "), key = !f.text ? "" : f.before ? `The version before ${f.before === "too-large" ? "is too large to be shown" : "was no plain text"}, so every line counts as new.` : ends ? "Only the way the lines end changes: each of these lines stands here twice and reads the same." : f.kind === "new" ? (f.lines.length && !withKey ? "Every line is sent." : "") : f.kind === "removed" ? "The text is public already." : moved ? "+ added, − taken out. Grey lines stay as they are and are public already." : "Every line is public already.";
     const kind = form.is && form.is !== "file" ? `It is ${OUT_FORM[form.is]}.` : form.was && form.is ? `It was ${OUT_FORM[form.was]} and becomes a plain file.` : "", title = outPath("h2", "", path, true); title.id = "out-name"; if (inName.length) title.replaceChildren(...outMarked(path, inName, true));
     const by = (text, d) => { const b = nBtn(text, { k: `out:${text}` }, () => next(files[i + d].path)); b.disabled = !files[i + d]; return b; };
-    return { parts: [nEl("div", "out-head", home, title, nEl("p", "dim", [`${OUT_KIND[f.kind]}${f.from ? ` from ${outSays(f.from, true)}` : ""}, ${outCount(f)}.`, kind, key, withKey && "Nothing is sent while this key is in the file."].filter(Boolean).join(" ")), ...whys(inName), step || mend ? nEl("div", "out-key", step || null, mend || null) : null), body, files.length > 1 ? nEl("div", "out-foot", nEl("p", "", `File ${i + 1} of ${files.length}`), by("Previous file", -1), by("Next file", 1)) : null].filter(Boolean),
+    return { parts: [nEl("div", "out-head", home, title, nEl("p", "dim", [`${OUT_KIND[f.kind]}${f.from ? ` from ${outSaysCode(f.from)}` : ""}, ${outCount(f)}.`, kind, key, withKey && "Nothing is sent while this key is in the file."].filter(Boolean).join(" ")), ...whys(inName), step || mend ? nEl("div", "out-key", step || null, mend || null) : null), body, files.length > 1 ? nEl("div", "out-foot", nEl("p", "", `File ${i + 1} of ${files.length}`), by("Previous file", -1), by("Next file", 1)) : null].filter(Boolean),
       shown: () => { const m = at && at.bytes && body.querySelector(".out-strings mark"); if (target >= 0 && exact < 0) show(target); else if (cur >= 0 && (exact >= 0 || stops.length > 1 || f.kind === "changed" || f.kind === "renamed")) showStop(); else if (m) to(m); else if (starts.length && (starts.length > 1 || f.kind === "changed" || f.kind === "renamed")) show(starts[0], true); home.focus({ preventScroll: true }); } };
   }
   /** What can be read in a file that is no text, the finds in it marked; of a picture it is folded, unless something was found there. */
