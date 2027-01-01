@@ -1133,7 +1133,9 @@ let pbUpdated: { to: string; at: number } | null = null;
 // D144: APAD's own update is looked for and offered before a playbook sync opens by itself
 let pbLooked = false; // the start's own scan has begun: before it, none is needed (and it is the one that fetches)
 type Kept = Awaited<ReturnType<typeof checkKept>>;
-const updateFirst = new UpdateFirst(() => { if (pbLooked) void (pbScanning ?? Promise.resolve()).then(() => scanPlaybook(false)); });
+/** after a press that changed what a look reads at its start: one that runs already has the older picture, so a new one follows it */
+const lookAnew = () => (pbScanning ?? Promise.resolve()).then(() => scanPlaybook(false));
+const updateFirst = new UpdateFirst(() => { if (pbLooked) void lookAnew(); });
 let startCheck: Promise<Kept> | null = null;
 let pbDue = false, pbHeld = ""; // a sync is due by itself, as the last scan saw it; the version the pages were told that it waits for
 /** The playbook's state for a page: `held` names the version whose unanswered offer holds a sync that is due by itself.
@@ -1175,17 +1177,19 @@ function scanPlaybook(fetch: boolean): Promise<void> {
       const fixedByUpdate = (p: { path: string }, x: { file: string; line: number }) => { const e = pu.entry(p.path); if (!e || !["up-to-date", "can-update", "needs-you", "waiting", "updating"].includes(e.state) || !/^(CLAUDE|AGENTS)\.md$/.test(x.file)) return false;
         try { const l = readFileSync(join(p.path, x.file), "utf8").split("\n")[x.line - 1].replace(/^- /, ""); return l.startsWith("Playbook (defaults):") || /^@\S*CORE\.md\s*$/.test(l); } catch { return false; } };
       const stale = ptrs.flatMap((p) => p.pointers.filter((x) => x.state === "stale" && !fixedByUpdate(p, x)).map((x) => ({ project: p.name, file: x.file, line: x.line, text: x.text })));
-      const g = globalPointers(cfg);
-      // QH-02: pointers naming another APAD folder's playbook — an info line + opt-in switch, never a warning
-      const other = [...ptrs.flatMap((p) => p.pointers.filter((x) => x.state === "other").map((x) => ({ project: p.name, file: x.file, line: x.line, text: x.text, target: x.resolved }))),
-        ...g.other.map((x) => ({ project: null, file: g.file, line: x.line, text: x.text, target: x.target }))];
       // D108 (b): may this computer push the playbook's own commits? (asked only when there are some; kept 10 minutes)
       let push: { right: string; why: string; open: string | null; half: string | null } | null = null;
       if (state.ahead === 0) (await import("./suggest")).forgetSent(STATE); // QA-3: nothing of ours waits any more: the sent suggestion is done
       if (state.ahead && !state.moved) { const SG = await import("./suggest"), R = await import("./release"); const r = await SG.pushRight(state.path, R.auth(githubToken()), await SG.upstreamOf(state.path)).catch(() => ({ right: "unknown", why: "" })); push = { ...r, open: SG.loadSent(STATE)?.url ?? null, half: SG.halfKnown(STATE) }; }
+      const sync = await needsSync(state);
+      // the user's own instructions, which a press changes at any moment: read last, with no wait before the picture is kept, else it brings back what was put away meanwhile
+      const g = globalPointers(cfg);
+      // QH-02: pointers naming another APAD folder's playbook — an info line + opt-in switch, never a warning
+      const other = [...ptrs.flatMap((p) => p.pointers.filter((x) => x.state === "other").map((x) => ({ project: p.name, file: x.file, line: x.line, text: x.text, target: x.resolved }))),
+        ...g.other.map((x) => ({ project: null, file: g.file, line: x.line, text: x.text, target: x.target }))];
       pbCache = { at: Date.now(), state, stale, push, global: g.stale.map((x) => ({ file: g.file, hash: g.hash, ...x })), globalChanged: instructions.view(), other, target: preferredPath(),
         changed: changed.map((c) => ({ name: c.name, path: c.path })), mode: cfg.playbookSync, minHours: cfg.playbookSyncMinHours,
-        sync: await needsSync(state), // the page leads to the Playbook sync, which is told of all this
+        sync, // the page leads to the Playbook sync, which is told of all this
         updated: pbUpdated && Date.now() - pbUpdated.at < 6 * 3600e3 ? pbUpdated : null, notAuto };
       const live = [...sessions.sessions.values()].some((x) => x.meta.mode === "sync" && x.running);
       pbDue = !live && !!state.present && autoDue(cfg.playbookSync, cfg.playbookSyncMinHours, changed.length, loadSync(STATE).lastAuto, Date.now());
@@ -1895,14 +1899,14 @@ async function api(req: Request, url: URL): Promise<Response> {
     return startJob("combine", async () => {
       const st = await playbookState(true), r = st.behind ? await combine(st, true) : { ok: true as const, to: null };
       if (r.ok && r.to) pbUpdated = { to: r.to, at: Date.now() };
-      await scanPlaybook(false);
+      await lookAnew();
       return json({ ...r, playbook: pbView() }, r.ok ? 200 : 409);
     });
   }
   if (p === "/api/playbook/repoint" && req.method === "POST") {
     const b = (await body(req)) ?? {};
     const r = await repoint(cfg, b.dryRun !== false, pbDir(), b.adopt === true);
-    if (b.dryRun === false) void scanPlaybook(false);
+    if (b.dryRun === false) void lookAnew();
     return json(r);
   }
   if (p === "/api/playbook/instructions" && req.method === "POST") { // the user's own instructions: the lines as the page showed them
