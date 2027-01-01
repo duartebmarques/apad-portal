@@ -6,7 +6,7 @@ import "./help";
 import { checker, NO_AGENTS, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { awayAtPrompt, awayDir, awayMany, awayName, awayOf, caseKey, endAway, fileOfKey, OPENING, openingOf, saysAway, setAway, WORDS_HOLD } from "../server/away";
 import { pythonArgv, quietNetSelf, WIN } from "../server/os";
 import { startTestServer } from "./test-server";
@@ -46,9 +46,14 @@ try {
     check("an end that an agent gave is read to the minute, and holds for all worktrees of the project; ended in one, it is ended in all; a submodule is a project of its own", seen === new Date(said).getTime() && !awayOf(a) && awayName(a) === awayName(tree) && awayName(a) !== awayName(join(host, "sub mod")) && awayName(a) !== awayName(host), [said, seen]);
     setAway(a, null); const k = J(JSON.parse(readFileSync(fileFor(a), "utf8"))); endAway(a); gate(["--unattended", a]); const g = J(JSON.parse(readFileSync(fileFor(a), "utf8"))); endAway(a);
     check("the file has the guard's own form, to the letter", k === g, [k, g]);
+  });
+  await part("the name", () => { // needs only Python, so that it is also seen where the playbook is not (the hosted checks)
+    if (!py) return console.log("ok   away: skip: no Python 3 here, so the names cannot be compared with its own");
+    const name = (how: string, l: string[]) => { const r = Bun.spawnSync([...py, "-c", `import sys,json,hashlib,os,ntpath; print(json.dumps([hashlib.sha256((${how}).encode('utf-8','surrogatepass')).hexdigest()[:40]+'.json' for p in json.loads(sys.stdin.buffer.read())]))`], { stdin: Buffer.from(J(l)), stdout: "pipe", stderr: "pipe", windowsHide: true } as any); return JSON.parse(r.stdout!.toString()) as string[]; };
+    const there = PLACES.filter(([, d]) => d !== lost), its2 = name("os.path.normcase(os.path.realpath(p))", there.map(([, d]) => (d === bare ? d : resolve(d, G(d, "rev-parse", "--git-common-dir").trim())))), mine2 = there.map(([, d]) => awayName(d));
+    check("the name of the file is that of the git folder git itself names, made by Python as the guard makes it", J(mine2) === J(its2), there.map(([w], i) => [w, mine2[i], its2[i]]));
     const PATHS = ["C:\\Users\\Zoë Ü\\Proj\\.git", "c:/users/x/.git", "D:\\İstanbul ΟΔΟΣ\\ẞ.git", "\\\\SERVER\\Share\\É\\.git"];
-    const his = Bun.spawnSync([...py!, "-c", "import sys,json,hashlib,ntpath; print(json.dumps([hashlib.sha256(ntpath.normcase(p).encode('utf-8','surrogatepass')).hexdigest()[:40]+'.json' for p in json.loads(sys.stdin.buffer.read())]))"], { stdin: Buffer.from(J(PATHS)), stdout: "pipe" });
-    const mine = PATHS.map((p) => fileOfKey(caseKey(p, true))), its = JSON.parse(his.stdout.toString()); // off Windows Python lowers with `str.lower`, which differs for the third
+    const mine = PATHS.map((p) => fileOfKey(caseKey(p, true))), its = name("ntpath.normcase(p)", PATHS); // off Windows Python lowers with `str.lower`, which differs for the third
     check("a Windows path becomes the same name as with the guard's Python: small letters, backslashes, other alphabets", mine.every((n, i) => n === its[i] || (!WIN && i === 2)) && caseKey("C:/İ ΟΔΟΣ É", true) === "c:\\İ οδοσ é" && caseKey("/A É", false) === "/A É", [mine, its]);
   });
   await part("broken files", () => {
