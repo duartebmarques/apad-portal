@@ -10,7 +10,7 @@ import "./help";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { MSYS_SPARE_KEY, WIN, killTree, runsMsys } from "../server/os";
+import { MSYS_SPARE_KEY, WIN, killTree, quietNetSelf, runsMsys } from "../server/os";
 import { startTestServer } from "./test-server";
 
 const APAD_DIR = resolve(import.meta.dir, "..");
@@ -36,6 +36,7 @@ const arg = (k: string) => { const i = process.argv.indexOf(k); return i < 0 ? u
 const bad = process.argv.slice(2).find((a, i, all) => a.startsWith("--") ? !["--tries", "--only", "--json"].includes(a) : !(all[i - 1] ?? "").startsWith("--"));
 const TRIES = Number(arg("--tries") ?? 100);
 if (bad || !Number.isInteger(TRIES) || TRIES < 1 || TRIES > 5000) { console.log(`pty-probe: wrong argument ${bad ?? `--tries ${arg("--tries")}`} (use --tries 1-5000, --only <text>, --json <file>)`); process.exit(2); }
+await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 
 const tmp = mkdtempSync(join(tmpdir(), "apad-probe-")), self = fwd(import.meta.path);
 const bash = WIN ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe")].find(existsSync) : "bash";

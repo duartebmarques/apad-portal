@@ -7,10 +7,10 @@ import { checker, checkLine, endLeftPrograms, GitAnswer, programsNaming, suiteRu
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { quietNetSelf } from "../server/os";
+import { quietNetSelf, type TestNet } from "../server/os";
 import { CAP_MS, OwnPids, ownWaits, until } from "./wait";
 import { keepTree } from "./keep-tree";
-import { handMadeServerStarts, startTestServer, TestServerError } from "./test-server";
+import { handMadeServerStarts, portProblem, startTestServer, TestServerError } from "./test-server";
 import { parseArgs as repeatArgs, repeat } from "./repeat-run";
 import { buildLedger, checkName, formatLedger, parseArgs, parseFailedLog, rerunSaved, trimCache, type Job, type Run } from "./ci-ledger";
 
@@ -164,7 +164,7 @@ if (how === "ends") { console.error("planted: cannot listen"); process.exit(4); 
 if (how === "late") setTimeout(() => require("node:fs").writeFileSync(require("node:path").join(st, "url"), "http://127.0.0.1:9/?token=a%20b\\n"), 1500);
 setTimeout(() => {}, 3600_000);`);
   const its = new OwnPids(), go = async (how: string, o: object = {}) => { const st = join(base, "st-" + how); mkdirSync(st, { recursive: true }); writeFileSync(join(st, "url"), "http://127.0.0.1:1/?token=old\n"); let pid = 0;
-    try { const s = await startTestServer({ apad: A, config: "none", state: st, env: { ...process.env, HOW: how }, onProc: (p) => { pid = p.pid; its.add(pid); }, ...o }); s.proc.kill("SIGKILL"); return { s, err: null as Error | null, pid }; } catch (e) { return { s: null, err: e as Error, pid }; } };
+    try { const s = await startTestServer({ apad: A, config: "none", args: ["--port", "0"], state: st, env: { ...process.env, HOW: how }, onProc: (p) => { pid = p.pid; its.add(pid); }, ...o }); s.proc.kill("SIGKILL"); return { s, err: null as Error | null, pid }; } catch (e) { return { s: null, err: e as Error, pid }; } };
   const late = await go("late"), ends = await go("ends"), may = await go("ends", { mayEnd: true }), never = await go("never", { ms: 800 });
   const t1 = Date.now(), held = go("late", { ms: 4000 }); await Bun.sleep(50);
   { const url = join(base, "st-late", "url"); while (Date.now() - t1 < 5000 || !/a%20b/.test(readFileSync(url, "utf8"))) Bun.sleepSync(50); } // this process frozen for longer than the limit, and until the address is there
@@ -173,6 +173,26 @@ setTimeout(() => {}, 3600_000);`);
     late.s?.base === "http://127.0.0.1:9" && late.s.token === "a b" && ends.err instanceof TestServerError && /ended with code 4 .*planted: cannot listen/s.test(ends.err.message) && may.s?.up === false
     && never.err instanceof TestServerError && /gave no address in time /.test(never.err.message) && !left && stalled.s?.up === true,
     JSON.stringify([late.err?.message, late.s?.base, ends.err?.message, may.err?.message, never.err?.message, stalled.err?.message, { token: late.s?.token, mayEnd: may.s?.up, stalled: stalled.s?.up, left }]));
+  // the port it would take: asked as a function, and of the stand-in, which listens on nothing
+  { const conf = (n: string, t: string) => { const f = join(base, `port-${n}.md`); writeFileSync(f, t); return f; }, P = (v: string) => `## Portal\n- port: ${v}\n`, last = join(base, "st-last"); mkdirSync(last); writeFileSync(join(last, "last-port"), "7717");
+    const none = join(base, "port-absent.md"), bare = conf("bare", "## Projects\n"), own = conf("own", P("7717")), zero = conf("zero", P("0")), low = conf("low", P("900")), high = conf("high", P("24000")), wrong = conf("wrong", P("nope")), twice = conf("twice", "## Portal\n- port: nope\n- port: 900\n"), dir = join(base, "port-dir.md"); mkdirSync(dir); // a folder: cannot be read
+    type Case = [name: string, config: string, args?: string[], state?: string];
+    const never7717: Case[] = [["no settings file", none], ["settings without a port", bare], ["7717", own], ["--port 7717 over port 0", zero, ["--port", "7717"]], ["--safe over a wrong port line", wrong, ["--safe"]], ["--safe over a wrong port line and a right one", twice, ["--safe"]], ["--safe, unreadable settings, last port 7717", dir, ["--safe"], last]];
+    const insideOnly: Case[] = [["24000", high], ["--port 1024", zero, ["--port", "1024"]]], fine: Case[] = [["0", zero], ["900", low], ["--port 0 over no file", none, ["--port", "0"]], ["--port 1023 over 7717", own, ["--port", "1023"]], ["a wrong port line: it ends by itself", wrong], ["--safe keeps a right port", low, ["--safe"]]];
+    const says = ([, config, args, state = base]: Case, net: TestNet) => portProblem({ config, args, state }, net), off: string[] = [];
+    for (const net of ["inside", "as it is", "elsewhere"] as const) {
+      for (const c of [...never7717, ...(net === "inside" ? insideOnly : [])]) { const t = says(c, net); if (!t.includes(c[1]) || !t.includes("`port: 0` under [portal]") || !t.includes("--port 0")) off.push(`passed (${net}): ${c[0]}: ${t}`); }
+      for (const c of [...fine, ...(net === "inside" ? [] : insideOnly)]) { const t = says(c, net); if (t) off.push(`refused (${net}): ${c[0]}: ${t}`); }
+    }
+    for (const c of [...never7717, ...insideOnly, ...fine]) { const t = says(c, "outside"); if (!t.includes("was not started") || !t.includes("`./apad testnet ")) off.push(`passed (outside): ${c[0]}: ${t}`); }
+    for (const [name, config, args = [], from] of never7717) { const r = await go("port", { config, args, ms: 800, ...(from ? { state: from } : {}) }); if (r.pid || !(r.err instanceof TestServerError) || !/was not started: .*port 7717/.test(r.err.message) || (!from && !existsSync(join(base, "st-port", "url")))) off.push(`started: ${name}: pid ${r.pid} ${r.err?.message}`); }
+    check("test server: one that would take port 7717 (no settings file, none named, --port, --safe) is refused before anything starts, and inside the private test network any of 1024 and above; 0 and 900 pass; outside it every port is refused to a program that never asked for it, and only 7717 to one that runs as it is by that question's own answer", !off.length, off.join(" | "));
+    // where a program runs: told as on Android's Linux terminal outside the network; no `unshare` or `pasta` is found, so none can be made
+    const os = JSON.stringify(join(APAD_DIR, "server", "os.ts")), empty = join(base, "no programs"); mkdirSync(empty);
+    const where = (asks: string, env: Record<string, string> = {}) => { const e: Record<string, string | undefined> = { ...process.env }; for (const k of Object.keys(e)) if (/^(path|APAD_QUIET_NET)$/i.test(k)) delete e[k]; const f = join(base, "where.ts"); writeFileSync(f, `import { quietNetSelf, testNet } from ${os};\n${asks}\nconsole.log([testNet(true, () => false), testNet(true, () => true), testNet(false)].join());`);
+      const r = Bun.spawnSync([process.execPath, f], { env: { ...e, PATH: empty, ...env }, stdout: "pipe", stderr: "pipe", windowsHide: true }); return r.stdout.toString().trim() || r.stderr.toString().trim(); };
+    const asked = [where("await quietNetSelf();"), where("await quietNetSelf({ internet: true });")], never = [where(""), where("", { APAD_QUIET_NET: "offline" }), where("", { APAD_TEST_NO_PASTA: "1" })];
+    check("test network: a program is outside until quietNetSelf itself decided to run as it is; no environment variable says so", asked.every((x) => x === "as it is,inside,elsewhere") && never.every((x) => x === "outside,inside,elsewhere"), JSON.stringify([asked, never])); }
   // ---- what the suites share (tools/suite.ts) ----
   const thrown = (f: () => unknown) => { try { f(); return ""; } catch (e) { return (e as Error).message; } }, R = join(base, "git repo"), G = (...a: string[]) => testGit(["-C", R, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", ...a]);
   mkdirSync(R); G("init", "-q"); const none = G("rev-parse", "--verify", "HEAD").out; writeFileSync(join(R, "a.txt"), "a\n"); G("add", "-A"); G("commit", "-qm", "one");

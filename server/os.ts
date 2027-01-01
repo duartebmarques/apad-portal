@@ -939,6 +939,12 @@ export function testNetProblem(env: Record<string, string | undefined>, inside: 
 }
 /** The private network lets every user open any port; nothing outside it does so on Android's Linux terminal. */
 const inQuietNet = () => { try { return ANDROID_VM && readFileSync("/proc/sys/net/ipv4/ip_unprivileged_port_start", "utf8").trim() === "0"; } catch { return false; } };
+/** `quietNetSelf` has returned in this process: inside already, or it decided to run as it is. Only the code sets it. */
+let stays = false;
+/** Where this process runs its tests (D109): `elsewhere` than on Android's Linux terminal; `inside` the private network;
+ *  `as it is`: outside by `quietNetSelf`'s own decision; `outside`: it never asked. */
+export type TestNet = "elsewhere" | "inside" | "as it is" | "outside";
+export const testNet = (vm = ANDROID_VM, inside = inQuietNet): TestNet => !vm ? "elsewhere" : inside() ? "inside" : stays ? "as it is" : "outside";
 /** Ends a test tool, with one line, whose target folder is an installed APAD. */
 export async function stopIfInstalled(dir: string): Promise<void> {
   if (!(await import("./integration")).isInstalled(dir)) return;
@@ -959,7 +965,7 @@ export async function quietNetSelf(o: { internet?: boolean; anywhere?: boolean }
   if (!o.anywhere) await stopIfInstalled(join(import.meta.dir, ".."));
   const argv = [process.execPath, ...process.argv.slice(1)];
   const w = quietNetArgv(argv, o);
-  if (w === argv) return;
+  if (w === argv) { stays = true; return; }
   const p = Bun.spawn(w, { stdio: ["inherit", "inherit", "inherit"] });
   for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, () => p.kill(s));
   process.exit(await p.exited);

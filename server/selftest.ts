@@ -2932,7 +2932,7 @@ async function personal() {
       // release tool calls quietNetSelf at its top (static: a new tool cannot forget it)
       const fsx = require("node:fs"), quiet = (s: string) => /^await quietNetSelf\(/m.test(s);
       const missing = (fsx.readdirSync(join(APAD_DIR, "tools")) as string[])
-        .filter((n) => /^(.*-test|real-.*|ui-(check|shot|tour)|ci-local|api-sweep|release)\.ts$/.test(n))
+        .filter((n) => /^(.*-test|real-.*|ui-(check|shot|tour)|ci-local|api-sweep|pty-probe|release)\.ts$/.test(n))
         .filter((n) => !quiet(readFileSync(join(APAD_DIR, "tools", n), "utf8")));
       if (!quiet(readFileSync(join(APAD_DIR, "server", "selftest.ts"), "utf8"))) missing.push("server/selftest.ts");
       check("private test network: every port-opening developer tool moves itself in when started directly (D109)", missing.length === 0, missing.join(" "));

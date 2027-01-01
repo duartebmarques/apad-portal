@@ -4,9 +4,13 @@
 // stalled (a loaded hosted Windows runner freezes it for tens of seconds): such a stall says nothing about the server.
 // So a caller never holds an address that was not there. `mayEnd`: for a server that is meant to end by itself; `up` is
 // then false when it ended before giving an address. The selftest's ci-tools phase refuses a test tool that starts
-// server/main.ts any other way. The server never outlives this process, however that ends (tools/test-guard.ts).
+// server/main.ts any other way. It refuses, before anything starts, a server that would take the user's port (7717) and,
+// on Android's Linux terminal, inside the private test network any of 1024 and above, outside it every one of a program
+// that never asked for the private test network (D109): `portProblem`. The server never outlives this process, however that ends (tools/test-guard.ts).
 import { readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { loadConfig, resolvePath } from "../server/config";
+import { testNet, type TestNet } from "../server/os";
 import { tie } from "./test-guard";
 
 const APAD_DIR = resolve(import.meta.dir, "..");
@@ -28,7 +32,25 @@ export interface TestServerOptions {
   /** told the process as soon as it exists (a caller's clean-up list), and every piece of its output */
   onProc?: (p: Bun.Subprocess) => void; onLog?: (t: string) => void;
 }
+/** Why a server with these options may not start, or "": the port it would listen on, found as server/main.ts finds it.
+ *  Only inside the private test network has a test ports below 1024 to use: there 1024 and above is refused, elsewhere and
+ *  where `quietNetSelf` decided to run as it is only 7717, and outside without having asked every start, for port 0 too. */
+export function portProblem(o: Pick<TestServerOptions, "config" | "state" | "args" | "cwd">, net: TestNet = testNet()): string {
+  if (net === "outside") return "the test server was not started: this program runs outside the private test network, so the phone would be asked about its port, whichever it is. Run it with `./apad testnet <command…>`, or write `await quietNetSelf();` (server/os.ts) at its top";
+  const args = o.args ?? [], i = args.indexOf("--port"), given = i >= 0 ? args[i + 1] : undefined, file = resolvePath(o.config, o.cwd ?? process.cwd());
+  let port: number, from = "--port";
+  if (given !== undefined) { if (!/^\d+$/.test(given) || Number(given) > 65535) return ""; port = Number(given); } // such a server ends by itself
+  else {
+    const c = loadConfig(file), safe = args.includes("--safe"), wrong = c.errors.some((e) => /port "/.test(e)); from = `the settings file ${file}`;
+    if (wrong && !safe) return ""; // this one too; --safe starts it all the same, on the default port
+    port = wrong ? loadConfig(null).port : c.port;
+    if (safe && c.errors.some((e) => /cannot read/.test(e))) { try { const last = Number(readFileSync(join(o.state, "last-port"), "utf8")); if (last > 0 && last < 65536) { port = last; from = "the last port in its state folder"; } } catch {} }
+  }
+  if (port !== 7717 && !(net === "inside" && port >= 1024)) return "";
+  return `the test server was not started: it would listen on port ${port} (by ${from})${port === 7717 ? ", the port of the user's own APAD and the one of settings that name none" : ", which the phone would be asked about"}. Write \`port: 0\` under [portal] in ${file}, or pass --port 0`;
+}
 export async function startTestServer(o: TestServerOptions): Promise<TestServer> {
+  const no = portProblem(o); if (no) throw new TestServerError(no);
   const file = join(o.state, "url"), ms = o.ms ?? (process.platform === "win32" ? 45000 : 20000);
   rmSync(file, { force: true }); // an earlier server's address is not this one's
   const argv = [process.execPath, join(o.apad ?? APAD_DIR, "server", "main.ts"), "--config", o.config, "--state", o.state, ...(o.args ?? [])];
