@@ -123,3 +123,5 @@ Log:
   Answer: changed, a file that APAD cannot show as text no longer leaves on a side line alone (steps 3 and 4).
   Answer: changed, deleting the copy is advised only with what it does to an open suggestion (step 4).
   Answer: open, pictures of the page Rules after a suggestion was taken, answered or declined come with step 4's evidence.
+  Answer: changed, all files that are neither text nor a picture are one row of the question, which opens to their list (step 4).
+  Answer: changed, "Save it" is not offered for a file in which a key was found; the page names the key's kind and what to do (step 4).
