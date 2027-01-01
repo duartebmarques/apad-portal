@@ -1,15 +1,19 @@
 #!/bin/sh
 # commit-gate — keeps keys out of a project's commits and code that failed or missed its self-test off main.
 # usage: git selftest   runs the self-test command of agent/TOOLS.md and records the result; its exit code,
-#        0 = also when there is no command yet, 2 = could not run
-#        gate install | refresh | status | remove   in a project, started by git, which brings its own sh and tools:
+#        0 = also when there is no command yet, 2 = could not run. Where that alias is the project's own:
+#        sh "$(git rev-parse --git-common-dir)/commit-gate/gate" selftest
+#        gate install | join | refresh | status | remove   in a project, started by git, which brings its own sh and tools:
 #          GATE=<playbook>/bin/gate git -C <project> -c alias.gate='!sh "$GATE" install' gate
 #        last line, exit code: `gate: on` 0 | `gate: needs a refresh` 1 | an error 2 | `gate: off`, `gate: not installed` 3
-#        | `gate: own hooks — …` 4 (hooks, core.hooksPath or a selftest alias of the project's own: nothing is touched)
-#        | `gate: partly on — without <names>` 5 (switched on, then another program put its own pre-commit, pre-merge-commit
-#        or pre-push hook or `selftest` alias in place of ours: the others go on; `fast-forward`: the user's own merge.ff or branch.main.mergeOptions lets main
+#        | `gate: own hooks — …` 4 (not on, and hooks, core.hooksPath or a selftest alias of the project's own: nothing is touched)
+#        | `gate: partly on — without <names>` 5 (on, but the pre-commit, pre-merge-commit or pre-push hook or the `selftest`
+#        alias is another program's, since before a join or put there later: the others go on; core.hooksPath set to another
+#        folder: without all three hooks, as git runs none of ours; `fast-forward`: the user's own merge.ff or branch.main.mergeOptions lets main
 #        move without a hook, which the push then checks). `gate: off — <why>` 3: hooks cannot run there.
-#        refresh acts only where the gate is on; remove answers `gate: off` with 0 and is remembered.
+#        join is install beside what the project has of its own: it puts in what is free and writes over nothing.
+#        refresh acts only where the gate is on; remove answers `gate: off` with 0 and is remembered; a
+#        gate.main without a record that the gate set it (gate.setmain) stays, which the line before says.
 # This one file, copied, is each of the three hooks (pre-commit, pre-merge-commit, pre-push), and the program of the alias
 # beside the record (a hook can be replaced by another program's), so a project needs neither the playbook nor Python. The hooks start no project code: they search added lines for keys and read the record.
 # Main: main, master and the project's `gate.main`. Code: all but agent/, docs/, *.md and .gitignore; each code file a
@@ -162,7 +166,11 @@ tested() { # the git command that lists what differs from the tree given after i
   return 1
 }
 
-GENERATED='Run it again; a file that changes in every run is generated: name it in .gitignore and take it out of git with "git rm --cached -f", then run "git selftest" once more.'
+way_on() { # sets $run_it, what a refusal tells to run: `git selftest` may be an alias of the project's own, which records nothing
+  run_it='"git selftest"'
+  [ "$(git config alias.selftest)" = "$ALIAS" ] || run_it='`sh "$(git rev-parse --git-common-dir)/commit-gate/gate" selftest`'
+  generated="Run it again; a file that changes in every run is generated: name it in .gitignore and take it out of git with \"git rm --cached -f\", then run $run_it once more."
+}
 
 own_changes() { # sets $made when a file of $code changed while the last run went on: running it again may never help
   [ -f "$changes" ] || return 0
@@ -173,7 +181,7 @@ $code
 $l
 "* | "
 ${l#??}
-"*) made=" While the last self-test ran, ${l#??} changed. $GENERATED"; return ;; esac
+"*) made=" While the last self-test ran, ${l#??} changed. $generated"; return ;; esac
   done <"$changes"
 }
 
@@ -209,9 +217,10 @@ EOT
   code=$found
   tested '' && exit 0
   merge=''
+  way_on
   if [ "$1" = pre-merge-commit ] || [ -e "$(git rev-parse --git-path MERGE_HEAD)" ]; then merge=' To give up this merge, run "git merge --abort"; the other branch keeps its work.'; fi
   if [ "$why" = failed ]; then why='failed on'; else why='has not run on'; own_changes; fi
-  say "Refused: $branch takes only code that passed the self-test, and it $why $files as $now now. Run \"git selftest\" (in the background if it takes minutes), fix what fails and commit again; to save unfinished work now, run \"git checkout -b unfinished-<topic>\" and commit there; stay on that branch until it is finished.$merge$made"
+  say "Refused: $branch takes only code that passed the self-test, and it $why $files as $now now. Run $run_it (in the background if it takes minutes), fix what fails and commit again; to save unfinished work now, run \"git checkout -b unfinished-<topic>\" and commit there; stay on that branch until it is finished.$merge$made"
   exit 1
 }
 
@@ -227,8 +236,9 @@ on_push() {
     }
     code=$found
     tested "$new" && continue
+    way_on
     [ "$why" = failed ] || { why='has not passed'; own_changes; }
-    say "Refused: ${ref#refs/heads/} would be pushed with code that $why the self-test ($files). Run \"git selftest\", fix what fails, then push again; another branch can be pushed as it is.$made"
+    say "Refused: ${ref#refs/heads/} would be pushed with code that $why the self-test ($files). Run $run_it, fix what fails, then push again; another branch can be pushed as it is.$made"
     exit 1
   done
   exit 0
@@ -270,8 +280,8 @@ self_test() {
     found=$(changed diff-tree -r --raw --no-abbrev --no-renames "$tree" "$after" | LC_ALL=C awk "$SEARCH" | grep '^[CD] ')
   rm -f "$changes"
   if [ -n "$found" ]; then
-    printf '%s\n' "$found" >"$changes"
-    say "gate: while it ran, these files changed, so they do not match the record: $(sed -n '1s/^..//p; 2,5s/^../, /p; 6s/.*/ and others/p' "$changes" | tr -d '\n'). $GENERATED"
+    printf '%s\n' "$found" >"$changes"; way_on
+    say "gate: while it ran, these files changed, so they do not match the record: $(sed -n '1s/^..//p; 2,5s/^../, /p; 6s/.*/ and others/p' "$changes" | tr -d '\n'). $generated"
   fi
   if [ $result = pass ]; then say "gate: self-test passed ($seconds s), recorded for the files as they were at its start"
   elif [ $code = 124 ] || [ $code = 137 ]; then say "gate: self-test ended after $seconds s, the limit is $limit s: recorded as failed"
@@ -287,14 +297,21 @@ unset_ours() { # what mine() set, where it still is as it was set
   done
   git config --local --unset-all gate.set
 }
+unset_main() { # gate.main where setup() wrote it, and it still is what was written; without that record it may be the project's
+  l=$(git config --local gate.main) || return 0
+  case $(git config --local gate.setmain) in
+    "$l") git config --local --unset gate.main ;;
+    '') echo "gate: gate.main=$l stays: nothing records that the gate set it" ;;
+  esac
+}
 mine() { git config --local "$1" "$2" && git config --local --add gate.set "$1" || exit 2; }
 
-setup() { # install | refresh | status
-  gate='' main='' alias='' path='' lost='' same=1 set='' free='' pull='' apart='' ff='' put=''
+setup() { # install | join | refresh | status
+  own='' aside='' gate='' main='' alias='' path='' lost='' same=1 set='' free='' pull='' apart='' ff='' put=''
   while IFS=$T read -r scope l; do
     case $scope:$l in
       command:*) ;; # the caller's own `-c`, not the project's
-      *:core.hookspath*) path=1 ;;
+      *:core.hookspath*) own=core.hooksPath path=${l#* } ;;
       *:'alias.selftest '*) alias=${l#* }; case $alias in "$ALIAS") ;; "$ALIAS_1") alias='' ;; *) lost=' selftest' ;; esac ;;
       local:'gate.state '*) gate=${l#* } ;;
       local:'gate.main '*) main=${l#* } ;;
@@ -306,12 +323,18 @@ setup() { # install | refresh | status
   done <<EOT
 $(git config --show-scope --get-regexp '^(core\.hookspath|alias\.selftest|gate\.(state|main)|branch\..*\.mergeoptions|(pull|merge)\.ff|gate\.set)$')
 EOT
+  if [ -n "$own" ]; then # is it git's own folder? If not, git looks for hooks elsewhere and none of ours would run
+    case $path in '~'* | '%(prefix)'*) path=$(git config --type=path --default "$path" --get gate.nopath) ;; esac # git's own reading of it
+    l=${path%/}
+    # by its parent too: it may not exist yet
+    [ "$path" -ef "$common/hooks" ] || { [ "${l##*/}" = hooks ] && [ "$l" != hooks ] && [ "${l%/*}/" -ef "$common/" ]; } || aside=1
+  fi
   for h in $HOOKS; do
     f=$common/hooks/$h l=''
-    if { [ -e "$f" ] || [ -L "$f" ]; } && ! ours "$f"; then lost="$lost $h"; continue; fi
+    if [ -n "$aside" ] || { { [ -e "$f" ] || [ -L "$f" ]; } && ! ours "$f"; }; then lost="$lost $h"; continue; fi
     [ -x "$f" ] && cmp -s "$0" "$f" || same=''
   done
-  [ "$1$gate" = installoff ] || [ "$gate" != off ] || { echo 'gate: off'; exit 3; }
+  case $1$gate in installoff | joinoff) ;; *off) false ;; esac || { echo 'gate: off'; exit 3; }
   cmp -s "$0" "$common/commit-gate/gate" || same=''
   if [ -n "$ff" ]; then # the user's own choice for every merge: nothing of ours beside it
     [ -z "$put" ] || same=''
@@ -323,11 +346,11 @@ EOT
     done
     [ -n "$pull" ] || same=''
   fi
-  own=''
-  case $lost in *pre-commit*pre-merge-commit*pre-push*) own="hooks of its own" ;; ?*) [ "$gate" = on ] || own="its own$lost" ;; esac
-  [ -z "$path" ] || own='core.hooksPath'
-  [ -z "$own" ] || { echo "gate: own hooks — this project has $own, which stays as it is"; exit 4; }
-  [ "$1" = install ] || [ "$gate" = on ] || { echo 'gate: not installed'; exit 3; }
+  if [ "$1" != join ] && [ "$gate" != on ]; then
+    case $own$lost in core.hooksPath*) ;; *pre-commit*pre-merge-commit*pre-push*) own='hooks of its own' ;; ?*) own="its own$lost" ;; esac
+    [ -z "$own" ] || { echo "gate: own hooks — this project has $own, which stays as it is"; exit 4; }
+    [ "$1" = install ] || { echo 'gate: not installed'; exit 3; }
+  fi
   if [ -z "$same" ] || [ -z "$alias" ] || [ "$gate" != on ]; then
     [ "$1" != status ] || { echo 'gate: needs a refresh'; exit 1; }
     mkdir -p "$common/hooks" "$common/commit-gate" || exit 2
@@ -337,7 +360,7 @@ EOT
       cp "$0" "$f.$$" && chmod +x "$f.$$" && mv -f "$f.$$" "$f" || { rm -f "$f.$$"; say "gate: $f could not be written"; exit 2; }
     done
     l=$(git symbolic-ref -q --short HEAD)
-    case $main$l in main | master | '') ;; *) [ -n "$main" ] || [ -n "$(git for-each-ref refs/heads/main refs/heads/master)" ] || { main=$l; git config --local gate.main "$l" || exit 2; } ;; esac
+    case $main$l in main | master | '') ;; *) [ -n "$main" ] || [ -n "$(git for-each-ref refs/heads/main refs/heads/master)" ] || { main=$l; git config --local gate.setmain "$l" && git config --local gate.main "$l" || exit 2; } ;; esac
     # git runs no hook for a merge that only moves main forward: here each merge into main makes a commit, a pull does not.
     # gate.set names what was set, for remove: a value of the user's own stays, and is never taken away
     if [ -n "$ff" ]; then unset_ours
@@ -364,12 +387,16 @@ remove() {
   done
   case $(git config --local alias.selftest) in "$ALIAS" | "$ALIAS_1") git config --local --unset alias.selftest || exit 2 ;; esac
   unset_ours
+  unset_main
+  git config --local --unset-all gate.setmain
   rm -rf "$common/commit-gate" && git config --local gate.state off || exit 2
   echo 'gate: off'
 }
 
 case ${0##*/}:${1-} in
   pre-commit: | pre-merge-commit: | pre-push:*) common=${0%/*}/.. ;;
+  # a refusal may name this program itself, which is then started in any folder of the project
+  *:selftest) cd "$(git rev-parse --show-toplevel)" && common=$(git rev-parse --git-common-dir) || exit 2 ;;
   *) common=$(git rev-parse --git-common-dir) || exit 2 ;;
 esac
 record=$common/commit-gate/results changes=$common/commit-gate/changed made=''
@@ -377,7 +404,7 @@ case ${0##*/}:${1-}:$# in
   pre-commit::0 | pre-merge-commit::0) on_commit "${0##*/}" ;;
   pre-push:*) on_push ;;
   *:selftest:1) self_test ;;
-  *:install:1 | *:refresh:1 | *:status:1) setup "$1" ;;
+  *:install:1 | *:join:1 | *:refresh:1 | *:status:1) setup "$1" ;;
   *:remove:1) remove ;;
-  *) say 'usage: git selftest (no arguments), or gate install | refresh | status | remove'; exit 2 ;;
+  *) say 'usage: git selftest (no arguments), or gate install | join | refresh | status | remove'; exit 2 ;;
 esac

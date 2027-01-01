@@ -2,7 +2,7 @@
 // words them for a session and starts it, or shows the one that is at it already. The page sends only the kind and the folder, never the
 // words. A state that names a problem carries `fix`: the id of its kind, which is also what its session is told by (`workTask`). The
 // problem is gone when the module that found it finds nothing more, never because a session says so.
-import { BOARD_FIX, CHECKS_FIX, fixBoard, fixChecks, fixFolder, fixGit, fixHistory, fixNotes, fixNotesOut, fixRulesFile, fixTest, fixTwo, GIT_FIX, HISTORY_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, RULES_FIX, SETTINGS_FIX, STAMP_FIX, TEST_FIX, TWO_FIX, fixSettings, fixStamp, type BoardFacts, type ChecksFacts, type FolderFacts, type GitFacts, type HistoryFacts, type NotesOutFacts, type Others, type RulesFacts, type SettingsFacts, type StampFacts, type TestFacts, type TwoFacts } from "./say";
+import { BOARD_FIX, CHECKS_FIX, checksName, checksNote, fixBoard, fixChecks, fixFolder, fixGit, fixHistory, fixLook, fixNotes, fixNotesOut, fixRulesFile, fixTest, fixTwo, GIT_FIX, HISTORY_FIX, LOOK_FIX, lookNote, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, RULES_FIX, SETTINGS_FIX, STAMP_FIX, TEST_FIX, TWO_FIX, fixSettings, fixStamp, type BoardFacts, type ChecksFacts, type FolderFacts, type GitFacts, type HistoryFacts, type LookFacts, type NotesOutFacts, type Others, type RulesFacts, type SettingsFacts, type StampFacts, type TestFacts, type TwoFacts } from "./say";
 import type { NotesPortal } from "./notes-portal";
 import type { Given, Meta, Session, SessionManager } from "./sessions";
 import type { Masked } from "./masked";
@@ -16,6 +16,8 @@ export interface Kind<F = any> {
   id: string;
   /** the session's name: the title of its problem's block, in short */
   label: string | ((f: F) => string);
+  /** what the page says above its new session, in place of its own words for all kinds */
+  note?(f: F): string;
   /** where the session works; null = no such folder in the user's list */
   place(at: string | null): Place | null;
   /** the facts of this moment; null = nothing to solve. Refuses with an error that has a `status` */
@@ -41,7 +43,7 @@ export interface Kind<F = any> {
 }
 /** Where a kind gets its facts, and who looks anew after its session. */
 interface Source<F> { look: (path: string) => Promise<F | null>; after: (path: string) => void }
-export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved" | "leftOut" | "folder" | "lookAgain">; /** a project of the user's list */ project: (at: string) => Place | null; git: Source<GitFacts>; test: Source<TestFacts>; history: Source<Omit<HistoryFacts, "place">> & { place: (path: string, was?: string) => string; over: (path: string) => void }; board: Source<BoardFacts>; two: Source<TwoFacts>; rules: Source<RulesFacts>; checks: Source<ChecksFacts>; stamp: Source<StampFacts>; claude: { work: () => string; look: () => Promise<SettingsFacts | null>; own: () => Promise<string | null>; after: () => void; twin: (file: string) => Masked & { state: string }; again: (m: Masked) => void; untwin: (m: Masked) => void } }
+export interface Parts { notes: Pick<NotesPortal, "home" | "problems" | "mending" | "solved" | "leftOut" | "folder" | "lookAgain">; /** a project of the user's list */ project: (at: string) => Place | null; git: Source<GitFacts>; test: Source<TestFacts>; history: Source<Omit<HistoryFacts, "place">> & { place: (path: string, was?: string) => string; over: (path: string) => void }; board: Source<BoardFacts>; two: Source<TwoFacts>; rules: Source<RulesFacts>; checks: Source<ChecksFacts>; /** how the checks stand, where a person wants it looked at */ look: Source<LookFacts>; stamp: Source<StampFacts>; claude: { work: () => string; look: () => Promise<SettingsFacts | null>; own: () => Promise<string | null>; after: () => void; twin: (file: string) => Masked & { state: string }; again: (m: Masked) => void; untwin: (m: Masked) => void } }
 /** Without it a session runs in the mode the user has, which can be one that asks nothing. */
 const ASKS = ["--permission-mode", "default"];
 type NotesFacts = NonNullable<Awaited<ReturnType<NotesPortal["problems"]>>>;
@@ -58,13 +60,14 @@ export const kinds = (d: Parts): Kind[] => [
   { id: NOTES_OUT, label: "Sync some of the private notes left out", place: (at) => (at === null ? null : d.notes.home(at)), look: (p) => d.notes.leftOut(p), say: fixNotesOut, after: (p) => d.notes.lookAgain(p.path) } satisfies Kind<NotesOutFacts>,
   { id: NOTES_FOLDER, label: "Fix: notes do not sync", place: (at) => (at === null ? null : d.notes.home(at)), look: (p) => d.notes.folder(p), say: fixFolder, after: (p) => d.notes.lookAgain(p.path) } satisfies Kind<FolderFacts>,
   ofProject(d, GIT_FIX, gitName, d.git, fixGit),
-  ofProject(d, TEST_FIX, "Fix: self-test fails", d.test, fixTest),
+  ofProject(d, TEST_FIX, "Fix: the project's test fails", d.test, fixTest),
   ofProject<HistoryFacts>(d, HISTORY_FIX, "Fix: private copy not sent", d.history as Source<HistoryFacts>, fixHistory, { asks: `${OFTEN} because it changes the project's whole history, which cannot be undone without the safety copy.`,
     prepare: (p, f) => { const place = d.history.place(p.path); return { facts: { ...f, place }, given: { safety: place } }; }, again: (p, g) => { if (g.safety) d.history.place(p.path, g.safety); }, over: (p, _g, left) => { if (!left.length) d.history.over(p.path); } }),
   ofProject(d, BOARD_FIX, "Fix: work that cannot be shown", d.board, fixBoard),
   ofProject(d, TWO_FIX, "Fix: changed on two devices", d.two, fixTwo),
   ofProject(d, RULES_FIX, rulesName, d.rules, fixRulesFile),
-  ofProject(d, CHECKS_FIX, "Fix: safety checks work in part", d.checks, fixChecks),
+  ofProject(d, CHECKS_FIX, checksName, d.checks, fixChecks, { note: checksNote }),
+  ofProject(d, LOOK_FIX, "Look at the safety checks", d.look, fixLook, { note: lookNote }),
   ofProject(d, STAMP_FIX, "Fix: could not be set up", d.stamp, fixStamp),
   // without the user's own settings Claude Code does not stop at its question about them; and it asks before each step, as their file can hold keys
   { id: SETTINGS_FIX, label: "Fix: Claude Code's settings file", place: (at) => (at === null ? { path: d.claude.work(), name: "Fix: Claude Code's settings file" } : null), look: async () => { const f = await d.claude.look(); if (!f) d.claude.after(); return f; }, say: fixSettings, asks: `${OFTEN} because the settings file can hold passwords and keys.`,
@@ -114,7 +117,7 @@ export class Fixes {
     try { const say = this.message(k, told, this.d.sessions.others(p.path));
       s = k.options ? this.d.sessions.special("fix", p.path, label, [say, "@SETTINGS", "--session-id", "@SESSION_ID", ...k.options, ...extra], b.cols, b.rows, k.id, given)[0] : this.d.sessions.create({ path: p.path, name: p.name, cols: b.cols, rows: b.rows, mode: "new", label, say, extra, workTask: k.id, given });
     } catch (e) { this.clear(k, p, given); throw e; }
-    k.told?.(p, told); return { status: 201, body: { session: s.info(), created: true } };
+    k.told?.(p, told); return { status: 201, body: { session: s.info(), created: true, ...(k.note && { note: k.note(told) }) } };
   }
   /** A session ended a turn (`turn`), or itself. */
   ended(s: Session, turn: boolean) { const k = this.kindOf(s.meta), p = placeOf(s.meta); if (k && !turn) this.clear(k, p, s.meta.given); k?.after?.(p, turn); }

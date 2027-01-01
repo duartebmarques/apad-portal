@@ -95,6 +95,8 @@ export type Sent = { file: string; text: string; why: string };
 /** Every text that may send the person to a session. An entry covers one place and must match; a new text gets the button instead (server/fixes.ts). */
 export const SENT: Sent[] = [
   { file: "web/app.js", text: "To begin, start a session and say what you would like to have.", why: "no problem: a project without any work yet, and the button that starts the session stands beside it" },
+  { file: "web/app.js", text: "A session can solve it and asks you first.", why: "the button that opens that session stands below it (apad:checks)" },
+  { file: "web/app.js", text: "Let a session look at it", why: "the button's own words: it opens that session (apad:checks-look)" },
   { file: "web/index.html", text: "Open a session in the APAD folder", why: "a button's own words, in a development folder only" },
   { file: "server/reportguard.ts", text: "may ask APAD to show or send a problem report", why: "what the guard answers to a session, which no person is sent anywhere by" },
 ];

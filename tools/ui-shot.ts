@@ -25,7 +25,7 @@ const FLATPAK_IDS = ["org.chromium.Chromium", "com.google.Chrome", "com.brave.Br
 
 export function browserCmd(profile: string, port: number, read: string[] = [], more: string[] = []): string[] {
   const flags = [...more, "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run",
-    "--no-default-browser-check", "--disable-gpu", "--hide-scrollbars", "--mute-audio" /* the pages under test play the done sound: never to the person at this computer */, "about:blank"];
+    "--no-default-browser-check", "--disable-gpu", "--hide-scrollbars", "--disable-ipc-flooding-protection" /* else Chromium drops a page's history steps beyond 200 in 10 s without a word (navigation_rate_limiter.cc); the checks press faster than a person */, "--mute-audio" /* the pages under test play the done sound: never to the person at this computer */, "about:blank"];
   if (process.env.APAD_BROWSER) return [...process.env.APAD_BROWSER.split(/\s+/).filter(Boolean), ...flags];
   for (const c of ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "brave-browser", "brave", "microsoft-edge"]) if (which(c)) return [c, ...flags];
   if (process.platform === "win32") { // Windows: Edge is always there; Chrome if installed
@@ -79,9 +79,11 @@ export async function launchBrowser(scratch: string, o: { read?: string[]; pictu
       await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
       let id = 0;
       const pend = new Map<number, (d: any) => void>();
-      ws.onmessage = (m) => { const d = JSON.parse(m.data as string); if (d.id && pend.has(d.id)) { pend.get(d.id)!(d); pend.delete(d.id); } };
+      let opened = false, left = ""; // why this page shows nothing of `url` any more: nothing on it can be awaited or asked then
+      ws.onmessage = (m) => { const d = JSON.parse(m.data as string); const f = d.method === "Page.frameNavigated" && !d.params.frame.parentId ? String(d.params.frame.url) : ""; if (f && f !== "about:blank") { opened = true; left = ""; } else if (f && opened) left = "the page is gone: its tab went back to the empty page it began with (one step back too many in its history)"; if (d.id && pend.has(d.id)) { pend.get(d.id)!(d); pend.delete(d.id); } };
       const send = (method: string, params: any = {}) => new Promise<any>((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
-      const ev = async (expr: string) => { const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); return r.result?.result?.value ?? r.result?.exceptionDetails?.exception?.description ?? null; };
+      const gone = () => { if (!left) return; if (!gaveUp.includes(left)) gaveUp.push(left); throw new Error(left); };
+      const ev = async (expr: string) => { gone(); const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); return r.result?.result?.value ?? r.result?.exceptionDetails?.exception?.description ?? null; };
       const key: Page["key"] = async (k, o = {}) => {
         const base = { key: k, code: o.code ?? k, windowsVirtualKeyCode: o.vk ?? 0, modifiers: o.mod ?? 0 };
         await send("Input.dispatchKeyEvent", { type: "keyDown", ...base, text: o.text });
@@ -91,7 +93,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[]; pictu
         send, ev, key,
         async shot(file) { await ev("document.fonts.ready.then(()=>1)"); const c = send("Page.captureScreenshot", { format: "png" }), late = setTimeout(() => void send("Page.bringToFront"), 3000), r = await c.finally(() => clearTimeout(late)); /* a page behind another is sometimes not drawn, and its picture then never comes; never once it came: that would hide the page opened since */ await Bun.write(file, Buffer.from(r.result.data, "base64")); },
         // a throwing/syntax-error expression counts as false (ev() would return the error text, which is truthy)
-        async waitFor(expr, ms = 10000) { const ok = await until(async () => (await ev(`(()=>{try{return !!(${expr})}catch(e){return false}})()`)) === true, ms, 100, expr); if (!ok) { gaveUp.push(expr.replace(/\s+/g, " ").slice(0, 200)); console.log(`  the page then: ${String(await ev("[location.href,document.readyState,innerWidth+'x'+innerHeight,document.title,document.body?document.body.innerText.trim().slice(0,160):'no body'].join(' | ')")).replace(/token=[^&#\s]+/g, "token=…").replace(/\s+/g, " ")}`); } return ok; },
+        async waitFor(expr, ms = 10000) { const ok = await until(async () => !!left || (await ev(`(()=>{try{return !!(${expr})}catch(e){return false}})()`)) === true, ms, 100, expr); gone(); if (!ok) { gaveUp.push(expr.replace(/\s+/g, " ").slice(0, 200)); console.log(`  the page then: ${String(await ev("[location.href,document.readyState,innerWidth+'x'+innerHeight,document.title,document.body?document.body.innerText.trim().slice(0,160):'no body'].join(' | ')")).replace(/token=[^&#\s]+/g, "token=…").replace(/\s+/g, " ")}`); } return ok; },
         async reload(ready = "true", ms = 20000) { await ev("window.__old=1;location.reload();1"); return p.waitFor(`!window.__old&&document.readyState==='complete'&&(${ready})`, ms); },
         async viewport(w, h, dpr = 1, mobile = false) { await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: dpr, mobile }); },
         async type(s) { for (const ch of s) { if (ch === "\n") await key("Enter", { vk: 13, text: "\r" }); else await key(ch, { code: "", text: ch }); } },
@@ -102,7 +104,7 @@ export async function launchBrowser(scratch: string, o: { read?: string[]; pictu
       await send("Page.enable"); await send("Runtime.enable");
       await p.viewport(1280, 800);
       if (init) await send("Page.addScriptToEvaluateOnNewDocument", { source: init });
-      const nav = (await send("Page.navigate", { url })).result?.errorText; if (nav) console.log(`ui-shot: a page did not open: ${nav} (${url.replace(/token=[^&#\s]+/g, "token=…")})`); // else all its checks fail over an empty page, without a word why
+      const nav = (await send("Page.navigate", { url })).result?.errorText; if (nav) { ws.close(); throw new Error(`a page did not open: ${nav} (${url.replace(/token=[^&#\s]+/g, "token=…")})`); } // else each wait on it lasts to its limit, over an empty page
       pages.push(p);
       return p;
     },

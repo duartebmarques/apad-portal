@@ -22,6 +22,7 @@ import { alive, type Journal, Locked, readJournal, saveJournal, upd, whyNot } fr
 import { startTestServer } from "./test-server";
 import { testPort } from "./test-port";
 import { menuButton, openMenu, openMenuPage, EVENTS_INIT, connected } from "./ui-panel";
+const ENDED = 2_147_483_644; // the number of a swapper that has ended: no system gives this one out; that of a program just ended may be another's a moment later (Windows)
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const HELD = "web/index.html", MARK = "<!-- ui-check-update: newer -->";
@@ -155,7 +156,7 @@ export async function updatePageChecks(o: { b: Awaited<ReturnType<typeof launchB
     // an undo that a held file stopped half-way (its swapper has ended): the reason, until OK; the menu keeps it
     await until(async () => !(alive(readJournal(A)?.swapPid ?? 0)));
     const HALF = "Going back to version 2026-01-10 aaaaaaa did not finish. Another program is using a file of APAD. Close other programs that may use this folder, or restart the computer, then quit APAD and start it again: it finishes that then.", ended = readJournal(A)!;
-    saveJournal(A, { ...ended, state: "undoing", error: HALF, seen: false, at: new Date(Date.now() - 300_000).toISOString(), swapPid: Bun.spawnSync([process.execPath, "-e", ""]).pid });
+    saveJournal(A, { ...ended, state: "undoing", error: HALF, seen: false, at: new Date(Date.now() - 300_000).toISOString(), swapPid: ENDED });
     const WANT = `${HALF.replace(/^Going .*? did not finish\. /, "").replace("quit APAD and start it again", "choose Restart APAD")} Your settings, sessions and projects are untouched.`;
     const h = await open(), half = await h.waitFor(noteIs("/Going back did not finish/"), 10000), hn = await seen(h); await shot(h, "undo-half-way"); await press(h, "#updnote button", "Later"); const hid = await h.waitFor(`document.getElementById('updnote').hidden`, 8000);
     await h.ev(`(()=>{${openMenu};${openMenuPage("update")};return 1})()`); await h.waitFor(`document.getElementById('upd-why').getClientRects().length`, 8000);
@@ -289,14 +290,14 @@ export async function offerPageChecks(o: { b: Awaited<ReturnType<typeof launchBr
     // an update that did not finish: the page offers nothing, so nothing names an offer to answer; the sync waits for the restart, or for Later on that note
     newer(); await api("/api/update"); for (const x of (await api("/api/sessions")).sessions) if (x.mode === "sync" && x.running) await api(`/api/sessions/${x.id}/kill`, {});
     await until(async () => await syncs() === 0); const heldBy = (await api("/api/playbook/rescan", {})).held;
-    saveJournal(A, { state: "swapping", kind: "update", version: V2, fromVersion: "2026-01-01 abcdef0", pid: 0, swapPid: Bun.spawnSync([process.execPath, "-e", ""]).pid, argv: [], bun: process.execPath, stateDir: where(A).state, steps: [], at: new Date(Date.now() - 300_000).toISOString() });
+    saveJournal(A, { state: "swapping", kind: "update", version: V2, fromVersion: "2026-01-01 abcdef0", pid: 0, swapPid: ENDED, argv: [], bun: process.execPath, stateDir: where(A).state, steps: [], at: new Date(Date.now() - 300_000).toISOString() });
     const stuck = (await api("/api/playbook/rescan", {})).held ?? "", u = await open(), U = `document.getElementById('updnote')`, shown = await u.waitFor(`${U}.getClientRects().length>0&&/did not finish/.test(${U}.textContent)`, 20000);
     await pic(u, "update-unfinished-desktop"); await rules(u); await u.waitFor(`/new lessons to collect/.test(document.getElementById('pbm-state').textContent)`, 20000); const plain = await line(u); await pic(u, "rules-lessons-unfinished-desktop");
     await u.viewport(390, 844, 2, true); await rules(u); await pic(u, "rules-lessons-unfinished-phone"); await closeMenu(u); await pic(u, "update-unfinished-phone");
     check("offer: after an update that did not finish the sync still waits, and neither the server nor the page Rules names an offer that the page does not show (D144)", heldBy === V2 && !stuck && shown && !offers(await note(u)) && !/after you update/.test(plain) && await syncs() === 0, J({ heldBy, stuck, shown, note: await note(u), plain, syncs: await syncs() }));
     const pressed = await u.ev(`(()=>{const x=[...${U}.querySelectorAll('button')].find((e)=>e.textContent==='Later');if(x)x.click();return !!x})()`), let2 = await until(async () => await syncs() === 1, 20000), away = await u.waitFor(`!${U}.getClientRects().length`, 8000); await pic(u, "update-unfinished-later-phone");
     gh.publish("v2099.03.03-abcdef3", "- Newer still.", []); const next = (await api("/api/update")).release; // found after the Later: with no offer on the page it must not hold either
-    check("offer: Later on the note of an unfinished update lets the sync session open, and a version found after it holds none (D144)", pressed === true && let2 && away && next.state === "available" && next.later === true, J({ pressed, let2, away, next: { state: next.state, later: next.later } }));
+    check("offer: Later on the note of an unfinished update lets the sync session open, and a version found after it holds none (D144)", pressed === true && let2 && away && next.state === "available" && next.later === true, J({ pressed, let2, away, next: { state: next.state, later: next.later }, journal: next.later ? undefined : (await api("/api/update/core")) }));
   } catch (e) { check("offer: the checks ran to the end", false, String((e as Error).stack ?? e).slice(0, 600)); }
   finally {
     for (const p of pages) await p.close().catch(() => {});

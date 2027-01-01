@@ -322,10 +322,12 @@ const asked = new Map<string, { is: boolean | null; until: number; now?: Promise
 const keyOf = (w: Who) => [w.pid, w.roles, w.apad, w.of].join("|");
 // "no" is for good (a pid never becomes that process again); "yes" and "cannot be read" are asked again after a while
 const keep = (w: Who, is: boolean | null, took: number) => { asked.set(keyOf(w), { is, until: is === false ? Infinity : Date.now() + Math.max(3000, 4 * took) }); };
+const ended = new Set<string>(); // seen ended, which is for good too: who has the number after it is another program, also before its command line is read
 /** Is that process still the one that wrote the pid? `wait` = a query may block this process (the launcher, the
  *  swapper); without it the kept answer is used as it is (the server, which refreshes it with refresh()). */
 function is(w: Who, wait: boolean): boolean {
-  if (!alive(w.pid)) return false;
+  if (ended.has(keyOf(w))) return false;
+  if (!alive(w.pid)) { ended.add(keyOf(w)); return false; }
   const d = direct(w.pid); let a: boolean | null;
   if (d !== undefined) a = judge(w, d && d.args, d && d.cwd);
   else {
