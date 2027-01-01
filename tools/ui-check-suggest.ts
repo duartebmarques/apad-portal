@@ -75,7 +75,7 @@ export async function suggestPageChecks(o: { b: Awaited<ReturnType<typeof launch
       await pg.viewport(1280, 800); };
 
     /** the page as it stands, not scrolled */
-    const noteLooks = async (name: string) => { for (const [size, w, h, dpr, mob] of [["desktop", 1280, 800, 1, false], ["phone", 390, 844, 2, true]] as const) { await pg.viewport(w, h, dpr, mob); await ev(`new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(r)))`); await ev(`${D}.open&&document.activeElement.scrollIntoView({block:'center'});1`); await shot(pg, `suggest-${name}-${size}`); } await pg.viewport(1280, 800); };
+    const noteLooks = async (name: string) => { for (const [size, w, h, dpr, mob] of [["desktop", 1280, 800, 1, false], ["phone", 390, 844, 2, true]] as const) { await pg.viewport(w, h, dpr, mob); await ev(`new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(r)))`); await ev(`${D}.open&&document.activeElement.scrollIntoView({block:'center'});1`); await ev(`Promise.all(document.getAnimations().filter((a)=>a.effect.getTiming().iterations!==Infinity).map((a)=>a.finished.catch(()=>0))).then(()=>1)`); await shot(pg, `suggest-${name}-${size}`); } await pg.viewport(1280, 800); };
 
     // ---- before the server has answered, and what it found ----
     await wait(`document.body&&!document.body.classList.contains('locked')`);
