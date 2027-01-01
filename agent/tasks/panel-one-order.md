@@ -15,5 +15,7 @@ Log:
 - cause: the title stood first when the project had more than one session, and the ones that had ended, closed under History, were counted too
 - done: `web/panel.js`, `web/app.css` (`p-lead`, `of`, `many` are gone), D141 (a), the check "in every state each row of the lists …" in `tools/ui-check-panel.ts`, the staged state `one-order`; the older checks expect the new order
 - seen red: the new check and four older ones against the old `web/panel.js` and `web/app.css`
-- left: one run of the panel's checks to its end (the first was cut off by its time limit after 69 passed, none failed); a look at the pictures of `one-order`, `project-asking`, `long-texts` in three sizes; then review and the whole checks
-- how to check: `bun tools/ui-check-panel.ts` (over three minutes on a small computer), with `--shots DIR` for the pictures
+- the panel's checks passed to their end, 74 of 74; the pictures of `one-order`, `project-asking` and `long-texts` were looked at
+- left: review, the ux judge, the whole checks, the landing
+- how to check: `bun tools/ui-check-panel.ts`, with `--shots DIR` for the pictures
+- seen elsewhere, not changed: a browser notification is headed by the session's own label, else the project's name (`sessionTitle` in `web/app.js`)
