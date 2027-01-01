@@ -51,6 +51,19 @@ Screens: the dialog of "Suggest to the playbook's maintainers..." on the page Ru
 Sizes: phone (390 wide) and desktop, dark; Linux and Windows, Chromium.
 Start from: web/app.js `openSuggest`; web/app.css (the dialogs); tools/ui-check-suggest.ts; the tour parts that name `suggest` in tools/ui-tour.ts
 
+## Step 3: no key leaves in any file, and no find is missed for its form
+Design: `server/suggest.ts`, `server/outgoing.ts`, `server/playbook.ts`, `server/main.ts`.
+- The bytes of every file that is not shown as text are searched for key forms too: as single bytes and as UTF-16 both ways, whatever its size up to the limit. A find refuses the sending, and is named by its file. The same bytes are searched for the other finds (addresses, folders, names, private words) where they are readable; those ask, as in a text.
+- Whether a file is text is decided by its new side: one that was no text and is now text is shown and searched as new. The old side's size never stops the sending.
+- An e-mail address is found after any sign that cannot be a part of it: quotes of both kinds, a dash, a dot, brackets.
+- A private key is hidden whole on one line too (`\n` written as two signs).
+- Every place where a value found as a key stands is a place of that find, in files, names, title and text.
+- A Playbook sync that starts while the page's press is under way gets the marked places, or the answer says that it did not.
+- Files are read one after another within one limit for all, not all at once. A branch that cannot be moved to a taken suggestion adds no further ref each time.
+- Each file's answer says whether it was searched: as text, by its bytes, or not at all and why; "nothing found" can be said only of what was searched.
+Done-when: each point has a check in `tools/suggest-test.ts` (or the test of its module) that is red without it; a table there holds each kind of find in each kind of file (UTF-8, Latin-1, UTF-16 with and without a mark, with a NUL, a picture's bytes), and each key cell refuses.
+Start from: server/suggest.ts (text or not, `filesOf`); server/outgoing.ts (`search`, the address pattern); tools/suggest-test.ts
+
 Log:
 - 2026-12-31 design settled, mockup made; the server side goes first.
 - Server side built: `server/outgoing.ts`, `server/suggest.ts`, `dropTaken` in `server/playbook.ts`, `POST /api/playbook/suggest/check`; D145, D108 amended.
@@ -80,3 +93,6 @@ Log:
   Answer: changed, the sentence about a push that a setting leads elsewhere says what happens in plain words; the setting's name stands in brackets for whoever set the computer up.
   Answer: changed, each brief names a scratch folder of its own.
 - 2027-01-01 found by a check that failed once in several runs: a git that did not answer was taken for "the playbook is not on GitHub". Only what git says counts as that now; the rest is an error. Why git did not answer then is not known (twelve runs after it green).
+- 2027-01-01 review: 2 high, 4 medium, 6 low; the screens: 3 high, 14 medium.
+  Answer: changed, a file that cannot be shown is searched by its bytes, and a key in it refuses the sending (step 3).
+  Answer: changed, the project gets a review checklist of its own (agent/review/REVIEW_PROMPT.md).
