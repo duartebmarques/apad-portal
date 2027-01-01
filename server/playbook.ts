@@ -701,9 +701,10 @@ export async function bump(pb = playbookDir(), unchecked = "") {
     const mine = (await git(pb, "status", "--porcelain", "-z", "--untracked-files=all")).out.split("\0").filter(Boolean).map((l) => l.slice(3)).filter((f) => (existsSync(fixture) && inFixture(f)) || (roles && f.startsWith("agents/")));
     const leftOut = mine.length ? `; not taken: the playbook's changes that are not committed (${mine.slice(0, 3).join(", ")}${mine.length > 3 ? `, ${mine.length} in all` : ""})` : "";
     const fixtureStale = existsSync(fixture) && (fixtureDiff(files, fixture).length > 0 || !!(await git(sup, "status", "--porcelain", "--untracked-files=all", "--", FIXTURE)).out.trim());
-    if (rec === head && !fixtureStale) return { ok: true, msg: `already current (${head.slice(0, 7)})${leftOut}` };
+    const staged = (await git(sup, "ls-files", "-s", "--", sub)).out.trim().split(/\s+/)[1] ?? rec; // a bump to another version that was refused can still stand there
+    if (rec === head && staged === rec && !fixtureStale) return { ok: true, msg: `already current (${head.slice(0, 7)})${leftOut}` };
     if (!(await hasIdentity(sup))) return { ok: false, msg: `no git name/e-mail in ${sup} — set one in APAD menu → Check APAD, then try again (nothing was staged)` }; // QC-16
-    const checks = (await git(pb, "ls-tree", head, "--", ".github/workflows")).out.trim() ? await hostedChecks((await git(pb, "remote", "get-url", "origin")).out.trim(), head) : null; // a playbook without workflows has none
+    const checks = rec !== head && (await git(pb, "ls-tree", head, "--", ".github/workflows")).out.trim() ? await hostedChecks((await git(pb, "remote", "get-url", "origin")).out.trim(), head) : null; // a playbook without workflows has none
     if (checks && "bad" in checks && !unchecked) return { ok: false, msg: `${checks.bad}. Nothing was changed; bump again once it is green. If you, the developer, decide to take this one version all the same, give bump the option --unchecked ${head}${leftOut}` };
     const warn = !checks ? "" : "bad" in checks ? `; WARNING: taken without green checks, as you said: ${checks.bad}` : `; WARNING: ${checks.unknown}`;
     const subj = (await git(pb, "log", "-1", "--format=%s")).out.trim();
@@ -716,6 +717,7 @@ export async function bump(pb = playbookDir(), unchecked = "") {
     if (roles) for (const l of ag.writeAgents(sup, pb, false, files).lines.filter((x) => x.act !== "yours" && x.act !== "skip")) if ((await git(sup, "add", "-A", "--", l.file)).code === 0) paths.push(l.file);
     // the file of a role that is gone, taken out by a bump that was refused then: staged, and no longer there to be listed
     if (roles) for (const f of (await git(sup, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", "--", ".claude/agents")).out.split("\0").filter(Boolean)) if (!paths.includes(f) && ag.markerHash((await git(sup, "show", `HEAD:${f}`)).out) !== null) paths.push(f);
+    if (rec === head && (await git(sup, "diff", "--cached", "--quiet", "HEAD", "--", ...paths)).code === 0) return { ok: true, msg: `already current (${head.slice(0, 7)}); what was staged for another version is taken back${leftOut}` };
     // D126: APAD's own commit gate wants a run on this version first. On a topic branch it comes with the landing, so the commit is
     // a `wip:` one; main takes none, and on no branch (a detached HEAD) nothing lands: there the tests come first
     const on = (await git(sup, "symbolic-ref", "-q", "--short", "HEAD")).out.trim(), kind = own && on && !/^(main|master)$/.test(on) ? "wip" : "chore";
