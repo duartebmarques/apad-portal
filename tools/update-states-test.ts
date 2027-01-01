@@ -106,6 +106,13 @@ try {
     }
     check(`unfinished updates in APAD folders named with accents (composed and not), Cyrillic, Japanese and spaces: the same answers for real processes (${n} asked)`, n === 3 * 55 && bad.length === 0, bad.join(" || ")); }
 
+  // a swapper seen ended stays ended when another program gets its number, also while that program's command line cannot be read yet
+  { const s = { pid: P.unrelated, words: "nocmd", live: true }, kill = process.kill, seen = () => { const c = core.status(D); return c.interrupted ? "interrupted" : c.busy ? "busy" : "free"; };
+    const at = Date.now() - 3 * MIN; reset("swapping", { ...s, at: () => at }, false); const unseen = seen(); // never seen ended: believed while it cannot be read
+    reset("swapping", { ...s, at: () => at + 1 }, false); let before = ""; try { process.kill = ((p: number, x?: any) => { if (p === P.unrelated) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" }); return kill.call(process, p, x); }) as typeof process.kill; before = seen(); } finally { process.kill = kill; }
+    const after = seen(); reset("swapping", { ...s, at: () => at + 2 }, false); const next = seen(); word(""); // the next update's swapper may have that number
+    check("unfinished update: a swapper that was seen ended stays ended when another program gets its number, before that one's command line is read; the next update is judged anew", unseen === "busy" && before === "interrupted" && after === "interrupted" && next === "busy", JSON.stringify({ unseen, before, after, next })); }
+
   // ---- 2: a start decides on what the swapper left, not on what it read before it waited ----
   { const bad: string[] = [];
     for (const end of ["done", "rolledback", "another update"] as const) {

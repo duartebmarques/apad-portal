@@ -1674,7 +1674,8 @@
   const workUpper = () => !!work && $("work").open, pagesOf = (w) => 1 + Number(w.plans) + w.path.length, below = () => (workUpper() ? panel.depth() : 0);
   const workDeep = () => panel.depth() + (workUpper() ? pagesOf(work) : workAway ? pagesOf(workAway) + 1 : 0), workUp = () => { if (!workUpper()) panel.back(); else if (workIn()) workBack(); else $("work").close(); };
   function workTrail() {
-    if (workGoing) return; const deep = workDeep(); if (workAt === deep && deep) history.replaceState(workNote(deep), ""); while (workAt < deep) history.pushState(workNote(++workAt), "");
+    if (workGoing) return; const deep = workDeep(); if (workAt === deep && deep) history.replaceState(workNote(deep), "");
+    while (workAt < deep) { history.pushState(workNote(workAt + 1), ""); if (((history.state && history.state.work) || 0) === workAt) return; workAt++; } // a browser leaves out steps beyond 200 in 10 s without a word: one counted all the same, and the way back would lead out of APAD
     if (workAt > deep) { workGoing = true; history.go(deep - workAt); }
   }
   /** what the entry of page `k` holds: enough to open it again after a reload (`at`), and whether it is a session opened from there (`away`) */
