@@ -1711,7 +1711,7 @@ async function api(req: Request, url: URL): Promise<Response> {
       const r = await runCapture(["git", ...scope(), "config", k, v]);
       if (r.code !== 0) return json({ error: `could not save the git ${k}: ${r.err.split("\n")[0]}` }, 500);
     }
-    void scanPlaybook(false);
+    void lookAnew();
     return json({ ok: true, scope: b.scope });
   }
   if (p === "/api/stop" && req.method === "POST") { setTimeout(() => shutdown("stop from the portal"), 50); return json({ ok: true }); }
@@ -1889,7 +1889,7 @@ async function api(req: Request, url: URL): Promise<Response> {
       const r = await (async () => SG.send(pbDir(), R.auth(githubToken()), STATE, { title: b.title, body: b.body ?? "", seen: typeof b.seen === "string" ? b.seen : undefined, asked: Array.isArray(b.asked) ? b.asked.filter((x: unknown) => typeof x === "string") : undefined }, await privateHere()))().catch(async (e) => ({ ...(await failed(e).json() as { error: string }), ok: null, half: SG.halfKnown(STATE) }));
       if (r.ok === null) return json(r, 500);
       if (r.ok) console.log(`playbook: suggestion ${r.updated ? "updated" : "opened"}: ${r.url}`);
-      void scanPlaybook(false);
+      void lookAnew();
       return json(r, r.ok ? 200 : 409);
     });
   }
@@ -1953,7 +1953,7 @@ async function api(req: Request, url: URL): Promise<Response> {
       if (!cur.includes(block.split("\n")[1] ?? block)) { writeFileSync(cm, cur + (cur.endsWith("\n") ? "" : "\n") + "\n" + block + "\n"); appended = true; }
     }
     r.out += appended ? "\nappended the brain + playbook block to CLAUDE.md" : /skip CLAUDE\.md/.test(r.out) ? "\nCLAUDE.md kept unchanged (it does not point at agent/ or the playbook)" : "";
-    broadcast({ type: "projects" }); void scanPlaybook(false);
+    broadcast({ type: "projects" }); void lookAnew();
     return json({ ok: true, output: r.out, gitInit: !isGit && b.git === true, appended });
   }
   return json({ error: "not found" }, 404);
