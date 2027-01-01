@@ -3475,7 +3475,7 @@
       : n && st === "clean" && !left ? (held ? `${many}.${held} The button below collects them now.` : `${many} to collect (button below). Everything else is saved in the playbook and shared with your other projects.`)
       : n && own ? `${words} ${many} to collect as well.${held}`.trim() : n ? `${words} ${many} to collect.${held}` : words;
     $("pbm-state").className = "m-state " + (st === "clean" && !n && !left ? "h-sum-ok" : st === "missing" ? "h-sum-bad" : own && words ? "h-sum-warn" : ""); // lessons to collect are no problem
-    $("pbm-maint-left").textContent = left ? " · work not finished" : st === "uncommitted" ? " · new lessons are not saved" : st === "unpushed" ? " · lessons are not shared" : ""; // seen without opening the fold
+    const half = pb.push && pb.push.right === "no" && pb.push.half && pb.state.ahead; $("pbm-maint-left").textContent = half ? " · the last sending was not finished" : left ? " · work not finished" : st === "uncommitted" ? " · new lessons are not saved" : st === "unpushed" ? " · lessons are not shared" : ""; // seen without opening the fold
     $("pbm-state").hidden = !$("pbm-state").textContent; $("pbm-sync").hidden = !canCollect || !!wrong;
     keepFocus($("pbm-problem"), () => $("pbm-problem").replaceChildren(...(pbNo ? [pbBlock("The newer playbook did not come in", `${pbNo.why}${wrong ? ` ${wrong[2]}` : ""}`, openPbSync)] : wrong ? [pbBlock(wrong[0], `${wrong[1]}${st === "unpushed" && pb.state.behind ? " A newer playbook is there too; the two are put together first." : ""}`, openPbSync)] : [])));
     renderPbTag();
