@@ -19,3 +19,8 @@ Log:
 - decided: being away only refuses, it never permits; Claude Code's own questions are refused through the hook APAD gives each session it starts, so a project without the guard is covered too; first seen in a real session, before it is built
 - decided: a project without the guard is named in Project settings with the press that mends it; each APAD sees only its own computer
 - steps: 1 page and switch, 2 phrases, 3 Claude Code's own questions, 4 projects without the guard, 5 the file's form as a contract in the playbook, 6 a black-box pass on each system
+- built, server part of step 1 and step 2: `server/away.ts`, the press `POST /api/projects/away`, the field `away` of projects and sessions, a look each second, the phrases in the prompt hook; API and limits in docs/spec/D146.md; test `tools/away-test.ts` (phase `away`)
+- observed with Claude Code 2.1.358 (a session with a recording hook): `UserPromptSubmit` also runs for another agent's message, a helper's report and a timer's prompt; the first two come in their own tags, the last as bare text; no field names the sender. Documented at code.claude.com/docs/en/hooks.md#userpromptsubmit (read 2027-01-01): messages of other sessions too, and marked pastes in `<pasted_content>` lines
+- unknown: short or unmarked pastes look like typed words
+- not run: the whole selftest, anything on Windows (there Python's lower case of a path is checked by phase `away`); the comparison with the real guard needs the playbook, which the hosted checks do not fetch: run `bun tools/away-test.ts` in a full checkout on Windows
+- next: the page (frontend), from D146 (f)
