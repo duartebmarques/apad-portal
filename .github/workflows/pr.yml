@@ -312,6 +312,12 @@ jobs:
           $more = @(); if ("${{ matrix.size }}") { $more = "--only", "${{ matrix.size }}", "--out", "$env:RUNNER_TEMP\tour" }
           bun "tools/${{ matrix.suite }}.ts" @more 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\${{ matrix.suite }}.log"
           exit $LASTEXITCODE
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        shell: pwsh
+        run: |
+          $o = git status --porcelain --ignored --untracked-files=all
+          if ($o) { $o; exit 1 }
       - name: its log (failed job only)
         if: failure()
         uses: actions/upload-artifact@v7
@@ -407,7 +413,7 @@ jobs:
       run: ${{ steps.due.outputs.run }}
       whole: ${{ steps.due.outputs.whole }}
     steps:
-      - name: everything, unless the newest whole run of the night's commit is green (no answer = everything)
+      - name: everything, unless the newest other whole run of the night's commit is green (not ended, no answer = everything)
         id: due
         shell: bash
         env:
@@ -416,7 +422,7 @@ jobs:
           run=true whole=false last=""
           case "$GITHUB_EVENT_NAME" in schedule | workflow_dispatch) whole=true ;; esac
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            last="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr.yml/runs?head_sha=$GITHUB_SHA&per_page=100" --jq '[.workflow_runs[] | select((.event == "schedule" or .event == "workflow_dispatch") and .status == "completed")] | sort_by(.run_started_at) | last | .conclusion')" || last=""
+            last="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr.yml/runs?head_sha=$GITHUB_SHA&per_page=100" --jq '[.workflow_runs[] | select((.event == "schedule" or .event == "workflow_dispatch") and .id != '"$GITHUB_RUN_ID"')] | sort_by(.run_started_at) | last | if .status == "completed" then .conclusion else .status end')" || last=""
             if [ "$last" = success ]; then run=false whole=false; fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"

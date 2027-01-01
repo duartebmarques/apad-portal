@@ -132,6 +132,10 @@ try {
     const seenOn = async (branch: string, list: any[]) => { await testGit(["-C", g.d, "switch", "-q", "-C", branch]); runs = { 1: run(16, h, "success"), 2: run(21, h, "success"), 4: list }; return tool(g.d, ENV, "--online"); };
     const redNight = [wf(47, h, "success", { event: "push" }), wf(46, h, null, { event: "schedule" }), wf(45, h, "failure", { event: "schedule" }), wf(44, h, "success")], on = [await seenOn("main", redNight), await seenOn("topic", redNight)], mended = await seenOn("main", [wf(48, h, "success"), ...redNight]);
     check("online: a red night on main is named from any branch, also while the next run goes on, until a whole run is green", on.every((r) => r.code === 1 && /\(schedule, .*the newest whole run on main is red \(failure\): no release/.test(r.out)) && mended.code === 0, [...on, mended].map((r) => r.out).join(" | "));
+    { // a night that left everything out ends as a success: the whole run before it is the one that speaks
+      const left = wf(49, h, "success", { event: "schedule" }), out = { 49: ALL.map((x) => ({ ...x, conclusion: "skipped" })) };
+      jobs = out; const red = await seenOn("main", [left, wf(45, h, "failure")]), green = await seenOn("main", [left, wf(45, h, "success")]), alone = await seenOn("main", [left]);
+      check("online: a run whose jobs were skipped is not taken for green: a red one before it is named, and with none before it that is said", red.code === 1 && /\/45\): the newest whole run on main is red/.test(red.out) && green.code === 0 && !/no whole run/.test(green.out) && alone.code === 0 && /note: pr\.yml: no whole run on main with every job run has ended yet/.test(alone.out), [red, green, alone].map((r) => r.out).join(" | ")); }
     jobs = {};
   }
   { // the playbook's version: only one whose hosted checks on the playbook's main branch are green is taken in, and released
@@ -148,6 +152,11 @@ try {
       S("reset", "-q", "--soft", "HEAD~1"); S("update-index", "--cacheinfo", `160000,${one},agentic-pipeline-playbook`); }
     pbDown = true; const dark = await bump(pb), took = at(); P("commit", "-q", "--allow-empty", "-m", "three"); const three = head(P); pbDown = false; pbRuns = [pr(68, three, "success"), pr(67, three, "failure")]; const green = await bump(pb);
     check("playbook bump: no answer from GitHub is a warning and the version is taken; after a green check there is none", dark.ok && /WARNING: the hosted checks of the playbook's version [0-9a-f]{7} are not known: GitHub answered 500/.test(dark.msg) && took === two && green.ok && !/WARNING/.test(green.msg) && at() === three, JSON.stringify([dark, took, green]));
+    { // `wip:` is for a checkout the commit gate judges (gated()), not for any project that has a file of that name
+      const was = head(S), asked = pbRuns; S("switch", "-q", "-c", "topic"); mkdirSync(join(s.d, "server")); writeFileSync(join(s.d, "server", "selftest.ts"), ""); P("commit", "-q", "--allow-empty", "-m", "four"); pbRuns = [pr(70, head(P), "success")];
+      const plain = await bump(pb), s1 = S("log", "-1", "--format=%s").out.trim(); writeFileSync(join(s.d, "PROGRAM.files"), ""); mkdirSync(join(s.d, "agent")); P("commit", "-q", "--allow-empty", "-m", "five"); pbRuns = [pr(71, head(P), "success")]; const own = await bump(pb), s2 = S("log", "-1", "--format=%s").out.trim();
+      check("playbook bump: on a topic branch the subject starts with `wip:` only in a checkout the commit gate judges", plain.ok && /^chore: bump/.test(s1) && own.ok && /^wip: bump/.test(s2), JSON.stringify([plain, s1, own, s2]));
+      for (const f of ["server", "PROGRAM.files", "agent"]) rmSync(join(s.d, f), { recursive: true }); S("switch", "-q", "main"); S("reset", "-q", "--soft", was); S("update-index", "--cacheinfo", `160000,${three},agentic-pipeline-playbook`); P("reset", "-q", "--hard", three); pbRuns = asked; }
     for (const [k, v] of [["APAD_TEST_GITHUB_API", kept.api], ["APAD_NO_FETCH", kept.no]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     runs = { 1: run(15, head(S), "success"), 4: wf(49, head(S), "success") }; const a = await tool(s.d, ENV, "--release"); pbRuns = [pr(69, three, "failure")]; const b = await tool(s.d, ENV, "--release"), line = await tool(s.d, ENV, "--online"); pbDown = true; const c = await tool(s.d, ENV, "--release");
     pbDown = false; const past = await tool(s.d, ENV, "--release", "--playbook-unchecked", three), wrong = await tool(s.d, ENV, "--release", "--playbook-unchecked", two);

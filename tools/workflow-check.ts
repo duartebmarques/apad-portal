@@ -10,7 +10,8 @@
 // a workflow started by a push must have a green, warning-free run for HEAD; another workflow counts only when its
 // latest run is for HEAD, and repeat.yml never does: it is started by hand to count how often a failure comes back, so
 // a red run of it is its purpose, not a verdict on the commit. pr.yml is asked for its whole run (D129: at night on main, or
-// started by hand): --online names the newest one on main when it is red, whatever branch is checked out; --release wants
+// started by hand): --online names the newest one on main when it is red, whatever branch is checked out (one whose jobs were skipped is
+// passed over for the one before it); --release wants
 // one of exactly HEAD, green with every job run; a landing's or a pull request's run, and one whose jobs were skipped, do
 // not count, and a red run of HEAD that is newer refuses; red is also one with a failed job that was cancelled then, and a
 // rerun that was cancelled leaves no answer. Sign-in: the GitHub CLI's login, as for releases (the token only in the Authorization header).
@@ -190,11 +191,11 @@ async function onlinePart() {
       if (run.conclusion !== "success") return say(`${where}: ${release ? "red" : "the newest whole run on main is red"} (${run.conclusion})${release ? "" : ": no release until a whole run is green; mend it with a new landing"}`);
       if (release && !whole(run)) continue;
       const jobs = await jobsOfRun(where, run); if (!jobs) return;
-      if (release && unproved(jobs, true)) { if (verbose) console.log(`workflow-check: ${where}: no whole run, not run or not green in it: ${unproved(jobs, true)}`); continue; }
+      if (unproved(jobs, true)) { if (verbose) console.log(`workflow-check: ${where}: no whole run, not run or not green in it: ${unproved(jobs, true)}`); continue; }
       return warnings(where, jobs);
     }
     if (release) say(`${WHOLE}: no whole run of HEAD ${head.slice(0, 7)} is green (the night's, or one started by hand; a landing's or a pull request's does not count): \`gh workflow run ${WHOLE} --ref ${branch}\` starts one`);
-    else console.log(`workflow-check: note: ${WHOLE}: no whole run on main has ended yet`);
+    else console.log(`workflow-check: note: ${WHOLE}: no whole run on main with every job run has ended yet`);
   }
 }
 if (online) await onlinePart();

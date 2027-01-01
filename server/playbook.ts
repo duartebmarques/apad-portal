@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { APAD_DIR, type Config } from "./config";
-import { copyFixture, FIXTURE, fixtureDiff, inFixture } from "./devrecord";
+import { copyFixture, FIXTURE, fixtureDiff, gated, inFixture } from "./devrecord";
 import { checkWrite } from "./layout";
 import { leavesFolder, samePath } from "./paths";
 export { leavesFolder };
@@ -683,8 +683,8 @@ export const namesCommit = (said: string, commit: string) => /^[0-9a-f]{7,64}$/.
 
 /** `apad playbook bump`: record the playbook submodule's current commit in the superproject with a
  *  path-limited commit (`.gitmodules ignore = all` makes plain `git add` a no-op → `add -f`). APAD's own checkout
- *  also takes the playbook's files into its test fixture; that is code, so the commit gate wants a selftest first:
- *  everything then stays staged, and the next bump commits it. A version whose hosted checks are not green is not taken;
+ *  also takes the playbook's files into its test fixture. There the commit gate wants passed tests on this version first, whether
+ *  a file of the fixture changed or not: everything then stays staged, so that the tests run on it, and the next bump commits it. A version whose hosted checks are not green is not taken;
  *  where GitHub gives no answer that is said, and it is. `unchecked`: the developer's own word for this one commit. */
 export async function bump(pb = playbookDir(), unchecked = "") {
   const sup = dirname(pb), sub = pb.slice(sup.length + 1);
@@ -697,7 +697,7 @@ export async function bump(pb = playbookDir(), unchecked = "") {
   const tmp = mkdtempSync(join(tmpdir(), "apad-bump-")), files = join(tmp, "files");
   try {
     for (const a of [["read-tree", head], ["checkout-index", "--all", `--prefix=${files.replace(/\\/g, "/")}/`]]) { const r = await sh(["git", "-C", pb, ...a], { env: { GIT_INDEX_FILE: join(tmp, "index") } }); if (r.code !== 0) return { ok: false, msg: `the playbook's version ${head.slice(0, 7)} could not be read: ${r.err.trim().split("\n")[0]}` }; }
-    const fixture = join(sup, FIXTURE), roles = existsSync(join(sup, ".claude", "agents"));
+    const own = gated(sup), fixture = join(sup, FIXTURE), roles = existsSync(join(sup, ".claude", "agents"));
     const mine = (await git(pb, "status", "--porcelain", "-z", "--untracked-files=all")).out.split("\0").filter(Boolean).map((l) => l.slice(3)).filter((f) => (existsSync(fixture) && inFixture(f)) || (roles && f.startsWith("agents/")));
     const leftOut = mine.length ? `; not taken: the playbook's changes that are not committed (${mine.slice(0, 3).join(", ")}${mine.length > 3 ? `, ${mine.length} in all` : ""})` : "";
     const fixtureStale = existsSync(fixture) && (fixtureDiff(files, fixture).length > 0 || !!(await git(sup, "status", "--porcelain", "--untracked-files=all", "--", FIXTURE)).out.trim());
@@ -714,13 +714,17 @@ export async function bump(pb = playbookDir(), unchecked = "") {
     const copied = fixtureStale ? copyFixture(files, fixture) : [];
     if (fixtureStale && (await git(sup, "add", "-A", "--", FIXTURE)).code === 0) paths.push(FIXTURE);
     if (roles) for (const l of ag.writeAgents(sup, pb, false, files).lines.filter((x) => x.act !== "yours" && x.act !== "skip")) if ((await git(sup, "add", "-A", "--", l.file)).code === 0) paths.push(l.file);
-    // D126: APAD's own commit gate wants a run on this version first, which comes with the landing of the topic branch
-    const on = (await git(sup, "symbolic-ref", "-q", "--short", "HEAD")).out.trim(), kind = existsSync(join(sup, "server", "selftest.ts")) && on && !/^(main|master)$/.test(on) ? "wip" : "chore";
+    // the file of a role that is gone, taken out by a bump that was refused then: staged, and no longer there to be listed
+    if (roles) for (const f of (await git(sup, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", "--", ".claude/agents")).out.split("\0").filter(Boolean)) if (!paths.includes(f) && ag.markerHash((await git(sup, "show", `HEAD:${f}`)).out) !== null) paths.push(f);
+    // D126: APAD's own commit gate wants a run on this version first. On a topic branch it comes with the landing, so the commit is
+    // a `wip:` one; main takes none, and on no branch (a detached HEAD) nothing lands: there the tests come first
+    const on = (await git(sup, "symbolic-ref", "-q", "--short", "HEAD")).out.trim(), kind = own && on && !/^(main|master)$/.test(on) ? "wip" : "chore";
+    const loose = own && !on ? "; this folder is on no branch: a commit made here is on none either, and is lost from sight once another version is checked out, unless you make a branch of it" : "";
     const c = await sh(["git", "-C", sup, "commit", "-q", "-m", `${kind}: bump playbook to ${head.slice(0, 7)} (${subj})`, "--", ...paths], { timeout: limit(15000), env: literalPaths(["commit"]) });
     const why = c.err.split("\n").find((l) => /Refused/.test(l))?.trim() || c.err.trim().split("\n")[0] || c.out.trim();
-    if (c.code !== 0 && fixtureStale) return { ok: false, msg: `the pointer and the test fixture (${copied.length} files copied now) are staged, not committed yet: ${why}. Then bump again${leftOut}${warn}` };
+    if (c.code !== 0 && (fixtureStale || own)) return { ok: false, msg: `the pointer ${fixtureStale ? `and the test fixture (${copied.length} files copied now) are` : "is"} staged, not committed yet: ${why.replace(/\.$/, "")}. ${own && /CO13/.test(why) ? "Or stay here and run APAD's own tests: a pass counts for exactly these files. " : ""}Then bump again (in the portal: Save it)${loose}${leftOut}${warn}` };
     if (c.code !== 0) { await git(sup, "reset", "-q", "--", ...paths); return { ok: false, msg: `commit failed (pointer unstaged again): ${why}` }; }
-    return { ok: true, msg: `bumped ${rec.slice(0, 7)} → ${head.slice(0, 7)} (${subj}); push when ready${leftOut}${warn}` };
+    return { ok: true, msg: `bumped ${rec.slice(0, 7)} → ${head.slice(0, 7)} (${subj}); push when ready${loose}${leftOut}${warn}` };
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 

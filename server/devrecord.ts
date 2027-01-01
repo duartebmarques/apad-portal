@@ -4,6 +4,9 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+/** An APAD development checkout, whose commits the gate judges: never the playbook's repository or another one sharing the hooks. */
+export const gated = (dir: string) => existsSync(join(dir, "server", "selftest.ts")) && existsSync(join(dir, "PROGRAM.files")) && existsSync(join(dir, "agent"));
+
 /** The green record (D60, D126): a file named by the exact tree a whole selftest passed on, in the common git folder:
  *  whichever checkout of the repository ran it, every checkout may commit and release that tree, and no other. */
 export const greenFile = (commonGitDir: string, tree: string) => join(commonGitDir, "apad-selftest", "green", tree);

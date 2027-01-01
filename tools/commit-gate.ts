@@ -26,7 +26,7 @@ import { closeSync, copyFileSync, existsSync, linkSync, mkdirSync, openSync, rea
 import { tmpdir } from "node:os";
 import { basename, dirname, resolve, join } from "node:path";
 import { renameOver, writeAtomic } from "../server/atomic";
-import { FIXTURE, type FirstFailure, firstFailure, greenFile, inFixture, seal, unseal } from "../server/devrecord";
+import { FIXTURE, type FirstFailure, firstFailure, gated, greenFile, inFixture, seal, unseal } from "../server/devrecord";
 import { redact } from "../server/redact";
 import { pinHint, pinnedHere } from "../server/runtimes";
 import { docProblems, isDoc, PRIVATE_RULES } from "./doc-limits";
@@ -199,9 +199,6 @@ export function completeRerun(dir: string, tree: string, r: Rerun): string | nul
     try { rmSync(away, { force: true }); } catch {} // held for a moment (Windows): nothing reads it
   }
 }
-
-/** An APAD development checkout: the gate's own repository, never the playbook's or another one sharing the hooks. */
-export const gated = (dir: string) => existsSync(join(dir, "server", "selftest.ts")) && existsSync(join(dir, "PROGRAM.files")) && existsSync(join(dir, "agent"));
 
 /** `git apad <command>` and `git selftest`: one spelling that runs in every shell of both systems, for the playbook's
  *  bin/land and agent/land.json. `git selftest` is what a landing asks for: GitHub's checks of HEAD (tools/hosted-first.ts).

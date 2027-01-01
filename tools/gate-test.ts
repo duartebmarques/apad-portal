@@ -11,6 +11,7 @@ import { beginRerun, codeKey, completeRerun, keepOutput, record, recordGreen, re
 import { isDoc } from "./doc-limits";
 import { FIXTURE, firstFailure, isGreen, seal, unseal } from "../server/devrecord";
 import { quietNetSelf } from "../server/os";
+import { TASKS } from "../server/tasks";
 await quietNetSelf(); // D109: the developer tools all move into the private test network when started directly
 
 const APAD_DIR = resolve(import.meta.dir, "..");
@@ -139,7 +140,20 @@ try {
     await W("reset", "-q", "--hard"); put("templates/a.md", "three\n"); await P("commit", "-qam", "v3"); const v3 = (await P("rev-parse", "HEAD")).out.trim(); await run(["git", "checkout", "-q", "main"], nested); await run(["git", "pull", "-q"], nested); const m = await n();
     const bump = await run([process.execPath, join(pw, "server", "cli.ts"), "playbook", "bump"], pw, { APAD_NO_FETCH: "1", APAD_PLAYBOOK_DIR: "" }), top = (await W("log", "-1", "--format=%s")).out.trim(), names = (await W("ls-tree", "HEAD", "agentic-pipeline-playbook")).out.includes(v3);
     check("`playbook bump` in APAD's own checkout commits the new version and its test files on a topic branch as `wip:`, as no run has seen them yet", await n() === m + 1 && /^wip: bump playbook to /.test(top) && names, JSON.stringify([bump, top, names]));
-    await G("worktree", "remove", "--force", pw);
+    { // the portal's two buttons, by their own commands, on main (here `master`, which the gate treats alike) and on no branch: refused, tested, saved
+      const press = (id: string) => run(TASKS.find((t) => t.id === id)!.argv({} as any).map((a) => a.replace(APAD_DIR, pw)), pw, { APAD_NO_FETCH: "1", APAD_PLAYBOOK_DIR: "" }), at = async (ref: string) => (await W("ls-tree", ref, "agentic-pipeline-playbook")).out.split(/\s+/)[2], staged = async () => (await W("diff", "--cached", "--name-only", "--ignore-submodules=none")).out.trim().split("\n").join();
+      const version = async (m: string, more = () => {}) => { put("CORE.md", `${m}\n`); more(); await P("add", "-A"); await P("commit", "-qm", m); await run(["git", "pull", "-q"], nested); return (await P("rev-parse", "HEAD")).out.trim(); };
+      const role = (r: string) => put(`agents/${r}/PROFILE.md`, `# ${r}\nDoes: ${r} work.\nNever: other work.\nTier: small\nTools: read\n`), subject = async () => (await W("log", "-1", "--format=%s")).out.trim();
+      put("README.md", "a playbook\n"); put("templates/project/CLAUDE.md", "# c\n"); role("qa"); role("gone"); await version("v4"); mkdirSync(join(pw, ".claude", "agents"), { recursive: true });
+      await W("switch", "-q", "-c", "master"); const first = await press("playbook-bump"), tests0 = await press("selftest"), saved0 = await press("playbook-bump"), had = (await W("ls-tree", "-r", "--name-only", "HEAD", ".claude/agents/")).out;
+      const walk = async (v: string) => { const n0 = await n(), no = await press("playbook-bump"), kept = await staged(), still = await n() === n0, twice = await press("playbook-bump"), tests = await press("selftest"), yes = await press("playbook-bump"); return { no, kept, still, twice, tests, yes, ok: no.code === 1 && still && twice.code === 1 && /is staged, not committed yet: .*Refused \(CO13\).*run APAD's own tests.*Then bump again/.test(no.out) && tests.code === 0 && !/no record of this run/.test(tests.out) && yes.code === 0 && await at("HEAD") === v && /^chore: bump playbook to /.test(await subject()) && await staged() === "" }; };
+      const onMain = await walk(await version("v5", () => rmSync(join(pbk, "agents", "gone"), { recursive: true }))), left = (await W("ls-tree", "-r", "--name-only", "HEAD", ".claude/agents/")).out;
+      check("the portal alone saves a new playbook version on main, also when no copied test file changed: refused, everything stays staged, APAD's own tests pass on exactly these files, saved, the file of a role that is gone with it",
+        first.code === 1 && tests0.code === 0 && saved0.code === 0 && /gone\.md/.test(had) && onMain.ok && onMain.kept === ".claude/agents/gone.md,agentic-pipeline-playbook" && /qa\.md/.test(left) && !/gone\.md/.test(left), JSON.stringify([first, tests0, saved0, had, onMain, left]));
+      await W("switch", "-q", "--detach"); const loose = await walk(await version("v6"));
+      check("on no branch it goes the same way, and both answers say that no branch holds the commit", loose.ok && loose.kept === "agentic-pipeline-playbook" && [loose.no, loose.yes].every((r) => /this folder is on no branch/.test(r.out)) && !/on no branch/.test(onMain.no.out + onMain.yes.out), JSON.stringify(loose));
+    }
+    await G("worktree", "remove", "--force", pw); await G("branch", "-q", "-D", "master");
   }
   await G("switch", "-q", "main"); edit("server/m.ts", "export {};\n"); const cm = await commit("wip: on main");
   const sw = await G("switch", "-q", "-c", "feat/moved"), cm2 = await commit("wip: on main"); await G("switch", "-q", "main");
