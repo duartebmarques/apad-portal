@@ -149,14 +149,17 @@ function planned(talk: unknown, prompt: string): boolean {
   } catch {} finally { if (fd !== null) closeSync(fd); }
   return false;
 }
+/** The project a hook runs for, as the guard takes it: the folder the session was started in, else the one it is in now. */
+export const projectOf = (input: { cwd?: unknown }, env: Record<string, string | undefined> = process.env): string | undefined =>
+  [env.CLAUDE_PROJECT_DIR, input.cwd].find((d): d is string => { try { return typeof d === "string" && !!d && statSync(d).isDirectory(); } catch { return false; } });
 /** At a prompt: switches it on when the person's words say so, and gives the line for the session, or "". Throws when it cannot be written. */
 export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?: unknown; transcript_path?: unknown }, env: Record<string, string | undefined> = process.env, now = Date.now()): string {
-  const { prompt, cwd } = input; if (typeof prompt !== "string" || input.agent_id || !saysAway(prompt)) return "";
+  const { prompt } = input; if (typeof prompt !== "string" || input.agent_id || !saysAway(prompt)) return "";
   if ((env[OPENING] ?? "").split(",").includes(mark(prompt)) || planned(input.transcript_path, prompt)) return "";
-  const folder = [env.CLAUDE_PROJECT_DIR, cwd].find((d): d is string => { try { return typeof d === "string" && !!d && statSync(d).isDirectory(); } catch { return false; } }); if (!folder) return "";
+  const folder = projectOf(input, env); if (!folder) return "";
   const was = awayOf(folder, now), until = was && (was.until === null || was.until > now + WORDS_HOLD) ? was.until : now + WORDS_HOLD;
   if (!was || was.until !== until) setAway(folder, until);
   const d = until === null ? null : new Date(until), two = (n: number) => String(n).padStart(2, "0");
-  return `APAD: the user's message says that nobody will answer for now, so the questions of this project's guard are refused instead of asked. This permits nothing. Where a step is refused, do not reach its effect another way: take a choice that can be undone or leave the step, go on with the rest, and name it in your report. `
+  return `APAD: the user's message says that nobody will answer for now, so what this project's sessions would ask is refused instead of waiting. This permits nothing. Where a step is refused, do not reach its effect another way: take a choice that can be undone or leave the step, go on with the rest, and name it in your report. `
     + `It ends ${d ? `on ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} at ${two(d.getHours())}:${two(d.getMinutes())} or ` : ""}when the user ends it in APAD; if they tell you that they are back, end it for them (route-gate --attended).`;
 }

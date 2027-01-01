@@ -28,6 +28,7 @@ const stop = async () => { const s = srv; if (!s) return; srv = null; const h = 
   try { for (const x of ((await (await fetch(`${s.base}/api/sessions`, { headers: h })).json()) as any).sessions) await fetch(`${s.base}/api/sessions/${x.id}/kill`, { method: "POST", headers: h }); await fetch(`${s.base}/api/stop`, { method: "POST", headers: h, body: "{}" }); } catch {}
   if (!await until(() => s.proc.exitCode !== null || s.proc.signalCode !== null, 10_000)) s.proc.kill("SIGKILL"); await s.proc.exited; };
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-turns-test-"))), ROOT = join(import.meta.dir, "..");
+process.env.XDG_STATE_HOME = process.env.LOCALAPPDATA = join(base, "local"); // D146: whether the user is away from here is none of this test's business
 let srv: Awaited<ReturnType<typeof startTestServer>> | null = null, ws: WebSocket | null = null;
 try {
   { // the rule: a run of events → the state after each
