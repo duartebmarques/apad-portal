@@ -10,7 +10,7 @@ import { resolvePath } from "./config";
 import { claudeDir } from "./usage";
 import { inFolder, repoGuard } from "./gitsafe";
 import { gitEnv } from "./integrate";
-import { findGitDir } from "./place";
+import { commonDir, findGitDir } from "./place";
 import { copyOf } from "./safecopy";
 import { run } from "./os";
 import { lastRun } from "./projectgate";
@@ -101,6 +101,12 @@ export class Projects {
     return e ? { path: e.path, name: e.name } : null;
   }
 
+  /** Was this a folder in the projects folders that is not there any more? */
+  gone(p: unknown): boolean {
+    if (typeof p !== "string" || badPathReason(p)) return false; const abs = resolvePath(p); if (real(abs)) return false;
+    return [...this.cfg.roots, ...this.realRoots()].some((r) => inside(abs, r));
+  }
+
   /** Every listed project, name and path only. */
   names(): { name: string; path: string }[] { return this.entries().map(({ name, path }) => ({ name, path })); }
 
@@ -130,7 +136,7 @@ export class Projects {
     } catch {}
     const c = this.dirty.get(p);
     if (!c || Date.now() - c.at > this.ttl) this.enqueue(p);
-    return { branch, main: !!branch && branch === mainBranch(gitDir, branch), dirty: c?.value ?? null, ...(lastRun(gitDir)?.ok === false ? { fails: true as const } : {}) };
+    return { branch, main: !!branch && branch === mainBranch(gitDir, branch), dirty: c?.value ?? null, ...(lastRun(commonDir(gitDir))?.ok === false ? { fails: true as const } : {}) };
   }
 
   private enqueue(p: string) {

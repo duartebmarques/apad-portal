@@ -24,10 +24,10 @@ export type May = { login: string; why?: undefined; now?: undefined } | { login?
 export const SAFE_WHY = "APAD runs in safe mode, so it sends nothing";
 export interface Held { name: string; path: string }
 /** How far the parts are. A `problem` stops its part until the user, or GitHub, does something. */
-export interface Progress { backup: { settled: boolean; copied: number; held: Held[]; offline: boolean }; notes: { settled: boolean; problem?: string; /** the kind of that problem, where it is one of the sync's own (server/notes.ts) */ cause?: string; offline?: boolean }; pages: { settled: boolean; problem?: string; offline?: boolean } }
+export interface Progress { backup: { settled: boolean; copied: number; held: Held[]; offline: boolean }; notes: { settled: boolean; problem?: string; /** the kind of that problem, where it is one of the sync's own (server/notes.ts) */ cause?: string; offline?: boolean }; pages: { settled: boolean; problem?: string; offline?: boolean }; /** own: the projects that still need the user, by what each dialog says; count: in how many the checks are on; left out = settled, none */ gate?: { settled: boolean; own: Held[]; count?: number } }
 /** How the last yes went: the first of these that is so. */
-export interface Result { kind: "signin" | "account" | "offline" | "held" | "pages" | "notes" | "working" | "done"; why?: string; /** notes: "public" = strangers can read the repository */ cause?: string; copied?: number; held?: Held[]; /** the parts of that yes that are on */ on?: Part[] }
-export interface SafetyView { ask: Part[]; parts: Record<Part, PartState>; login: string; sign: Sign["state"]; now?: string; unnamed?: boolean; result: Result | null }
+export interface Result { kind: "signin" | "account" | "offline" | "held" | "pages" | "notes" | "working" | "done"; why?: string; /** notes: "public" = strangers can read the repository */ cause?: string; copied?: number; held?: Held[]; /** the parts of that yes that are on */ on?: Part[]; /** working: on nothing but the guardrails in all projects */ part?: "gate"; /** guardrails: the projects that still need the user, whatever the cause; what to do stands in the dialog of each */ own?: Held[]; /** with `own`: in how many projects they are on */ checked?: number }
+export interface SafetyView { ask: Part[]; parts: Record<Part, PartState>; login: string; sign: Sign["state"]; now?: string; unnamed?: boolean; /** the yes for all projects, while it holds: in how many the checks are on, and those that still need the user; settled: each was looked at */ gate?: { settled: boolean; own: Held[]; checked: number }; result: Result | null }
 export interface SafetyDeps {
   state: string; parts: () => Record<Part, PartState>; sign: () => Sign; /** find out whose the sign-in is, where that is not known; `anew`: also where it is */ ready: (anew?: boolean) => Promise<void>;
   /** keep one answer where the part keeps it; throws when it cannot. `account`: whose a yes is for ("" = the next one) */ set: (p: Part, a: Answer, account: string) => void | Promise<void>; /** the answers are kept: let them count now */ apply: () => void;
@@ -41,10 +41,12 @@ const github = (p: Part) => p !== "gate", UNNAMED = "APAD could not ask GitHub w
 /** What to say of a yes: `pending` are its parts. Each part is only named as on when it is; one that is asked about again is not told about. */
 export function resultOf(pending: Part[], parts: Record<Part, PartState>, sign: Sign["state"], at: Progress): Result | null {
   const of = pending.filter((p) => (parts[p].on || parts[p].wants) && parts[p].again === undefined), has = (p: Part) => of.includes(p); if (!of.length) return null;
-  if (of.some(github) && sign !== "ok") return { kind: sign === "none" ? "signin" : "account" };
-  if ((has("backup") && at.backup.offline) || (has("notes") && at.notes.offline) || (has("pages") && at.pages.offline)) return { kind: "offline" };
-  const count = has("backup") ? { copied: at.backup.copied } : {}, on = of.filter((p) => parts[p].on);
-  if ((has("backup") && !at.backup.settled) || (has("notes") && !at.notes.settled && !at.notes.problem) || (has("pages") && !at.pages.settled && !at.pages.problem)) return { kind: "working" };
+  const own = has("gate") && at.gate?.own.length ? { own: at.gate.own, checked: at.gate.count ?? 0 } : {};
+  if (of.some(github) && sign !== "ok") return { kind: sign === "none" ? "signin" : "account", ...own };
+  if ((has("backup") && at.backup.offline) || (has("notes") && at.notes.offline) || (has("pages") && at.pages.offline)) return { kind: "offline", ...own };
+  const count = { ...(has("backup") && { copied: at.backup.copied }), ...own }, on = of.filter((p) => parts[p].on);
+  if ((has("backup") && !at.backup.settled) || (has("notes") && !at.notes.settled && !at.notes.problem) || (has("pages") && !at.pages.settled && !at.pages.problem)) return { kind: "working", ...own };
+  if (has("gate") && at.gate && !at.gate.settled) return { kind: "working", part: "gate" };
   if (has("backup") && at.backup.held.length) return { kind: "held", held: at.backup.held, ...count, on };
   if (has("notes") && at.notes.problem) return { kind: "notes", why: at.notes.problem, ...(at.notes.cause ? { cause: at.notes.cause } : {}), ...count, on };
   if (has("pages") && at.pages.problem) return { kind: "pages", why: at.pages.problem, ...count, on };
@@ -112,10 +114,10 @@ export class Safety {
   needsName(): boolean { const parts = this.d.parts(); return PARTS.some((p) => github(p) && !parts[p].answered) || this.sends(); }
 
   view(): SafetyView {
-    this.bind(); const s = this.d.sign(), parts = this.parts(s), r = this.pending.length ? resultOf(this.pending, parts, s.state, this.d.progress()) : null;
+    this.bind(); const s = this.d.sign(), parts = this.parts(s), at = this.pending.length || parts.gate.on ? this.d.progress() : null, r = at && this.pending.length ? resultOf(this.pending, parts, s.state, at) : null, g = parts.gate.on && at?.gate;
     // what the card asks about: never answered, or the account changed. Nothing while it could not say in whose account the copies are made
     const open = PARTS.filter((p) => !parts[p].answered || parts[p].again !== undefined), ask = s.unnamed && open.some(github) ? [] : open;
-    return { ask, parts, login: s.login, sign: s.state, ...(s.now ? { now: s.now } : {}), ...(s.unnamed ? { unnamed: true } : {}), result: r && !this.read.has(r.kind) ? r : null };
+    return { ask, parts, login: s.login, sign: s.state, ...(s.now ? { now: s.now } : {}), ...(s.unnamed ? { unnamed: true } : {}), ...(g ? { gate: { settled: g.settled, own: g.own, checked: g.count ?? 0 } } : {}), result: r && !this.read.has(r.kind) ? r : null };
   }
   /** `parts`: what the page showed, so that the answer covers what was read and nothing else. `account`: the GitHub account it
    *  named ("" = the one the user signs in to next, or chooses); while APAD uses another one, nothing is written. Left out: the same yes

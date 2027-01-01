@@ -12,7 +12,7 @@ import { Colours, COLOURS_FILE, ProjectLooks } from "./projectlook";
 import { GitChecker, type GitState } from "./gitcheck";
 import { Backups, copyOwners, copyStopped } from "./backup";
 import { Safety, type Held, type Part } from "./safety";
-import { Gates, taken } from "./projectgate";
+import { checksOf, Gates } from "./projectgate";
 import { Penpot } from "./penpot";
 import { addNote } from "./penpotnote";
 import { hider, savedForms } from "./hide";
@@ -45,7 +45,7 @@ import { lookUp, mainOf, noteHomes } from "./place";
 import { turnsKnown } from "./turnmark";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
-import { BOARD_FIX, OWN_TASK, SAY_MAX, sayText, STAMP_FIX } from "./say";
+import { BOARD_FIX, OWN_TASK, SAY_MAX, sayText, STAMP_FIX, type LookFacts } from "./say";
 import { Fixes, kinds } from "./fixes";
 import { Instructions } from "./instructions";
 import { gitFacts } from "./gitfacts";
@@ -298,9 +298,11 @@ backupSoon(); setInterval(/* flow: backup */ () => backupSoon(), 15 * 60e3).unre
 // D134: the guardrails in the projects that were there before, after one yes (switched off: in none); a new project has them from its stamp. In a
 // test only with APAD_TEST_GATE_MS (the wait before the first look)
 const GATE_MS = Number(testSwitch("APAD_TEST_GATE_MS")) || (inTestRun() ? 0 : 30_000);
-const gates = new Gates({ pb: () => playbookDir(), on: () => cfg.projectGate, ending: () => stopping, projects: () => projects.names().map((p) => p.path).filter((p) => !holdsOwnPointers(p)) });
+const gates = new Gates({ pb: () => playbookDir(), on: () => cfg.projectGate, ending: () => stopping, projects: () => projects.names().map((p) => p.path).filter((p) => !keepsChecks(p)) });
 let gateTimer: Timer | undefined;
-function gatesSoon(ms = GATE_MS) { if (!GATE_MS || SAFE) return; clearTimeout(gateTimer); gateTimer = setTimeout(() => void gates.round().catch((e) => console.error("apad: guardrails:", (e as Error).message)), ms); }
+function gatesSoon(ms = GATE_MS) { if (!GATE_MS || SAFE) return; clearTimeout(gateTimer); gateTimer = setTimeout(() => void gates.round().catch((e) => console.error("apad: guardrails:", (e as Error).message)).then(safetySoon), ms); }
+/** An APAD folder, a playbook, or a second working folder of one: it keeps its own checks, and APAD says and changes nothing of them. */
+const keepsChecks = (path: string) => holdsOwnPointers(path) || holdsOwnPointers(checksOf(path)?.home ?? path);
 gatesSoon(); setInterval(/* flow: gates */ () => gatesSoon(), 15 * 60e3).unref?.();
 // D135: the projects' mockups in the user's Penpot: after a session's turn, when a session starts, and once the token is there
 const penpot = new Penpot({ state: STATE, url: () => cfg.penpotUrl, token: () => (SAFE ? "" : cfg.penpotToken), secrets: logSecrets, ending: () => stopping, running: (id) => !!sessions.sessions.get(id)?.running, say: (path, mockups) => broadcast({ type: "penpot", path, mockups }) });
@@ -503,15 +505,21 @@ const copyAgain = (path: string) => { if (backups.view(path)?.fix) void backups.
 const gitAgain = (path: string) => { if (cfg.gitCheck) void gitc.check(path, { anew: true }).then(gitPush, () => {}); void rulesNow(path).catch((e) => console.error("apad: rules files:", (e as Error).message)); copyAgain(path); };
 /** The newest run of a project's self-test, when it failed. */
 async function testFacts(path: string) {
-  if (holdsOwnPointers(path)) return null; const v = await gates.look(path); if (!v) throw Object.assign(new Error("APAD could not read this project's self-test just now. Try again in a moment."), { status: 409 });
+  if (keepsChecks(path)) return null; const v = await gates.look(path); if (!v) throw Object.assign(new Error("APAD could not read how this project's test stands just now. Try again in a moment."), { status: 409 });
   return v.fix ? { at: v.at ?? 0, branch: v.branch ?? "" } : null;
 }
-/** What another program took of the guardrails' own checks. */
+/** Which of the guardrails' checks something else stands in place of, and where git looks for them. */
 async function checksFacts(path: string) {
-  if (holdsOwnPointers(path)) return null; const v = await gates.look(path); if (!v) throw Object.assign(new Error("APAD could not read this project's safety checks just now. Try again in a moment."), { status: 409 });
-  return v.fixChecks ? { missing: taken(v.missing) } : null;
+  if (keepsChecks(path)) return null; const v = await gates.look(path); if (!v) throw Object.assign(new Error("APAD could not read this project's safety checks just now. Try again in a moment."), { status: 409 });
+  if (!v.fixChecks) return null; const at = await gates.folder(path); if (!at) throw Object.assign(new Error("APAD could not read where this project keeps its own checks. Try again in a moment."), { status: 409 });
+  return { missing: v.missing ?? [], ...(v.added && { added: true as const }), ...at };
 }
-const gateAgain = (path: string) => { if (!holdsOwnPointers(path)) void gates.look(path).then((gate) => broadcast({ type: "gate", path, gate })).catch((e) => console.error("apad: guardrails:", (e as Error).message)); };
+/** What a session is to find out of them: null = they are on, or can be, and the last press was not refused. */
+async function lookFacts(path: string): Promise<LookFacts | null> {
+  if (keepsChecks(path)) return null; const v = await gates.look(path), why = gates.refused(path);
+  return !v ? { what: "unread" } : v.state === "unknown" ? { what: "elsewhere" } : why ? { what: "refused", why } : v.state !== "on" && v.state !== "partly" ? null : v.loose || v.never ? { what: "open", ...(v.loose && { loose: true as const }), ...(v.never && { never: v.never }) } : null;
+}
+const gateAgain = (path: string) => { if (!keepsChecks(path)) void gates.told(path).then((gate) => { broadcast({ type: "gate", path, gate }); safetySoon(); }).catch((e) => console.error("apad: guardrails:", (e as Error).message)); };
 /** The file of a project's rules that APAD cannot read, or those it may not write. */
 async function rulesFacts(path: string) {
   const files = pu.stillDenied(path); if (files.length) return { what: "write" as const, files, system: OS_NAME };
@@ -540,7 +548,7 @@ const claudeKind = { work: () => ensureWork(sessions.work), look: async () => { 
 const fixes = new Fixes({ kinds: kinds({ notes, claude: claudeKind, project: (at) => projects.resolve(at),
   git: { look: (path) => gitFacts(path, { check: (p) => gitc.check(p, { fetch: cfg.gitCheck, anew: true }), changes: (p) => gitc.changes(p), rules: (p) => pu.entry(p), rulesNow, undoHeld: (p) => pu.undoHeld(p), copy: (p) => backups.view(p) }), after: gitAgain },
   test: { look: testFacts, after: (path) => { gateAgain(path); broadcast({ type: "projects" }); } },
-  checks: { look: checksFacts, after: gateAgain },
+  checks: { look: checksFacts, after: gateAgain }, look: { look: lookFacts, after: gateAgain },
   stamp: { look: stampFacts, after: () => broadcast({ type: "integrations" }) },
   rules: { look: rulesFacts, after: (path) => void rulesNow(path).catch((e) => console.error("apad: rules files:", (e as Error).message)) },
   history: { look: (path) => backups.inTheWay(path), after: copyAgain, place: (path, was) => safeCopies.prepare(path, was), over: (path) => safeCopies.over(path) },
@@ -561,7 +569,7 @@ const safety: Safety = new Safety({ state: STATE, safe: SAFE, unused: () => (acc
     if (p === "backup" && a === "yes") backupDone = null; setConfigValues(CONFIG_PATH, k, [v], sec);
   },
   apply: () => { configState.mtime = -1; pollConfig(); void artifacts.retry().then(safetySoon); },
-  progress: () => { const n = notes.asked(); return { backup: { settled: !!backupDone || !BACKUP_MS, copied: backupDone?.copied ?? 0, held: backupDone?.held ?? [], offline: copiesOffline() }, notes: n, pages: { settled: !artifacts.waiting, ...(artifacts.failed ? { problem: artifacts.failed.text, offline: artifacts.failed.offline } : {}) } }; } });
+  progress: () => { const n = notes.asked(), g = gates.left(), names = projects.names(); if (g.fresh) gatesSoon(0); return { gate: { settled: g.settled || !GATE_MS, count: g.on, own: g.own.map((path) => ({ name: names.find((p) => samePath(p.path, path))?.name ?? basename(path), path })) }, backup: { settled: !!backupDone || !BACKUP_MS, copied: backupDone?.copied ?? 0, held: backupDone?.held ?? [], offline: copiesOffline() }, notes: n, pages: { settled: !artifacts.waiting, ...(artifacts.failed ? { problem: artifacts.failed.text, offline: artifacts.failed.offline } : {}) } }; } });
 let safetySent = "";
 /** Tell the pages, when what they show of it changed. */
 function safetySoon() { const t = JSON.stringify(safety.view()); if (t !== safetySent) { safetySent = t; broadcast({ type: "config", info: configInfo() }); } }
@@ -856,7 +864,7 @@ function pollConfig(configFlow?: Flow): How {
   console.log(`config reloaded${configState.restart.length ? ` (restart needed for: ${configState.restart.join(", ")})` : ""}`);
   void scanPlaybook(false); void reprobe(); if (BACKUP_MS && backed !== true && cfg.projectBackup) void backups.begin(); else if (backed && !cfg.projectBackup) { backupDone = null; void backups.round(); } else backupSoon();
   if (paged !== cfg.artifactCopies) { pagesBefore = null; void artifacts.retry().then(safetySoon); }
-  gatesSoon(gated !== cfg.projectGate ? 0 : GATE_MS);
+  if (gated !== cfg.projectGate) gates.anew(); gatesSoon(gated !== cfg.projectGate ? 0 : GATE_MS);
   if (cfg.penpotToken && pen !== `${cfg.penpotUrl} ${cfg.penpotToken}`) penpotAll();
   broadcast({ type: "config", info: configInfo() });
   broadcast({ type: "projects" }); return "done";
@@ -1302,11 +1310,13 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!cfg.projectBackup) return json({ error: "Private copies are off (APAD menu → Keep my work safe)." }, 409);
     const why = await backups.tell(proj.path, q.do, q.head); return why ? json({ error: why }, 409) : json({ copy: backups.view(proj.path) });
   }
-  if (p === "/api/gate" && (req.method === "GET" || req.method === "POST")) { // D134: a project's guardrails and how its self-test stands; POST: the switch
+  if (p === "/api/gate" && (req.method === "GET" || req.method === "POST")) { // D134: a project's guardrails and how its self-test stands; POST: the switch. Refused or failed on its way, it says beside the reason how things stand then
     const q = req.method === "POST" ? await body(req) : null, at = req.method === "POST" ? q?.path : url.searchParams.get("path"), proj = projects.resolve(typeof at === "string" ? at : null);
+    if (!proj && projects.gone(at)) return q ? json({ error: "The folder of this project is gone.", gate: null, gone: true }, 410) : json({ gate: null, gone: true });
     if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
-    if (q) { if (typeof q.on !== "boolean") return json({ error: "on must be true or false" }, 400); const why = await gates.tell(proj.path, q.on); if (why) return json({ error: why }, 409); }
-    return json({ gate: holdsOwnPointers(proj.path) ? null : await gates.look(proj.path) });
+    if (q && typeof q.on !== "boolean") return json({ error: "on must be true or false" }, 400); const keeps = keepsChecks(proj.path);
+    if (q && keeps) return json({ error: `${proj.name} is an APAD folder or a playbook, which keeps its own checks, so APAD does not change them.`, gate: null }, 409);
+    const why = q ? await gates.tell(proj.path, q.on) : null, gate = keeps ? null : await gates.told(proj.path); safetySoon(); /* the card that names the projects that need the user */ return why ? json({ error: why, gate }, 409) : json({ gate });
   }
   if (p === "/api/penpot" && req.method === "GET") { // D135: the project's mockups in Penpot
     const proj = projects.resolve(url.searchParams.get("path")); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);

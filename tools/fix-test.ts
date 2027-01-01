@@ -12,7 +12,7 @@ import { permPath } from "../server/paths";
 import { quietNetSelf } from "../server/os";
 import { turnFile } from "../server/turnmark";
 import { redact } from "../server/redact";
-import { BOARD_FIX, CHECKS_FIX, fixBoard, fixFolder, fixGit, fixHistory, fixRules, fixSettings, fixTwo, GIT_FIX, HISTORY_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, RULES_FIX, SAY_MAX, sayText, SETTINGS_FIX, STAMP_FIX, TEST_FIX, TWO_FIX, type GitFacts, type Others } from "../server/say";
+import { BOARD_FIX, CHECKS_FIX, checksNote, fixBoard, fixFolder, fixGit, fixHistory, fixRules, fixSettings, fixTwo, GIT_FIX, HISTORY_FIX, LOOK_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, RULES_FIX, SAY_MAX, sayText, SETTINGS_FIX, STAMP_FIX, TEST_FIX, TWO_FIX, type GitFacts, type Others } from "../server/say";
 import { STATE_AWAY, STATE_MARK } from "../server/place";
 import { GitChecker, problemOf, words } from "../server/gitcheck";
 import { gitFacts, type GitSources } from "../server/gitfacts";
@@ -52,7 +52,8 @@ const FACTS: Record<string, (names: string[]) => unknown[]> = {
   [HISTORY_FIX]: (names) => ["key", "own", "huge"].map((kind) => ({ kind, names: names.join(", "), place: `/home/ann/${"p".repeat(300)}` })),
   [BOARD_FIX]: (names) => [{ where: "agent", lost: names }, { where: "agent/private/work", lost: names }],
   [RULES_FIX]: (names) => ["encoding", "folder", "big", "read", "write"].flatMap((what) => ["Windows", "Linux"].map((system) => ({ what, files: names, system }))),
-  [CHECKS_FIX]: (names) => [{ missing: ["selftest"] }, { missing: ["pre-commit", "pre-merge-commit", "pre-push", "selftest"] }, { missing: [names[0]] }],
+  [CHECKS_FIX]: (names) => [{ missing: ["selftest"] }, { missing: ["pre-commit", "pre-merge-commit", "pre-push", "selftest"] }, { missing: [names[0]] }, ...[{}, { added: true }, { added: true, shared: true, starters: `.husky/${"s".repeat(300)}` }, { shared: true }, { shared: true, starters: `.husky/${"s".repeat(300)}` }, { outside: true }].map(({ added, ...x }: any) => ({ missing: ["pre-commit", "pre-merge-commit", "pre-push", "selftest"], ...(added && { added }), folder: { path: `/home/ann/${"h".repeat(300)}`, ...x } }))],
+  [LOOK_FIX]: (names) => [{ what: "elsewhere" }, { what: "unread" }, { what: "refused", why: names.join(" ") }, { what: "open", loose: true }, { what: "open", loose: true, never: names.slice(0, 3) }, { what: "open", never: [names[0]] }],
   [NOTES_OUT]: (names) => Array.from({ length: 15 }, (_, m) => m + 1).map((m) => { const of = (i: number) => (m & (1 << i) ? names : []); return { again: of(0), gone: of(1), stay: of(2), links: of(3) }; }),
   [STAMP_FIX]: (names) => [{ wrong: names.map((path) => ({ path, want: "folder" })) }, { wrong: [...names.map((path) => ({ path, want: "folder" })), ...names.map((path) => ({ path, want: "file" }))] }],
   [SETTINGS_FIX]: () => ["json", "read"].flatMap((what) => ["Windows", "Linux"].map((system) => ({ file: `/home/ann/${"c".repeat(300)}/settings.json`, what, system, ...(what === "json" ? { twin: { folder: `/tmp/${"t".repeat(100)}`, state: STATE5 } } : {}) }))),
@@ -65,6 +66,7 @@ const PRESSED: Record<string, [file: string, words: string]> = { [NOTES_FIX]: ["
   [TEST_FIX]: ["ui-check-gate.ts", "Fix it, has it solved in a new session in that project"], [HISTORY_FIX]: ["ui-check-backup.ts", "Fix it, has it taken out in a new session in that project"],
   [BOARD_FIX]: ["ui-check-work.ts", "Fix it, starts one session in that project that looks for the cause"], [TWO_FIX]: ["ui-check-work.ts", "Fix it, starts one session in that project that joins the versions"],
   [RULES_FIX]: ["ui-check-rules.ts", "the press has one session of that project mend the file"], [CHECKS_FIX]: ["ui-check-gate.ts", "Fix it, has the two joined by a new session in that project"],
+  [LOOK_FIX]: ["ui-check-gate.ts", "Let a session look at it opens one session in that project"],
   [NOTES_OUT]: ["ui-check-fix.ts", "Sync some of these… starts one session in that project"], [NOTES_FOLDER]: ["ui-check-fix.ts", "Fix it, in the row of a notes folder that APAD leaves alone, starts one session in that project"],
   [SETTINGS_FIX]: ["ui-check-fix.ts", "a press opens one session of no project, a second one the same"], [STAMP_FIX]: ["ui-check-fix.ts", "the press opens one session in that project"] };
 
@@ -103,6 +105,11 @@ try {
     }
     check("every kind: a message within the limit for few and for 500 long names, hostile names inside their quotes, no key, and a browser check that presses it (or its button is still owed)", all.length > 0 && new Set(all.map((k) => k.id)).size === all.length && !bad.length, bad);
     const calls: unknown[] = [], facts = { wrong: { files: [{ kind: "big", path: "a.md" }], held: [], failed: "" }, memory: { held: ["m.md"], doubt: true } }, notes: any = { home: (at: string) => (at === PLACE ? { path: at, name: "x" } : null), problems: async (p: any) => (calls.push(["look", p.path]), facts), mending: (at: string, f: any) => calls.push(["told", at, f === facts]), solved: (at: string, turn: boolean) => calls.push(["after", at, turn]) };
+    { // the session of the safety checks fits the press it came from
+      const press = async (f: unknown) => { const a = alone({ ...kinds({} as any).find((k) => k.id === CHECKS_FIX)!, place: () => ({ path: PLACE, name: "x" }), look: async () => f, after: () => {} }), r = await a.press({ kind: CHECKS_FIX }), second = await a.press({ kind: CHECKS_FIX }); return { label: a.made[0]?.label, note: r.body.note, says: /^I added APAD's safety checks beside this project's own\. /.test(a.made[0]?.say ?? ""), second: "note" in second.body }; }, ASKS = "APAD is solving it, and asks you here before it changes anything.";
+      const got = [await press({ missing: ["pre-commit"], added: true }), await press({ missing: ["pre-commit", "pre-push", "selftest"], added: true }), await press({ missing: ["pre-push"] })], names = checksNote({ missing: ["selftest"], added: true }), other = await alone({}).press({});
+      check("safety checks: after the press that adds APAD's the session is called so and its note names the project's own check, where one was replaced later it is a Fix; both say that it asks first; a session that is there already, and other kinds, get no note", J(got) === J([{ label: "Turn safety checks on", note: `This project's own check cannot run beside the safety checks yet. ${ASKS}`, says: true, second: false }, { label: "Turn safety checks on", note: `This project's own checks cannot run beside the safety checks yet. ${ASKS}`, says: true, second: false }, { label: "Fix: safety checks", note: `A check of another program stands in the way of the safety checks. ${ASKS}`, says: false, second: false }]) && names === `This project already uses a name that the safety checks need. ${ASKS}` && other.status === 201 && !("note" in other.body), [got, names, other]);
+    }
     const n = alone(kinds({ notes } as any).find((k) => k.id === NOTES_FIX)!), pressed = await n.press({ kind: NOTES_FIX }); n.fixes.ended(n.sessions.get(pressed.body.session?.id), true);
     check("private notes: looked at anew, the session is told of what stayed in Claude's memory too, and the end of its turn reaches them", pressed.status === 201 && /'a\.md'/.test(n.made[0]?.say) && J(calls) === J([["look", PLACE], ["told", PLACE, true], ["after", PLACE, true]]), [pressed, calls]);
     const folder = Object.fromEntries((["link", "foreign", "taken"] as const).map((what) => [what, fixFolder({ what }, NOBODY)]));

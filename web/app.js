@@ -635,7 +635,9 @@
   let launchLooks = new Set(); const launchSeen = new Set(); // what is still being looked at; the problems this opening of the dialog has shown
   function launchFixes() {
     const box = $("launch-problems"), p = launchProject; if (!p) { box.replaceChildren(); return; }
-    const mine = (v) => (v && pkey(v.path) === pkey(p.path) ? v : {}), g = mine(launchGitView), c = mine(launchCopy), v = mine(launchGate), e = rulesOf(p.path) || {}, out = [], put = (place, kind, problem, of, good) => { const x = fixSpot(place, p.path, kind, { problem }), done = !x && !kind && good && launchSeen.has(of); if (kind) launchSeen.add(of); if (x) out.push(x); else if (done) out.push(nEl("p", "notes-calm", `Solved. ${FIX_DONE[of]}`)); }; // good: looked at, and nothing is wrong any more
+    if (launchGate && launchGate.gone && pkey(launchGate.path) === pkey(p.path)) { const c = launchCopy && pkey(launchCopy.path) === pkey(p.path) && launchCopy.at && launchCopy.url, a = c && nEl("a", "s-link", "Open the private copy on GitHub"); if (a) { a.href = c; a.target = "_blank"; a.rel = "noopener noreferrer"; } // nothing else of it still holds
+      box.replaceChildren(probEl({ sign: "warn", title: "The folder of this project is gone.", text: `It was deleted, moved or renamed.${a ? " What was sent to its private copy is still to be found there." : ""} Put it back where it was, and the project is here again.`, detail: `It was ${p.path}` }, [], a && nEl("div", "prob-act", a))); return; }
+    const mine = (v) => (v && pkey(v.path) === pkey(p.path) ? v : {}), g = mine(launchGitView), c = mine(launchCopy), v = mine(launchGate), e = rulesOf(p.path) || {}, out = [], put = (place, kind, problem, of, good, below = false) => { const x = fixSpot(place, p.path, kind, { problem, below }), done = !x && !kind && good && launchSeen.has(of); if (kind) launchSeen.add(of); if (x) out.push(x); else if (done) out.push(nEl("p", "notes-calm", `Solved. ${FIX_DONE[of]}`)); }; // good: looked at, and nothing is wrong any more
     // git's: from the check itself, else from the first of the others that names it
     const newer = g.canUpdate && !g.fix, from = [g.fix && g, e.fix === GIT_FIX && e, !newer && c.fix === GIT_FIX && c].find(Boolean), no = launchGitSaid && launchGitSaid.path === g.path && launchGitSaid.at === g.at && launchGitSaid.text;
     const wait = [c.fix === GIT_FIX && from !== c && "the private copy", e.fix === GIT_FIX && from !== e && "the rules files"].filter(Boolean), waits = wait.length ? ` ${wait.join(" and ").replace(/^./, (x) => x.toUpperCase())} ${wait.join() === "the private copy" ? "waits" : "wait"} for this too.` : "";
@@ -644,8 +646,11 @@
     put("launch-git", from && GIT_FIX, from && say(from.problem || {}), GIT_FIX, /^(up-to-date|ahead)$/.test(g.state) && !no);
     if (no && !newer && !from) out.push(probEl({ title: NO_NEWER, text: no }));
     put("launch-copy", c.fix === HISTORY_FIX && c.fix, c.problem, HISTORY_FIX, /^(ok|working)$/.test(c.state));
-    put("launch-gate", v.fix, { title: "The project's self-test fails", text: "The newest work does not count as finished before it passes.", left: "the test still fails", detail: [v.at && `The self-test failed on ${clock(v.at, DAY)}.`, v.branch && `The newest work is on the branch ${v.branch}, not on ${v.main} yet.`].filter(Boolean).join(" ") }, "apad:test", v.test === "passes");
-    put(FIX_CHECKS, v.fixChecks, { title: "The safety checks work only in part", text: `${unchecked(v.missing || [])}, because another program put its own check in that place.`, left: "they still work only in part", detail: partly(v.missing || []) }, "apad:checks", v.state === "on");
+    // the project's test and APAD's checks: with something wrong in both, one box with two entries, what protects first, and the promise once below them
+    const two = !!v.fix && !!v.fixChecks, from2 = out.length, s = v.state && !v.early ? gateSays(v) : {};
+    if (v.fixChecks) put(FIX_CHECKS, v.fixChecks, { sign: s.sign, title: s.head, text: [s.text, ...s.next].filter(Boolean).join(" "), detail: s.detail, left: s.left, go: "Finish the protection" }, "apad:checks", false, two); else { if (s.box) out.push(gateTop(v)); put(FIX_CHECKS, "", undefined, "apad:checks", v.state === "on"); }
+    put("launch-gate", v.fix, { sign: "warn", title: "The project's test fails.", text: "The newest work does not count as finished before it passes.", left: "the test still fails", go: "Fix the test", detail: [v.at && `It failed on ${clock(v.at, DAY)}.`, v.branch && `The newest work is on the branch ${v.branch}, not on ${v.main} yet.`].filter(Boolean).join(" ") }, "apad:test", v.test === "passes", two);
+    if (two) out.push(nEl("div", `${PROB} prob-two`, ...out.splice(from2), nEl("p", "dim fix-said", FIX_SAYS)));
     put("launch-rules", e.fix !== GIT_FIX && e.fix, e.problem, "apad:rules", !e.fix && e.state && e.state !== "error");
     if (launchLooks.size) { const l = nEl("p", "dim launch-looks", "Looking for problems…"); l.setAttribute("role", "status"); out.push(l); }
     box.replaceChildren(...out);
@@ -756,31 +761,88 @@
   const ASKS = "Opens a session in this project for this";
   // D134: the project's guardrails and how its self-test stands: one line in its dialog, and the switch. A self-test that
   // failed is a tag on the project's row too
-  let launchGate = null, gateNews = 0; // as copyNews
-  const loadGate = (p) => { const n = ++gateNews; return api("/api/gate?path=" + encodeURIComponent(p.path)).then((r) => { gateTag(p.path, r.gate); if (launchProject === p && gateNews === n) renderGate(r.gate); }).catch(() => {}); };
+  let launchGate = null, gateNews = 0, gateShown = 0, gateAsks = 0, gateShow = false; // the requests are numbered: one older than what stands there is dropped; gateShow: the dialog was opened for this line
+  const gateOf = (path, r) => (r.gone ? { path, gone: true } : r.gate);
+  /** An open dialog asks again with the page's regular look and whenever the window is looked at. An answer that changes nothing is not drawn: it would be spoken anew. `keep`: why a press failed stays */
+  const loadGate = (p, keep = false) => { const n = ++gateNews; gateAsks++; return api("/api/gate?path=" + encodeURIComponent(p.path)).then((r) => {
+    const v = gateOf(p.path, r); gateTag(p.path, v); if (launchProject !== p || n < gateShown) return; gateShown = n;
+    if (JSON.stringify(v) === JSON.stringify(launchGate)) return; if (!keep) fixFresh(GATE_SWITCH, p.path); renderGate(v); }).catch(() => {}).finally(() => { gateAsks--; }); };
+  function openGate(p) { gateShow = true; openLaunch(p); }
   /** the project's row and page say of a failed self-test too: asked for anew when they say something else */
   const gateTag = (path, v) => { const p = projOf(path); if (p && p.git && v && v.test && !!p.git.fails !== (v.test === "fails")) api("/api/projects").then(setProjects).catch(() => {}); };
-  function setGate(path, v) { gateTag(path, v); if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(path)) { gateNews++; renderGate(v); } }
-  function renderGate(v) { keepFocus($("launch"), () => { launchGate = v; drawGate(v && v.early ? null : v); launchFixes(); }); }
+  function setGate(path, v) { gateTag(path, v); if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(path)) { gateShown = ++gateNews; renderGate(v); } }
+  function renderGate(v) { keepFocus($("launch"), () => { launchGate = v; drawGate(v && v.early ? null : v); launchFixes(); }); const at = document.activeElement; if (v && v.gone && $("launch").open && !($("launch").contains(at) && at.checkVisibility())) $("launch-cancel").focus({ preventScroll: true }); // what held the focus is not shown any more
+    if (gateShow && v && !v.early) { gateShow = false; (!v.gone && !gateSays(v).box ? $("launch-gate") : $("launch-problems")).scrollIntoView({ block: "center" }); } }
+  /** The line of the checks: one of four words with its sign, one line on the effect, one on the next step, the cause in Details. With something to press that protects, all this stands in the box on top (`gateTop`) and here the word alone */
   function drawGate(v) {
-    const el = $("launch-gate"); el.hidden = !v; el.replaceChildren(); if (!v) return; const part = v.state === "partly", on = part || v.state === "on";
-    const when = v.at ? clock(v.at, DAY) : "";
-    const test = { passes: `passes (${when}).`, fails: `fails (${when}).`, changed: `passed on ${when}, but files changed since.`, never: "never run.", none: "none yet. Until there is one, the main branch takes any code." }[v.test];
-    el.append(v.fix ? `Safety checks are ${part ? "partly " : ""}on.` : on ? `Self-test: ${test}${v.branch ? ` The latest work is on the branch ${v.branch}, not on ${v.main} yet.` : ""}` : v.state === "own" ? "Safety checks off: this project has checks of its own." : `Safety checks off: ${v.why || "changes are not checked"}.`); if (v.state === "own") return;
-    const acts = nEl("span", "ln-acts"); el.append(...(part && !v.fixChecks ? [" ", nEl("span", "ln-more", partly(v.missing || []))] : []), " ", acts); // what a press solves stands above
-    acts.append(btn("banner-act quiet", on ? "Turn safety checks off" : "Turn on", on ? "Changes in this project are no longer checked for keys and untested code" : GUARDS, async () => {
-      const p = launchProject; try { const r = await api("/api/gate", { method: "POST", body: JSON.stringify({ path: v.path, on: !on }) }); setGate(p.path, r.gate); api("/api/projects").then(setProjects).catch(() => {}); } catch (e) { if (e.message !== "unauthorized") $("launch-err").textContent = e.message; } }));
+    const el = $("launch-gate"); el.hidden = !v; el.replaceChildren(); $("launch").classList.toggle("is-gone", !!(v && v.gone)); if (!v || v.gone) return;
+    const s = gateSays(v), ui = fixUi(GATE_SWITCH, v.path), say = (...l) => l.filter(Boolean).forEach((x) => { if (el.hasChildNodes()) el.append(" "); el.append(x); });
+    say(nEl("b", "ln-head", signEl(s.sign), s.head)); if (!s.box) say(...[s.text, s.test, ...s.next].filter(Boolean).map((t) => nEl("span", "ln-say", t)), moreEl(s.detail, ui));
+    if (s.go === "off" || (!s.box && s.go)) say(...gateActs(v, s, ui));
   }
-  /** what goes unprotected with these of our hooks out of place, the weightiest first */
-  const unchecked = (missing) => (missing.some((m) => /^pre-(merge-)?commit$/.test(m)) ? "Some changes are saved without APAD's check" : missing.includes("pre-push") ? "What is sent to a server goes there without APAD's check" : "New runs of the self-test are not recorded");
-  /** Another program put a hook of its own in place of one of ours: what still works, and what does not */
-  function partly(missing) {
-    const not = [missing.includes("pre-commit") && "new changes are not checked for keys or untested code", missing.includes("pre-merge-commit") && "a merge is not checked", missing.includes("pre-push") && "what is sent to a server is not checked", missing.includes("selftest") && "new runs of the self-test are not recorded"].filter(Boolean);
-    const ff = missing.includes("fast-forward") ? " This project has a merge setting of its own, so finished work can reach the main branch unchecked; it is checked when it is sent to a server." : "";
-    if (!not.length) return `Safety checks are on.${ff}`;
-    return `Safety checks are only partly on, because another program put its own check in place of APAD's: ${missing.includes("pre-commit") ? "" : "keys are still refused; "}${not.join(", and ")}.${ff}`;
+  /** the box on top where nothing protects, or nobody can tell, and a press helps; the one with a session of its own for the rest (`apad:checks`) is drawn with the project's other problems */
+  function gateTop(v) {
+    const s = gateSays(v), ui = fixUi(GATE_SWITCH, v.path), look = s.go ? null : fixSpot("launch-look", v.path, LOOK_FIX, { problem: { sign: s.sign, title: s.head, text: [ui.err && ui.err.text, s.text].filter(Boolean).join(" "), ...LOOKS } });
+    if (look) { look.classList.add("gate-box"); return look; }
+    return nEl("div", `${PROB} gate-box`, ...probHead({ sign: s.sign, title: s.head, text: s.text, detail: s.detail }, s.next.map((t) => nEl("p", "", t)), ui), ...gateActs(v, s, ui));
   }
-  const GUARDS = "Every change that a session saves in the project's history is checked: no keys or passwords get in, and the main branch takes only code that passed the project's self-test. Unfinished work is saved on another branch";
+  /** the switch, why it was refused, and what is left to do then */
+  function gateActs(v, s, ui) {
+    const on = s.go === "on", both = v.of ? "for all its folders" : "", text = s.go === "again" ? "Check again" : both ? `Turn ${s.go} ${both}` : on ? SWITCH_ON : SWITCH_OFF, busy = s.go === "again" ? "Checking…" : on ? "Turning on…" : "Turning off…";
+    const does = s.go !== "off" ? "" : v.state === "partly" ? "Takes out the safety checks; the project's own stay as they are" : "Changes in this project are no longer checked for keys and untested work"; // what turning on gives stands above it
+    const go = nBtn(text, { k: "gate:go", ui, main: on, post: true, wait: busy, label: !ui.busy && does && `${text}. ${does}`, cls: on ? "banner-act" : "banner-act quiet" }, () => (s.go === "again" ? gateAgain(v) : switchGate(v, on, s.own))); go.title = does;
+    const word = nEl("span", "ln-wide", go.textContent); word.dataset.wide = text.length > busy.length ? text : busy; go.replaceChildren(word); // while it works the button stays as wide as it was
+    const twice = !!ui.err && ui.no > 1, look = (twice || (s.open && s.go === "off")) && fixSpot("launch-look", v.path, LOOK_FIX, { row: true, quiet: true, problem: LOOKS }); if (look) look.classList.add("ln-look");
+    const err = ui.err && nEl("span", "ln-err", twice ? ui.err.text.replace(/ APAD could not find out why\. Try again\.$/, "") : ui.err.text); if (err) err.setAttribute("role", "alert");
+    return s.open && !twice ? [look, nEl("span", "ln-acts", go), err] : [nEl("span", "ln-acts", go), err, look];
+  }
+  /** a drive that could run no checks is looked at anew */
+  async function gateAgain(v) { const p = launchProject, ui = fixUi(GATE_SWITCH, v.path), draw = () => { if ($("launch").open && launchProject === p) gateDraw(() => renderGate(launchGate)); }; ui.busy = "gate:go"; draw(); await loadGate(p); ui.busy = null; draw(); }
+  /** draws anew; the switch keeps the focus wherever it stands then */
+  function gateDraw(go) { const at = () => document.activeElement?.dataset?.k === "gate:go", had = at(); go(); if (had && !at()) ($("launch").querySelector('[data-k="gate:go"]') || $("launch-cancel")).focus({ preventScroll: true }); }
+  const SWITCH_ON = "Turn safety checks on", SWITCH_OFF = "Turn safety checks off", LOOKS = { go: "Let a session look at it", says: "Opens a session that finds out how things stand. It asks you before it changes anything.", left: "how the checks stand is still open" }, LOOK_FIX = "apad:checks-look", signEl = (name) => { const s = nEl("span", `sign is-${name}`); s.innerHTML = ic(name, true); return s; };
+  /** The switch of one project. `add`: APAD's checks go beside the project's own; where those are in the way, the same press goes on to the session that joins them */
+  async function switchGate(v, on, add) {
+    const p = launchProject, ui = fixUi(GATE_SWITCH, v.path), here = () => $("launch").open && launchProject && pkey(launchProject.path) === pkey(p.path);
+    const again = () => { if (here()) gateDraw(() => renderGate(launchGate)); };
+    ui.busy = "gate:go"; ui.err = null; again(); let r = null, bad = null;
+    try { r = await api("/api/gate", { method: "POST", body: JSON.stringify({ path: v.path, on }) }); } catch (e) { bad = e; }
+    ui.busy = null; if (bad && bad.message === "unauthorized") return again();
+    const now = r || (bad.body && "gate" in bad.body ? bad.body : null); if (bad && !(now && now.gone)) ui.err = { text: bad.message }; /* gone: the top says that itself */ if (!bad || ui.noOf !== on) ui.no = 0; ui.noOf = on; if (bad && bad.status) ui.no++; // refused the same way, not unanswered
+    if (!now) { again(); if (here()) loadGate(p, true); return; } // refused or cut off on its way: what is so now is asked for
+    if (r) fixFresh(FIX_CHECKS, p.path); gateDraw(() => setGate(p.path, gateOf(p.path, now) || (bad ? { path: p.path, state: "unknown", unread: true } : null))); api("/api/projects").then(setProjects).catch(() => {});
+    if (bad) return;
+    if (add && r.gate && r.gate.fixChecks && here()) { const at = (k) => $("launch-problems").querySelector(`[data-k="fix:apad:checks${k}"]`); (at(":again") || at(""))?.click(); } // one that has ended was told of what was so then
+  }
+  const GATE_SWITCH = "launch-gate-switch", RUNS = { "pre-commit": "before a change is saved", "pre-merge-commit": "before a merge is saved", "pre-push": "before changes are sent" }, bigFirst = (t) => t.replace(/^./, (c) => c.toUpperCase());
+  /** What holds and what does not. The main branch is promised only where nothing is open; `test` "none": the project has none, so nothing is said about it */
+  const KEYS = "Passwords and keys are kept out", ALL_OPEN = "Passwords and keys can get into what is saved", WAY = "Another tool in this project is in the way. A session can solve it and asks you first.";
+  /** What the page says of a project's checks: the word and its sign, `text` the effect, `next` what to do, `detail` the cause with files and names; `box`: it stands on top; `go`: the button (on, off, again); `own`: the project has checks of its own; `open`: on, but a way past the test is left */
+  function gateSays(v) {
+    const has = v.has, never = v.never || [], missing = v.missing || [], tested = v.test !== "none", own = v.state === "own" || (v.state === "off" && !!has && !v.why), on = v.state === "on" || v.state === "partly", base = (v.of || "").split(/[\\/]/).filter(Boolean).pop();
+    const no = (h) => missing.includes(h) || never.includes(h), loose = v.loose && tested, shares = v.of && `The folder ${base} has the same checks as this one.`, hooks = has ? has.hooks : [], out = (o) => ({ test: "", ...o, next: (o.next || []).filter(Boolean), detail: [...(o.detail || []), v.of && `These checks are those of the folder ${v.of}, which this project belongs to.`,
+      (v.left || []).length && `These files of the project still hold lines that start the safety checks, which do nothing while those are off: ${v.left.join(", ")}.`].filter(Boolean).join("\n") });
+    const cause = [never.includes("pre-merge-commit") && "The tool that starts this project's checks cannot start one before a merge is saved.", never.includes("pre-push") && "The tool that starts this project's checks cannot start one before changes are sent.", loose && `This project has a merge setting of its own, by which the main branch can move without a check${on && !no("pre-push") ? "; what is sent to a server is checked" : ""}.`];
+    if (v.state === "unknown") return out({ sign: "ask", head: "APAD cannot tell.", text: v.unread ? "APAD could not read how the safety checks stand here." : "The history of this folder lies in another place, where APAD does not look.", box: true });
+    if (on) {
+      const keys = v.idle || missing.includes("pre-commit"), merges = no("pre-merge-commit"), held = tested ? (merges || loose ? "Work can reach the main branch without the project's test." : "") : merges ? "What is joined from another version is not searched for them." : "";
+      const gap = held || (no("pre-push") ? "What is sent to a server is not checked." : missing.includes("selftest") ? "APAD cannot see whether the project's test passes." : ""), when = v.at ? clock(v.at, DAY) : "";
+      const says = { passes: `passes (${when}).`, changed: `passed on ${when}, but files changed since.`, never: "not run yet. A session runs it before new work goes to the main branch." }[v.test]; // none: there is no line about it; fails: the box on top says it
+      const test = [says && `The project's test: ${says}`, v.branch && !v.fix && `The latest work is on the branch ${v.branch}, not on ${v.main} yet.`].filter(Boolean).join(" "), taken = missing.filter((m) => RUNS[m]);
+      if (keys) return out({ sign: "warn", head: "Not protected.", text: `${ALL_OPEN}${tested ? ", and untested work into the main branch" : ""}.`, next: [WAY, shares], box: true, go: "off", detail: [`Something else runs ${andList((taken.length ? taken : ["pre-commit"]).map((m) => `${RUNS[m]} (${m})`))}.`, missing.includes("selftest") && NAMED, ...cause, test], left: v.idle ? "the safety checks still do not run" : "passwords and keys are still not kept out" });
+      if (missing.length) return out({ sign: "warn", head: "Partly protected.", text: `${KEYS}. ${gap}`, next: [WAY, shares], box: true, go: "off", detail: [taken.length && `Something else runs ${andList(taken.map((m) => `${RUNS[m]} (${m})`))}.`, missing.includes("selftest") && NAMED, ...cause, test], left: "one step is still left" });
+      return gap ? out({ sign: "warn", head: "Partly protected.", text: `${KEYS}. ${gap}`, test, next: [shares], open: true, go: "off", detail: cause }) : out({ sign: "tick", head: "Protected.", text: `${KEYS} of what is saved${tested ? ", and the main branch takes only what passed the project's test" : ""}.`, test, next: [shares], go: "off" });
+    }
+    const open = { sign: "warn", head: "Not protected.", text: `${ALL_OPEN}, and untested work into the main branch.`, box: true, go: "on", own }, gives = never.length || v.loose ? "Safety checks keep passwords and keys out of what is saved." : "Safety checks keep passwords and keys out, and untested work where the project has a test.", ALIAS = has && has.alias && !has.path && !hooks.length;
+    if (v.drive) return out({ ...open, go: "again", next: ["This drive cannot run safety checks. What helps: keep the project on this computer's own drive.", shares], detail: [`The reason: ${v.why}.`] });
+    if (v.why) return out({ ...open, next: ["A part of the safety checks is gone. Turn them on again to put it back.", shares], detail: [`The reason: ${v.why}.`] });
+    const next = [gives, own && (ALIAS ? "Your own tools stay. One of them is in the way, so a session opens and asks you first." : "Your own checks stay; if both cannot run, you are asked first."), shares], sent = hooks.includes("pre-push"), saved = hooks.includes("pre-commit") ? "work is saved" : hooks.includes("pre-merge-commit") ? "some work is saved" : "";
+    const detail = [hooks.length ? `In the folder ${has.path || ".git/hooks"}: ${hooks.map((h) => `${h} (${RUNS[h]})`).join(", ")}.` : has && !ALIAS && `This project has checks of its own, but none of them runs${has.path ? `. Their place is the folder ${has.path}` : ""}.`, has && has.alias && NAMED, ...cause];
+    if (!own) return out({ ...open, next: [gives, shares], detail: cause });
+    if (has && !hooks.length) return out({ ...open, next, detail });
+    return out({ sign: "ask", head: "APAD cannot tell.", text: has ? `Your own checks run before ${saved ? `${saved}${sent ? " and sent" : ""}` : "work is sent"}. APAD does not know whether they keep passwords and keys out.` : "This project has checks of its own, and APAD could not read when they run.", next, detail, go: "on", own });
+  }
+  const NAMED = "In git's settings the name selftest stands for something else here, so new runs of the project's test are not recorded.";
   // D135: the project's mockups in the user's Penpot: how many, the way there, and why one waits
   let penNews = 0; // as copyNews
   const loadMockups = (p) => { const n = ++penNews; return api("/api/penpot?path=" + encodeURIComponent(p.path)).then((r) => { if (launchProject === p && penNews === n) renderMockups(r.mockups); }).catch(() => {}); };
@@ -884,34 +946,42 @@
       { label: had ? "Turn off" : "No thanks", quiet: true, run: async () => { if (await safeCard("no", parts, account)) actionTopnote(safeNote("Fine. If you change your mind: <b>APAD menu → Keep my work safe</b>."), []); } }], m ? "warn" : undefined, m && account ? `${keepIn(parts, account)}?` : "Keep my work safe?"];
   }
   let safeRead = ""; // the result whose button was pressed, while the server is told: what it says meanwhile still holds that one, and does not bring it back
+  /** the yes for all projects, as the card and the page Keep my work safe say it: in how many the checks are on, and those that still need the user, a row each */
+  const gateLeft = (own, n) => `${n ? `on in ${n} ${n === 1 ? "project" : "projects"}` : "not on in any project yet"}. ${own.length === 1 ? "1 still needs" : `${own.length} still need`} you:<ul class="safe-stopped">${own.map((x) => `<li><button type="button" class="safe-row" data-own="${esc(x.path)}" title="${esc(x.name)}" aria-label="${esc(x.name)}: open its safety checks"><span>${esc(x.name)}</span>${ic("go")}</button></li>`).join("")}</ul>`;
+  /** Does the yes for all projects still need the user in one of them? Then nothing says that all is on, whatever the card is about. */
+  const gateNamed = () => { const s = info.safety; return !!(s && (s.gate && s.gate.own.length || s.result && (s.result.own || []).length)); };
+  const gateRow = (e) => { const b = e.target.closest("[data-own]"), p = b && projOf(b.dataset.own); if (p) { $("menu").close(); openGate(p); } }; // the card stays for the next one
   /** what the start page says of the last yes: topnote's arguments, or null */
   function safeResult() {
     const r = info.safety && info.safety.result; if (!r || JSON.stringify(r) === safeRead) return null;
     const seen = async () => { safeRead = JSON.stringify(r); setInfo(info); let now; try { now = (await api("/api/safety", { method: "POST", body: JSON.stringify({ answer: "seen" }) })).safety; } catch {} safeRead = ""; setInfo({ ...info, safety: now || { ...info.safety, result: null } }); }, ok = { label: "OK", quiet: true, run: seen };
-    const n = r.copied || 0, copies = n ? `${n === 1 ? "1 project has" : `${n} projects have`} a private copy on GitHub` : "", rest = ["notes", "pages", "gate"].filter((p) => (r.on || []).includes(p)).map((p) => ({ notes: "private notes", pages: "published pages", gate: "safety checks" }[p]));
+    const n = r.copied || 0, copies = n ? `${n === 1 ? "1 project has" : `${n} projects have`} a private copy on GitHub` : "", rest = ["notes", "pages", "gate"].filter((p) => (r.on || []).includes(p) && !(p === "gate" && (r.own || []).length)).map((p) => ({ notes: "private notes", pages: "published pages", gate: "safety checks" }[p]));
     const list = rest.length > 1 ? `${rest.slice(0, -1).join(", ")} and ${rest[rest.length - 1]}` : rest[0] || "", good = [copies, list && `${list} are on`, !n && (r.on || []).includes("backup") && "private copies are on"].filter(Boolean).join("; ");
-    if (r.kind === "signin") return ["Sign in to GitHub once and APAD starts.", [{ label: "Sign in to GitHub…", run: goGitHub }, { label: "Later", quiet: true, run: seen }], "warn", "Almost done"];
-    if (r.kind === "account") return choiceNote({ label: "Later", quiet: true, run: seen }) || ["Your yes is kept. APAD could not ask GitHub whose the sign-in is, and tries again by itself.", [ok]];
-    if (r.kind === "offline") return ["GitHub cannot be reached right now. APAD keeps trying; you need do nothing.", [ok]];
-    if (r.kind === "working") return ["APAD is making the private copies now.", [ok]];
-    if (r.kind === "held") { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(r.held[0].path)), h = r.held.length; return [`${good ? `${esc(good[0].toUpperCase() + good.slice(1))}. ` : ""}${h} ${h === 1 ? "waits" : "wait"} for you: ${esc(r.held.slice(0, 3).map((x) => x.name).join(", "))}${h > 3 ? ` and ${h - 3} more` : ""}.`, [...(p ? [{ label: "Show", run: () => { seen(); openCopy(p); } }] : []), { ...ok, quiet: !!p }]]; }
-    const rest3 = SAFE_UI.map(([p]) => p).filter((p) => p !== "notes").every((p) => safeOn(p) && !safeHold(p)) ? " Everything else is on." : good ? ` ${esc(good[0].toUpperCase() + good.slice(1))}.` : "";
-    if (r.kind === "notes" && r.cause === "public") return [`${info.safety.parts.notes.on ? "Anyone can read your private notes on GitHub now. APAD has stopped sending them." : "Anyone can read what is in your notes repository on GitHub now. APAD sends nothing there."}${rest3}`, [{ label: "Fix this", run: () => { seen(); openMenu("notes"); } }, { label: "Later", quiet: true, run: seen }], "bad"];
-    if (r.kind === "notes" && !r.cause) return [`Private notes are not on yet. ${esc(r.why)} APAD tries again by itself.${rest3}`, [ok, { label: "Open Private notes", quiet: true, run: () => { seen(); openMenu("notes"); } }], "warn"];
-    if (r.kind === "notes") return [`Private notes need you: ${esc(r.why)}${rest3}`, [{ label: "Open Private notes", run: () => { seen(); openMenu("notes"); } }, ok], "warn"];
-    if (r.kind === "pages") return [`<b>Published pages.</b> ${esc(r.why)}`, [{ label: "Try again", run: () => safeAnswer("yes", ["pages"], null) }, ok], "warn"];
-    return [`Done: ${esc(good)}.`, [{ label: "OK", run: seen }]];
+    const own = r.own || [], alone = own.length && r.kind === "done" && !good, left = own.length ? gateLeft(own, r.checked || 0) : "", were = left && safeNote(alone ? bigFirst(left) : ` Safety checks: ${left}`);
+    if (r.kind === "signin") return [`Sign in to GitHub once and APAD starts.${were}`, [{ label: "Sign in to GitHub…", run: goGitHub }, { label: "Later", quiet: true, run: seen }], "warn", "Almost done"];
+    if (r.kind === "account") { const c = choiceNote({ label: "Later", quiet: true, run: seen }); return c ? [c[0] + were, ...c.slice(1)] : [`Your yes is kept. APAD could not ask GitHub whose the sign-in is, and tries again by itself.${were}`, [ok]]; }
+    if (r.kind === "offline") return [`GitHub cannot be reached right now. APAD keeps trying${own.length ? "" : "; you need do nothing"}.${were}`, [ok]];
+    if (r.kind === "working") return [`${r.part === "gate" ? "APAD is turning the safety checks on in your projects now." : "APAD is making the private copies now."}${were}`, [ok]];
+    if (r.kind === "held") { const p = lastProjects.projects.find((x) => pkey(x.path) === pkey(r.held[0].path)), h = r.held.length; return [`${good ? `${esc(good[0].toUpperCase() + good.slice(1))}. ` : ""}${h} ${h === 1 ? "waits" : "wait"} for you: ${esc(r.held.slice(0, 3).map((x) => x.name).join(", "))}${h > 3 ? ` and ${h - 3} more` : ""}.${were}`, [...(p ? [{ label: "Show", run: () => { seen(); openCopy(p); } }] : []), { ...ok, quiet: !!p }]]; }
+    const rest3 = !gateNamed() && SAFE_UI.map(([p]) => p).filter((p) => p !== "notes").every((p) => safeOn(p) && !safeHold(p)) ? " Everything else is on." : good ? ` ${esc(good[0].toUpperCase() + good.slice(1))}.` : "";
+    if (r.kind === "notes" && r.cause === "public") return [`${info.safety.parts.notes.on ? "Anyone can read your private notes on GitHub now. APAD has stopped sending them." : "Anyone can read what is in your notes repository on GitHub now. APAD sends nothing there."}${rest3}${were}`, [{ label: "Fix this", run: () => { seen(); openMenu("notes"); } }, { label: "Later", quiet: true, run: seen }], "bad"];
+    if (r.kind === "notes" && !r.cause) return [`Private notes are not on yet. ${esc(r.why)} APAD tries again by itself.${rest3}${were}`, [ok, { label: "Open Private notes", quiet: true, run: () => { seen(); openMenu("notes"); } }], "warn"];
+    if (r.kind === "notes") return [`Private notes need you: ${esc(r.why)}${rest3}${were}`, [{ label: "Open Private notes", run: () => { seen(); openMenu("notes"); } }, ok], "warn"];
+    if (r.kind === "pages") return [`<b>Published pages.</b> ${esc(r.why)}${were}`, [{ label: "Try again", run: () => safeAnswer("yes", ["pages"], null) }, ok], "warn"];
+    return own.length ? [`${good ? `Done: ${esc(good)}.` : ""}${were}`, [ok], undefined, alone ? "Safety checks" : undefined] : [`Done: ${esc(good)}.`, [{ label: "OK", run: seen }]];
   }
+  for (const id of ["topnote", "safety-rows"]) $(id).addEventListener("click", gateRow);
   /** The page "Keep my work safe", and the line under its entry in the menu */
   let safeDrawn = "";
   function renderSafety() {
     const s = info.safety, nav = $("nav-safety"); $("nav-safety-go").hidden = !s; if (!s) return;
-    const on = SAFE_UI.filter(([p]) => safeOn(p)).map(([p]) => p), hub = on.some((p) => p !== "gate"), off = SAFE_UI.map(([p]) => p).filter((p) => !on.includes(p)), held = on.filter((p) => s.parts[p].again !== undefined);
+    const g = s.gate, on = SAFE_UI.filter(([p]) => safeOn(p)).map(([p]) => p), hub = on.some((p) => p !== "gate"), off = SAFE_UI.map(([p]) => p).filter((p) => !on.includes(p)), held = on.filter((p) => s.parts[p].again !== undefined);
     const holds = on.map(safeHold).filter(Boolean), need = holds.filter((h) => h[1]), away = hubAway();
+    const named = on.includes("gate") && gateNamed(), sure = on.length - (named ? 1 : 0);
     const c = hub ? accountChoice() : null; // the card then says it once; the menu only that it needs the user
-    nav.textContent = held.length ? `${held.length} of 4 on hold` : need.length ? `${need.length} of 4 needs you` : (on.length === 4 ? "all on" : on.length ? `${on.length} of 4 on` : "off") + (holds.length && (s.sign !== "ok" || away) ? `, ${c ? "needs you" : holds[0][0] === N_NOSIGN ? "needs a sign-in" : holds[0][0]}` : heldBack() ? ", needs you" : "");
+    nav.textContent = held.length ? `${held.length} of 4 on hold` : need.length ? `${need.length} of 4 needs you` : [sure === 4 ? "all on" : sure ? `${sure} of 4 on` : named ? "" : "off", holds.length && (s.sign !== "ok" || away) ? (c ? "needs you" : holds[0][0] === N_NOSIGN ? "needs a sign-in" : holds[0][0]) : heldBack() || named ? "needs you" : ""].filter(Boolean).join(", ");
     nav.className = need.length && !held.length ? "notes-bad" : held.length || s.sign !== "ok" && holds.length || heldBack() ? "notes-warn" : ""; // the panel's Menu counts what is marked here nNavWord();
-    const now = JSON.stringify([s, info.githubSaved, info.githubWaits, SAFE_UI.map(([p]) => safeHold(p)), away, info.notesMemoryOut]); if (now === safeDrawn) return; safeDrawn = now; const had = document.activeElement && document.activeElement.id, box = $("safety-rows"); box.replaceChildren();
+    const now = JSON.stringify([s, info.githubSaved, info.githubWaits, SAFE_UI.map(([p]) => safeHold(p)), away, info.notesMemoryOut]); if (now === safeDrawn) return; safeDrawn = now; const had = document.activeElement && document.activeElement.id, box = $("safety-rows"), at = box.querySelector(".safe-stopped")?.scrollTop; box.replaceChildren();
     const err = (why) => { if (!why) return; const e = document.createElement("p"); e.className = "err"; e.setAttribute("role", "alert"); e.textContent = why; box.append(e); };
     const again = async (parts) => { let why = ""; await safeLater(parts, (m) => { why = m; }); safeDrawn = ""; renderSafety(); err(why); };
     if (c) { const l = choiceEl(c, (why) => { yesBad = why; safeDrawn = ""; renderSafety(); }); l.classList.add("art-note"); l.setAttribute("role", "status"); l.id = "safe-choice"; box.append(l); } // the switches stay as they are; nothing goes until the user says which account
@@ -922,15 +992,16 @@
     for (const [p, name, help] of SAFE_UI) {
       const x = s.parts[p], row = setRow(`safe-${p}`, name, safeSay(help), "yes", safeOn(p), async (want) => {
         let why = ""; const ok = want ? await safeLater([p], (m) => { why = m; }) : await safeAnswer("off", [p], "", (m) => { why = m; }); if (why) throw new Error(why);
-        safeDrawn = ""; renderSafety(); const said = $(`safe-${p}`).closest(".set-row").querySelector(".set-ok"); if (safeHold(p)) return ""; said.textContent = !ok ? "" : want ? "On" : p === "gate" ? "Off" : "Off. What is on GitHub stays there."; said.classList.toggle("off", !want); return said.textContent;
+        safeDrawn = ""; renderSafety(); const said = $(`safe-${p}`).closest(".set-row").querySelector(".set-ok"); if (safeHold(p)) return ""; said.textContent = !ok || (want && p === "gate" && info.safety.gate && (!info.safety.gate.settled || info.safety.gate.own.length)) ? "" : want ? "On" : p === "gate" ? "Off" : "Off. What is on GitHub stays there."; said.classList.toggle("off", !want); return said.textContent;
       });
       const hold = safeHold(p); if (hold && c && (hold[0] === N_CHOOSE || x.again !== undefined)) { row.classList.add("wait", "asked"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-choice`); } else if (hold) { const w = row.querySelector(".set-ok"); w.textContent = hold[0]; w.id = `safe-${p}-hold`; w.className = `set-ok wait${hold[1] ? " bad" : ""}`; row.classList.add("wait"); row.querySelector("input").setAttribute("aria-describedby", `safe-${p}-help safe-${p}-hold`); }
       if (p === "gate" && x.some && !x.on) { const m = document.createElement("div"); m.className = "set-act"; m.append(nEl("small", "", "On only in the projects made with APAD."), btn("banner-act quiet", "Turn off there too", "Safety checks: off in every project", async () => { await safeAnswer("off", ["gate"]); renderSafety(); })); row.append(m); }
+      if (p === "gate" && g && (!g.settled || g.own.length)) { const m = nEl("div", "set-act"), l = nEl("div", "gate-left"); l.innerHTML = g.settled ? bigFirst(gateLeft(g.own, g.checked)) : "APAD is looking at your projects now."; m.append(l); row.append(m); }
       if (p === "notes") { const m = document.createElement("div"); m.className = "set-act"; m.append(btn("banner-act quiet", "Open Private notes", "The page Private notes", () => menuGo("notes"))); row.append(m); }
       box.append(row);
     }
     if (off.length) { const r = document.createElement("div"), b = btn(held.length ? "" : "primary", off.length === 1 ? "Turn on what is off…" : `Turn on all that is off…`, "Says first what is made on GitHub", () => again(off)); b.id = "safe-rest"; r.className = "row"; r.append(b); box.append(r); }
-    if (had && had.startsWith("safe-") && $(had)) $(had).focus();
+    if (had && had.startsWith("safe-") && $(had)) $(had).focus(); const l = box.querySelector(".safe-stopped"); if (l && at) l.scrollTop = at; goesOn(box);
   }
   // D97/D98: other sessions on the same project — this APAD's own, Claude Code sessions on this computer it did not
   // start, and another device or person (the project's git server moved, not by a push from here)
@@ -1292,7 +1363,7 @@
   // ---- the side panel (web/panel.js) ----
   const panel = window.apadPanel({
     sessions: () => lastSessions, projects: () => lastProjects.projects, loaded: () => lastProjects !== NOT_ASKED, current: () => (current ? current.id : null), now, clock, key: pkey,
-    project: (s) => (s.mode === "task" ? null : projOf(s.path)), care: (p) => [copyOf(p) && copyOf(p).needs && "Not backed up", p.git && p.git.fails && "Its self-test fails"].filter(Boolean).join(". "),
+    project: (s) => (s.mode === "task" ? null : projOf(s.path)), care: (p) => [copyOf(p) && copyOf(p).needs && "Not backed up", p.git && p.git.fails && "Its test fails"].filter(Boolean).join(". "),
     open: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) attach(s); }, acts: entryActs, menu: apadMenu, askMenu, trail: () => workTrail(),
     enter: enterProject, work: projWork, talks: projTalks, older: () => askTalks(true), goOn, resume: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) return resumeSession(s); }, others: (p) => { const o = othersFor(p.path, null); return strangers(o) ? othersWords({ ...o, here: [] }) : ""; }, startIn: (p) => startSession(p), openWork: (path) => { const p = projOf(path); if (p) openWork(p); }, settings: (path) => { const p = projOf(path); if (p) openLaunch(p); },
     usage: footUsage, news: menuNews, openUsage: openUsageBox, page: pageNow, pageMenu, openPage: () => { const p = current && projOf(current.path); if (p) panel.project(p.path); }, newProject: () => newProject(),
@@ -1382,6 +1453,7 @@
     if (document.hidden || !$("login").hidden) return;
     const q = fresh ? "?fresh=1" : "";
     api("/api/projects" + q).then(setProjects).catch(() => {}); api("/api/playbook" + q).then(setPlaybook).catch(() => {}); loadRules();
+    if ($("launch").open && launchProject && (fresh || !gateAsks)) loadGate(launchProject); // what an open dialog says of the checks may have changed in another page, or by git
   }
   setInterval(() => lookAgain(false), 15000);
   for (const [on, ev] of [[document, "visibilitychange"], [window, "focus"]]) on.addEventListener(ev, () => lookAgain());
@@ -1826,7 +1898,7 @@
   // ---- Project settings: where its files are, git, its copies and rules, and a session started with options ----
   let launchProject = null;
   async function openLaunch(p) {
-    launchProject = p; launchGitSaid = null; for (const id of ["launch-git", "launch-copy", "launch-gate", FIX_CHECKS, "launch-rules"]) fixFresh(id, p.path);
+    launchProject = p; launchGitSaid = null; for (const id of ["launch-git", "launch-copy", "launch-gate", FIX_CHECKS, GATE_SWITCH, "launch-look", "launch-rules"]) fixFresh(id, p.path); fixUi(GATE_SWITCH, p.path).no = 0;
     $("launch-name").textContent = p.name;
     const rootName = p.root ? String(p.root).replace(/[\\/]+$/, "").split(/[\\/]/).pop() : ""; // D76: no full path on screen (it is in the tooltip)
     $("launch-path").textContent = `${rootName ? `In ${rootName}` : "Project"}${p.git && p.git.branch ? ` · branch ${p.git.branch}` : ""}`; $("launch-path").title = p.path; $("launch-adv").open = false;
@@ -1891,7 +1963,7 @@
   $("settings-ai").onclick = () => { $("menu").close(); openHelper(); };
   // E2E-07: a note asked for by the user's own action (a task's next step) outranks older pending notices until answered
   let actionNote = null;
-  const actionNoteButtons = () => [...actionNote.actions.map((a) => ({ ...a, run: () => { actionNote = null; a.run(); } })), { label: "Hide", quiet: !actionNote.hide, run: () => { actionNote = null; setInfo(info); } }];
+  const actionNoteButtons = () => (actionNote.short ? [] : [...actionNote.actions.map((a) => ({ ...a, run: () => { actionNote = null; a.run(); } })), { label: actionNote.works ? "Got it" : "Hide", quiet: !actionNote.hide, run: () => { actionNote = actionNote.works ? { ...actionNote, html: "APAD is working on it. If it needs you, it asks here.", actions: [], short: true } : null; setInfo(info); } }]); // one short line stays for as long as the session works
   function actionTopnote(html, actions) { actionNote = { html, actions: actions || [] }; topnote(html, actionNoteButtons()); }
   // D144: a newer version waits for an answer, and a playbook sync waits with it: {later: its version, html, actions, why, got: downloaded from this page}. Another
   // note may stand in its place; it is there again after that one. Only an answer takes it away: Later, on any page, or the update
@@ -1907,12 +1979,16 @@
   function topnote(html, actions, kind, head) { keepFocus($("topnote"), () => note($("topnote"), html, actions, kind, head)); }
   function note(n, html, actions, kind, head) { // kind: "bad" (it failed) or "warn" (the person is needed) sets the ground, `head` says what it is (D3a)
     if (!html && !(actions || []).some((a) => a.el)) { n.hidden = true; n.replaceChildren(); placeNotes(); return; }
+    const at = n.querySelector(".safe-stopped")?.scrollTop;
     n.innerHTML = `${head ? `<b class="un-h">${esc(head)}</b> ` : ""}${html ? `<span>${html}</span>` : ""}`; // without words: the block of a problem says it (`el`)
     n.className = kind ? "n-" + kind : "";
     for (const a of actions || []) n.append(a.el ? a.el() : btn("banner-act" + (a.quiet ? " quiet" : ""), esc(a.label), a.label, a.run));
-    n.hidden = false;
+    n.hidden = false; const list = n.querySelector(".safe-stopped"); if (list && at) list.scrollTop = at; goesOn(n);
     placeNotes();
   }
+  /** a list that is longer than its place shows that it goes on, until its end is seen */
+  const goesOn = (n) => { for (const l of n.querySelectorAll(".safe-stopped")) l.classList.toggle("goes-on", l.scrollTop + l.clientHeight < l.scrollHeight - 2); };
+  for (const n of [$("topnote"), $("safety-rows")]) { n.addEventListener("scroll", () => goesOn(n), true); new ResizeObserver(() => goesOn(n)).observe(n); }
   // D60 update core: the result of the last update / undo, in a place of its own until it is answered; the other notices
   // and the Get started list wait behind it. `updOwn`: what this page itself has to say about an update asked here (it
   // is on its way, or it was not started)
@@ -2018,7 +2094,9 @@
   function placeNotes() { // the page under the notes starts below them. What keeps every session from starting stands first; the list scrolls in itself before it goes over what the page says at the bottom
     let y = 6; const b = $("banner"), room = $("main").clientHeight - (b.hidden ? 0 : b.offsetHeight + 20) - 8, notes = ["lost-here", "updnote", "topnote"]; $("getstarted").style.maxHeight = "none";
     for (const id of noStart() || startSolved ? ["lost-here", "getstarted", ...notes.slice(1)] : [...notes, "getstarted"]) { const n = $(id); n.style.top = y + "px"; if (id === "getstarted") n.style.maxHeight = `${Math.max(room - y, 160)}px`; if (n.offsetHeight) y += n.offsetHeight + 8; }
-    $("main").style.setProperty("--notes-h", y > 6 ? y + "px" : "0px"); }
+    $("main").style.setProperty("--notes-h", y > 6 ? y + "px" : "0px");
+    const above = actionNote && actionNote.works && current && current.id === actionNote.of && !$("topnote").hidden ? y : 0; if (above !== noteRoom) { noteRoom = above; $("main").classList.toggle("note-above", !!above); doFit(); } } // the note of a session that Fix it opened stands above its text, not on it
+  let noteRoom = 0;
   { const r = new ResizeObserver(placeNotes); for (const id of ["lost-here", "updnote", "topnote", "getstarted", "banner", "main"]) r.observe($(id)); }
   let getStartedDismissed = "", startSolved = null; // {text, gone, more}: a press on the start page put Claude Code's file right
   function setInfo(i) {
@@ -3683,7 +3761,7 @@
     const t = is.turn && is.turn.s; if (t === "ask") return { t: "asks", text: "The session has a question for you." }; if (is.unsaid && !t) return { t: "asks", text: "The session waits for its first message. Open it to copy that." };
     if (t === "work" || (!t && is.turns)) return { t: "works", text: `APAD is working on it, since ${fixSince(is)}.` };
     return { t: "over", text: t ? `${is.turn.what === "error" ? "The session stopped because of an error" : "The session ended"}, and ${left}.` // without `t` and `turns`: an older Claude Code, which never says what it does
-      : "A session for this is open already. If it has finished and something is still left, Start again opens a new one for that." };
+      : "A session for this is open already." };
   }
   /** the same for a problem's block, which says it below its title; null = no session */
   const fixState = (project, kind, left) => { const is = kind && sessionOf(project, kind); return is ? fixStands(is, left) : null; };
@@ -3693,62 +3771,62 @@
   const toHealth = () => { for (const d of ["rules", "integ", "hud"]) if ($(d).open) $(d).close(); if (work) workShut(); else if ($("launch").open) $("launch").close(); openMenu("health"); };
   /** Its elements: a new session told by the server, the one that is at it already, or, once that has stopped, a new one for what is left.
    *  kind: `fix` of the state · name: the project's, spoken with each button · says: what a press does, a line or several (`fixSays`) · blocked: a block, which says itself how the session stands · beside: more buttons, in a row of their own below what the press does · title: what the block is called, for the words above its new session · left: what is still so once a session has ended · ui: { busy, err, calm } of the place, as nUi · redraw(focus): draws the place anew ·
-   *  k: its name for the focus · choice: the words of the first button where nothing is wrong and a press only asks what the user wants; it is a quiet one · refused(error, button): after the place has loaded its state anew, what to say of it beside the button, { text, calm }, or, with the button gone, where to go, { focus } */
-  function fixPart({ kind, project, name, says, left, ui, redraw, refused, k = `fix:${project}`, choice = "", blocked = false, beside = [], title = "" }) {
+   *  k: its name for the focus · go: the words of the first button · quiet: it does not lead · choice: its words where nothing is wrong and a press only asks what the user wants; it is a quiet one · refused(error, button): after the place has loaded its state anew, what to say of it beside the button, { text, calm }, or, with the button gone, where to go, { focus } */
+  function fixPart({ kind, project, name, says, left, ui, redraw, refused, k = `fix:${project}`, choice = "", go = "Fix it", quiet = !!choice, blocked = false, beside = [], title = "" }) {
     const is = sessionOf(project, kind), show = fixShow, way = ui.err && ui.err.k === k && ui.err.check ? covExcept("only after a press while no session can start on this computer", nBtn("Open Check APAD", { k: `${k}:check`, main: true }, toHealth)) : null; // nothing starts before what it shows is put right: that button leads
     const press = (text, at, o, again) => nBtn(text, { k: at, ui, post: true, wait: "One moment…", label: `${text}: ${name}`, ...o }, async () => {
       ui.busy = at; ui.err = ui.calm = null; redraw(); let r = null, bad = null, why = null;
       try { fit.fit(); r = await api("/api/fix", { method: "POST", body: JSON.stringify({ kind, project, cols: term.cols, rows: term.rows, ...(again && { again }) }) }); } catch (e) { bad = e; }
       if (bad && bad.message !== "unauthorized") { why = await refused(bad, text); if (bad.body && bad.body.check) why = { ...why, text: bad.body.why || why.text, check: true }; }
-      ui.busy = null; if (r && r.session) { redraw(at); return show(r.session, r.created && !choice, title); }
+      ui.busy = null; if (r && r.session) { redraw(at); return show(r.session, r.created && !choice, title, r.note); }
       if (r) why = { calm: true, done: true, text: r.done }; // APAD did it itself, without a session: the button is done with until the place is drawn anew
       if (why && why.text) ui.err = { k, ...why }; redraw(why ? why.focus || at : undefined); });
     const row = (...l) => { l = [way, ...l].filter(Boolean); return l.length > 1 ? nRow(...l) : l[0]; }, more = beside.length ? nRow(...beside) : null;
-    if (!is) return [fixErr(k, ui), nAct(row(press(choice || "Fix it", k, { main: !choice && !way })), way ? [] : says), more];
-    const st = fixStands(is, left), open = nBtn("Open the session", { k, main: !choice && !way && st.t !== "works", label: `Open the session: ${name}` }, () => show(is)), said = blocked ? [] : [st.text];
+    if (!is) return [fixErr(k, ui), nAct(row(press(choice || go, k, { main: !quiet && !way })), way ? [] : says), more];
+    const st = fixStands(is, left), open = nBtn("Open the session", { k, main: !quiet && !way && st.t !== "works", label: `Open the session: ${name}` }, () => show(is)), said = blocked ? [] : [st.text];
     if (st.t !== "over") return [fixErr(k, ui), nAct(row(open), said), more];
-    return [fixErr(k, ui), nAct(row(open, press("Start again", `${k}:again`, {}, is.id)), [...said, ...(way ? [] : fixAsks(kind))]), more];
+    return [fixErr(k, ui), nAct(row(open, press("Start again", `${k}:again`, {}, is.id)), [...said, ...(way ? [] : [nEl("span", "dim", FIX_AGAIN), ...fixAsks(kind)])]), more];
   }
   /** The one look of a problem, everywhere: what is wrong as its title, one sentence, `kids` (lines of what it is about), the exact words folded, and below them `acts`, its button with what a press does.
    *  `ui.more`: the fold as the user has it */
   function probHead(p, kids = [], ui = {}, st = null) { // `st`: how its session stands (`fixState`)
-    return [p.title && nEl("b", "prob-t", p.title), stateEl(st), p.text && nEl("p", "prob-s", p.text), ...kids, moreEl(p.detail, ui)].filter(Boolean);
+    return [p.title && nEl("b", `prob-t${p.sign ? " ln-head" : ""}`, p.sign && signEl(p.sign), p.title), p.text && nEl("p", "prob-s", p.text), stateEl(st), ...kids, moreEl(p.detail, ui)].filter(Boolean);
   }
   function moreEl(detail, ui = {}) { const more = detail && nEl("details", "prob-more", nEl("summary", "", "Details"), nEl("p", "", detail)); if (more) { more.open = !!ui.more; more.ontoggle = () => { if (more.isConnected) ui.more = more.open; }; } return more || null; }
   const PROB = "art-note prob", probEl = (p, kids, ...acts) => nEl("div", PROB, ...probHead(p, kids), ...acts.filter(Boolean));
   /** its session comes on the screen: what stands before it goes */
-  function fixShow(s, fresh, title = "") {
+  function fixShow(s, fresh, title = "", note = "") { // note: the server's own words for a session of this kind
     if (work) { if (workGone()) return; workLeave(); } for (const d of ["rules", "launch", "integ", "hud", "menu"]) if ($(d).open) $(d).close();
     if (actionNote && actionNote.git) { actionNote = null; setInfo(info); } attach(s);
-    if (fresh && !actionNote) { actionTopnote(`${title ? `<b class="un-h">${esc(title)}</b> ` : ""}APAD is working on it. It asks here if it needs you. The long text is APAD's instruction to the session; you need not read it.`, []); actionNote.of = s.id; actionNote.works = true; } // above its first message, which is for the session
+    if (fresh && !actionNote) { actionTopnote(`${note ? esc(note) : `${title ? `<b class="un-h">${esc(title)}</b> ` : ""}APAD is working on it. It asks here if it needs you.`} The long text below is APAD's instruction to the session; you need not read it.`, []); actionNote.of = s.id; actionNote.works = true; topnote(actionNote.html, actionNoteButtons()); } // above its first message, which is for the session
   }
   // Every place but private notes: the element with the button beside the line that names the problem. It draws itself anew when a session of Fix it
   // begins, stops or ends; the place only says which problem is there. Each place of a project has its own words on what the last press came to
-  const GIT_FIX = "apad:git", TWO_FIX = "apad:two", FIX_WHAT = { [GIT_FIX]: "the project's git history", "apad:test": "the self-test that failed", "apad:history": "what keeps the private copy back", "apad:board": "what could not be shown", [TWO_FIX]: "what was changed on two devices", "apad:rules": "the rules files", "apad:checks": "the safety checks", "apad:claude-settings": "Claude Code's own files", "apad:stamp": "the names that keep the project from being set up" }; // spoken with the button: several can stand on a page
-  const FIX_SAYS = "Opens a session that solves it. Nothing is lost without your yes.", FIX_OWN = "APAD puts the file aside and keeps it."; // `own` of the state: no session can help there
+  const GIT_FIX = "apad:git", TWO_FIX = "apad:two", FIX_WHAT = { [GIT_FIX]: "the project's git history", "apad:test": "the project's test", "apad:history": "what keeps the private copy back", "apad:board": "what could not be shown", [TWO_FIX]: "what was changed on two devices", "apad:rules": "the rules files", "apad:checks": "the safety checks", "apad:checks-look": "the safety checks", "apad:claude-settings": "Claude Code's own files", "apad:stamp": "the names that keep the project from being set up" }; // spoken with the button: several can stand on a page
+  const FIX_SAYS = "Opens a session that solves it. Nothing is lost without your yes.", FIX_AGAIN = "Start again opens a new session for what is still left.", FIX_OWN = "APAD puts the file aside and keeps it."; // `own` of the state: no session can help there
   /** directly below each button that opens a session, and nowhere else: the promise, and what is different in a session of this kind, as the server words it (`fixAsks` of the configuration) */
   const fixSaid = () => nEl("span", "dim fix-said", FIX_SAYS), fixAsks = (kind) => { const t = info.fixAsks && Object.hasOwn(info.fixAsks, kind) && info.fixAsks[kind]; return t ? [nEl("span", "dim fix-asks", t)] : []; }, fixSays = (kind) => [fixSaid(), ...fixAsks(kind)];
   /** What holds once a press found the problem solved */
-  const FIX_DONE = { [GIT_FIX]: "Nothing half-done is left in the project's history.", "apad:test": "The self-test no longer fails.", "apad:history": "Nothing in the history keeps the private copy back.", "apad:board": "The tasks can be shown again.", [TWO_FIX]: "There is one version of everything again.", "apad:rules": "APAD can use the rules files again.", "apad:checks": "All safety checks are in place.", "apad:claude-settings": "Claude Code can read its own files.", "apad:stamp": "You can add it again." };
+  const FIX_DONE = { [GIT_FIX]: "Nothing half-done is left in the project's history.", "apad:test": "The project's test no longer fails.", "apad:history": "Nothing in the history keeps the private copy back.", "apad:board": "The tasks can be shown again.", [TWO_FIX]: "There is one version of everything again.", "apad:rules": "APAD can use the rules files again.", "apad:checks": "Nothing stands in the way of the safety checks any more.", "apad:checks-look": "APAD can tell again how the safety checks stand.", "apad:claude-settings": "Claude Code can read its own files.", "apad:stamp": "You can add it again." };
   const fixUis = new Map(), fixUi = (place, path) => { const k = `${place} ${pkey(path)}`; if (!fixUis.has(k)) fixUis.set(k, { busy: null, err: null }); return fixUis.get(k); };
   /** the place is opened: what an earlier press came to is not said again */
   const fixFresh = (place, path) => { fixUi(place, path).err = null; };
   /** kind: `fix` of the state, without one only that the last press found the problem solved is said · problem: { title, text, left, detail } as the server has it (server/problem.ts), or the place's own words · kids: more lines of the block, as `probHead` ·
    *  once: with that said, the button goes too · solved(what is said): draws the place instead of saying that · of: the project, spoken with the button where several stand below each other · own: APAD does it itself, without a session ·
-   *  beside: more buttons in its row · row: only the button, for a list that says once what is wrong and what a press does · path null: of no project. null = nothing to show */
-  function fixSpot(place, path, kind, { problem = {}, kids = [], once = false, solved = null, of = "", own = false, row = false, beside = [] } = {}) {
+   *  below: the promise stands once below several blocks · beside: more buttons in its row · row: only the button, for a list that says once what is wrong and what a press does · quiet: it does not lead · path null: of no project. null = nothing to show */
+  function fixSpot(place, path, kind, { problem = {}, kids = [], once = false, solved = null, of = "", own = false, row = false, quiet = false, below = false, beside = [] } = {}) {
     const ui = fixUi(place, path), calm = ui.err && ui.err.calm; if (kind && calm && ui.err.gone) ui.err = null; /* the problem is back */ if (kind && ui.err) ui.err.done = false;
     if (!kind && !calm) return null; if (!kind) ui.err.gone = true;
-    const e = nEl("div", "fix-part"); e._fix = { kind: kind || "", path, ui, once, solved, of, own, row, beside, problem, place, work: /^work/.test(place) && `work-lost${place === "work-two" ? " work-two" : ""}` }; if (kind && !row) e.append(...probHead(problem, kids, ui)); e.append(nEl("div", "prob-act")); fillFix(e); return e;
+    const e = nEl("div", "fix-part"); e._fix = { kind: kind || "", path, ui, once, solved, of, own, row, quiet, below, beside, problem, place, work: /^work/.test(place) && `work-lost${place === "work-two" ? " work-two" : ""}` }; if (kind && !row) e.append(...probHead(problem, kids, ui)); e.append(nEl("div", "prob-act")); fillFix(e); return e;
   }
   function fillFix(e) {
-    const { kind, path, ui, once, solved, of, own, row, beside, problem, place } = e._fix, over = ui.err && ui.err.calm && (once || !kind || ui.err.done), left = problem.left || "the problem is still there", st = row ? null : fixState(path, kind, left);
+    const { kind, path, ui, once, solved, of, own, row, quiet, below, beside, problem, place } = e._fix, over = ui.err && ui.err.calm && (once || !kind || ui.err.done), left = problem.left || "the problem is still there", st = row ? null : fixState(path, kind, left);
     if (over && solved) { const { text } = ui.err; ui.err = null; solved(text); return; }
     e.className = `fix-part ${row ? "fix-row" : over ? "" : `${probCls(st)} ${e._fix.work || ""}`}`.trim(); e.classList.toggle("fix-new", !over && !sessionOf(path, kind)); // not pressed yet: a list says below it what a press does
     if (over) { const [said, detail] = ui.err.text.split("\n") /* the second line: names and places, folded */, p = nKey(nEl("p", "notes-calm", said), "fix:said"); p.tabIndex = -1; e.replaceChildren(...[p, moreEl(detail, ui), beside.length && nRow(...beside)].filter(Boolean)); return; }
-    if (!row) { e.querySelector(":scope > .prob-state")?.remove(); if (st) { const t = e.querySelector(":scope > .prob-t"); if (t) t.after(stateEl(st)); else e.prepend(stateEl(st)); } }
+    if (!row) { e.querySelector(":scope > .prob-state")?.remove(); if (st) { const t = e.querySelector(":scope > .prob-s") || e.querySelector(":scope > .prob-t") /* the reason first */; if (t) t.after(stateEl(st)); else e.prepend(stateEl(st)); } }
     for (const k of e.querySelectorAll(".prob-kept")) k.hidden = !!st && st.t === "over"; // that is said by then
-    const parts = fixPart({ kind, project: path, name: `${FIX_WHAT[kind] || "this problem"}${of && `, ${of}`}`, k: `fix:${kind}${row ? `:${pkey(path)}` : ""}`, ui, redraw: drawFixes, says: own ? [problem.does || FIX_OWN] : place === "undone" ? fixAsks(kind) /* the promise stands once below the list */ : fixSays(kind), left, blocked: !row, beside, title: problem.title,
+    const parts = fixPart({ kind, project: path, name: `${FIX_WHAT[kind] || "this problem"}${of && `, ${of}`}`, k: `fix:${kind}${row ? `:${pkey(path)}` : ""}`, ui, redraw: drawFixes, says: own ? [problem.does || FIX_OWN] : problem.says ? [nEl("span", "dim fix-said", problem.says)] : below || place === "undone" ? fixAsks(kind) /* the promise stands once below them all */ : fixSays(kind), left, blocked: !row, beside, title: problem.title, go: problem.go, quiet,
       refused: async (x) => (x.body && x.body.solved ? { calm: true, done: true /* what is wrong is no longer said beside it */, text: `Solved. ${FIX_DONE[kind] || "Nothing is left to do here."}` } : { text: x.message }) }).filter(Boolean);
     e.lastElementChild.replaceChildren(...parts);
     for (const b of e.querySelectorAll("button")) { b.classList.add("banner-act", ...(b.matches(".primary") ? [] : ["quiet"])); if (e._fix.work) { b.dataset.wk = b.dataset.k; if (!ui.busy) b.dataset.live = ""; } } // the Work page keeps the focus by the one, and by the other nothing is pressed there while APAD does not answer

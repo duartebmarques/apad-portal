@@ -56,7 +56,7 @@ flow | settings-poll | settings | look read apply | 350 | Takes over a changed s
 flow | projects-look | projects | list titles | 10 | Looks when each project was used last | server/projectlook.ts | Listing recent projects
 flow | rules-scan | projects | list compare | 30 | Compares the projects' rules files with the current ones | server/projectupdate.ts | Comparing rules files
 flow | rules-update | projects | claim apply settle | 40 | Brings a project's rules files up to date | server/projectupdate.ts | Updating a project's rules files
-flow | gates | projects | look install | 5 | Puts the guardrails into the projects | server/projectgate.ts | Setting up guardrails
+flow | gates | projects | look install | 5 | Puts the safety checks into the projects | server/projectgate.ts | Setting up safety checks
 flow | git-check | projects | look fetch compare tell | 200 | Sees whether a project is up to date with its git server | server/gitcheck.ts | Checking the online copy
 flow | playbook-scan | projects | fetch look tell | 30 | Looks whether there are newer rules | server/playbook.ts | Looking for newer rules
 flow | work-look | projects | look tell | 700 | Reads the tasks of the project that is shown | server/work.ts | Reading a project's tasks

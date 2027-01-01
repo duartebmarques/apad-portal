@@ -304,7 +304,7 @@ export function inFolder(git: string, args: string[], dir: string, cmd: string[]
 /** The command line that has git run the playbook's bin/gate in `dir` ($GATE names the script; git brings its own `sh` on
  *  Windows). It starts only git calls that stay out of the repositories inside (config, rev-parse, symbolic-ref,
  *  for-each-ref), which inherit the overrides; no project's alias replaces one from the command line. */
-export function gateCall(args: string[], dir: string, what: "install" | "refresh" | "status" | "remove"): string[] { return ["git", ...args, "-c", `alias.apad-gate=!exec sh "$GATE" ${what}`, "-C", dir, "apad-gate"]; }
+export function gateCall(args: string[], dir: string, what: "install" | "join" | "refresh" | "status" | "remove"): string[] { return ["git", ...args, "-c", `alias.apad-gate=!exec sh "$GATE" ${what}`, "-C", dir, "apad-gate"]; }
 /** Could this call do git's housekeeping? Of FORMS only the one that is it (SAFE_BASE); a program that runs git itself could. */
 const housekeeps = (cmd: For | undefined) => cmd === undefined || cmd === "status" || (Array.isArray(cmd) && !!FORMS[cmd[0]]?.keeps);
 const MAX_INNER = 200; // repositories inside one folder that are looked at; more than that is refused
