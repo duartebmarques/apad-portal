@@ -15,8 +15,9 @@ import { findNotes, loadTerms, Scanner } from "../tools/leak-check";
 export type What = "key" | "email" | "folder" | "project" | "word" | /** the user's name in git's settings */ "name" | /** a file that is no text and no picture: only what reads as letters in it was searched, so the user is asked about the file itself (`value`: its name). Made by the caller, not by `search` */ "unread";
 /** One line that leaves: of the title, the text or a file. Line 0 of a file is its name. `old`: public already, given only
  *  as the neighbour of a line that leaves: nothing is found in it alone. `bytes`: read out of a file that is no text
- *  (`readable`), from a run of that many signs; `line` only tells which of them follow each other. */
-export interface Part { in: "title" | "text" | "file"; path?: string; line: number; t: string; old?: true; bytes?: number }
+ *  (`readable`), from a run of that many signs; `line` only tells which of them follow each other. `keysOnly`: the bytes of a
+ *  file whose lines are searched too: only keys count, and only where no line of that file shows the same one. */
+export interface Part { in: "title" | "text" | "file"; path?: string; line: number; t: string; old?: true; bytes?: number; keysOnly?: true }
 /** `from`, `to`: where the find stands in that line (as JavaScript counts: `t.slice(from, to)`). `till`: it goes on over the
  *  line's end, up to `to` in line `till.line`; then this `to` is the end of the first line. `bytes`: somewhere in a file that
  *  is no text, named once for the file (`line`, `from` and `to` are 0 and say nothing). */
@@ -131,12 +132,13 @@ export const isPicture = (b: Buffer) => /^(?:\x89PNG\r\n\x1a\n|\xff\xd8\xff|GIF8
  *  values of the keys and which find is whose, for a second search of what goes with it; never for an answer.
  *  The lines of one text stand together, in their order. */
 export async function search(parts: Part[], known: Known, dir: string): Promise<{ finds: Find[]; shown: Map<Part, string>; hide: (t: string, path?: true) => string; keys: Key[]; idOf: Map<Find, string> }> {
-  const finds = new Map<string, Find>(), idOf = new Map<Find, string>(), shown = new Map<Part, string>(), withKey = new Set<string>(), byFile = new Map<string, Part[]>(), had = new Map<Part, Range[]>(), keysOf = new Map<Part, Range[]>(), raw = new Map<string, Key>((known.found ?? []).map((k) => [k.v, k])), nr = new Map(parts.map((p, i) => [p, i])), order = new Map<Place, number>();
+  const finds = new Map<string, Find>(), idOf = new Map<Find, string>(), shown = new Map<Part, string>(), withKey = new Set<string>(), byFile = new Map<string, Part[]>(), had = new Map<Part, Range[]>(), keysOf = new Map<Part, Range[]>(), raw = new Map<string, Key>((known.found ?? []).map((k) => [k.v, k])), nr = new Map(parts.map((p, i) => [p, i])), order = new Map<Place, number>(), spare = new Set<Place>();
+  const idOfText = (p: Part) => `${p.in}\0${p.path ?? ""}${p.keysOnly ? "\0bytes" : ""}`;
   const add = (what: What, p: Part, r: Range, value = p.t.slice(r.from, r.to), till?: Place["till"], is = value) => {
     const k = `${what}\0${what === "key" || what === "folder" ? is : is.toLowerCase()}`, f = finds.get(k) ?? { what, value, places: [] }; finds.set(k, f); idOf.set(f, k);
     if (p.bytes && f.places.some((x) => x.bytes && x.path === p.path)) return;
     const at: Place = { in: p.in, ...(p.path === undefined ? {} : { path: p.path }), ...(p.bytes ? { line: 0, from: 0, to: 0, bytes: true as const } : { line: p.line, from: r.from, to: r.to, ...(till ? { till } : {}) }) };
-    order.set(at, nr.get(p)! + r.from / 1e9); f.places.push(at);
+    order.set(at, nr.get(p)! + r.from / 1e9); f.places.push(at); if (p.keysOnly) spare.add(at);
   };
   const guard = new Scanner(dir, known.secrets, []); guard.pub = false; // the leak guard's rules for secrets
   const flagged = (f: () => void) => { guard.findings.length = 0; f(); return guard.findings.map((x) => x.rule); };
@@ -159,15 +161,15 @@ export async function search(parts: Part[], known: Known, dir: string): Promise<
   let t = performance.now(), pem: { id: string; is: string; value: string } | null = null; const rest = async () => { if (performance.now() - t > 30) { await Bun.sleep(0); t = performance.now(); } }; // the open sessions go on meanwhile
   const key = (p: Part, r: Range) => {
     const v = p.t.slice(r.from, r.to), value = hideKey(v), k = { is: v, value }; take(p, r); add("key", p, r, value, undefined, v); const l = keysOf.get(p); if (l) l.push(r); else keysOf.set(p, [r]);
-    if (p.line) withKey.add(`${p.in}\0${p.path ?? ""}`); if (!PEM.test(v)) { if (v.length >= LEAST) raw.set(v, { v, ...k }); return; }
-    if (value !== v) raw.set(v, { v, ...k }); body(v, k); if (p.line && !PEM_END.test(v)) pem = { id: `${p.in}\0${p.path ?? ""}`, ...k };
+    if (p.line) withKey.add(idOfText(p)); if (!PEM.test(v)) { if (v.length >= LEAST) raw.set(v, { v, ...k }); return; }
+    if (value !== v) raw.set(v, { v, ...k }); body(v, k); if (p.line && !PEM_END.test(v)) pem = { id: idOfText(p), ...k };
   };
   /** The lines of a private key, each long enough to be told from anything else. */
   const body = (t: string, k: { is: string; value: string }) => { for (const [v] of t.replace(/\\+[nr]/g, " ").matchAll(/[A-Za-z0-9+\/=]{40,}/g)) raw.set(v, { v, is: k.is, value: k.value }); };
   // first every key, then every other place where its value stands, then the rest
   const texts = new Map<string, Part[]>();
   for (const p of parts) {
-    await rest(); const of = p.path ?? "", id = `${p.in}\0${of}`, text = `${id}\0${p.in === "file" && !p.line ? "name" : ""}`;
+    await rest(); const of = p.path ?? "", id = idOfText(p), text = `${id}\0${p.in === "file" && !p.line ? "name" : ""}`;
     const l = texts.get(text); if (l) l.push(p); else texts.set(text, [p]); if (p.old) continue;
     if (p.in === "file" && p.line) { const f = byFile.get(id); if (f) f.push(p); else byFile.set(id, [p]); }
     const on = pem as { id: string; is: string; value: string } | null;
@@ -186,6 +188,7 @@ export async function search(parts: Part[], known: Known, dir: string): Promise<
     const keys = keysOf.get(p)?.sort((a, b) => a.from - b.from);
     if (keys) { if (!shown.has(p)) shown.set(p, hidden(p.t, keys)); }
     else if (p.in === "file" && !p.line && (KEY_FILES.test(of) || flagged(() => guard.path(of)).some((r) => /^P(2|6|9|10)$/.test(r)))) { take(p, whole); add("key", p, whole); } // the name of a file that holds keys: no secret itself
+    if (p.keysOnly) continue;
     // one spot is named once: a key before all else, a folder before the project in it
     for (const [what, res] of rules) for (const re of res) for (const m of p.t.matchAll(re)) {
       const r = { from: m.index!, to: m.index! + (what === "folder" ? m[0].replace(/[.:!?\\/]+$/, "") : m[0]).length };
@@ -195,6 +198,7 @@ export async function search(parts: Part[], known: Known, dir: string): Promise<
   // names and words: in a text as a whole, as they may go on over the end of a line; a file's name is a text of its own
   const phrases: [What, string, RegExp][] = [...longest(known.names).map((n): [What, string, RegExp] => ["project", n, wholeWord(n)]), ...longest(known.people).map((n): [What, string, RegExp] => ["name", n, personRe(n)]), ...longest(known.words).map((n): [What, string, RegExp] => ["word", n, wholeWord(n)])];
   for (const ps of texts.values()) {
+    if (ps[0].keysOnly) continue;
     const starts: number[] = []; let all = ""; for (const [i, p] of ps.entries()) { if (i) all += p.line === ps[i - 1].line + 1 ? "\n" : "\n\0\n"; starts.push(all.length); all += oneForm(p.t); }
     const low = all.toLowerCase(), lineAt = (i: number) => { let a = 0, b = starts.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (starts[m] <= i) a = m; else b = m - 1; } return a; };
     for (const [what, n, re] of phrases) {
@@ -212,6 +216,7 @@ export async function search(parts: Part[], known: Known, dir: string): Promise<
     }
   }
   const other = (x: string): Range[] => (again ? [...x.matchAll(again)].map((m) => ({ from: m.index!, to: m.index! + m[0].length })) : []), hide = (x: string, path?: true) => { const y = path ? hidden(x, keysIn(x, 0, x)) : x; return hidden(y, other(y)); };
-  const all = [...finds.values()]; for (const f of all) f.places.sort((a, b) => order.get(a)! - order.get(b)!);
+  const all = [...finds.values()]; if (spare.size) for (const f of all) f.places = f.places.filter((x) => !spare.has(x) || !f.places.some((y) => y.path === x.path && y.line > 0)); // the line says it
+  for (const f of all) f.places.sort((a, b) => order.get(a)! - order.get(b)!);
   return { finds: all.sort((a, b) => Number(b.what === "key") - Number(a.what === "key") || order.get(a.places[0])! - order.get(b.places[0])!), shown, hide, keys: [...raw.values()], idOf };
 }
