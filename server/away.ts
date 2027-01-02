@@ -144,7 +144,7 @@ export function saysAway(prompt: string): boolean {
   for (const { dash, parts } of all) {
     on = `${dash ? on : ""} ${parts.join(" , ")}`; if (CASE.test(on.replace(OWN, ""))) continue;
     // "do not, whatever happens, go on" is read without what stands between
-    if (parts.some((p, i) => [p, ...(TURNS.test(p) ? parts.slice(i + 1).map((q) => `${p} ${q}`) : [])].some((q) => q.split(/ (?:so|but) | (?:and )?(?=(?:do not|don't|dont|never)\b)/i).some((x) => says(REFUSED, x))))) return false;
+    if (parts.some((p, i) => [p, ...(TURNS.test(p) ? parts.slice(i + 1).map((q) => `${p} ${q}`) : [])].some((q) => q.split(/ (?:so|(?<!\b(?:anything|nothing) )but) | (?:and )?(?=(?:do not|don't|dont|never)\b)/i).some((x) => says(REFUSED, x))))) return false;
   }
   for (const { ask, parts } of all) {
     if (parts.some((p) => says(HERE, p)) && !parts.some((p) => says(LEAVES, p))) continue;
@@ -163,7 +163,9 @@ const BACK = new RegExp(`^${GREET}(?:${I} (?:back(?: (?:again|home|online|at (?:
 /** What takes it back in the next part: a time, a length of time or "soon" anywhere in it; not here yet; or somebody else said it. */
 const NUM = "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|a quarter)";
 const YET = new RegExp(`^(?:but|not|almost|nearly|only|just (?:for|kidding)|(?:(?:he|she|they|it|i|\\S+) )?(?:said|says|wrote|writes|reads)|(?:is|was|as) )(?: |$)|^${NUM}(?: \\d\\d)?$|[@~] ?\\d|\\b(?:(?:at|by|around|about|until|till|til|from|in|for|after|before|past|towards?) (?:(?:about|around) )?${NUM}|\\d+ ?(?:h|am|pm|[ap] m|ish|o'clock)|soon|later|tomorrow|tonight|noon|midnight|morning|afternoon|evening|(?:a|few) (?:sec|second|bit|while)|secs|seconds|moments?|min(?:ute)?s?|hours?|days?|weeks?|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b`, "i");
-const GOES = new RegExp("\\b(?:(?:i(?:'m|m| am|'ll|ll| will|'ve| have)?|let me|gotta|got to) (?:(?:just|then|now|also|soon|again|still|only|about to|going to|got to|gotta|have to|need to|must|want to|be|probably|already) )*(?:leav(?:e|ing)|(?:go|going)(?! (?:over|through|on|ahead|with)\\b)|off|out|away|gone|heading|head|asleep|sleep|offline|afk|absent|back (?:at (?!my\\b|the\\b)|in|by|on|later|soon|tomorrow))"
+/** "going to …" is a leave only with a place or an errand behind it; else it says what they do next, here. */
+const PLACE = "(?:(?:the|a|an|my|our|bed|sleep|work(?! (?:on|with|through|at)\\b)|school|town|lunch|dinner|eat|cook|drive|shower|be(?! here\\b))\\b|(?:get|grab|take|have) (?!a look\\b))";
+const GOES = new RegExp(`\\b(?:(?:i(?:'m|m| am|'ll|ll| will|'ve| have)?|let me|gotta|got to) (?:(?:just|then|now|also|soon|again|still|only|about to|going to|got to|gotta|have to|need to|must|want to|be|probably|already) )*(?:leav(?:e|ing)|(?:go|going)(?! (?:over|through|on|ahead|with)\\b| to (?!${PLACE}))|off|out|away|gone|heading|head|asleep|sleep|offline|afk|absent|back (?:at(?! (?:my|the)\\b)|in|by|on|later|soon|tomorrow))\\b`
   + "|(?:heading|going|off) (?:out|off|home|away|offline|to (?:bed|sleep))|leaving (?:again|soon|now|in|at|for)|be (?:back|away|gone|offline)|good ?night|bye|brb|see you|gotta (?:go|run)|for (?:a|an|one|two|five|ten|\\d+) (?:few |short |quick )*(?:min|sec|moment|bit|while|hour|look))", "i");
 /** Nobody has to be there for it. An order to stop or to wait is none of these: who gives it is there. */
 const WITHOUT = new RegExp(`^${FILL}${TOLD}(?:${GO}|finish|do)(?: (?!(?:not|never|don't|dont|nothing)\\b)[^ ]+){0,10}? without me\\b`, "iu");
@@ -197,7 +199,7 @@ function timeOf([before, word, hour, minute, half, after, late]: (string | undef
   const x = half?.toLowerCase();
   if (x === "am" || x === "pm") return h < 1 || h > 12 ? null : next((h % 12) + (x === "pm" ? 12 : 0));
   if (h < 1 || h > 12 || /^0/.test(hour!)) return next(h);
-  if (pm) return h === 12 ? null : next(h + 12); // "tonight 12", "12 in the evening": not sure
+  if (pm) return h === 12 || (h < 6 && near.includes("tonight")) ? null : next(h + 12); // "tonight 12", "12 in the evening", "1 tonight": not sure
   if (minute || am || sleeps || tomorrow) return next(h); // 12 on the morning side is its end, noon
   const both = [next(h), next((h + 12) % 24)].filter((t) => t !== null); return both.length ? Math.min(...both) : null;
 }
