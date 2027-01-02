@@ -699,7 +699,7 @@ export class ProjectUpdates {
   /** What the page says of them, from what is known already; no process starts. `own`: an APAD folder or a playbook, whose rules APAD leaves alone. */
   guard(p: Proj, own = false): Guard {
     const g = this.guardThere(p, own), h = hooksOff(this.o.claude?.() ?? null, p.path); if (!h) return g;
-    if (h.is === "unsure") return g.state === "on" ? { state: "unknown", why: hooksOffWhy(h), press: null } : g.why?.startsWith(TORN) ? g /* it says so itself */ : { ...g, why: `${g.why} ${hooksOffWhy(h)}` };
+    if (h.is === "unsure") return g.state === "on" ? { state: "unknown", why: hooksOffWhy(h), press: null } : g.why?.startsWith(TORN) && inside(h.file, p.path) ? g /* it says so itself */ : { ...g, why: `${g.why} ${hooksOffWhy(h)}` };
     return ["on", "old", "unknown"].includes(g.state) ? { state: "old", why: hooksOffWhy(h), press: null } : { ...g, why: `${g.why} ${hooksOffWhy(h)}` };
   }
   /** The same where hooks run: is its own there, and does it work? */

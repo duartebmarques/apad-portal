@@ -2143,9 +2143,9 @@ async function shutdown(sig: string, restart = false) {
   if (restart && restartNote) { broadcast({ type: "restarting", ...restartNote }); for (const t = performance.now(); eventSockets.size && performance.now() - t < 1500;) await Bun.sleep(10); }
   server.stop(true); stopFlow?.step("sessions");
   for (const hold = restart && testSwitch("APAD_TEST_CLOSE_HOLD"); hold && existsSync(hold);) await Bun.sleep(50); // tests: sessions that take long to close
-  // D123: a stop counts as clean once the sessions have ended. A computer that is switched off gives a few seconds only, and a round of the notes may
+  // D123: a stop is marked as one once the sessions have ended. A computer that is switched off gives a few seconds only, and a round of the notes may
   // need them all: cut off there, this was no crash
-  const closed = sessions.shutdown().then(() => { if (!restart) runMark.clean(); }), rounds = TEST_FAULT === "stop" ? new Promise(() => {}) /* a round that does not end */ : notes.stop();
+  const closed = sessions.shutdown().then(() => { if (!restart) runMark.closing(); }), rounds = TEST_FAULT === "stop" ? new Promise(() => {}) /* a round that does not end */ : notes.stop();
   await Promise.race([Promise.all([closed, rounds]), Bun.sleep(5000)]); await notes.end(); // a round of the notes at work gets the same time
   endProbes(); // a check of Claude Code still running must not outlive the server
   stopFlow?.step("save"); restartFlow?.step("check");
