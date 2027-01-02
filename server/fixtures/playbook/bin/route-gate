@@ -334,6 +334,9 @@ ROWS = [
     {"id": "AU3", "name": "new permission", "action": "ask", "on": "write", "only": "adds-permission",
      "seen": "this edit adds a lasting permission for agents", "why": "Only the user can grant one",
      "instead": "leave the permission out, or let the user approve this edit"},
+    {"id": "BF1", "name": "moved plan", "action": "deny", "on": "write", "only": "moved-plan",
+     "seen": "this writes into the project's old folder for tasks and ideas", "why": "They lie in its private notes, so nobody reads it there",
+     "instead": "write into the folder that bin/state-folder prints"},
     {"id": "VC7", "name": "git hooks", "action": "deny",
      "pattern": r"^git (commit|push|pull|merge|rebase|am)\b.*\s--no-verify(\s|$)"
                 r"|^git commit\b.*\s-[aeiopqsvz]*n\w*(\s|$)|^git am\b.*\s-n(\s|$)",
@@ -1310,6 +1313,10 @@ def find_hits(tool, inp, cwd):
         try:
             if question == "adds-permission":
                 return bool(path or names_permission_file(lines) or any(ln.words and ln.words[0].lower() in COPIERS for ln in lines) or re.search(r" allowed:|permissions", cmd)) and part().adds_permission(path, inp, cmd, lines, control, cwd, root)
+            if question == "moved-plan":
+                if not re.search(r"(?i)\b(tasks|ideas)\b", f"{path or cmd} {cwd}"):
+                    return False
+                return part().moved_plan([absolute(cwd, path)] if path else [f for f, _ in part().written(lines, control, cwd)], inp.get("content"))
             if question == "scratch-repository":
                 return scratch_repository(ln, lines, cwd)
             if question == "integration-branch":
