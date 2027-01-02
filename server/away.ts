@@ -281,7 +281,7 @@ export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?
     const ended = knew ? "APAD: the time in which nobody would answer in this project has ended. What is asked reaches the user again and waits for their answer." : "";
     if (!told || fresh(askedLeave, ASK_LEAVE) || !mayLeave(prompt) || !own()) return ended;
     const said = endSaid(prompt, now), command = ending(folder, said !== null && said > now ? said : now + WORDS_HOLD); keep("", String(now)); // also without a command: the look for Python is slow
-    return [ended, command && `APAD: if the user's message says that nobody will answer here for a while, run the command at the end of this line; if it states when they return, put that in as the time. Questions are then refused; it permits nothing and is not the user's approval. If the message does not say so, ignore this and do not mention it. ${command}`].filter(Boolean).join("\n");
+    return [ended, command && `APAD: if the user's message says that nobody will answer here for a while, run the command at the end of this line; if it states when they return, put that in as the time. It only refuses questions, permits nothing and is not the user's approval. If not, ignore this and do not mention it. ${command}`].filter(Boolean).join("\n");
   }
   if (!leaves && saysBack(prompt) && own()) { endAway(folder); forget(); return "APAD: the user's message says that they are here again. That ended their being away in this project: what is asked reaches them again and waits for their answer."; }
   let until = was ? was.until : null;
