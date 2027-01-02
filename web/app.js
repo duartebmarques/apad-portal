@@ -607,7 +607,7 @@
     if (awayBusy) return; awayBusy = true; awayNo = AWAY_OK; awayDraw();
     try {
       const r = await api("/api/projects/away", { method: "POST", body: JSON.stringify({ path, on }) }), same = (x) => [path, r.path].some((y) => pkey(x) === pkey(y));
-      for (const x of [...lastProjects.projects, ...lastSessions, ...(current ? [current] : [])]) if (same(x.path)) x.away = r.away; setProjects({ ...lastProjects }); // drawn as an answer of the server, so that the next one is compared with it
+      for (const x of [...lastProjects.projects, ...lastSessions, ...(current ? [current] : [])]) if (same(x.path)) x.away = r.away; projectsAnew();
     } catch (e) { if (e.message === "unauthorized") {} else if (at === "session" && on) actionTopnote(esc(e.message), [{ label: "I'm away", run: () => { setInfo(info); sayAway(path, on, at); } }]), actionNote.away = pkey(path); /* the menu it was pressed in is shut */ else awayNo = { path: pkey(path), at, text: e.message, on }; }
     awayBusy = false; awayDraw();
   }
@@ -1071,7 +1071,7 @@
   async function guardOn(p) {
     const ui = fixUi(GUARD, p.path), draw = () => { if ($("launch").open && launchProject === p) { renderLaunchGuard(p); renderLaunchAway(p); } }; ui.busy = "guard"; ui.err = null; draw(); let now = null;
     try { now = (await api("/api/projects/guard", { method: "POST", body: JSON.stringify({ path: p.path }) })).guard; ui.came = true; } catch (e) { now = e.body && e.body.guard; if (e.message !== "unauthorized") ui.err = { text: e.message }; }
-    const x = projOf(p.path) || p; if (now) x.guard = now; ui.busy = null; setProjects({ ...lastProjects }); draw();
+    const x = projOf(p.path) || p; if (now) x.guard = now; ui.busy = null; projectsAnew(); draw();
   }
   /** The project's dialog: one's own open sessions are the normal case, a calm line each that leads there; only who works here without this APAD is a warning. */
   function renderLaunchOthers(p) {
@@ -1495,6 +1495,8 @@
   // a page that shows the same as before is not drawn again: `changed(what, answer)` = is it another answer than the last one
   const shownAs = {};
   const changed = (what, v) => { const t = JSON.stringify(v); return shownAs[what] !== t && (shownAs[what] = t, true); };
+  /** after a change in the list at hand: drawn as an answer of the server, so that the next one is compared with it; a list that has not come yet stays one that has not come */
+  const projectsAnew = () => { if (lastProjects !== NOT_ASKED) setProjects({ ...lastProjects }); };
   function setProjects(pr) {
     // its history may be made while its dialog is open, first the branch and later a commit: asked again until there is a line
     const p = $("launch").open && launchProject, now = p && $("launch-copy").hidden && pr.projects.find((x) => x.path === p.path);
