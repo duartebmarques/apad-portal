@@ -1,17 +1,20 @@
 name: pr
-# Runs by itself on every pull request, every push to main and, before a landing, on the branch `land/<short id>` that
-# tools/hosted-first.ts makes and deletes (D126): the leak guard over the tracked files and the new
+# Runs by itself on every pull request and, before a landing, on the branch `land/<short id>` that tools/hosted-first.ts
+# makes and deletes (D126); at night on main, and by hand before a release (`gh workflow run pr.yml --ref main`), as the
+# whole run, with two jobs more (D129). Not on a push to main: a landing's files have just passed. It holds: the leak guard over the tracked files and the new
 # commits (Linux), then the selftest and the double-click path (launch-test) on Linux and Windows, the ui-tour's coverage check (Linux) and the ui-tour on Windows. Read-only token, no secrets, never pull_request_target;
-# nothing from the pull request (title, branch name, body) is ever placed in a run line. The full ci.yml and
-# leak.yml stay started by hand.
+# nothing from the pull request (title, branch name, body) is ever placed in a run line. leak.yml stays started by hand.
 on:
   pull_request:
   push:
-    branches: [main, "land/**"]
+    branches: ["land/**"]
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: pr-${{ github.ref }}
+  group: pr-${{ github.event_name }}-${{ github.ref }} # the night's run and a release's never end each other
   cancel-in-progress: true
 env:
   BUN_VERSION: "1.4.5"
@@ -19,6 +22,8 @@ jobs:
   # The selftest's phases slow each other down on one small computer, so they are spread over several (`--shard k/n`:
   # every phase is in exactly one). fail-fast off: one red shard never hides what the others found.
   linux:
+    needs: due
+    if: needs.due.outputs.run == 'true'
     name: linux (${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
@@ -43,11 +48,11 @@ jobs:
       - name: leak check (tracked files + the new commits)
         if: matrix.shard == 1
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          # a new branch has no commit before it: a landing's commits are those main lacks
-          case "$GITHUB_REF" in refs/heads/land/*) BASE=origin/main ;; esac
-          bun tools/leak-check.ts -v --tracked --range "${BASE}..${GITHUB_SHA}"
+          # a landing's commits are those main lacks; main's own were asked when they landed: its newest stands for them
+          case "$GITHUB_REF" in refs/heads/main) BASE="${GITHUB_SHA}~1" ;; esac
+          bun tools/leak-check.ts -v --tracked --range "${BASE:-origin/main}..${GITHUB_SHA}"
       - name: selftest
         shell: bash
         env: # the runner image's Chrome cannot use its sandbox there (no user namespaces for it): headless, own pages only
@@ -80,6 +85,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   ui-tour:
+    needs: due
+    if: needs.due.outputs.run == 'true'
     name: ui-tour (${{ matrix.size }})
     strategy:
       fail-fast: false
@@ -125,6 +132,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   uicheck:
+    needs: due
+    if: needs.due.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -144,6 +153,11 @@ jobs:
         env:
           APAD_BROWSER: google-chrome --no-sandbox
         run: bun tools/ui-check.ts -v --shots "$RUNNER_TEMP/uicheck" 2>&1 | tee "$RUNNER_TEMP/uicheck.log"
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        run: |
+          o="$(git status --porcelain --ignored --untracked-files=all)"
+          [ -z "$o" ] || { echo "$o"; exit 1; }
       - name: its log and shots (failed job only)
         if: failure()
         uses: actions/upload-artifact@v7
@@ -155,6 +169,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   launch-test: # the double-click path; Windows runs it in windows-suites
+    needs: due
+    if: needs.due.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -206,6 +222,8 @@ jobs:
       - name: every control of the page was shown in a shot of either size
         run: bun tools/ui-coverage.ts "$RUNNER_TEMP"/cov/*/coverage.json
   windows:
+    needs: due
+    if: needs.due.outputs.run == 'true'
     name: windows (${{ matrix.shard }}/7)
     strategy:
       fail-fast: false
@@ -258,6 +276,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   windows-suites:
+    needs: due
+    if: needs.due.outputs.run == 'true'
     name: windows ${{ matrix.suite }} (${{ matrix.os }}${{ matrix.size && format(', {0}', matrix.size) }})
     strategy:
       fail-fast: false
@@ -292,6 +312,12 @@ jobs:
           $more = @(); if ("${{ matrix.size }}") { $more = "--only", "${{ matrix.size }}", "--out", "$env:RUNNER_TEMP\tour" }
           bun "tools/${{ matrix.suite }}.ts" @more 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\logs\${{ matrix.suite }}.log"
           exit $LASTEXITCODE
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        shell: pwsh
+        run: |
+          $o = git status --porcelain --ignored --untracked-files=all
+          if ($o) { $o; exit 1 }
       - name: its log (failed job only)
         if: failure()
         uses: actions/upload-artifact@v7
@@ -300,3 +326,105 @@ jobs:
           path: ${{ runner.temp }}/logs
           if-no-files-found: ignore
           retention-days: 7
+  # ---- only in the whole run ----
+  program-intact: # Windows runs it in windows-suites
+    name: linux program-intact
+    needs: due
+    if: needs.due.outputs.whole == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: the playbook at the commit this branch points at (public)
+        shell: bash
+        run: for n in 1 2 3; do git submodule update --init --quiet && exit 0; sleep $((n * 5)); done; exit 1 # GitHub refuses some of many clones made at once (403)
+      - name: Bun (official installer)
+        run: |
+          curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: program intact (D60)
+        shell: bash
+        run: bun tools/program-intact-test.ts -v 2>&1 | tee "$RUNNER_TEMP/program-intact.log"
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        run: |
+          o="$(git status --porcelain --ignored --untracked-files=all)"
+          [ -z "$o" ] || { echo "$o"; exit 1; }
+      - name: its log (failed job only)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-linux-program-intact
+          path: ${{ runner.temp }}/program-intact.log
+          if-no-files-found: ignore
+          retention-days: 7
+  real-claude:
+    name: windows real-claude
+    needs: due
+    if: needs.due.outputs.whole == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: the playbook at the commit this branch points at (public)
+        shell: bash
+        run: for n in 1 2 3; do git submodule update --init --quiet && exit 0; sleep $((n * 5)); done; exit 1 # GitHub refuses some of many clones made at once (403)
+      - name: Bun (official installer)
+        shell: pwsh
+        run: |
+          iex "& {$(irm https://bun.sh/install.ps1)} -Version $env:BUN_VERSION"
+          "$env:USERPROFILE\.bun\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: real Claude Code (official PowerShell installer; not signed in, no model request)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          irm https://claude.ai/install.ps1 | iex
+          $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+          claude.exe --version
+          bun tools/real-claude-test.ts --out "$env:RUNNER_TEMP\real-claude"
+          exit $LASTEXITCODE
+      - name: checkout untouched (no test left a file in it)
+        if: always()
+        shell: pwsh
+        run: |
+          $o = git status --porcelain --ignored --untracked-files=all
+          if ($o) { $o; exit 1 }
+      - name: its screens and logs (failed job only)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-windows-real-claude
+          path: ${{ runner.temp }}/real-claude
+          if-no-files-found: ignore
+          retention-days: 7
+  # ---- what of this file runs: the jobs above need it; last, as tools/ci-local.ts takes the first job of its system ----
+  due:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.due.outputs.run }}
+      whole: ${{ steps.due.outputs.whole }}
+    steps:
+      - name: everything, unless the newest other whole run of the night's commit is green (not ended, no answer = everything)
+        id: due
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true whole=false last=""
+          case "$GITHUB_EVENT_NAME" in schedule | workflow_dispatch) whole=true ;; esac
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            last="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr.yml/runs?head_sha=$GITHUB_SHA&per_page=100" --jq '[.workflow_runs[] | select((.event == "schedule" or .event == "workflow_dispatch") and .id != '"$GITHUB_RUN_ID"')] | sort_by(.run_started_at) | last | if .status == "completed" then .conclusion else .status end')" || last=""
+            if [ "$last" = success ]; then run=false whole=false; fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "whole=$whole" >> "$GITHUB_OUTPUT"
+          echo "due: run=$run whole=$whole${last:+, the newest whole run of this commit: $last}"

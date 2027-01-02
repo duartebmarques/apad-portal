@@ -2,9 +2,7 @@
   "onto": "main",
   "remote": "origin",
   "checks": [
-    {"name": "hosted-first", "command": "git apad hosted-first"},
     {"name": "sticktest", "command": "git apad sticktest", "when": ["apad", "apad.cmd", "Start APAD*", "APAD.desktop", "PROGRAM.files", "tools/open.sh", "tools/update.ts", "server/cli.ts", "server/copy.ts", "server/safecopy.ts", "server/startwait.ts", "server/update-core.ts", "tools/stick-*"]},
     {"name": "launchtest", "command": "git apad launchtest", "when": ["apad", "apad.cmd", "Start APAD*", "APAD.desktop", "PROGRAM.files", "tools/open.sh", "tools/update.ts", "server/cli.ts", "server/copy.ts", "server/safecopy.ts", "server/startwait.ts", "server/update-core.ts", "tools/launch-test*"]}
-  ],
-  "hosted": "pr.yml"
+  ]
 }

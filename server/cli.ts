@@ -480,7 +480,7 @@ export async function main(argv: string[]): Promise<number> {
     case "start": return cmdStart(a);
     case "stop": return cmdStop();
     case "status": return cmdStatus();
-    case "selftest": return cmdSelftest(a);
+    case "selftest": return process.env.APAD_GIT_SELFTEST && !a.length ? sub("tools/hosted-first.ts", a) : cmdSelftest(a); // D126: `git selftest`, a landing's self-test (tools/githooks/find-bun.sh)
     case "ui-shot": return testSub("tools/ui-shot.ts", a);
     case "config": return sub("server/config-cli.ts", a);
     case "copy": return sub("server/copy.ts", a);

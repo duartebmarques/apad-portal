@@ -1,6 +1,7 @@
 // bun tools/commit-gate.ts --message FILE [-C DIR] — SPEC D126: a commit in an APAD development checkout holds code the
-// whole selftest passed on. Run by tools/githooks/commit-msg. The selftest writes its result, pass or fail, through
-// `record()` into `<common git folder>/apad-selftest/` (shared by the checkout's worktrees, never committed):
+// whole selftest passed on, or GitHub's checks (tools/hosted-first.ts, through `recordHosted()`: the result names the run and
+// is dated by its start, and never comes with a green record). Run by tools/githooks/commit-msg. The selftest writes its
+// result, pass or fail, through `record()` into `<common git folder>/apad-selftest/` (shared by the checkout's worktrees, never committed):
 // `<code key>.json` = the newest result for that code, `green/<tree>` = that exact tree passed (what a release asks), `failed/<time>-<tree>.log` = the output of the last failed
 // runs and of the last failed results.
 // `rerun/<code key>` = the one rerun of only the failed phases (`apad selftest --failed`) this code gets has begun: made
@@ -12,6 +13,8 @@
 // the playbook's pointer (its submodule is `ignore = all`) and the role files generated from it. So a commit passes
 // when the same code passed, also with other documents (the newest result for that code decides), or when its code is
 // HEAD's; what the selftest asks of documents (docProblems) is asked of the commit's own.
+// The suites do run the playbook and the role files, so a change of them is judged too (samePlaybook): a commit that
+// changes them, and a push that brings main others than it has, want a result of a run on exactly these.
 // Results and green records carry a seal (server/devrecord.ts): one written or changed by hand counts for nothing.
 // `--refused` (run by the commit hooks after the leak guard refused): writes the refusal down, as the gate does with its own.
 // `--push [--leaked]` (run by the pre-push hook, git's lines on stdin): refuses a push while a refused commit's changes still
@@ -23,7 +26,7 @@ import { closeSync, copyFileSync, existsSync, linkSync, mkdirSync, openSync, rea
 import { tmpdir } from "node:os";
 import { basename, dirname, resolve, join } from "node:path";
 import { renameOver, writeAtomic } from "../server/atomic";
-import { FIXTURE, type FirstFailure, firstFailure, greenFile, inFixture, seal, unseal } from "../server/devrecord";
+import { FIXTURE, type FirstFailure, firstFailure, gated, greenFile, inFixture, seal, unseal } from "../server/devrecord";
 import { redact } from "../server/redact";
 import { pinHint, pinnedHere } from "../server/runtimes";
 import { docProblems, isDoc, PRIVATE_RULES } from "./doc-limits";
@@ -32,8 +35,8 @@ import { docProblems, isDoc, PRIVATE_RULES } from "./doc-limits";
 export interface Phases { failed: string[]; passed: string[]; outside: string[] }
 /** `phases`, `system`, `pinned` (it ran on the pinned Bun): of a failed whole run, for its rerun. `rerun`: a pass that a
  *  rerun completed: what failed first, and that run's output. `before`: the phases that failed in the whole run before
- *  this failed one, on the same code. */
-export interface Result { result: "pass" | "fail"; tree: string; at: string; failed: string[]; log: string | null; phases?: Phases; system?: string; pinned?: boolean; before?: string[]; rerun?: FirstFailure & { at: string; phases: string[] } }
+ *  this failed one, on the same code. `hosted`: GitHub's run that decided, and not a run here; `at` is then its start. */
+export interface Result { hosted?: string; result: "pass" | "fail"; tree: string; at: string; failed: string[]; log: string | null; phases?: Phases; system?: string; pinned?: boolean; before?: string[]; rerun?: FirstFailure & { at: string; phases: string[] } }
 const RERUN_PHASES = 3, SYSTEM = `${process.platform}-${process.arch}`;
 const KEEP_LOGS = 10, KEEP_RESULTS = 100, LOG_CAP = 2 * 1024 * 1024;
 const PLAYBOOK = "agentic-pipeline-playbook";
@@ -63,6 +66,8 @@ export function treeOf(dir: string, files: boolean): string {
 /** The tree's entries (`mode type hash<TAB>path`) that the selftest judges as code. */
 const codeEntries = (dir: string, tree: string) => need(dir, ["ls-tree", "-r", "-z", tree]).split("\0").filter((l) => { const p = l.slice(l.indexOf("\t") + 1); return l && !isDoc(p) && !isFromPlaybook(p); });
 export const codeKey = (dir: string, tree: string) => createHash("sha256").update(codeEntries(dir, tree).join("\0")).digest("hex").slice(0, 40);
+/** The playbook's pointer and the role files made from it, which the code key leaves out: has tree `b` those of `a`? No, when one cannot be read. */
+export const samePlaybook = (dir: string, a: string, b: string) => { const [x, y] = [a, b].map((t) => git(dir, ["ls-tree", "-r", "-z", t, "--", PLAYBOOK, ".claude/agents/"])); return x.ok && y.ok && x.out === y.out; };
 
 export const storeOf = (dir: string) => join(gitPath(dir, "--git-common-dir"), "apad-selftest");
 /** The green record (server/devrecord.ts). `.git/apad-green` is written too: an installed APAD up to 1.0.0
@@ -115,6 +120,17 @@ export function record(dir: string, tree: string, result: Result["result"], fail
   if (result === "pass") rmSync(claimOf(dir, tree), { force: true }); // a whole run that failed again leaves it: the code had its rerun
   for (const n of newestFirst(join(d, "rerun"), /^[0-9a-f]{40}$/).slice(KEEP_RESULTS)) if (!existsSync(join(d, `${n}.json`))) rmSync(join(d, "rerun", n), { force: true });
   for (const n of newestFirst(d, RESULT_FILE).slice(KEEP_RESULTS)) rmSync(join(d, n), { force: true });
+}
+/** GitHub's checks (`run`) passed or failed on exactly these files: that is the result of their code, and no green record: a
+ *  release asks for a whole run here too. A result that came after that run began stays; given back when it is a failure,
+ *  since it then decides; a pass of a run on another playbook makes room for this one. Marks of runs here (`begun/`, `rerun/`) are left alone: they say nothing of GitHub's. */
+export function recordHosted(dir: string, tree: string, result: Result["result"], run: { url: string; started: number }, failed: string[] = []): Result | null {
+  const d = storeOf(dir), key = codeKey(dir, tree), f = join(d, `${key}.json`), was = readResult(f);
+  if (was && !(Date.parse(was.at) <= run.started) && (was.result === "fail" || result === "fail" || samePlaybook(dir, was.tree, tree))) return was.result === "fail" ? was : null;
+  mkdirSync(d, { recursive: true });
+  writeAtomic(f, seal(key, { hosted: run.url, result, tree, at: new Date(run.started).toISOString(), failed, log: null } satisfies Result) + "\n");
+  for (const n of newestFirst(d, RESULT_FILE).slice(KEEP_RESULTS)) rmSync(join(d, n), { force: true });
+  return null;
 }
 export function resultFor(dir: string, tree: string): Result | null {
   try { return readResult(join(storeOf(dir), `${codeKey(dir, tree)}.json`)); } catch { return null; }
@@ -184,11 +200,10 @@ export function completeRerun(dir: string, tree: string, r: Rerun): string | nul
   }
 }
 
-/** An APAD development checkout: the gate's own repository, never the playbook's or another one sharing the hooks. */
-export const gated = (dir: string) => existsSync(join(dir, "server", "selftest.ts")) && existsSync(join(dir, "PROGRAM.files")) && existsSync(join(dir, "agent"));
-
 /** `git apad <command>` and `git selftest`: one spelling that runs in every shell of both systems, for the playbook's
- *  bin/land and agent/land.json. Bun is found as the hooks find it; git's own variables, which would point the tests'
+ *  bin/land and agent/land.json. `git selftest` is what a landing asks for: GitHub's checks of HEAD (tools/hosted-first.ts).
+ *  These settings are shared by worktrees on different versions of APAD and stay as an older one set them, so their text
+ *  never changes: each checkout's own tools/githooks/find-bun.sh tells its server/cli.ts that `git selftest` started it. Bun is found as the hooks find it; git's own variables, which would point the tests'
  *  repositories at this one, are taken out. */
 const alias = (args: string) => `!f() { here="$PWD/tools/githooks"; . "$here/find-bun.sh" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX "$BUN" server/cli.ts ${args}"$@"; }; f`;
 const SET = { "core.hooksPath": "tools/githooks", "alias.apad": alias(""), "alias.selftest": alias("selftest ") };
@@ -248,14 +263,16 @@ export function refusal(dir: string, message: string): No | null {
   if (isWip(message.split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#")) ?? "")) return main ? { why: `Refused (D126): on main unfinished work is never committed. Run \`git switch -c <topic branch>\` and commit there: the change, staged or not, comes along, and the \`wip:\` subject passes.`, next: toTopic() } : null;
   const tree = treeOf(dir, false), r = resultFor(dir, tree), head = git(dir, ["log", "-1", "--format=%s", "HEAD"]), onWip = head.ok && isWip(head.out);
   const fixture = fixtureProblem(dir, tree); if (fixture) return { why: `Refused: ${fixture}. Run \`${BUMP}\`: it copies the files and stages both`, next: `\`${BUMP}\`, then commit again` };
-  // no code differs from HEAD (documents, the playbook's pointer): HEAD's code was judged when it was committed. Not so
+  // no code differs from HEAD, nor the playbook: HEAD's code was judged when it was committed. Not so
   // when HEAD is a `wip:` commit: a commit on it, or an amend of it, under a normal subject would pass its code as tested
-  const sameAsHead = r?.result !== "pass" && head.ok && codeKey(dir, tree) === codeKey(dir, "HEAD^{tree}");
-  if (r?.result === "pass" || (sameAsHead && !onWip)) { // the documents were not part of a run: what the selftest asks of them is asked here
+  const headsPlaybook = head.ok && samePlaybook(dir, "HEAD^{tree}", tree), headsCode = head.ok && codeKey(dir, tree) === codeKey(dir, "HEAD^{tree}");
+  const ran = r?.result === "pass" && samePlaybook(dir, r.tree, tree), sameAsHead = r?.result !== "pass" && headsCode && headsPlaybook;
+  if (ran || (headsPlaybook && !onWip && (r?.result === "pass" || headsCode))) { // the documents were not part of a run: what the selftest asks of them is asked here
     const docs = docProblems(inTree(dir, tree));
     return docs.length ? { why: `Refused (D126): ${said(docs)}. Solve that, then commit again.`, next: "solve that in the file named, then `git add` that file and commit again" } : null;
   }
-  const failed = r ? failedIn(r) : "", next = `${r ? "solve what failed, then " : ""}\`${RUN}\`, and commit again when it passed`;
+  const failed = r ? failedIn(r) : "", next = main ? toTopic() : "commit again with a subject that starts with `wip:`: GitHub's checks judge its code when it lands";
+  if (r?.result === "pass" || (headsCode && !headsPlaybook && !r)) return { next, why: `Refused (CO13): ${UNTRIED} with this code${main ? ". On a topic branch (`git switch -c <topic branch>`) it may be committed with a subject that starts with `wip:`" : `. Commit it with a subject that starts with \`wip:\`, or run \`${RUN}\` in a checkout holding exactly this change`}.` };
   const hint = pinHint(dir), bun = hint && !pinnedHere(dir) ? `${hint[0].toUpperCase()}${hint.slice(1)}. ` : ""; // the run takes a pinned Bun that is there, or fetches it, unless it cannot
   if (sameAsHead && !main) { // the cause is the commit below, not this change: say so, and both ways on
     const h = need(dir, ["log", "-1", "--format=%h", "HEAD"]);
@@ -265,8 +282,9 @@ export function refusal(dir: string, message: string): No | null {
   const todo = r ? `Fix it, run \`${RUN}\` and commit again${"first" in rerunOf(dir, tree) ? `; if the code is right and only the test slipped, \`${RUN} --failed\` runs just the failed phases again, once` : ""}` : `Run \`${RUN}\` in a checkout holding exactly this change, then commit again`;
   return { next, why: `Refused (CO13): ${why}. ${bun}${todo}${main ? "; unfinished work goes on a topic branch (`git switch -c <topic branch>`), with a subject that starts with `wip:`" : "; unfinished work on this branch may be committed with a subject that starts with `wip:`"}.` };
 }
+const UNTRIED = "no whole selftest and no run of GitHub's checks has passed on this playbook version (or the role files in .claude/agents/)";
 const BUMP = RUN.replace("selftest", "playbook bump"), said = (docs: string[]) => docs.slice(0, 3).join("; ").slice(0, 600);
-const failedIn = (r: Result) => `${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${!r.log ? "" : existsSync(r.log) ? `; output: ${r.log}` : "; its output is no longer kept"}`;
+const failedIn = (r: Result) => `${r.failed.slice(0, 3).join("; ").slice(0, 300) || "see its output"}${r.failed.length > 3 ? `; ${r.failed.length} in all` : ""}${r.hosted ? `; GitHub's run: ${r.hosted}` : !r.log ? "" : existsSync(r.log) ? `; output: ${r.log}` : "; its output is no longer kept"}`;
 
 // ---- what was refused, and the push after it ----
 /** `changes`: what the refused commit held (path -> mode and content); `files`: it was not (all) in the index itself, as
@@ -339,12 +357,12 @@ function mainProblem(dir: string, { lsha, rsha }: Line): No | null {
   const fresh = need(dir, ["rev-list", "--reverse", "--topo-order", lsha, "--not", ...(known ? [rsha] : []), ...mains]).split("\n").filter(Boolean);
   const documents = (tree: string) => need(dir, ["ls-tree", "-r", tree]).split("\n").filter((l) => isDoc(l.slice(l.indexOf("\t") + 1))).join("\n");
   // the newest commit's code stands for the rest: a tested series that was rebased has no result for each step (`wip:` is asked of every one, above)
-  const there = new Set([...(known ? [rsha] : []), ...mains].map((m) => codeKey(dir, `${m}^{tree}`)));
   for (const c of fresh.slice(-1)) {
-    const tree = need(dir, ["rev-parse", `${c}^{tree}`]), up = git(dir, ["rev-parse", "-q", "--verify", `${known ? rsha : mains[0] ?? "none"}^{tree}`]), key = codeKey(dir, tree), r = resultFor(dir, tree), name = need(dir, ["log", "-1", "--format=%h %s", c]).slice(0, 100);
-    if (r?.result !== "pass" && !there.has(key)) { // the same code as a main has: that was asked
-      const why = `Refused (CO13): ${r ? `the newest selftest of the code of ${name} failed (${failedIn(r)})` : `no whole selftest has passed on the code of ${name}`}, and main takes tested code only.`;
-      return { why, next: `${r ? "solve what failed, then " : ""}\`${RUN}\`, and push again when it passed` };
+    const tree = need(dir, ["rev-parse", `${c}^{tree}`]), up = git(dir, ["rev-parse", "-q", "--verify", `${known ? rsha : mains[0] ?? "none"}^{tree}`]), key = codeKey(dir, tree), r = resultFor(dir, tree), passed = r?.result === "pass", name = need(dir, ["log", "-1", "--format=%h %s", c]).slice(0, 100);
+    const there = [...(known ? [rsha] : []), ...mains].some((m) => samePlaybook(dir, `${m}^{tree}`, tree) && codeKey(dir, `${m}^{tree}`) === key); // the same code and playbook as a main has: that was asked
+    if (!there && !(passed && samePlaybook(dir, r.tree, tree))) {
+      const why = `Refused (CO13): ${passed ? `in ${name}: ${UNTRIED}` : r ? `the newest selftest of the code of ${name} failed (${failedIn(r)})` : `no whole selftest has passed on the code of ${name}`}, and main takes tested code only.`;
+      return { why, next: `${r && !passed ? "solve what failed, then " : ""}\`git selftest\`, which asks GitHub's checks of the commit checked out, and push again when it passed` };
     }
     const fixture = fixtureProblem(dir, tree); if (fixture) return { why: `Refused: in ${name} ${fixture}.`, next: `\`${BUMP}\`, then commit and push again` };
     const docs = up.ok && documents(up.out.trim()) === documents(tree) ? [] : docProblems(inTree(dir, tree));

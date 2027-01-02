@@ -164,6 +164,15 @@ const hostedRun = (r: any): HostedRun => ({ id: r.id, event: r.event, branch: r.
 /** the runs of a workflow, newest first */
 export const hostedRuns = async (gh: Gh, workflow: string, query: string): Promise<HostedRun[]> =>
   JSON.parse(await gh("api", `repos/{owner}/{repo}/actions/workflows/${workflow}/runs?${query}`)).workflow_runs.map(hostedRun);
+/** what starts a whole run of pr.yml: the night on main, and a developer before a release; and the jobs that run only then */
+export const WHOLE_EVENTS = ["schedule", "workflow_dispatch"], WHOLE_ONLY = ["windows real-claude", "linux program-intact"];
+/** Why a run that GitHub calls green does not prove its files, "" when it does: a skipped job counts as a success there, and
+ *  a run whose jobs were taken out of the workflow is green too. `whole`: as a release asks it, no job left out. */
+export function unproved(jobs: { name: string; conclusion: string | null }[], whole = false): string {
+  const not = jobs.filter((j) => j.conclusion !== "success" && (whole || !WHOLE_ONLY.includes(j.name))).map((j) => j.name), there = (ok: (n: string) => boolean) => jobs.some((j) => ok(j.name));
+  const gone = [...["linux (", "windows ("].filter((p) => !there((n) => n.startsWith(p))).map((p) => `${p.slice(0, -2)} selftest`), ...(whole ? WHOLE_ONLY.filter((w) => !there((n) => n === w)) : [])];
+  return [...not, ...gone].join(", ");
+}
 export const jobsOf = (text: string): Job[] => JSON.parse(text).jobs.map((j: any) => ({ id: j.databaseId, name: j.name, conclusion: j.conclusion || null, steps: (j.steps ?? []).map((s: any) => ({ name: s.name, conclusion: s.conclusion || null })) }));
 export const failedJobs = (jobs: Job[]) => jobs.filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out");
 /** each failed job's whole log (`gh run view --log-failed` prints nothing for some runs), its lines named by job */

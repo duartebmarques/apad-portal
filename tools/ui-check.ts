@@ -18,14 +18,8 @@ process.env.APAD_HUD_AUTO ??= "off"; // R14: no test server ever installs or upd
 process.env.APAD_RUNTIME_KEEP ??= "off"; // D77: no test server fills in runtime/ by itself (the servers below run from the checkout)
 
 const APAD_DIR = resolve(import.meta.dir, "..");
-// SG14: the "Share APAD" check fills in the checkout's runtime/ (the copy carries it); what it adds is removed at the end
-const RT = join(APAD_DIR, "runtime"), rtList = (): string[] => { try { return require("node:fs").readdirSync(RT, { recursive: true }).map(String); } catch { return []; } };
-const rt0 = existsSync(RT) ? new Set(rtList()) : null, ver0 = (() => { try { return readFileSync(join(RT, "versions.json")); } catch { return null; } })();
-const restoreRuntime = () => {
-  if (!rt0) { rmSync(RT, { recursive: true, force: true }); return; }
-  for (const n of rtList().sort().reverse()) if (!rt0.has(n)) rmSync(join(RT, n), { recursive: true, force: true });
-  if (ver0) writeFileSync(join(RT, "versions.json"), ver0);
-};
+import { runtimeBack } from "./runtime-back";
+const restoreRuntime = runtimeBack(APAD_DIR); // SG14: the "Share APAD" check fills in the checkout's runtime/
 const PB_SRC = existsSync(join(APAD_DIR, "agentic-pipeline-playbook", "templates", "project")) ? join(APAD_DIR, "agentic-pipeline-playbook") : join(APAD_DIR, "server", "fixtures", "playbook");
 const verbose = process.argv.includes("-v");
 const shotsDir = process.argv.includes("--shots") ? resolve(process.argv[process.argv.indexOf("--shots") + 1]) : null;
@@ -1191,7 +1185,7 @@ finally {
   // Windows keeps files locked a moment after their processes end: retry, never let cleanup hide the verdict
   try { (await import(join(APAD_DIR, "server", "playbook.ts"))).removePendingRunDirs(tmp); } catch {} // sync runs the stopped servers left
   for (let i = 0; i < 10; i++) { try { rmSync(tmp, { recursive: true, force: true }); break; } catch { await Bun.sleep(500); } }
-  for (let i = 0; i < 10; i++) { try { restoreRuntime(); break; } catch { await Bun.sleep(500); } }
+  await restoreRuntime();
 }
 check("no wait in a page gave up (also one whose result is thrown away)", !gaveUp.length, gaveUp.join(" | "));
 const failed = results.filter((r) => !r.ok);

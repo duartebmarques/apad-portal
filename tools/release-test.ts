@@ -21,6 +21,7 @@ import { recordGreen } from "./commit-gate";
 import { githubStandIn } from "./github-standin";
 import { testPort } from "./test-port";
 import { quietNetSelf } from "../server/os";
+import { WHOLE_ONLY } from "./ci-ledger";
 import * as S from "../server/report-schema";
 const { headSources, vocabText } = S;
 import { FIXTURE_PLAYBOOK } from "./report-fixture";
@@ -369,8 +370,8 @@ try {
     const u = new URL(req.url), p = u.pathname, j = (x: unknown) => new Response(JSON.stringify(x), { headers: { "content-type": "application/json" } });
     if (/^\/repos\/(?!test-owner\/)[^/]+\/[^/]+\/releases\/latest$/.test(p)) return j({ tag_name: "v0" });
     if (p.endsWith("/actions/workflows")) return j({ workflows: readdirSync(join(T, ".github", "workflows")).map((f, i) => ({ id: i + 1, path: `.github/workflows/${f}` })) });
-    if (/\/workflows\/\d+\/runs$/.test(p)) return j({ workflow_runs: [{ id: 1, head_sha: g(T, "rev-parse", "HEAD").out.split("\n")[0], status: "completed", conclusion: "success", html_url: "x" }] });
-    if (/\/runs\/\d+\/jobs$/.test(p)) return j({ jobs: [] });
+    if (/\/workflows\/\d+\/runs$/.test(p)) return j({ workflow_runs: [{ id: 1, head_sha: g(T, "rev-parse", "HEAD").out.split("\n")[0], event: "workflow_dispatch", status: "completed", conclusion: "success", html_url: "x" }] });
+    if (/\/runs\/\d+\/jobs$/.test(p)) return j({ jobs: ["linux (1/3)", "windows (1/7)", ...WHOLE_ONLY].map((name) => ({ name, conclusion: "success" })) });
     if (p.endsWith("/releases") && ++lists === 1) onList?.();
     return fetch(gh.url + p + u.search, { headers: req.headers });
   } });

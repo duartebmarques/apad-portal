@@ -2118,7 +2118,7 @@
       $("int-menu-label").textContent = "Add APAD to the Start menu and the desktop";
       $("stopped-how").innerHTML = "To start it again, double-click <b>Start APAD (Windows)</b> in the APAD folder (or the APAD shortcut in your Start menu, if you added one).";
     }
-    { const c = info.claude || {}; if (changed("claude-settings", [c.settingsIssue, c.settingsFix]) || (healthFix && c.state && !c.settingsFix)) { /* Check APAD looks by itself and can know of it first */ if ($("menu").open && menuPage === "health") loadHealth(true); else healthAt = 0; if (current && endFile.has(current.id)) endedBanner(current); } }
+    { const c = info.claude || {}; if (changed("claude-settings", [c.settingsIssue, c.settingsFix]) || (healthFix && c.state && !c.settingsFix)) { /* Check APAD looks by itself and can know of it first */ if ($("menu").open && menuPage === "health") loadHealth(true); else healthAt = 0; if (current && (endFile.has(current.id) || endLooked.has(current.id))) endedBanner(current); } }
     renderGetStarted(); renderHome(); renderSafety(); choiceMoved(); if (backed !== info.projectBackup && $("launch").open && launchProject) loadCopy(launchProject);
     renderUpdateNote();
     showNotice();
@@ -3072,7 +3072,8 @@
   /** The user's own instructions for all projects, the one file of theirs that APAD changes: the lines that name an old place are one problem with one button, each with its new text under Details
    *  (server/instructions.ts); then that it is done, with Undo, and where the file as it was lies */
   function insBoxes() {
-    const c = pb.globalChanged, lines = pb.global || [], k = (x) => `fix:ins:${x}`, it = lines.length === 1 ? "this line" : "these lines", err = insUi.err, press = (text, what, o, body) => nBtn(text, { k: k(what), ui: insUi, post: true, wait: "One moment…", ...o }, () => insPost(k(what), body)), out = [];
+    const c = pb.globalChanged, lines = pb.global || []; if (insUi.busy && !(insUi.busy === "fix:ins:all" ? lines.length : c && insUi.busy.endsWith(`:${c.id}`))) insUi.busy = null; // what was pressed is done: the server's news can come before its answer, and the next button works at once
+    const k = (x) => `fix:ins:${x}`, it = lines.length === 1 ? "this line" : "these lines", err = insUi.err, press = (text, what, o, body) => nBtn(text, { k: k(what), ui: insUi, post: true, wait: "One moment…", ...o }, () => insPost(k(what), body)), out = [];
     const said = (cls, text) => { const p = nTop(nEl("p", cls, text), k("said")); p.setAttribute("role", "alert"); return p; };
     if (err && err.gone) out.push(nBox("ins-gone", said("", err.text), moreEl(err.detail, insUi), nRow(nBtn("OK", { k: k("ok"), cls: "plain", label: "OK, hide this" }, () => { insUi.err = null; drawPbNotices(); }))));
     else if (err && !lines.length) out.push(nBox("art-bad", said("", err.text)));
@@ -3091,7 +3092,8 @@
   async function insPost(k, body) {
     insUi.busy = k; insUi.err = null; drawPbNotices(); let r = null;
     try { r = await api("/api/playbook/instructions", { method: "POST", body: JSON.stringify(body) }); } catch (e) { r = e.body; if (e.message !== "unauthorized") insUi.err = { text: e.message, gone: !!(r && r.gone), detail: r && r.detail }; }
-    insUi.busy = null; if (r && r.playbook) setPlaybook(r.playbook); drawPbNotices(); // drawn also when nothing else is new
+    if (insUi.busy === k) { insUi.busy = null; if (r && r.playbook) setPlaybook(r.playbook); } // else the page has newer news than this answer
+    drawPbNotices(); // drawn also when nothing else is new
     if (insUi.err) document.querySelector('#pbm-notices [data-k="fix:ins:said"]')?.focus(); // what the press came to
   }
   let repointAdopt = false;

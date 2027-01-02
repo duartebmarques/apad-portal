@@ -177,6 +177,10 @@ try {
     try { roots = (await (await fetch(`http://127.0.0.1:${PORT}/api/settings`, { headers: { "x-apad-token": tok } })).json() as any).effective.roots; } catch {}
     check("folder renamed while running: status from the new place finds it, settings kept (not defaults), user told (QF-05)", st2.code === 0 && /moved or renamed/.test(warn) && roots.includes(join(base, "projects")), `${st2.out} ${warn} ${roots}`);
     if (verbose) console.log(read(join(stateOf(CR), "server.log")).slice(-1500));
+    // the keeper of runtime/ works in the background at just this time: it never puts the old folder back
+    const gone = join(base, "renamed away"), url0 = process.env.APAD_BUN_BASE_URL; process.env.APAD_BUN_BASE_URL = "http://127.0.0.1:9";
+    const kept = await (await import("../server/runtimes")).keep(gone); if (url0 === undefined) delete process.env.APAD_BUN_BASE_URL; else process.env.APAD_BUN_BASE_URL = url0;
+    check("a folder renamed while running is not put back by what APAD still does for its runtime", !existsSync(gone) && !existsSync(C) && /moved or renamed/.test(kept.this ?? ""), JSON.stringify([kept, existsSync(gone), existsSync(C)]));
     require("node:fs").renameSync(CR, C);
   }
 

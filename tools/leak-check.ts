@@ -3,7 +3,7 @@
 // The leak guard (SPEC D60, D101): personal files and secrets must never reach git, GitHub, a copy or a
 // package. Path rules P1-P10 (personal file names, key files), content rules R1-R9 (secret shapes, config lines,
 // literal values, auth headers, quoted secret keys). One line per finding: `path:line RULE (value hidden)` — the value itself is never printed. Exit 1 on
-// any finding. Runs in the selftest, the git hooks (tools/githooks), CI (ci.yml, leak.yml) and on every copy.
+// any finding. Runs in the selftest, the git hooks (tools/githooks), CI (pr.yml, leak.yml) and on every copy.
 //   --tracked      every tracked file of the checkout (working-tree content)
 //   --staged       the paths and blobs in the index (pre-commit)
 //   --range A..B   every added line and every commit message of each commit in A..B, a merge commit against

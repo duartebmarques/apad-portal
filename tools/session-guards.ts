@@ -13,7 +13,7 @@ import { where } from "../server/layout";
 import { killChild, pythonCandidates, samePath, WIN, writeAtomic } from "../server/os";
 import { versionIn } from "../server/python";
 import { limit } from "../server/testswitch";
-import { gated } from "./commit-gate";
+import { gated } from "../server/devrecord";
 
 /** All programs of one session start together, and one alone: under the hook's own limit (`timeout` in .claude/settings.json). */
 export const BUDGET_MS = 20000, CALL_MS = 10000;

@@ -17,6 +17,7 @@ import { NOT_THE_PAGE } from "../server/reports-api";
 import { COVERAGE_COLLECT, COVERAGE_INIT, COVERAGE_SCAN, coverageReport, type CovEntry } from "./ui-coverage";
 import { quietNetSelf } from "../server/os";
 import { startTestServer } from "./test-server";
+import { runtimeBack } from "./runtime-back";
 import { until } from "./wait";
 import { HOMES, SCREEN, session, STAGE_INIT, staged, works } from "./ui-panel-states";
 import { NOTES_FIX } from "../server/say";
@@ -28,6 +29,7 @@ process.env.APAD_TEST = "1"; // a test run: the test switches (server/testswitch
 process.env.APAD_HUD_AUTO ??= "off";
 
 const APAD_DIR = resolve(import.meta.dir, "..");
+const restoreRuntime = runtimeBack(APAD_DIR);
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : undefined; };
 const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uitour-")));
 const out = resolve(arg("--out") ?? join(tmpdir(), `apad-ui-tour-${Date.now()}`));
@@ -1077,7 +1079,7 @@ try {
   if (!covEntries.length) failed = "coverage: no controls found in the served page";
   else if (failed) {} else if (cov.missing.length && !only && !match && !pictures && !part) failed = `${cov.missing.length} control${cov.missing.length > 1 ? "s" : ""} the page can show never appear, visible and enabled, in a shot: ${cov.missing.map((e) => `${e.key}${e.line ? ` (app.js:${e.line})` : ""} "${e.label}"`).join("; ")} (see coverage.txt; add a shot, or an exception with its reason in tools/ui-coverage.ts)`;
 } catch (e) { failed = (e as Error).message; cov ??= coverageReport(covEntries, covSeen); }
-finally { await b.close(); for (const p of procs) if (p.exitCode === null) p.kill("SIGKILL"); }
+finally { await b.close(); for (const p of procs) if (p.exitCode === null) p.kill("SIGKILL"); await restoreRuntime(); }
 writeFileSync(join(out, "tour.txt"), notes.join("\n") + "\n");
 writeFileSync(join(out, "coverage.json"), JSON.stringify({ entries: covEntries, seen: [...covSeen] })); // one size of two: `bun tools/ui-coverage.ts <coverage.json>…` judges them together
 if (cov) { writeFileSync(join(out, "coverage.txt"), cov.text); if (process.argv.includes("--coverage")) process.stdout.write(cov.text); }
