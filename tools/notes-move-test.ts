@@ -24,7 +24,7 @@ if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([proces
 const older = process.argv.includes("--older") ? resolve(process.argv[process.argv.indexOf("--older") + 1]) : ""; if (older) await stopIfInstalled(older); // D126
 const results: boolean[] = [], check = checker("notes-move", results), J = JSON.stringify;
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-move-test-"))), gh = githubStandIn(), TOKEN = `${"gh" + "o_"}fake${randomBytes(16).toString("hex")}`;
-delete process.env.APAD_NO_FETCH; process.env.APAD_TEST_GITHUB_API = gh.url;
+delete process.env.APAD_NO_FETCH; const LOGIN = join(base, "login"); mkdirSync(join(LOGIN, "sessions"), { recursive: true }); process.env.CLAUDE_CONFIG_DIR = LOGIN; process.env.APAD_TEST_GITHUB_API = gh.url;
 writeFileSync(join(base, "fake-gh.ts"), `console.log(${J(TOKEN)});`); const GH = [process.execPath, join(base, "fake-gh.ts")];
 const PB = join(base, "agentic-pipeline-playbook"); cpSync(join(import.meta.dir, "..", "server", "fixtures", "playbook"), PB, { recursive: true }); writeFileSync(join(PB, "bin", "state-folder"), "# the look-up\n"); process.env.APAD_PLAYBOOK_DIR = PB;
 const { takeLock } = await import("../server/notegit"), N = await import("../server/notes"), V = await import("../server/notes-move"), { lookUp, STATE_AWAY, STATE_MARK } = await import("../server/place");
