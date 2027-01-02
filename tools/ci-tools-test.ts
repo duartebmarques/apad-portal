@@ -3,12 +3,13 @@
 // bounded copy of a failed test's temp folder (tools/keep-tree.ts); GitHub's green before main (tools/hosted-first.ts). In the selftest as phase `ci-tools`. One line per check; exit 1 on
 // a failure. Leaves no temp folder.
 import "./help";
-import { checker, checkLine, dropFolder, endFolder, endLeftPrograms, GitAnswer, heldDeletes, programsNaming, suiteRun, testGit } from "./suite";
+import { checker, checkLine, dropFolder, endFolder, endLeftPrograms, GitAnswer, heldDeletes, programsNaming, showsOwnLine, suiteRun, testGit } from "./suite";
+import { commandLine } from "./swap";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { quietNetSelf, type TestNet } from "../server/os";
-import { CAP_MS, OwnPids, ownWaits, until } from "./wait";
+import { CAP_MS, OwnPids, ownWaits, readsAtOnce, until, written } from "./wait";
 import { keepTree } from "./keep-tree";
 import { handMadeServerStarts, portProblem, startTestServer, TestServerError } from "./test-server";
 import { parseArgs as repeatArgs, repeat } from "./repeat-run";
@@ -303,6 +304,16 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
   const decides = Object.entries({ ...tools, "selftest.ts": readFileSync(join(APAD_DIR, "server", "selftest.ts"), "utf8") }).filter(([n]) => /^(.*-test|ui-check.*|selftest)\.ts$/.test(n) && !/-real-test\.ts$|^real-/.test(n)), byTime = ownWaits(Object.fromEntries(decides));
   const W = "wait" + "Exit", FOR = "for (let i = 0; i <", RACE = "Promise." + "race";
   check("tests: what decides waits through tools/wait.ts, none with a short limit of its own or by a process number alone", !byTime.length && JSON.stringify(ownWaits({ "a-test.ts": `const g = await ${W}(p, 10000);\n${FOR} 50; i++) { if (ok()) break; await Bun.sleep(100); }\n${RACE}([p.exited.then(() => true), Bun.sleep(8000).then(() => false)]);\n${FOR} 900; i++) { if (ok()) break; await Bun.sleep(100); }\n${FOR} 10; i++) { try { rmSync(b); break; } catch { await Bun.sleep(300); } }\nawait ${RACE}([p.exited, Bun.sleep(6000)]); p.kill();` })) === '["a-test.ts:1","a-test.ts:2","a-test.ts:3"]', byTime.join(", "));
+  // D128: a file is there before its text is, and a program just started shows the command line of the one that started it
+  const atOnce = readsAtOnce(Object.fromEntries(decides)), THERE = "await until(() => " + "exists" + "Sync(";
+  check("tests: a file another program writes is read through `written` (tools/wait.ts), not because it is there", !atOnce.length && JSON.stringify(readsAtOnce({ "a-test.ts": `${THERE}argv), 20_000);\nconst a = readFileSync(argv, "utf8");\n${THERE}join(d, "x")));\nconst n = 1;\nconst b = JSON.parse(read(join(d, "x")));\n${THERE}f) && readFileSync(f, "utf8").includes("z")); const c = readFileSync(f, "utf8");\n${THERE}g)); rmSync(g); one(); const e = read(g);\n${THERE.replace("exists", "!exists")}h)); const i = read(h);\n${THERE}k));` })) === '["a-test.ts:1","a-test.ts:3"]', atOnce.join(", "));
+  { const f = join(base, "in-steps.json"), got = written(f, JSON.parse); for (const t of ["", '{"a":', '{"a":1}']) { writeFileSync(f, t); await Bun.sleep(200); } check("tests: a file written in steps is taken once it is whole", JSON.stringify(await got) === '{"a":1}', await got); }
+  if (process.platform !== "win32") { // held before its exec: a shell, whose line does not name the program
+    const go = join(base, "go-on"), prog = join(base, "own-line.ts"); writeFileSync(prog, "setTimeout(() => {}, 3600_000);");
+    const p = Bun.spawn(["sh", "-c", 'while [ ! -e "$GO" ]; do sleep 0.05; done; exec "$BUN" "$PROG"'], { env: { ...process.env, GO: go, BUN: process.execPath, PROG: prog }, stdin: "ignore", stdout: "ignore", stderr: "ignore" }), now = () => !!commandLine(p.pid)?.includes("own-line.ts");
+    let over = false; const own = showsOwnLine(p.pid, "own-line.ts").then((r) => { over = true; return r; }); await Bun.sleep(300); const early = [over, now()]; writeFileSync(go, ""); const late = [await own, now()]; p.kill("SIGKILL"); await p.exited;
+    check("tests: a program just started is waited for until it shows its own command line", JSON.stringify([early, late]) === "[[false,false],[true,true]]", JSON.stringify([early, late]));
+  }
   // ---- a folder in which a program works: deleted once that program lets go, and by no test in another way ----
   const byHand = heldDeletes({ ...Object.fromEntries(decides), "ui-tour.ts": tools["ui-tour.ts"], "api-sweep.ts": tools["api-sweep.ts"], ...Object.fromEntries(Object.entries(tools).filter(([n]) => /fixture|two-devices|-real-test/.test(n))) }), RM = "rm" + "Sync", MK = "mkdtemp" + "Sync", ALL = "{ recursive: true, force: true }";
   const seen = heldDeletes({ "a-test.ts": `const base = realpathSync.native(${MK}(join(tmpdir(), "x")));\n${RM}(base, ${ALL});\n${RM}(join(base, "plain"), ${ALL});\n${RM}(f, { recursive: true, max${"Retries"}: 10 });\nprocess.on("exit", () => { ${RM}(base, ${ALL}); });\n${RM}(f);`, "ui-check-x.ts": `${RM}(join(F.notesOf(garden), ".git"), ${ALL});\n${RM}(lock, { force: true });` });

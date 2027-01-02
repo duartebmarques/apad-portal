@@ -13,7 +13,7 @@ import { hooksOff } from "../server/hooksoff";
 import { closeTurn, markTurn, readTurn, turnFile } from "../server/turnmark";
 import { pythonArgv, quietNetSelf, WIN } from "../server/os";
 import { startTestServer } from "./test-server";
-import { until } from "./wait";
+import { until, written } from "./wait";
 await quietNetSelf(); // D109
 
 const APAD_DIR = join(import.meta.dir, ".."), results: boolean[] = [], check = checker("away", results), J = JSON.stringify;
@@ -267,7 +267,7 @@ try {
     const of = async (p: string) => (await call("/api/projects")).j.projects.find((x: any) => x.path === p)?.away, AT = "/api/projects/away", switchIt = (path: unknown, on: unknown, head = {}) => call(AT, { path, on }, head);
     const start = [await of(p1), await of(p2)], s = (await call("/api/sessions", { path: p1, say: "Look at this task" })).j.session, mine = async () => (await call("/api/sessions")).j.sessions.find((x: any) => x.id === s.id)?.away;
     check("the list says of each project whether somebody is there and when it ends, from the server's start on", start[0] === null && start[1]?.until === NOW + HOLD && s.away === null, [start, s?.away]);
-    const told = await until(() => existsSync(join(base, "opening"))) && readFileSync(join(base, "opening"), "utf8"); check("a session gets the mark of the words APAD opened it with", !!told && told.split(" ")[0].split(",").includes(openingOf(["x", "Look at this task"])), told);
+    const told = await written(join(base, "opening")); check("a session gets the mark of the words APAD opened it with", !!told && told.split(" ")[0].split(",").includes(openingOf(["x", "Look at this task"])), told);
     check("a session with APAD's hook for Claude Code's own questions is said to have all of them refused, in the list and to itself", s.refused === "all" && !!told && told.endsWith(" 1") && (await call("/api/projects")).j.projects.every((x: any) => x.refused === "all"), [s.refused, told]);
     const news: any[] = []; ws = new WebSocket(`${srv.base.replace("http", "ws")}/ws/events?token=${srv.token}`); ws.onmessage = (e) => { try { news.push(JSON.parse(String(e.data))); } catch {} }; await until(() => ws!.readyState === 1);
     const heard = (on: boolean) => news.some((m) => m.type === "projects") && news.some((m) => m.type === "sessions" && m.sessions.some((x: any) => x.id === s.id && !!x.away === on));
@@ -285,7 +285,7 @@ try {
     // the same with a Claude Code that does not know APAD's hook for its own questions
     ws.close(); ws = null; srv.proc.kill(); await srv.proc.exited; rmSync(join(base, "opening")); setAway(p1, null);
     srv = await startTestServer({ config: cfg, state: join(base, "state old"), env: { ...process.env, APAD_REFUSES: "1", APAD_TEST: "1", APAD_TEST_NO_OPEN: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_NATIVE_USAGE: "off", APAD_RUNTIME_KEEP: "off", APAD_HUD_AUTO: "off" } });
-    const o = (await call("/api/sessions", { path: p1, say: "Look at this task" })).j.session, own = async () => (await call("/api/sessions")).j.sessions.find((x: any) => x.id === o.id)?.refused, its = async () => (await call("/api/projects")).j.projects.find((x: any) => x.path === p1)?.refused, mark = await until(() => existsSync(join(base, "opening"))) && readFileSync(join(base, "opening"), "utf8"), plain = [o.refused, await its()];
+    const o = (await call("/api/sessions", { path: p1, say: "Look at this task" })).j.session, own = async () => (await call("/api/sessions")).j.sessions.find((x: any) => x.id === o.id)?.refused, its = async () => (await call("/api/projects")).j.projects.find((x: any) => x.path === p1)?.refused, mark = await written(join(base, "opening")), plain = [o.refused, await its()];
     check("without that hook and without the checks of risky steps nothing is said to be refused, though somebody is away", J(plain) === J(["none", "none"]) && !!o.away && !!mark && mark.endsWith(" no"), [plain, o.away, mark]);
     if (!py) console.log("ok   away: skip: no Python 3 here, so no project has the checks of risky steps");
     else { const later: any[] = []; ws = new WebSocket(`${srv.base.replace("http", "ws")}/ws/events?token=${srv.token}`); ws.onmessage = (e) => { try { later.push(JSON.parse(String(e.data))); } catch {} }; await until(() => ws!.readyState === 1); const g = join(mk("rules", "bin"), "route-gate"); writeFileSync(g, '"--unattended"'); mk("projects", "One ü", ".claude"); writeFileSync(join(p1, ".claude", "settings.local.json"), J({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: `python3 "${g.replaceAll("\\", "/")}"` }] }] } }));

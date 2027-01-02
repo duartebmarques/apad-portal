@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { killTreeAsync } from "../server/os";
-import { holderOf } from "./swap";
+import { commandLine, holderOf } from "./swap";
 import { CAP_MS, until } from "./wait";
 const verbose = process.argv.includes("-v");
 /** One line per check: the selftest reads a suite line by line. A failed check's detail is whole, whatever its length:
@@ -25,6 +25,9 @@ export function hookArgv(h: { command: string; args?: string[] }): string[] {
 /** The same for a stand-in that is a script of its own. */
 export const HOOK_ARGV = `const hookArgv = ${hookArgv};\n`;
 
+/** Waits until a program just started shows its own command line, known by `has`: between the fork and its exec it still shows the line of the
+ *  program that started it, and whoever looks then (APAD asks so who a process number is) takes it for that one. */
+export const showsOwnLine = (pid: number, has: string): Promise<boolean> => until(() => !!commandLine(pid)?.includes(has), 0, 50, `${pid} shows its own command line`);
 /** The programs that name `mark` in their command line (this one left out); throws when the system gives no list. */
 export function programsNaming(mark: string): { pid: number; line: string }[] {
   let all: { pid: number; line: string }[];

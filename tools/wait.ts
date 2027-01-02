@@ -2,6 +2,7 @@
 // makes a check slower, never red: the limit is at least HANG_MS whatever the caller expects, and time in which this very
 // process was blocked (another phase's synchronous call, a starved machine) does not count.
 // A wait for something that must NOT happen says so: `never(f, ms)` looks for `ms` and is true when it stayed away.
+import { readFileSync } from "node:fs";
 import { alive as running, bornMark, sameProcess } from "../server/os";
 export const HANG_MS = Number(process.env.APAD_TEST_HANG_MS) || 90_000;
 /** For a program or an answer a test waits for as a whole: only a hang takes this long. */
@@ -30,6 +31,11 @@ export async function until(f: Cond, expected = 0, step = 50, what = ""): Promis
   if (!ok) console.log(`wait: gave up after ${Math.round(performance.now() - t)} ms: ${(what || String(f)).replace(/\s+/g, " ").slice(0, 200)}${last && ` (its last error: ${last.slice(0, 160)})`}`);
   return ok;
 }
+/** What another program writes for a test, once it is whole. A file is there, and empty, from the moment it is opened: its being there says
+ *  nothing about its text. `take` makes of the text what the caller wants, and throws while that is not all there (JSON.parse). null = a hang. */
+export async function written<T = string>(file: string, take: (text: string) => T = (t) => t as T): Promise<T | null> {
+  let got: T | null = null; await until(() => { const t = readFileSync(file, "utf8"); if (!t) return false; got = take(t); return true; }, 0, 50, `${file} is written`); return got;
+}
 /** true when `f` stayed false for `ms` of this process's own running time */
 export const never = async (f: Cond, ms: number, step = 50): Promise<boolean> => !(await look(f, ms, step));
 
@@ -55,6 +61,19 @@ export function ownWaits(files: Record<string, string>): string[] {
   for (const [name, src] of Object.entries(files)) for (const [i, l] of src.split("\n").entries()) {
     const loop = [...l.matchAll(/for \(let \w+ = 0; \w+ < (\d+)\b([^)]*)\)(.{0,400}?)Bun\.sleep\((\d+)\)/g)].some((m) => num(m[1]) >= 10 && num(m[1]) * num(m[4]) < 90_000 && /&& !|\bbreak\b|\breturn\b/.test(m[2] + m[3]) && !/rmSync|restoreRuntime/.test(m[3]));
     if (/\bwaitExit\(/.test(l) || loop || [...l.matchAll(/Promise\.race\(.{0,300}?Bun\.sleep\(([\d_]+)\)\.then\(/g)].some((m) => num(m[1]) < 90_000)) out.push(`${name}:${i + 1}`);
+  }
+  return out;
+}
+/** Test tools (name → source) that wait until a file is there and then read it, in that line or the next three: `file:line`. `written` waits for
+ *  the text. A wait that looks at the text itself is none, nor one for a file whose text nobody reads there. */
+export function readsAtOnce(files: Record<string, string>): string[] {
+  const out: string[] = [], reads = (s: string, p: string) => ["readFileSync(", "read("].some((f) => s.includes(f + p));
+  for (const [name, src] of Object.entries(files)) { const L = src.split("\n");
+    for (const [i, l] of L.entries()) for (const m of l.matchAll(/\buntil\(/g)) {
+      let end = m.index! + m[0].length, open = 1; for (; end < l.length && open; end++) open += l[end] === "(" ? 1 : l[end] === ")" ? -1 : 0;
+      const cond = l.slice(m.index, end), after = [l.slice(end), ...L.slice(i + 1, i + 4)].join("\n");
+      if ([...cond.matchAll(/(?<!!)\bexistsSync\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))+)\)/g)].some(([, p]) => !reads(cond, p) && reads(after.split(`rmSync(${p}`)[0], p))) { out.push(`${name}:${i + 1}`); break; }
+    }
   }
   return out;
 }

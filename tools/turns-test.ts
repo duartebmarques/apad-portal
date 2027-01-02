@@ -13,7 +13,7 @@ import { SessionManager } from "../server/sessions";
 import { loadConfig } from "../server/config";
 import { sayText, takeOut } from "../server/say";
 import { startTestServer } from "./test-server";
-import { until } from "./wait";
+import { until, written } from "./wait";
 await quietNetSelf(); // D109
 
 /** What Claude Code 2.1.358 writes into a conversation's file once all Stop hooks have answered, as seen in runs with a hook that held the end back:
@@ -164,8 +164,8 @@ try {
   writeFileSync(cfg, `## Portal\n- port: 0\n## Projects\n- root: ${join(base, "roots")}\n## Claude\n- command: bash ${prog.replace(/\\/g, "/")}\n- config_dir: ${home}\n`);
   const start = (on: string) => startTestServer({ config: cfg, state, env: { ...process.env, APAD_TEST: "1", APAD_TEST_TURNS: on, APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off" } });
   const api = async (path: string, method = "GET", body?: unknown) => (await fetch(`${srv!.base}${path}`, { method, headers: { authorization: `Bearer ${srv!.token}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) })).json() as Promise<any>;
-  const launch = async () => { rmSync(argv, { force: true }); const id = (await api("/api/sessions", "POST", { path: proj })).session.id as string; await until(() => existsSync(argv), 20_000);
-    const a = readFileSync(argv, "utf8").split("\n"); return { id, hooks: JSON.parse(a[a.indexOf("--settings") + 1]).hooks as Record<string, any[]> }; };
+  const launch = async () => { rmSync(argv, { force: true }); const id = (await api("/api/sessions", "POST", { path: proj })).session.id as string; const a = (await written(argv) ?? "").split("\n");
+    return { id, hooks: JSON.parse(a[a.indexOf("--settings") + 1]).hooks as Record<string, any[]> }; };
   srv = await start("on");
   const { id, hooks } = await launch(), EV = ["PermissionRequest", "Notification", "PostToolUseFailure", "SubagentStop", "Interrupt", "StopFailure"];
   check("a session's settings carry the hook for each event with this session's id, beside the hooks that were there", EV.every((e) => new RegExp(`turnhook\\.ts'? ${id} ${e}$`).test([hooks[e]?.[0]?.hooks?.[0]?.command, ...(hooks[e]?.[0]?.hooks?.[0]?.args ?? [])].join(" ")))
@@ -182,12 +182,12 @@ try {
     const evil = `@/etc/passwd a" & echo x > "${hit}" & rem %PATH% !x! ^ | \`id\` $(id)\r\n--dangerously-skip-permissions ' \u202e\\`, words = takeOut("key", evil + "b".repeat(300)), first = await startTestServer({ config: cfg2, state: join(base, "state2"), env: { ...process.env, APAD_TEST: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off" } });
     const post = async (b: object) => { const r = await fetch(`${first.base}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${first.token}`, "content-type": "application/json" }, body: JSON.stringify({ path: proj, ...b }) }); const j = await r.json() as any; if (!j.session) no.push(`${r.status} ${j.error}`); return { status: r.status, id: j.session?.id as string }; }, no: string[] = [], got: string[][] = [];
     try {
-      for (const say of [words, evil, "Fix the project's test, please."]) { rmSync(seenBy, { force: true }); const s = await post({ say }); if (await until(() => existsSync(seenBy), 20_000)) got.push(JSON.parse(readFileSync(seenBy, "utf8"))); await fetch(`${first.base}/api/sessions/${s.id}/kill`, { method: "POST", headers: { authorization: `Bearer ${first.token}` } }); }
+      for (const say of [words, evil, "Fix the project's test, please."]) { rmSync(seenBy, { force: true }); const s = await post({ say }); const seen = await written(seenBy, JSON.parse); if (seen) got.push(seen); await fetch(`${first.base}/api/sessions/${s.id}/kill`, { method: "POST", headers: { authorization: `Bearer ${first.token}` } }); }
       if (WIN) { // a script of somebody's own: started with the settings as a file, the words whole; also from a folder with a space in its name
         const spaced = join(base, "own folder", "claude-wrap.cmd"); mkdirSync(join(base, "own folder")); cpSync(own, spaced); const seenAt: Record<string, unknown[]> = {};
         for (const [where, prog2] of [["plain", own], ["spaced", spaced]] as const) {
           writeFileSync(cfg2, readFileSync(cfg2, "utf8").replace(/^- command: .*$/m, () => `- command: "${prog2}" "--verbose"`)); await until(async () => { const r = await fetch(`${first.base}/api/settings`, { headers: { authorization: `Bearer ${first.token}` } }); return ((await r.json()) as any).effective.command.includes(prog2); });
-          for (const say of ["", words]) { rmSync(seenBy, { force: true }); const from = no.length, s = await post(say ? { say } : {}); if (s.id) await until(() => existsSync(seenBy), 20_000); const a = existsSync(seenBy) ? JSON.parse(readFileSync(seenBy, "utf8")) as string[] : [], file = a[a.indexOf("--settings") + 1] ?? ""; let json = false; try { json = !!JSON.parse(readFileSync(file, "utf8")).statusLine; } catch {}
+          for (const say of ["", words]) { rmSync(seenBy, { force: true }); const from = no.length, s = await post(say ? { say } : {}); const a: string[] = (s.id ? await written(seenBy, JSON.parse) : null) ?? [], file = a[a.indexOf("--settings") + 1] ?? ""; let json = false; try { json = !!JSON.parse(readFileSync(file, "utf8")).statusLine; } catch {}
             (seenAt[where] ??= []).push([s.status, say ? a[1] === words : a[1] === "--settings", json, no.slice(from).join()]); if (s.id) await fetch(`${first.base}/api/sessions/${s.id}/kill`, { method: "POST", headers: { authorization: `Bearer ${first.token}` } }); } }
         const good = (x: any) => x[0] === 201 && x[1] && x[2], told = (x: any) => x[0] === 409 && /is a script .*Choose Claude Code's own program, claude\.exe/.test(x[3]); console.log(`turns: a .cmd of somebody's own on this Windows: ${JSON.stringify(seenAt)}`);
         check("Windows: a script of somebody's own as the Claude command starts, with its settings as a file and the first words whole; from a folder with a space too, or it says what to do", seenAt.plain.every(good) && seenAt.spaced.every((x) => good(x) || told(x)), JSON.stringify(seenAt)); }
@@ -339,7 +339,7 @@ exec cat > /dev/null
     const quick = join(base, "quick-ms"); writeFileSync(quick, "600000"); const up = () => startTestServer({ config: cfg3, state: state3, env: { ...process.env, APAD_TEST: "1", APAD_NO_FETCH: "1", APAD_PROBE_CAPS: "off", APAD_TEST_RC: "on", APAD_TEST_QUICK_FILE: quick } });
     // what one start gave Claude Code: how often the message, whether the options are whole, and which conversation
     const begin = async (path: string, body: unknown) => { rmSync(argv, { force: true }); const r = await api(path, "POST", body); if (!r.session) return { id: "", sid: "", got: `refused: ${r.error}` };
-      const ran = await until(() => existsSync(argv), 20_000), a = ran ? readFileSync(argv, "utf8").split("\n") : [], at = a.indexOf("--resume");
+      const a = (await written(argv))?.split("\n") ?? [], at = a.indexOf("--resume");
       return { id: r.session.id as string, sid: r.session.claudeSessionId as string, got: `${a.filter((x) => x === msg).length} ${` ${a.join(" ")} `.includes(` ${opts} `) && (/reduced/.test(path) || a.slice(a.indexOf("--disallowedTools")).includes("Bash")) ? "options" : "no options"}${at >= 0 ? ` resume ${a[at + 1]}` : ""}` }; };
     const end = async (id: string) => { await api(`/api/sessions/${id}/kill`, "POST"); await until(async () => !(await api("/api/sessions")).sessions.find((s: any) => s.id === id)?.running, 10_000); };
     const talk = (sid: string) => { const f = transcriptPath({ configDir: home } as any, proj, sid); mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, JSON.stringify({ type: "user", timestamp: new Date().toISOString(), sessionId: sid, message: { role: "user", content: msg } }) + "\n"); };

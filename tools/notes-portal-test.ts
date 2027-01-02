@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitTrace } from "./git-trace";
 import { notesFixture } from "./notes-fixture";
-import { alive, never, OwnPids, until } from "./wait";
+import { alive, never, OwnPids, until, written } from "./wait";
 import { quietNetSelf } from "../server/os";
 await quietNetSelf();
 process.env.APAD_TEST = "1";
@@ -347,7 +347,7 @@ try {
     const q0 = await q.call("on", { on: true, name: "Desk", account: gh.login() }); await q.round(); const one = (n: string) => q.state().projects.find((x) => x.name === n)!;
     if (PART === "work") {
     put(notesOf(web), { "next.md": "never sent\n" }); put(web3, { "agent/private/s.md": "s2\n" }); const t5 = tip("ann--website"); holding = true; const q1 = await q.call("project", { project: web, sync: true });
-    const at = await until(() => existsSync(held)); let ticks = 0, again = 0; const tick = setInterval(() => ticks++, 1); await until(() => ticks > 3); clearInterval(tick); const pid = Number(read(held)); gits.add(pid); const during = q.state(), q2 = await q.call("project", { project: web, sync: false }); await until(() => !q.state().running);
+    const at = await written(held, Number); let ticks = 0, again = 0; const tick = setInterval(() => ticks++, 1); await until(() => ticks > 3); clearInterval(tick); const pid = at ?? 0; gits.add(pid); const during = q.state(), q2 = await q.call("project", { project: web, sync: false }); await until(() => !q.state().running);
     const gone = pid > 0 && await until(() => !alive(pid));
     // a request that hit its limit on a slow computer ends the round as "offline", and APAD tries again by itself: here at once
     let goesOn = false; while (!(goesOn = await until(() => there("ann--second", "s.md") === "s2" || q.state().trouble?.kind === "offline") && there("ann--second", "s.md") === "s2") && again++ < 5 && q.state().trouble?.kind === "offline") await q.round();
@@ -709,7 +709,7 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
     await ready();
     const api = async (method: string, p: string, body?: unknown) => (await fetch(`${desk.s.base}${p}`, { method, headers: { authorization: `Bearer ${desk.s.token}`, origin: desk.s.base, "content-type": "application/json" }, ...(body ? { body: J(body) } : {}) })).json() as any;
     /** a session of the user's in a folder: its settings, and where they have the hook, what it said */
-    const session = async (path: string, wait = true) => { const f = join(base, "Desk", "session.json"); for (const x of [f, hookFile]) rmSync(x, { force: true }); const r = await api("POST", "/api/sessions", { path, mode: "new" }), id = r.session.id; await until(() => { JSON.parse(read(f)); return true; }); const a: string[] = JSON.parse(read(f)), s = JSON.parse(a[a.indexOf("--settings") + 1]), hook = s.hooks?.SessionStart; if (hook && wait) await until(() => existsSync(hookFile)); return { id, s, hook, dirs: s.permissions.additionalDirectories, said: hook && wait ? JSON.parse(read(hookFile)) : null }; };
+    const session = async (path: string, wait = true) => { const f = join(base, "Desk", "session.json"); for (const x of [f, hookFile]) rmSync(x, { force: true }); const r = await api("POST", "/api/sessions", { path, mode: "new" }), id = r.session.id; await until(() => { JSON.parse(read(f)); return true; }); const a: string[] = JSON.parse(read(f)), s = JSON.parse(a[a.indexOf("--settings") + 1]), hook = s.hooks?.SessionStart; const said = hook && wait ? await written(hookFile, JSON.parse) : null; return { id, s, hook, dirs: s.permissions.additionalDirectories, said }; };
     const mine = `This project's private notes are in the folder ${notesOf(web)}: read and write them there.`;
     { // GitHub is quick
       put(notesOf(web2), { "from-pocket.md": "changed there\n" }); await synced(pocket); const old = read(join(notesOf(web), "from-pocket.md")), a = await session(web), now = read(join(notesOf(web), "from-pocket.md"));
