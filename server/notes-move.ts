@@ -31,7 +31,7 @@ const STATUS = "STATUS.md", BACKLOG = "ideas/BACKLOG.md", NOTE = "apad-move.json
 export interface Options { /** false: the project's files and history are left for a commit made by hand (of this project: a landing) */ commit?: boolean; /** told after each step; tests write in between */ at?: (step: string) => unknown }
 export interface Outcome { ok: boolean; lines: string[]; /** why nothing, or nothing more, was done */ stops: string[]; /** where the plan counts now */ kind: "project" | "private" | "absent" | "none"; /** nothing is left to do */ done: boolean }
 /** What this device has done of a move. `seen`: of each source, by checkout and name, the version that is in the notes, and under which name where that is another. */
-interface Note { way: "in" | "back"; /** the marker came from another device: that one takes the files out of the project */ theirs?: boolean; /** what was copied before the marker: name → id */ wrote: Record<string, string>; seen: Record<string, { id: string; as?: string }>; /** (back) the files put into the project are in its history */ landed?: boolean; /** (back) the folder in archive/ */ archive?: string }
+interface Note { way: "in" | "back"; /** the marker came from another device: that one takes the files out of the project */ theirs?: boolean; /** what was copied before the marker: name → id */ wrote: Record<string, string>; seen: Record<string, { id: string; as?: string; /** taken out of the project: a file of that name there now is a new one, not a change of this */ out?: true }>; /** (back) the files put into the project are in its history */ landed?: boolean; /** (back) the folder in archive/ */ archive?: string }
 interface Source { /** the worktree's name in its repository, "" = the main checkout */ key: string; from: string; rel: string; bytes: Buffer; id: string }
 interface Tree { key: string; dir: string; from: string; /** path → id of the plan's files where its branch began */ was: Map<string, string>; /** the versions the main checkout's branch has had since */ had: Set<string> }
 
@@ -152,7 +152,7 @@ function open(c: Ctx, o: Options) {
   const lateOnes = (n: Note, odd: string[]): Late[] => {
     const out: Late[] = []; let mine = new Map<string, string>();
     if (n.theirs) { const head = commitOf(pg, P), up = commitOf(pg, P, "@{upstream}"), base = up ? runGit(pg, P, ["merge-base", head, up]).out.trim() : ""; mine = planIn(base || head); } // what GitHub's project has came with the other device's move
-    for (const s of sourcesIn("", P, branchOf(pg, P) || basename(P), planIn("HEAD"), odd, [])) { const e = n.seen[key(s)], was = e?.id ?? mine.get(s.rel) ?? ""; if (!same(s, was)) out.push({ s, was, as: e?.as ?? s.rel }); }
+    for (const s of sourcesIn("", P, branchOf(pg, P) || basename(P), planIn("HEAD"), odd, [])) { const e = n.seen[key(s)], was = e?.id ?? mine.get(s.rel) ?? ""; if (!same(s, was)) out.push({ s, was: e?.out ? "" : was, as: e?.as ?? s.rel }); }
     for (const t of trees()) for (const s of sourcesIn(t.key, t.dir, t.from, t.was, odd, [])) { const e = n.seen[key(s)], was = e?.id ?? t.was.get(s.rel) ?? ""; if (!same(s, was) && !same(s, t.was.get(s.rel)) && ![...t.had].some((id) => same(s, id))) out.push({ s, was, as: e?.as ?? s.rel }); }
     return out;
   };
@@ -202,8 +202,14 @@ async function run(c: Ctx, o: Options, f: (x: Move, done: (ok: boolean, stops?: 
 const playbookKnows = (P: string) => { const pb = projectPlaybook(P); return !!pb && !!bytesOf(join(pb, "bin", "state-folder")); };
 const wayBackOpen = (x: Move) => firstLine(readme(x)) === STATE_BACK && x.load()?.way === "back";
 /** Files of a plan in the notes though the project's own count: another device wrote them while it did not know of the way back. */
-const strays = (x: Move) => (firstLine(readme(x)) === STATE_BACK && !x.load() ? [...x.inWork().keys()] : []);
+const strays = (x: Move): string[] => firstLine(readme(x)) !== STATE_BACK || x.load() ? [] : [...[...x.inWork().keys()].map((r) => `work/${r}`), ...namesIn(join(x.M, "archive")).filter((d) => /^work-\d{4}-/.test(d)).flatMap((d) => {
+  const to = join(x.M, "archive", d), put = new Map((bytesOf(join(to, LIST))?.toString("utf8") ?? "").split("\n").flatMap((l): [string, string][] => { const e = /^- ([0-9a-f]{40}) (.+)$/.exec(l); return e ? [[e[2], e[1]]] : []; }));
+  return put.size ? filesIn(to).filter((r) => r !== LIST && put.get(r) !== idOf(bytesOf(at(to, r)) ?? Buffer.alloc(0))).map((r) => `archive/${d}/${r}`) : []; })];
+/** In a plan's folder in archive/: what was put there, by git's ids. Git's merge takes a move of the files for a rename (also with merge.renames off, seen with
+ *  2.47) and lays what another device wrote into work/ meanwhile into archive/, where nobody would look for it. */
+const LIST = "README.md";
 
+const LOST = "written in the notes after the way back, by a device that did not know of it, and not in the project: ";
 /** What a move would take along and what stops it. Changes no file; it asks GitHub what it has. */
 export function look(c: Ctx, o: Options = {}): Promise<Outcome> {
   return run(c, o, async (x, end) => {
@@ -219,7 +225,7 @@ export function look(c: Ctx, o: Options = {}): Promise<Outcome> {
     x.say(`would move ${many(g.want.size, "file")} to agent/private/work/: STATUS, the list of plans and ${many([...g.want.keys()].filter((r) => r.startsWith("tasks/")).length, "task")}`);
     if (g.trees.length) x.say(`${many(g.trees.length, "worktree")} read${g.changed ? `, ${many(g.changed, "changed file")} of them comes along` : ", nothing changed there"}`); for (const s of g.seconds) x.say(`two versions stay beside each other: ${s}`);
     const others = runGit(x.pg, x.P, ["for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/"]).out.split("\n").filter((r) => r && !r.endsWith("/HEAD")).length - g.trees.length - 1; if (others > 0) x.say(`${others} other branches are not read`);
-    for (const s of g.stays) x.say(`stays in the project: ${s}`); const lost = strays(x); if (lost.length) x.say(`came back into the notes after the way back, from a device that did not know of it: ${lost.join(", ")}`);
+    for (const s of g.stays) x.say(`stays in the project: ${s}`); const lost = strays(x); if (lost.length) x.say(LOST + lost.join(", "));
     return end(!stops.length, stops);
   }, false);
 }
@@ -229,7 +235,7 @@ export function move(c: Ctx, o: Options = {}): Promise<Outcome> {
   return run(c, o, async (x, end) => {
     if (x.found.kind === "absent") return end(false, ["the plan lies in private notes that are not on this computer"]);
     if (wayBackOpen(x) || x.load()?.way === "back") return end(false, ["the way back is not finished: run it again"]);
-    const first = await x.synced(); if (first.state !== "synced") return end(false, [`the notes are not the same as on GitHub: ${x.whyNot(first)}`]);
+    const first = await x.synced(), lost = strays(x); if (lost.length) x.say(LOST + lost.join(", ")); if (first.state !== "synced") return end(false, [`the notes are not the same as on GitHub: ${x.whyNot(first)}`]);
     let n = x.load();
     if (lookUp(x.P)?.kind !== "private") { // the sync may have brought another device's marker
       if (!playbookKnows(x.P)) return end(false, ["the playbook of this project does not know a moved plan yet (it has no bin/state-folder)"]);
@@ -260,8 +266,8 @@ function left(x: Move, n: Note): void {
   const from = x.branchOf(x.pg, x.P) || basename(x.P), D = outOf(x), rels = filesIn(D);
   for (const rel of rels) {
     let b = bytesOf(at(D, rel)); if (!b) continue; b = x.clean(x.pg, x.P, rel, b, [n.seen[`|${rel}`]?.id]); const s: Source = { key: "", from, rel, bytes: b, id: idOf(b) }, e = n.seen[`|${rel}`];
-    if (!isPointer(b) && e?.id !== s.id) { const no = x.takeIn({ s, was: e?.id ?? "", as: e?.as ?? rel }, n); if (no) { if (!stat(at(join(x.P, "agent"), rel))) { mkdirSync(dirname(at(join(x.P, "agent"), rel)), { recursive: true }); renameRetry(at(D, rel), at(join(x.P, "agent"), rel)); } throw new Stop(no); } }
-    rmSync(at(D, rel), { force: true });
+    if (!isPointer(b) && e?.id !== s.id) { const no = x.takeIn({ s, was: e?.out ? "" : e?.id ?? "", as: e?.as ?? rel }, n); if (no) { if (!stat(at(join(x.P, "agent"), rel))) { mkdirSync(dirname(at(join(x.P, "agent"), rel)), { recursive: true }); renameRetry(at(D, rel), at(join(x.P, "agent"), rel)); } throw new Stop(no); } }
+    const now = n.seen[`|${rel}`]; if (now && !isPointer(b)) { now.out = true; x.save(n); } rmSync(at(D, rel), { force: true });
   }
   rmSync(D, { recursive: true, force: true });
 }
@@ -279,7 +285,7 @@ async function takeOut(x: Move, n: Note): Promise<void> {
 export function back(c: Ctx, o: Options = {}): Promise<Outcome> {
   return run(c, o, async (x, end) => {
     let n = x.load();
-    if (x.found.kind !== "private" && !wayBackOpen(x)) { const s = strays(x); return end(false, [x.found.kind === "absent" ? "the plan lies in private notes that are not on this computer" : `the plan lies in the project already${s.length ? `; in the notes there is again: ${s.join(", ")}` : ""}`]); }
+    if (x.found.kind !== "private" && !wayBackOpen(x)) { const s = strays(x); return end(false, [x.found.kind === "absent" ? "the plan lies in private notes that are not on this computer" : `the plan lies in the project already${s.length ? `; ${LOST}${s.join(", ")}` : ""}`]); }
     if (!wayBackOpen(x)) {
       const no = o.commit === false ? "" : x.noCommit(); if (no) return end(false, [no]);
       const sync1 = async () => { const s = await x.synced(); if (s.state !== "synced") throw new Stop(`the notes are not the same as on GitHub: ${x.whyNot(s)}`); }; await sync1(); n = x.load() ?? { way: "in", theirs: true, wrote: {}, seen: {} };
@@ -294,7 +300,8 @@ export function back(c: Ctx, o: Options = {}): Promise<Outcome> {
     }
     const to = join(x.M, "archive", n!.archive!); let late = 0;
     for (const [rel, b] of x.inWork()) { mkdirSync(dirname(at(to, rel)), { recursive: true }); if (!itself(dirname(at(to, rel)))) throw new Stop("archive in the private notes is not a folder of its own"); if (b && stat(at(to, rel))) { late += give(x, n!, rel, b) ? 1 : 0; rmSync(at(x.W, rel)); continue; } /* written once more since an ended run */ renameRetry(at(x.W, rel), at(to, rel)); if (b) late += give(x, n!, rel, bytesOf(at(to, rel)) ?? b) ? 1 : 0; await x.step("archiving"); }
-    for (const rel of filesIn(to)) late += give(x, n!, rel, bytesOf(at(to, rel))!) ? 1 : 0; // written in the last moment, also where an ended run had moved it
+    for (const rel of filesIn(to)) if (rel !== LIST) late += give(x, n!, rel, bytesOf(at(to, rel))!) ? 1 : 0; // written in the last moment, also where an ended run had moved it
+    x.put(join(to, LIST), Buffer.from(`The plan as it went back into the project. Git's id of each file, by which a later change of one is seen:\n${filesIn(to).filter((r) => r !== LIST).map((r) => `- ${idOf(bytesOf(at(to, r))!)} ${r}\n`).join("")}`));
     for (const d of ["tasks", "ideas"]) try { rmdirSync(join(x.W, d)); } catch {} await x.step("archived"); if (late) x.say(`${many(late, "file")} written meanwhile ${late === 1 ? "is" : "are"} in the project, not committed`);
     const s = await x.synced(); if (s.state !== "synced") return end(false, [`the plan lies in the project again, and GitHub does not know it yet: ${x.whyNot(s)}`]);
     rmSync(join(x.GD, NOTE), { force: true }); x.say(`the plan lies in the project again; the notes keep it in archive/${n!.archive}/`); return end(true, [], true);

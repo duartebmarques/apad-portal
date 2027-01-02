@@ -1,0 +1,171 @@
+// bun tools/notes-move-test.ts [-v] [--part there|cut] — D101 (n) the move of a project's plan into its private notes and the way
+// back (server/notes-move.ts), both systems, headless, no network: GitHub's API is the local stand-in (tools/github-standin.ts),
+// its git side local bare repositories. Two devices, each with a clone of one made-up project and its notes, made once and copied
+// for every case. Part `there`: look changes nothing; the bytes and the count of lines before and after, forward and back; a
+// worktree with changed tasks; a writer at every step; a file with a key; the other device; the way back with an offline device,
+// with words that must stay private, with changes made meanwhile; what stops a move. Part `cut`: ended after each step, both ways,
+// as if killed, and run again. One line per check.
+import "./help";
+import { checker, testGit } from "./suite";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { githubStandIn } from "./github-standin";
+import { quietNetSelf } from "../server/os";
+await quietNetSelf(); // D109
+process.env.APAD_TEST = "1";
+const PARTS = ["there", "cut"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
+if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
+if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
+const results: boolean[] = [], check = checker("notes-move", results), J = JSON.stringify;
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-move-test-"))), gh = githubStandIn(), TOKEN = `${"gh" + "o_"}fake${randomBytes(16).toString("hex")}`;
+delete process.env.APAD_NO_FETCH; process.env.APAD_TEST_GITHUB_API = gh.url;
+writeFileSync(join(base, "fake-gh.ts"), `console.log(${J(TOKEN)});`); const GH = [process.execPath, join(base, "fake-gh.ts")];
+const PB = join(base, "agentic-pipeline-playbook"); cpSync(join(import.meta.dir, "..", "server", "fixtures", "playbook"), PB, { recursive: true }); writeFileSync(join(PB, "bin", "state-folder"), "# the look-up\n"); process.env.APAD_PLAYBOOK_DIR = PB;
+const N = await import("../server/notes"), V = await import("../server/notes-move"), { lookUp, STATE_AWAY, STATE_MARK } = await import("../server/place");
+
+type Files = Record<string, string | null>;
+const G = (cwd: string, ...a: string[]) => testGit(["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a]);
+const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return null; } };
+const put = (d: string, files: Files) => { for (const [f, t] of Object.entries(files)) { if (t === null) { rmSync(join(d, f), { force: true }); continue; } mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), t); } };
+/** every file below a folder but git's: name → text, byte for byte */
+const snap = (d: string, rel = ""): Record<string, string> => Object.assign({}, ...(existsSync(join(d, rel)) ? readdirSync(join(d, rel)) : []).filter((n) => n !== ".git" && !(rel === "agent" && n === "private")).sort().map((n) => { const r = rel ? `${rel}/${n}` : n; return lstatSync(join(d, r)).isDirectory() ? snap(d, r) : { [r]: readFileSync(join(d, r)).toString("latin1") }; }));
+const same = (a: object, b: object) => J(Object.entries(a).sort()) === J(Object.entries(b).sort());
+const linesOf = (f: Record<string, string>) => Object.values(f).flatMap((t) => t.split("\n").filter((l) => l.trim()));
+const bare = (d: string) => { mkdirSync(d, { recursive: true }); G(d, "init", "-q", "--bare", "-b", "main"); G(d, "config", "receive.autogc", "false"); return d; };
+const hub = () => process.env.APAD_TEST_GITHUB_BASE!, NOTES = "test-owner/apad-private-notes", ID = "ann--site", BR = `p/${ID}`;
+gh.onCreate((r) => { const d = bare(join(hub(), r.owner.login, `${r.name}.git`)), blob = testGit(["-C", d, "hash-object", "-w", "--stdin"], { input: "# notes\n" }).out, tree = testGit(["-C", d, "mktree"], { input: `100644 blob ${blob}\tREADME.md\n` }).out; G(d, "update-ref", "refs/heads/main", G(d, "commit-tree", tree, "-m", "Initial commit").out); });
+gh.contents((o, n, p) => { const d = join(hub(), o, `${n}.git`); if (!existsSync(d)) return null; if (!p) { const r = G(d, "ls-tree", "--name-only", "HEAD"); return r.code === 0 ? r.out.split("\n").filter(Boolean) : null; } const r = G(d, "show", `HEAD:${p}`); return r.code === 0 ? r.raw : null; });
+
+const T = (n: string) => `# Task: ${n}\nState: open\nLeft: the page\nDone-when:\n- [ ] ${n} works\n\nLog:\n- 2027-01-01 ${n} begun\n`;
+const PLAN = { "agent/STATUS.md": "# STATUS\nGoal: a site\nState: built\n", "agent/ideas/BACKLOG.md": "# BACKLOG\n- [todo] one\n- [todo] two\n", "agent/tasks/door.md": T("door"), "agent/tasks/old.md": T("old").replace("open", "done"), "agent/tasks/roof.md": `${T("roof")}\nA text of its own\nin two lines, with no end`, "agent/tasks/Wände.md": T("Wände") };
+const REST = { "CLAUDE.md": `# site\nPlaybook (defaults): ${PB} — core rules\n`, "agent/RULES.md": "# RULES\n", "agent/tasks/sketch.txt": "no task\n", "index.html": "<p>site</p>\n", ".gitignore": "/agent/private/\n" };
+const inWork = (f: Files) => Object.fromEntries(Object.entries(f).map(([k, v]) => [k.replace(/^agent\//, ""), Buffer.from(v!).toString("latin1")]));
+const PLANNED = inWork(PLAN);
+
+// ---- two devices with the project and its notes, the same on both ----
+const on = async <X>(name: string, f: () => Promise<X>) => { process.env.APAD_TEST_MACHINE = `raw-${name}`; try { return await f(); } finally { delete process.env.APAD_TEST_MACHINE; } };
+const device = (dir: string, name: string) => { const P = join(dir, name, "site"), said: string[] = [], c = { apad: join(dir, name, "apad"), project: P, store: join(dir, name, "store"), gh: GH, out: (s: string) => void said.push(s) }; return { name, P, M: join(P, "agent", "private"), W: join(P, "agent", "private", "work"), c, said, sync: () => on(name, () => N.sync(c)), look: () => on(name, () => V.look(c)), move: (o = {}) => on(name, () => V.move(c, o)), back: (o = {}) => on(name, () => V.back(c, o)) }; };
+type Dev = ReturnType<typeof device>;
+let repo: any = null, n = 0; const FIRST = join(base, "first");
+async function prepare(): Promise<void> {
+  process.env.APAD_TEST_GITHUB_BASE = join(FIRST, "github"); const site = bare(join(FIRST, "site.git")), desk = device(FIRST, "Desk"), lap = device(FIRST, "Lap");
+  for (const d of [desk, lap]) {
+    mkdirSync(d.c.apad, { recursive: true }); G(FIRST, "clone", "-q", site, d.P); for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.invalid"], ["core.autocrlf", "false"]]) G(d.P, "config", k, v); if (d === desk) { G(d.P, "checkout", "-q", "-B", "main"); put(d.P, { ...PLAN, ...REST }); G(d.P, "add", "-A"); G(d.P, "commit", "-q", "-m", "site"); G(d.P, "push", "-q", "-u", "origin", "main"); }
+    const r = await on(d.name, async () => { await N.keepDevice(d.c, { name: d.name }); put(d.M, d === desk ? { "log.md": "one\n" } : {}); return [await N.init(d.c, { id: ID, addresses: ["ann/site"] }), await N.sync(d.c)]; }); if (!r.every((x) => x.ok) || r[1].state !== "synced") throw new Error(`no world: ${J(r)}`);
+  }
+  repo = { ...gh.repos.get(NOTES)! };
+}
+async function world() {
+  if (!repo) await prepare(); const dir = join(base, `w${++n}`); cpSync(FIRST, dir, { recursive: true }); process.env.APAD_TEST_GITHUB_BASE = join(dir, "github"); gh.repos.set(NOTES, { ...repo });
+  const desk = device(dir, "Desk"), lap = device(dir, "Lap"), site = join(dir, "site.git"); for (const d of [desk, lap]) G(d.P, "remote", "set-url", "origin", site);
+  const NB = join(dir, "github", "test-owner", "apad-private-notes.git"), tree = (d: Dev, branch: string) => { const t = join(dir, d.name, `wt-${branch.replace("/", "-")}`); G(d.P, "worktree", "add", "-q", "-b", branch, t); return t; };
+  return { dir, desk, lap, site, tree, offline: async (f: () => Promise<void>) => { const u = process.env.APAD_TEST_GITHUB_API; process.env.APAD_TEST_GITHUB_API = "http://127.0.0.1:9"; try { await f(); } finally { process.env.APAD_TEST_GITHUB_API = u; } }, /** a file of the notes on GitHub */ sent: (f: string) => { const r = G(NB, "show", `${BR}:${f}`); return r.code === 0 && r.raw ? Buffer.from(r.raw).toString("utf8") : null; }, done: () => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) };
+}
+/** the plan as it lies in a device's notes */
+const plan = (d: Dev) => { const f = snap(d.W); delete f["README.md"]; for (const k of Object.keys(f)) if (k.startsWith("record/")) delete f[k]; return f; };
+const archived = (d: Dev, day: string) => { const { "README.md": _, ...f } = snap(join(d.M, "archive", day)); return f; };
+const ofProject = (d: { P: string }) => Object.fromEntries(Object.entries(snap(d.P, "agent")).map(([k, v]) => [k.slice(6), v]).filter(([k]) => /^(STATUS.*|ideas\/.*|tasks\/.*)\.md$/.test(k)));
+const kind = (d: Dev) => lookUp(d.P)?.kind, mark = (d: Dev) => read(join(d.W, "README.md"))?.split("\n")[0] ?? "", clean = (d: Dev) => G(d.P, "status", "--porcelain").out;
+const MOVED = { "STATUS.md": `${STATE_AWAY}\n`, "ideas/BACKLOG.md": `${STATE_AWAY}\n` };
+const all = (r: { lines: string[] }) => r.lines.join(" | ");
+/** the run as a program of its own, ended after a step as if killed */
+async function cutAt(d: Dev, way: "move" | "back", step: string): Promise<{ cut: boolean; text: string }> {
+  const { out: _, ...c } = d.c, p = Bun.spawn([process.execPath, "-e", `const V = await import(${J(join(import.meta.dir, "..", "server", "notes-move.ts"))}); const r = await V.${way}(${J(c)}); console.log(JSON.stringify(r)); process.exit(0);`], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_MACHINE: `raw-${d.name}`, APAD_TEST_NOTES_END_AFTER: step }, windowsHide: true } as any) as any; // not spawnSync: the stand-in answers from this process
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); return { cut: out === "", text: out + err };
+}
+
+async function there(): Promise<void> {
+  { // look, then the move, then the other device
+    const k = await world(), { desk, lap } = k; put(desk.P, { "index.html": "<p>changed</p>\n", "agent/tasks/new.md": T("new") }); G(desk.P, "add", "index.html"); const want = { ...PLANNED, "tasks/new.md": inWork({ x: T("new") }).x };
+    const before = J([snap(desk.P), snap(desk.M), G(desk.P, "rev-parse", "HEAD").out, G(desk.M, "rev-parse", "HEAD").out]), l = await desk.look();
+    check("look says how many files would move and what stays, and changes nothing", l.ok && l.kind === "project" && /would move 7 files/.test(all(l)) && /stays in the project: agent\/tasks\/sketch\.txt/.test(all(l)) && J([snap(desk.P), snap(desk.M), G(desk.P, "rev-parse", "HEAD").out, G(desk.M, "rev-parse", "HEAD").out]) === before, all(l));
+    const tip = G(desk.P, "rev-parse", "HEAD").out, r = await desk.move(), f = plan(desk);
+    check("the move: every file, also one git does not know yet, lies in the notes with the same bytes, here and on GitHub, as many lines as before; the marker stands", r.ok && r.done && kind(desk) === "private" && mark(desk) === STATE_MARK && same(f, want) && linesOf(f).length === linesOf(want).length && Object.entries(want).every(([x, t]) => k.sent(`work/${x}`) === Buffer.from(t, "latin1").toString("utf8")) && k.sent("work/README.md")?.startsWith(`${STATE_MARK}\n`) === true, `${all(r)} ${J(f)}`);
+    const names = G(desk.P, "diff", "--name-only", `${tip}..HEAD`).out.split("\n").map((x) => x.replaceAll('"', "")).sort();
+    check("the project keeps two files of one line, in one commit of only these files that is not pushed; what somebody had staged is staged still, and another file in tasks/ stays", same(ofProject(desk), MOVED) && G(desk.P, "rev-list", "--count", `${tip}..HEAD`).out === "1" && names.length === 6 && names.every((x) => /^agent\/(STATUS\.md|ideas\/BACKLOG\.md|tasks\/.+\.md)$/.test(x)) && clean(desk) === "M  index.html" && read(join(desk.P, "agent/tasks/sketch.txt")) === "no task\n" && G(k.site, "rev-parse", "main").out === tip, `${clean(desk)} ${names}`);
+    const again = await desk.move(), l2 = await desk.look(); check("run again: nothing is left to do, nothing changes", again.ok && again.done && l2.ok && l2.done && same(plan(desk), want) && G(desk.P, "rev-list", "--count", `${tip}..HEAD`).out === "1", `${all(again)} || ${all(l2)}`);
+    await lap.sync(); put(lap.P, { "agent/tasks/door.md": `${T("door")}- 2027-01-02 on Lap, before it knew\n` }); const o = await lap.move(), h = G(lap.P, "rev-parse", "HEAD").out; await desk.sync();
+    check("the other device finds the plan in the notes after a sync; what it had written at the old place is joined in, and it leaves the project's files to the next pull", o.ok && kind(lap) === "private" && /moved by another device/.test(all(o)) && h === tip && read(join(desk.W, "tasks/door.md")) === `${T("door")}- 2027-01-02 on Lap, before it knew\n` && same(plan(lap), plan(desk)) && Object.keys(plan(desk)).length === 7, `${all(o)} ${J(plan(desk))}`);
+    G(desk.P, "push", "-q", "origin", "main"); G(lap.P, "checkout", "-q", "--", "agent/tasks/door.md"); G(lap.P, "pull", "-q", "--ff-only"); check("after the pull it has the pointer lines, and still finds the plan", same(ofProject(lap), MOVED) && kind(lap) === "private"); k.done();
+  }
+  { // worktrees: joined, second versions, landed already, unchanged, gone
+    const k = await world(), { desk } = k, a = k.tree(desk, "feat/door"), b = k.tree(desk, "fix/roof"), c = k.tree(desk, "quiet"), gone = k.tree(desk, "gone"); rmSync(gone, { recursive: true, force: true });
+    put(a, { "agent/tasks/door.md": T("door").replace("State: open", "State: paused") + "- 2027-01-02 in the worktree\n", "agent/tasks/extra.md": T("extra") }); G(a, "add", "-A"); G(a, "commit", "-q", "-m", "w"); put(a, { "agent/ideas/BACKLOG.md": "# BACKLOG\n- [todo] one\n- [todo] two\n- [todo] not committed\n", "agent/tasks/old.md": null });
+    put(b, { "agent/tasks/roof.md": `${T("roof")}\nAnother text\n`, "agent/STATUS.md": "# STATUS\nGoal: a better site\n" }); put(c, { "agent/tasks/old.md": "landed\n" }); G(c, "commit", "-qam", "landed by squash");
+    put(desk.P, { "agent/tasks/old.md": "landed\n" }); G(desk.P, "commit", "-qam", "squashed"); put(desk.P, { "agent/tasks/old.md": "landed\nand more\n", "agent/tasks/door.md": `${T("door")}- 2027-01-02 in the main checkout\n`, "agent/tasks/roof.md": `${T("roof")}\nA text changed here\n` }); G(desk.P, "commit", "-qam", "on");
+    const l = await desk.look(), r = await desk.move(), f = plan(desk), want = { ...PLANNED, ...inWork({ "STATUS.md": "# STATUS\nGoal: a better site\n", "tasks/old.md": "landed\nand more\n", "tasks/extra.md": T("extra"), "ideas/BACKLOG.md": "# BACKLOG\n- [todo] one\n- [todo] two\n- [todo] not committed\n", "tasks/door.md": `${T("door").replace("State: open", "State: paused")}- 2027-01-02 in the main checkout\n- 2027-01-02 in the worktree\n`, "tasks/roof.md": `${T("roof")}\nA text changed here\n`, "tasks/roof (from fix-roof).md": `${T("roof")}\nAnother text\n` }) };
+    check("worktrees: what is changed there, committed or not, comes along: joined where that is plain, a new task as it is, a free text changed at both as a second version named after its branch; a version the main branch has had already, an unchanged one and a folder that is gone add nothing", r.ok && same(f, want) && /3 worktrees read, 5 changed files/.test(all(l)) && /tasks\/roof \(from fix-roof\)\.md/.test(all(l)), `${all(l)} || ${all(r)} || ${J(f)}`);
+    const d = k.tree(desk, "late"); G(d, "reset", "-q", "--hard", "HEAD~1"); put(d, { "agent/tasks/door.md": `${read(join(d, "agent/tasks/door.md"))}- 2027-01-03 a session that began before\n` }); put(b, { "agent/tasks/roof.md": `${T("roof")}\nAnother text, later\n` }); const r2 = await desk.move(), g = plan(desk);
+    check("what such a session writes at the old place after the move is joined in by the next run: into the task, or into its own second version", r2.ok && same(g, { ...want, "tasks/door.md": `${want["tasks/door.md"]}- 2027-01-03 a session that began before\n`, "tasks/roof (from fix-roof).md": inWork({ x: `${T("roof")}\nAnother text, later\n` }).x }), `${all(r2)} || ${J(g)}`); k.done();
+  }
+  { // a writer at every step, at the place that counts for it
+    const wrong: string[] = [], steps: string[] = [], k = await world(), { desk } = k, tasks: string[] = []; let i = 0;
+    const write = (s: string) => { steps.push(s); const l = `- 2027-01-02 written at ${s} ${++i}`, door = join(desk.P, "agent/tasks/door.md"), t = `agent/tasks/at-${i}.md`; writeFileSync(door, `${read(door) ?? T("door")}${l}\n`); put(desk.P, { [t]: T(`at ${i}`) }); tasks.push(t.slice(6)); };
+    const r = await desk.move({ at: write }), r2 = await desk.move(), f = plan(desk), text = Object.entries(f).filter(([x]) => x.startsWith("tasks/door")).map(([, t]) => t).join("");
+    for (const [x, s] of steps.entries()) { if (!text.includes(`written at ${s} ${x + 1}\n`)) wrong.push(`the line of ${s} is lost`); if (f[`tasks/at-${x + 1}.md`] !== inWork({ x: T(`at ${x + 1}`) }).x) wrong.push(`the task of ${s} is lost`); }
+    check(`a session that writes into the project at each of the ${steps.length} steps of a move loses no line and no new task, at the latest with the next run; then the project has the pointer alone`, r2.ok && r2.done && !wrong.length && steps.length >= 9 && same(ofProject(desk), MOVED) && !clean(desk), `${wrong} ${steps} || ${all(r)} || ${all(r2)} || ${J(f)} ${clean(desk)}`); k.done();
+  }
+  { // a file with a key
+    const key = `token = ${"gh" + "p_"}${"a1B2c3D4e5".repeat(4).slice(0, 36)}`, k = await world(), { desk } = k; put(desk.P, { "agent/tasks/roof.md": `${T("roof")}- ${key}\n` }); const before = J([snap(desk.P), snap(desk.M)]), l = await desk.look(), r = await desk.move();
+    check("a task with what looks like a key stops the move before anything is copied; it is named with its line, never the key", !l.ok && !r.ok && [l, r].every((x) => /agent\/tasks\/roof\.md looks like a secret \(line 9/.test(x.stops.join()) && !all(x).includes("a1B2c3")) && kind(desk) === "project" && J([snap(desk.P), snap(desk.M)]) === before, `${all(l)} || ${all(r)}`);
+    put(desk.P, { "agent/tasks/roof.md": PLAN["agent/tasks/roof.md"] }); await desk.move(); put(desk.P, { "agent/tasks/roof.md": `${key}\n` }); const r2 = await desk.move(); check("one written at the old place after the move stays there and is told", !r2.ok && /written after the move and looks like a secret/.test(r2.stops.join()) && read(join(desk.P, "agent/tasks/roof.md")) === `${key}\n` && !J(plan(desk)).includes("a1B2c3"), all(r2)); k.done();
+  }
+  { // the way back
+    const k = await world(), { desk, lap } = k, before = ofProject(desk), head = G(desk.P, "rev-parse", "HEAD^{tree}").out; await desk.move(); const r = await desk.back(); await lap.sync(); const day = readdirSync(join(desk.M, "archive"))[0];
+    check("forward and back: the same bytes, the project's files as in the commit before, as many lines; the notes keep the files in archive/, and the other device hears of it", r.ok && r.done && kind(desk) === "project" && kind(lap) === "project" && mark(lap) === "agent-work: back" && same(ofProject(desk), before) && G(desk.P, "rev-parse", "HEAD^{tree}").out === head && !clean(desk) && !Object.keys(plan(desk)).length && [desk, lap].every((d) => same(archived(d, day), before)) && linesOf(archived(lap, day)).length === linesOf(before).length, `${all(r)} ${clean(desk)}`);
+    const m = await desk.move(); check("and forward once more", m.ok && m.done && kind(desk) === "private" && same(plan(desk), before), all(m)); k.done();
+  }
+  { // what changed in the notes; the project not committed yet
+    const k = await world(), { desk } = k; await desk.move(); put(desk.W, { "tasks/door.md": `${T("door")}- 2027-01-02 done in the notes\n`, "tasks/next.md": T("next"), "tasks/old.md": null }); const r = await desk.back({ at: (s: string) => { if (s === "committed-back") put(desk.W, { "tasks/next.md": `${T("next")}- 2027-01-02 in the last moment\n` }); } });
+    const { "tasks/old.md": _, ...rest } = PLANNED, want = { ...rest, ...inWork({ "tasks/door.md": `${T("door")}- 2027-01-02 done in the notes\n`, "tasks/next.md": `${T("next")}- 2027-01-02 in the last moment\n` }) };
+    check("the way back brings what the notes have by then: a changed task, a new one, one less, and a line written while it ran", r.ok && same(ofProject(desk), want) && !clean(desk), `${all(r)} ${J(ofProject(desk))} ${clean(desk)}`); k.done();
+  }
+  { // only the notes' half, as where the project takes commits another way
+    const k = await world(), { desk } = k, h = () => G(desk.P, "rev-parse", "HEAD").out, was = h(), m = await desk.move({ commit: false }), still = same(ofProject(desk), PLANNED) && !clean(desk) && kind(desk) === "private"; put(desk.W, { "tasks/door.md": `${T("door")}- 2027-01-02 in the notes\n` }); const fast = await desk.back({ commit: false });
+    check("without a commit the move leaves the project's files and history alone; the way back is then the notes' half and what changed since", m.ok && !m.done && still && fast.ok && fast.done && kind(desk) === "project" && h() === was && same(ofProject(desk), { ...PLANNED, ...inWork({ "tasks/door.md": `${T("door")}- 2027-01-02 in the notes\n` }) }), `${all(m)} || ${all(fast)}`);
+    await desk.move(); const b1 = await desk.back({ commit: false }), waits = !b1.done && kind(desk) === "private" && same(ofProject(desk), { ...PLANNED, ...inWork({ "tasks/door.md": `${T("door")}- 2027-01-02 in the notes\n` }) }); G(desk.P, "add", "-A"); G(desk.P, "commit", "-q", "-m", "by hand"); const b2 = await desk.back({ commit: false });
+    check("the way back without a commit puts the files there and waits: the notes count until the project's history has them", b1.ok && waits && b2.ok && b2.done && kind(desk) === "project" && !clean(desk), `${all(b1)} || ${all(b2)}`); k.done();
+  }
+  { // the way back while another device is offline and writes
+    const k = await world(), { desk, lap } = k; let off: any; await desk.move(); await lap.sync(); await k.offline(async () => { put(lap.W, { "tasks/door.md": `${T("door")}- 2027-01-02 offline\n`, "tasks/alone.md": T("alone") }); off = await lap.sync(); }); const r = await desk.back(), on2 = await lap.sync(); await desk.sync(); const l = await desk.look(), l2 = await lap.look(), b2 = await desk.back(), m = await desk.move();
+    const back = (d: Dev, f: string) => [join(d.W, f), join(d.M, "archive", readdirSync(join(d.M, "archive"))[0], f)].map(read).includes(f === "tasks/door.md" ? `${T("door")}- 2027-01-02 offline\n` : T("alone"));
+    check("a device that wrote offline meanwhile: its text is in the notes of both, where git's merge laid it, and is named by look on either device, by another way back and by a new move, which writes over none of it", r.ok && kind(lap) === "project" && [desk, lap].every((d) => back(d, "tasks/door.md") && back(d, "tasks/alone.md")) && [l, m, l2, b2].every((x) => /not in the project: .*tasks\/alone\.md.*tasks\/door\.md/.test(all(x))), `${all(r)} || offline ${all(off)} || then ${all(on2)} || ${all(l)} || ${all(m)} ${J(plan(desk))}`); k.done();
+  }
+  { // private words on the way back
+    const k = await world(), { desk } = k; await desk.move(); put(desk.M, { "terms.txt": "Hidden Valley\n" }); put(desk.W, { "tasks/door.md": `${T("door")}- seen in Hidden Valley\n`, "tasks/old.md": `token = ${"gh" + "p_"}${"a1B2c3D4e5".repeat(4).slice(0, 36)}\n` }); await desk.sync(); const was = J(ofProject(desk)), r = await desk.back();
+    check("the way back stops at a word terms.txt keeps private and at what looks like a key, names file and line and not the word, and puts nothing into the project", !r.ok && /work\/tasks\/door\.md names something that terms\.txt keeps private \(line 9\)/.test(r.stops.join()) && /work\/tasks\/old\.md looks like a secret \(line 1/.test(r.stops.join()) && !all(r).includes("Valley") && J(ofProject(desk)) === was && kind(desk) === "private", all(r)); k.done();
+  }
+  { // what stops a move
+    const k = await world(), { desk } = k, t = k.tree(desk, "side"), wrong: string[] = [], stops = async (what: string, re: RegExp, c = desk.c) => { const was = J([snap(desk.P), snap(desk.M)]), r = await on("Desk", () => V.move(c)); if (r.ok || !re.test(r.stops.join()) || J([snap(desk.P), snap(desk.M)]) !== was || kind(desk) !== "project") wrong.push(`${what}: ${all(r)}`); };
+    await stops("a worktree", /not the project's main checkout/, { ...desk.c, project: t }); await k.offline(() => stops("offline", /not the same as on GitHub/)); const sf = join(PB, "bin", "state-folder"); rmSync(sf); await stops("an old playbook", /does not know a moved plan/); writeFileSync(sf, "# the look-up\n");
+    put(desk.M, { "work/tasks/door.md": "another text\n" }); await stops("another text in the notes", /work\/tasks\/door\.md is there already/); put(desk.M, { "work/tasks/door.md": null }); put(desk.M, { ".gitignore": `${N.IGNORE}work/tasks/old.md\n` }); await stops("a file the notes' list leaves out", /leaves work\/tasks\/old\.md out/); put(desk.M, { ".gitignore": N.IGNORE });
+    check("a worktree instead of the main checkout, no connection, a playbook without the look-up, another text in the notes, a file the notes' own list leaves out: the move stops, says why and changes nothing", !wrong.length, wrong.join("\n"));
+    G(desk.P, "checkout", "-q", "--detach"); const r = await desk.move(); check("a project on no branch: the plan counts in the notes, and the project's files stay until it can take a commit", !r.ok && /on no branch/.test(r.stops.join()) && kind(desk) === "private" && same(ofProject(desk), PLANNED), all(r)); G(desk.P, "checkout", "-q", "main"); const r2 = await desk.move(); check("then the next run takes them out", r2.ok && r2.done && same(ofProject(desk), MOVED), all(r2)); k.done();
+  }
+  { // Windows line ends in the checkout
+    const k = await world(), { desk } = k; G(desk.P, "config", "core.autocrlf", "true"); put(desk.P, Object.fromEntries(Object.entries(PLAN).map(([f, t]) => [f, t.replaceAll("\n", "\r\n")]))); const r = await desk.move(), f = plan(desk); check("a checkout with Windows line ends that git takes out: the notes get the text as git has it", r.ok && same(f, PLANNED), `${all(r)} ${J(f)}`); const b = await desk.back(); check("and the way back leaves nothing changed in the project", b.ok && !clean(desk), `${all(b)} ${clean(desk)}`); k.done();
+  }
+}
+
+const IN = ["copied", "sent", "marked", "told", "late", "out", "pointed", "compared", "committed"], BACK = ["joined", "put", "committed-back", "compared-back", "marked-back", "archiving", "archived"];
+async function cut(): Promise<void> {
+  const wrong: string[] = [], LATE = "- 2027-01-02 written after the end\n";
+  for (const [i, step] of IN.entries()) {
+    const k = await world(), { desk, lap } = k, head = G(desk.P, "rev-parse", "HEAD").out, c = await cutAt(desk, "move", step), first = i < 2, mid = `${kind(desk)} ${J(ofProject(desk))}`; if (!c.cut) wrong.push(`${step}: not ended (${c.text.slice(0, 400)})`);
+    if (first ? kind(desk) !== "project" || !same(ofProject(desk), PLANNED) || G(desk.P, "rev-parse", "HEAD").out !== head : kind(desk) !== "private" || !same(plan(desk), PLANNED)) wrong.push(`${step}: what is there after the end: ${mid}`);
+    const changed = first ? join(desk.P, "agent/tasks/door.md") : join(desk.W, "tasks/door.md"); writeFileSync(changed, T("door") + LATE); // the place that counts is written into before the next run
+    const r = await desk.move(); await lap.sync(); if (!(r.ok && r.done && same(plan(desk), { ...PLANNED, "tasks/door.md": inWork({ x: T("door") + LATE }).x }) && same(plan(lap), plan(desk)) && same(ofProject(desk), MOVED) && !clean(desk) && G(desk.P, "rev-list", "--count", `${head}..HEAD`).out === "1" && !existsSync(join(desk.M, ".git", "apad-moved")))) wrong.push(`${step}: the next run: ${all(r)} ${J(plan(desk))} ${J(ofProject(desk))} ${clean(desk)}`); k.done();
+  }
+  check(`a move ended after each of its ${IN.length} steps: before the marker the project counts and is as it was, after it the notes have all; the next run ends it, with what was written meanwhile, in one commit`, !wrong.length, wrong.join("\n")); wrong.length = 0;
+  for (const step of BACK) {
+    const k = await world(), { desk, lap } = k; await desk.move(); const c = await cutAt(desk, "back", step), first = BACK.indexOf(step) < 4; if (!c.cut) wrong.push(`${step}: not ended (${c.text.slice(0, 400)})`);
+    if (first ? kind(desk) !== "private" || !same(plan(desk), PLANNED) : kind(desk) !== "project" || !same(ofProject(desk), PLANNED)) wrong.push(`${step}: what is there after the end: ${kind(desk)} ${J(ofProject(desk))}`);
+    const m = await desk.move(); if (m.ok) wrong.push(`${step}: a move began in the middle of it`); writeFileSync(first ? join(desk.W, "tasks/door.md") : join(desk.P, "agent/tasks/door.md"), T("door") + LATE);
+    const r = await desk.back(); await lap.sync(); const day = readdirSync(join(desk.M, "archive")); if (!(r.ok && r.done && kind(lap) === "project" && same(ofProject(desk), { ...PLANNED, "tasks/door.md": inWork({ x: T("door") + LATE }).x }) && !Object.keys(plan(desk)).length && day.length === 1 && Object.keys(archived(lap, day[0])).length === 6)) wrong.push(`${step}: the next run: ${all(r)} ${J(ofProject(desk))} ${J(plan(desk))} ${day}`); k.done();
+  }
+  check(`the way back ended after each of its ${BACK.length} steps: until the last ones the notes count and have all, then the project does; no move begins meanwhile, the next run ends it with what was written since`, !wrong.length, wrong.join("\n"));
+}
+try { await (PART === "cut" ? cut() : there()); } catch (e) { check("the run", false, (e as Error).stack ?? e); } finally { await (gh as any).stop?.(); rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); }
+const bad = results.filter((x) => !x).length; console.log(`notes-move-test ${PART}: ${results.length - bad}/${results.length} ok`); process.exit(bad ? 1 : 0);
