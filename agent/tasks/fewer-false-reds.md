@@ -2,6 +2,7 @@
 Goal: a check that fails points at a fault of the product, and is seen before the change reaches `main`; the causes of false reds go as a class, not one check at a time.
 Owner: coordinator
 State: open: steps 1 and 2 on main (645bfb3, 4558d89); steps 3 to 6 not begun; the two counts are not measured yet
+Left: steps 3 to 6 where the playbook does not take them over; the two counts; two waits that still go by time (last Log line)
 Measured (117 hosted red runs, 20 December to 1 January): 45 % the check itself (timing, its set-up, an outdated expectation), 22 % the product, 17 % never explained, 9 % a rule of the repository (a text too long, a picture missing), 6 % the environment. Of 46 updates of `main` that changed documents alone, 12 were red.
 Done-when:
 - red first runs on `main`: 0 of the next 20 (24 of 97 before)
