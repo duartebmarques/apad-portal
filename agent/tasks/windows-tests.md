@@ -2,6 +2,7 @@
 Goal: a red Windows check means a fault of the product; checks that were wrong themselves stop recurring.
 Owner: coordinator
 State: open: step 1 on main (34cfeee, 367e232); steps 2 and 4 built on `chore/windows-checks`, step 3 dropped; left: a hosted run of them, step 5
+Left: step 5: the lesson that fits other projects goes into the playbook, the rule for this one into agent/RULES.md; one run on hosted Windows with dropFolder
 Constraints: no check is weakened or skipped on Windows; no longer limits (D128); no npm packages; the usual local run gets at most a minute longer; a real fault on Windows must still be found
 Start from: tools/ui-check*.ts, tools/ui-shot.ts, tools/suite.ts, tools/wait.ts, tools/test-guard.ts, .github/workflows/pr.yml, agent/KNOWN_ISSUES.md
 Done-when:
