@@ -293,12 +293,12 @@ async function takeIn(x: Move): Promise<Files> {
     await x.send("what was written since is joined in, and not on GitHub yet");
   }
 }
-/** The name of a second version: the one this source has already, where the notes did not change it since. */
+/** The name of a second version: never one that another text has, also where that came from the same place, but the next number. */
 function secondFor(x: Move, s: Source, text: Buffer): { as: string; seen: Files } {
-  const first = secondName(join(x.M, ".git", "none"), new Map(), s.rel, s.from, ""), seen = x.reading("work", first), there = seen.get(first);
-  if (there && x.listed(x.list.texts, first, there)) return { as: first, seen };
-  const as = secondName(x.W, new Map(), s.rel, s.from, idOf(text));
-  return { as, seen: x.reading("work", as) };
+  for (;;) {
+    const as = secondName(x.W, new Map(), s.rel, s.from, idOf(text)), seen = x.reading("work", as), there = seen.get(as);
+    if (!there || there.equals(text)) return { as, seen };
+  }
 }
 
 /** What would lie in `work`, out of the main checkout and its worktrees. */
