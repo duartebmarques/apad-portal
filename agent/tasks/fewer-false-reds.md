@@ -6,7 +6,7 @@ Measured (117 hosted red runs, 20 December to 1 January): 45 % the check itself 
 Done-when:
 - red first runs on `main`: 0 of the next 20 (24 of 97 before)
 - false alarms: at most one run in twenty (about one in four before), counted by the ledger
-- a landing needs no page checks on the maintainer's computer
+- [x] a landing needs no page checks on the maintainer's computer
 
 ## Step 1: GitHub's green comes before main
 Design: new `tools/hosted-first.ts` (as `git apad hosted-first`), `agent/land.json`, `.github/workflows/pr.yml`, D126.
@@ -47,3 +47,4 @@ Log:
 - 2027-01-01 step 2 proved with stand-ins: `gate`, `ci-tools`, `workflows`, `release`, `dumb-agent`, `rules`, `guards` green on Linux, each new check red with its fault planted. Open: the first real landing (one hosted run, no mark in `begun/`, no run on `main` after it), the first night, the first whole run by hand (its two own jobs have not run in `pr.yml` yet), Windows.
 - 2027-01-01 after the review of step 2: another playbook version or role file needs a green run of its own (the hosted jobs fetch the playbook, so they test it); a run with a failed job is red also when it was cancelled, a rerun is waited for; the setting behind `git selftest` stays as older versions set it, the checkout decides what it is; uicheck, program-intact and the real Claude Code look again for files left in the checkout. Open: that look has not run on GitHub yet; `windows-suites` and the tour have none.
 - 2027-01-01 a whole local run red in two checks of 2,574 that judge by the clock (`notes-waits`: the hook that is quicker than the server's word; `update-after`: a start that waits 2 s for an update), beside other work on the computer; the same files were green at GitHub, and both passed alone. To be judged by the event.
+- 2027-01-02 Done-when marked: the page checks of a landing run at GitHub (step 1). The two counts are not measured yet.
