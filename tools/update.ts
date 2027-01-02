@@ -64,7 +64,7 @@ if (existsSync(join(APAD_DIR, pb, ".git"))) {
   const dirty = pg("status", "--porcelain").out, branch = pg("symbolic-ref", "--short", "-q", "HEAD").out;
   pg("fetch", "--quiet");
   const pahead = pg("rev-list", "--count", "@{u}..HEAD"), pa = pahead.ok ? pahead.out : "0";
-  if (dirty || pa !== "0") say("The playbook has lessons of its own (not yet committed or not yet pushed) — it was left exactly as it is. To share them: Playbook entry in the rail → Playbook sync, or a session in the Playbook to commit and push.");
+  if (dirty || pa !== "0") say("The playbook has lessons of its own (not yet committed or not yet pushed) — it was left exactly as it is. To share them: APAD menu → Rules.");
   else if (branch && pg("merge", "--ff-only", "--quiet", "@{u}").ok) say(`Playbook updated on its branch (${branch}, ${pg("rev-parse", "--short", "HEAD").out}).`);
   else say("The playbook was left as it is.");
 } else if (existsSync(join(APAD_DIR, ".gitmodules"))) {

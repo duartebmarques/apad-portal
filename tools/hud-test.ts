@@ -294,7 +294,7 @@ try {
     const sawTask = up && await until(async () => (await api("/api/sessions")).j.sessions?.some((s: any) => s.taskId === "hud"), 15000);
     const done = sawTask && await until(async () => { const i = (await api("/api/info")).j; return i.claude?.hud?.state === "ok" && !i.claude.hud.running; }, 60000);
     const i11 = (await api("/api/info")).j.claude?.hud;
-    check("the portal installs by itself when nothing is installed, even before the Claude sign-in: a visible task in the rail, then OK with the 'APAD installed Claude HUD' banner flag and Undo", !!done && i11?.installedNote === true && i11?.undo === true, JSON.stringify(i11) + " | server: " + ts.log());
+    check("the portal installs by itself when nothing is installed, even before the Claude sign-in: a visible task in the panel, then OK with the 'APAD installed Claude HUD' banner flag and Undo", !!done && i11?.installedNote === true && i11?.undo === true, JSON.stringify(i11) + " | server: " + ts.log());
     await api("/api/hud/seen", "POST");
     check("the banner is shown once (Seen)", (await api("/api/info")).j.claude?.hud?.installedNote === false);
     const ad = await api("/api/hud/adjust", "POST", { plan: "x" });

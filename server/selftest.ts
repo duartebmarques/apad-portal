@@ -2732,7 +2732,7 @@ console.log("stand-in installer: claude placed");`);
   const se = (await post("/api/sessions", { path: proj })).j.session;
   const v = new Viewer(`ws://${s.host}/ws/${se.id}?token=${encodeURIComponent(s.token)}`); await v.ready(); await v.wait("FAKEARGV:"); await v.close();
   const info = (await get("/api/sessions")).sessions.find((x: any) => x.id === se.id);
-  check("old Claude Code: sessions still launch without the unsupported flags, the portal is told what is reduced (R12)", cs.usable && cs.reduced.some((r: string) => /usage strip/.test(r)) && !/--settings|--session-id/.test(v.text) && info.dropped.includes("usage capture"), JSON.stringify({ red: cs.reduced, d: info.dropped }));
+  check("old Claude Code: sessions still launch without the unsupported flags, the portal is told what is reduced (R12)", cs.usable && cs.reduced.some((r: string) => /usage numbers/.test(r)) && !/--settings|--session-id/.test(v.text) && info.dropped.includes("usage capture"), JSON.stringify({ red: cs.reduced, d: info.dropped }));
   // QG-10: Health's promise for a Claude Code without --session-id = what the ended session actually offers
   await post(`/api/sessions/${se.id}/kill`);
   let ended: any = null; await until(async () => !(!(ended = (await get("/api/sessions")).sessions.find((x: any) => x.id === se.id && x.state === "ended"))));

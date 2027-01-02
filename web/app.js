@@ -793,7 +793,7 @@
   const loadGate = (p, keep = false) => { const n = ++gateNews; gateAsks++; return api("/api/gate?path=" + encodeURIComponent(p.path)).then((r) => {
     const v = gateOf(p.path, r); gateTag(p.path, v); if (launchProject !== p || n < gateShown) return; gateShown = n;
     if (JSON.stringify(v) === JSON.stringify(launchGate)) return; if (!keep) fixFresh(GATE_SWITCH, p.path); renderGate(v); }).catch(() => {}).finally(() => { gateAsks--; }); };
-  function openGate(p) { gateShow = true; openLaunch(p); }
+  function openGate(p) { openLaunch(p); gateShow = true; }
   /** the project's row and page say of a failed self-test too: asked for anew when they say something else */
   const gateTag = (path, v) => { const p = projOf(path); if (p && p.git && v && v.test && !!p.git.fails !== (v.test === "fails")) api("/api/projects").then(setProjects).catch(() => {}); };
   function setGate(path, v) { gateTag(path, v); if ($("launch").open && launchProject && pkey(launchProject.path) === pkey(path)) { gateShown = ++gateNews; renderGate(v); } }
@@ -973,7 +973,7 @@
   }
   let safeRead = ""; // the result whose button was pressed, while the server is told: what it says meanwhile still holds that one, and does not bring it back
   /** the yes for all projects, as the card and the page Keep my work safe say it: in how many the checks are on, and those that still need the user, a row each */
-  const gateLeft = (own, n) => `${n ? `on in ${n} ${n === 1 ? "project" : "projects"}` : "not on in any project yet"}. ${own.length === 1 ? "1 still needs" : `${own.length} still need`} you:<ul class="safe-stopped">${own.map((x) => `<li><button type="button" class="safe-row" data-own="${esc(x.path)}" title="${esc(x.name)}" aria-label="${esc(x.name)}: open its safety checks"><span>${esc(x.name)}</span>${ic("go")}</button></li>`).join("")}</ul>`;
+  const gateLeft = (own, n) => `${n ? `on in ${n} ${n === 1 ? "project" : "projects"}` : "not on in any project yet"}. ${own.length === 1 ? "1 still needs" : `${own.length} still need`} a look:<ul class="safe-stopped">${own.map((x) => `<li><button type="button" class="safe-row" data-own="${esc(x.path)}" title="${esc(x.name)}" aria-label="${esc(x.name)}: open its safety checks"><span>${esc(x.name)}</span>${ic("go")}</button></li>`).join("")}</ul>`;
   /** Does the yes for all projects still need the user in one of them? Then nothing says that all is on, whatever the card is about. */
   const gateNamed = () => { const s = info.safety; return !!(s && (s.gate && s.gate.own.length || s.result && (s.result.own || []).length)); };
   const gateRow = (e) => { const b = e.target.closest("[data-own]"), p = b && projOf(b.dataset.own); if (p) { $("menu").close(); openGate(p); } }; // the card stays for the next one
@@ -992,7 +992,7 @@
     const rest3 = !gateNamed() && SAFE_UI.map(([p]) => p).filter((p) => p !== "notes").every((p) => safeOn(p) && !safeHold(p)) ? " Everything else is on." : good ? ` ${esc(good[0].toUpperCase() + good.slice(1))}.` : "";
     if (r.kind === "notes" && r.cause === "public") return [`${info.safety.parts.notes.on ? "Anyone can read your private notes on GitHub now. APAD has stopped sending them." : "Anyone can read what is in your notes repository on GitHub now. APAD sends nothing there."}${rest3}${were}`, [{ label: "Fix this", run: () => { seen(); openMenu("notes"); } }, { label: "Later", quiet: true, run: seen }], "bad"];
     if (r.kind === "notes" && !r.cause) return [`Private notes are not on yet. ${esc(r.why)} APAD tries again by itself.${rest3}${were}`, [ok, { label: "Open Private notes", quiet: true, run: () => { seen(); openMenu("notes"); } }], "warn"];
-    if (r.kind === "notes") return [`Private notes need you: ${esc(r.why)}${rest3}${were}`, [{ label: "Open Private notes", run: () => { seen(); openMenu("notes"); } }, ok], "warn"];
+    if (r.kind === "notes") return [`Private notes need a look: ${esc(r.why)}${rest3}${were}`, [{ label: "Open Private notes", run: () => { seen(); openMenu("notes"); } }, ok], "warn"];
     if (r.kind === "pages") return [`<b>Published pages.</b> ${esc(r.why)}${were}`, [{ label: "Try again", run: () => safeAnswer("yes", ["pages"], null) }, ok], "warn"];
     return own.length ? [`${good ? `Done: ${esc(good)}.` : ""}${were}`, [ok], undefined, alone ? "Safety checks" : undefined] : [`Done: ${esc(good)}.`, [{ label: "OK", run: seen }]];
   }
@@ -1005,7 +1005,7 @@
     const holds = on.map(safeHold).filter(Boolean), need = holds.filter((h) => h[1]), away = hubAway();
     const named = on.includes("gate") && gateNamed(), sure = on.length - (named ? 1 : 0);
     const c = hub ? accountChoice() : null; // the card then says it once; the menu only that it needs the user
-    nav.textContent = held.length ? `${held.length} of 4 on hold` : need.length ? `${need.length} of 4 needs you` : [sure === 4 ? "all on" : sure ? `${sure} of 4 on` : named ? "" : "off", holds.length && (s.sign !== "ok" || away) ? (c ? "needs you" : holds[0][0] === N_NOSIGN ? "needs a sign-in" : holds[0][0]) : heldBack() || named ? "needs you" : ""].filter(Boolean).join(", ");
+    nav.textContent = held.length ? `${held.length} of 4 on hold` : need.length ? `${need.length} of 4 need${need.length === 1 ? "s" : ""} a look` : [sure === 4 ? "all on" : sure ? `${sure} of 4 on` : named ? "" : "off", holds.length && (s.sign !== "ok" || away) ? (c ? "needs a look" : holds[0][0] === N_NOSIGN ? "needs a sign-in" : holds[0][0]) : heldBack() || named ? "needs a look" : ""].filter(Boolean).join(", ");
     nav.className = need.length && !held.length ? "notes-bad" : held.length || s.sign !== "ok" && holds.length || heldBack() ? "notes-warn" : ""; // the panel's Menu counts what is marked here nNavWord();
     const now = JSON.stringify([s, info.githubSaved, info.githubWaits, SAFE_UI.map(([p]) => safeHold(p)), away, info.notesMemoryOut]); if (now === safeDrawn) return; safeDrawn = now; const had = document.activeElement && document.activeElement.id, box = $("safety-rows"), at = box.querySelector(".safe-stopped")?.scrollTop; box.replaceChildren();
     const err = (why) => { if (!why) return; const e = document.createElement("p"); e.className = "err"; e.setAttribute("role", "alert"); e.textContent = why; box.append(e); };
@@ -1725,14 +1725,15 @@
     workFocus([...$("work-body").querySelectorAll("[data-wk]")].find((x) => x.dataset.wk === `task ${was.id}`)); workTrail(); askWork();
   }
   // the browser's own Back (a phone's too): one entry for each page deep. What is open decides, the entries only follow it
-  let workAt = (history.state && history.state.work) || 0, workGoing = false; // the entry the browser is at; a step of ours that has not arrived
+  let workAt = (history.state && history.state.work) || 0, workGoing = 0; // the entry the browser is at; a step of ours that has not arrived: the timer that gives it up
   // The one trail: on a phone the panel and a small menu are pages of it too. The Work page lies over the panel, the panel over a session that was opened from the Work page
   const workUpper = () => !!work && $("work").open, pagesOf = (w) => 1 + Number(w.plans) + w.path.length, below = () => (workUpper() ? panel.depth() : 0);
   const workDeep = () => panel.depth() + (workUpper() ? pagesOf(work) : workAway ? pagesOf(workAway) + 1 : 0), workUp = () => { if (!workUpper()) panel.back(); else if (workIn()) workBack(); else $("work").close(); };
   function workTrail() {
-    if (workGoing) return; const deep = workDeep(); if (workAt === deep && deep) history.replaceState(workNote(deep), "");
-    while (workAt < deep) { history.pushState(workNote(workAt + 1), ""); if (((history.state && history.state.work) || 0) === workAt) return; workAt++; } // a browser leaves out steps beyond 200 in 10 s without a word: one counted all the same, and the way back would lead out of APAD
-    if (workAt > deep) { workGoing = true; history.go(deep - workAt); }
+    if (workGoing) return; const deep = workDeep(); if (workAt === deep && deep) try { history.replaceState(workNote(deep), ""); } catch {} // refused like the steps below; the entry keeps what it says
+    while (workAt < deep) { try { history.pushState(workNote(workAt + 1), ""); } catch { return; } if (((history.state && history.state.work) || 0) === workAt) return; workAt++; } // a browser leaves out steps beyond 200 in 10 s without a word: one counted all the same, and the way back would lead out of APAD
+    // the way back can be left out the same way, or refused with an error (Safari): it is given up after a second, so that the next Back counts again
+    if (workAt > deep) { workGoing = setTimeout(() => { workGoing = 0; }, 1000); try { history.go(deep - workAt); } catch { clearTimeout(workGoing); workGoing = 0; } }
   }
   /** what the entry of page `k` holds: enough to open it again after a reload (`at`), and whether it is a session opened from there (`away`) */
   function workNote(k) {
@@ -1745,7 +1746,9 @@
     const w = workNew(p); w.plans = !!s.at.plans; w.path = (Array.isArray(s.at.pages) ? s.at.pages : []).flatMap((t) => (t && t.how ? [{ how: true, id: null, title: HOW, from: Object.hasOwn(STATION, t.from) ? t.from : null }] : t && typeof t.id === "string" ? [{ id: t.id, title: String(t.title), one: null, at: 0, back: true }] : []));
     if (s.away) { workAway = w; workTrail(); } else workReturn(w);
   }
-  addEventListener("popstate", (e) => { const ours = workGoing; workAt = (e.state && e.state.work) || 0; workGoing = true; let under = null; if (!ours && workAway && !workUpper()) { if (workAt <= pagesOf(workAway)) while (panel.depth()) panel.back(); if (workAt && workAt <= pagesOf(workAway)) { under = workAway.panel; workReturn(workAway); } else if (!workAt) workAway = null; } if (!ours) while (workDeep() > workAt) workUp(); if (under && workUpper()) panel.again(under); /* the project's page it was opened from lies below it again */ workGoing = false; workTrail(); }); // Forward leads nowhere: it is taken back
+  addEventListener("popstate", (e) => { const ours = workGoing, was = workAt, deep = workDeep(); clearTimeout(ours); workAt = (e.state && e.state.work) || 0; workGoing = -1; let under = null;
+    const at = was > deep && workAt < was ? Math.min(workAt, Math.max(0, deep - 1)) : workAt; // entries of pages long closed were still there: Back closes the page that is open all the same
+    if (!ours && workAway && !workUpper()) { if (at <= pagesOf(workAway)) while (panel.depth()) panel.back(); if (at && at <= pagesOf(workAway)) { under = workAway.panel; workReturn(workAway); } else if (!at) workAway = null; } if (!ours) while (workDeep() > at) workUp(); if (under && workUpper()) panel.again(under); /* the project's page it was opened from lies below it again */ workGoing = 0; workTrail(); }); // Forward leads nowhere: it is taken back
   /** a moment as day and time of day */
   const workSince = (t) => { const d = new Date(t), days = Math.round((new Date(now()).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400e3); return `${days === 0 ? "today" : days === 1 ? "yesterday" : `${d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })},`} ${clock(t)}`; };
   const workMoment = (t) => { const s = workSince(t); return /^today /.test(s) ? s.replace("today", "at") : /^yesterday /.test(s) ? s.replace("yesterday", "yesterday at") : `on ${s}`; };
@@ -1955,7 +1958,7 @@
   // ---- Project settings: where its files are, git, its copies and rules, and a session started with options ----
   let launchProject = null;
   async function openLaunch(p) {
-    launchProject = p; launchGitSaid = null; for (const id of ["launch-git", "launch-copy", "launch-gate", FIX_CHECKS, GATE_SWITCH, "launch-look", "launch-rules"]) fixFresh(id, p.path); fixUi(GATE_SWITCH, p.path).no = 0;
+    gateShow = false; launchProject = p; launchGitSaid = null; for (const id of ["launch-git", "launch-copy", "launch-gate", FIX_CHECKS, GATE_SWITCH, "launch-look", "launch-rules"]) fixFresh(id, p.path); fixUi(GATE_SWITCH, p.path).no = 0;
     $("launch-name").textContent = p.name;
     const rootName = p.root ? String(p.root).replace(/[\\/]+$/, "").split(/[\\/]/).pop() : ""; // D76: no full path on screen (it is in the tooltip)
     $("launch-path").textContent = `${rootName ? `In ${rootName}` : "Project"}${p.git && p.git.branch ? ` · branch ${p.git.branch}` : ""}`; $("launch-path").title = p.path; $("launch-adv").open = false;
@@ -2404,7 +2407,7 @@
   function integSetUp(path) {
     const el = $("integ-error"); el.classList.toggle("info", !!path); if (!path) return; // a fact, not a failure
     const p = (lastProjects.projects || []).find((x) => pkey(x.path) === pkey(path)), e = rulesOf(path);
-    el.textContent = `${p ? p.name : "This folder"} already has APAD's rules. APAD keeps its rules files current by itself; ${e && CAT[rulesCat(e)].need ? "what needs you is in Update rules." : "its Project settings show their state."}`;
+    el.textContent = `${p ? p.name : "This folder"} already has APAD's rules. APAD keeps its rules files current by itself; ${e && CAT[rulesCat(e)].need ? "what needs a look is in Update rules." : "its Project settings show their state."}`;
     if (p) el.append(" ", btn("banner-act quiet", e && CAT[rulesCat(e)].need ? "Update rules…" : "Project settings", e && CAT[rulesCat(e)].need ? `Update rules for ${p.name}` : `The settings of ${p.name}`, () => { $("integ").close(); if (e && CAT[rulesCat(e)].need) openRules(p.path); else openLaunch(p); }));
   }
   async function integAct(path, body) {
@@ -2417,7 +2420,7 @@
     if (!c) return "";
     if (c.ok) return "APAD's rules are set up.";
     if (!m) return "APAD could not check how far the set-up is. Press Check again.";
-    if (x.setUp) return "Some of its rules files are not complete. APAD menu → Rules shows what needs you.";
+    if (x.setUp) return "Some of its rules files are not complete. APAD menu → Rules shows what needs a look.";
     const go = !x.helper ? "Start the set-up helper" : x.helper.running ? "Open the helper" : x.helper.canResume ? "Continue the helper" : "New helper session";
     return `The set-up is not finished (${m[1]} of ${m[2]} checks pass). Press ${go}: a session does the rest, together with you.`;
   }
@@ -3597,7 +3600,7 @@
   function renderPbTag() {
     // counted is only what waits for the person; what goes on by itself, and what they took back, is not
     const st = pb.state ? pb.state.state : pb.scanning ? "…" : "?", due = rulesNeed(), need = due.length, all = [...rulesBy.values()], n = (f) => all.filter(f).length, yours = n((e) => rulesCat(e) === "unsaved" || e.cause === "identity"), later = n((e) => rulesCat(e) === "waiting"), undone = n((e) => rulesCat(e) === "undone"), held = yours || later || undone;
-    const rules = !rulesLoaded ? "checking…" : !all.length ? "no project uses them yet" : need ? `${plural(need, "project")} need${need === 1 ? "s" : ""} you` : yours ? `${plural(yours, "project")} wait${yours === 1 ? "s" : ""} for you` : later ? `${plural(later, "project")} to update later` : undone ? `undone by you in ${plural(undone, "project")}` : "up to date in all projects", text = st === "missing" || st === "no-git" ? PB_TAG[st] : rules;
+    const rules = !rulesLoaded ? "checking…" : !all.length ? "for every project" : need ? `${plural(need, "project")} need${need === 1 ? "s" : ""} a look` : yours ? `${plural(yours, "project")} wait${yours === 1 ? "s" : ""} for you` : later ? `${plural(later, "project")} to update later` : undone ? `undone by you in ${plural(undone, "project")}` : "up to date in all projects", text = st === "missing" || st === "no-git" ? PB_TAG[st] : rules;
     const old = !need && st !== "missing" && ((pb.stale || []).length || (pb.global || []).length); // an old address in a project's files: its notice stands on top of the page
     $("nav-playbook").textContent = old ? "an old address to repair" : st === "no-git" ? rules : text; $("nav-playbook").className = st === "missing" ? "notes-bad" : rulesLoaded && need || old ? "notes-warn" : ""; // the page changes files: only the playbook's lessons are read-only
   }
@@ -3994,7 +3997,7 @@
 
   const N_NOSIGN = "waiting for your GitHub sign-in", N_CHOOSE = "waiting until you choose the GitHub account", nOther = () => !!(info.githubWaits && info.githubWaits.now), nHeld = () => !!info.safety && info.safety.parts.notes.again !== undefined;
   /** the menu's word while they are not on, and its colour: off, or a yes that waits (D138). What APAD tries again by itself does not need the user */
-  const nIdle = (n) => (!n.want ? ["off", ""] : nHeld() ? ["on hold", "notes-warn"] : nOther() ? ["needs you", "notes-warn"] : n.signin === "none" ? [N_NOSIGN, "notes-warn"] : !n.why ? ["starting", ""] : n.cause === "offline" ? ["waiting for GitHub", "notes-warn"] : n.cause && n.cause !== "git" ? ["needs you", "notes-bad"] : ["trying again", "notes-warn"]);
+  const nIdle = (n) => (!n.want ? ["off", ""] : nHeld() ? ["on hold", "notes-warn"] : nOther() ? ["needs a look", "notes-warn"] : n.signin === "none" ? [N_NOSIGN, "notes-warn"] : !n.why ? ["starting", ""] : n.cause === "offline" ? ["waiting for GitHub", "notes-warn"] : n.cause && n.cause !== "git" ? ["needs a look", "notes-bad"] : ["trying again", "notes-warn"]);
   const N_STOPPED = "stopped for now", nHalted = (n = notes) => !!n.trouble && n.trouble.kind !== "offline"; // a trouble that stops everything
   function nNavWord() {
     const n = notes || nLast, s = $("nav-notes"); if (!n || !n.available || nLost) return; const t = n.on && n.trouble;
@@ -5341,7 +5344,7 @@
   function drawUpd() {
     const st = updState(), lead = $("upd-lead"), check = $("upd-check"), git = ["upd-go", "upd-stash", "upd-session"].some((i) => !$(i).hidden), at = updAsked ? updAsked.at : updTrouble && updTrouble.at;
     const time = st.time && at ? `${updTrouble ? "Last answer from GitHub" : "Checked"} ${agoWords(Date.now() - at)}` : "";
-    $("update-sec").dataset.state = st.key; if ($("upd-say").textContent !== `${st.say} ${time}`) $("upd-say").replaceChildren(newsMk("b", st.say), " ", newsMk("span", time)); /* read out only when it changed */ $("nav-update").textContent = st.menu || "not checked yet"; $("nav-update").className = /^the last update/.test(st.menu || "") ? "notes-bad" : "";
+    $("update-sec").dataset.state = st.key; if ($("upd-say").textContent !== `${st.say} ${time}`) $("upd-say").replaceChildren(newsMk("b", st.say), " ", newsMk("span", time)); /* read out only when it changed */ $("nav-update").textContent = st.menu || (updCore && updCore.version ? `version ${updCore.version}` : "not checked yet"); $("nav-update").className = /^the last update/.test(st.menu || "") ? "notes-bad" : "";
     $("upd-why").textContent = st.why || ""; $("upd-why").hidden = !st.why;
     lead.hidden = !st.lead; if (st.lead) { lead.textContent = st.lead[0]; lead.onclick = st.rests ? null : st.lead[1]; lead.setAttribute("aria-disabled", String(!!st.rests)); lead.className = st.rests ? "busy" : st.calm ? "" : "primary"; } // not `disabled`: the keyboard keeps its place
     check.hidden = !st.check; check.textContent = updAsks ? "Checking…" : "Check for updates"; check.setAttribute("aria-disabled", String(updAsks)); check.className = updAsks ? "busy" : st.ask && !git ? "primary" : "";

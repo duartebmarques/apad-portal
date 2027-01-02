@@ -190,7 +190,7 @@ try {
   const dlgDbg = JSON.stringify({ refusedInline, shownCmd, cmd: await p1.ev(`${startCommand}.textContent.slice(-60)`), err: await p1.ev(`document.getElementById('launch-err').textContent`) });
   await p1.click(PROJECT_CANCEL); await p1.ev(`${toList}; 0`);
   check("Project settings, a session with options: conflicting flag refused inline, exact command line shown", refusedInline && shownCmd, dlgDbg);
-  // ---- QB-07: usage strip — limit reached, passed reset (fake capture for the live session) ----
+  // ---- QB-07: usage — limit reached, passed reset (fake capture for the live session) ----
   const nowS = Math.floor(Date.now() / 1000);
   writeFileSync(join(state, "usage", `${sess.id}.json`), JSON.stringify({ session_id: sess.claudeSessionId, model: { display_name: "Fake" }, context_window: { used_percentage: 3 }, cost: { total_cost_usd: 1234.5 },
     rate_limits: { five_hour: { used_percentage: 104, resets_at: nowS + 3000 }, seven_day: { used_percentage: 40, resets_at: nowS - 60 } } }));
@@ -739,14 +739,14 @@ echo HELPER-STANDIN; exec cat > /dev/null
     const u5 = ocS.url;
     if (!u5) { oc.kill(); throw new Error(`the server for the old-Claude-Code checks did not start: ${(await new Response(oc.stderr).text()).slice(-400)}`); }
     const p5 = await b.page(u5);
-    const reduced = await p5.waitFor(`!document.getElementById('getstarted').hidden && /^Claude Code works in part/.test(document.getElementById('getstarted').textContent) && /usage strip/.test(document.getElementById('getstarted').textContent) && ${usageFoot}==='5-hour limit: not known | Claude Code cannot tell'`, 10000);
+    const reduced = await p5.waitFor(`!document.getElementById('getstarted').hidden && /^Claude Code works in part/.test(document.getElementById('getstarted').textContent) && /usage numbers/.test(document.getElementById('getstarted').textContent) && ${usageFoot}==='5-hour limit: not known | Claude Code cannot tell'`, 10000);
     await shot(p5, "reduced");
     const tok5 = decodeURIComponent(u5.match(/token=([^&]+)/)![1]); const base5 = u5.split("/?")[0];
     const ss5 = await (await fetch(`${base5}/api/sessions`, { method: "POST", headers: { authorization: `Bearer ${tok5}`, "content-type": "application/json" }, body: JSON.stringify({ path: join(fakeHome, "Projects", "demo2") }) })).json() as any;
     await p5.waitFor(`${firstSession}`, 5000);
     await p5.ev(`${openFirstSession}; 0`);
     const quick = await p5.waitFor(`/stopped right away/.test(document.getElementById('banner').textContent) && /Retry without APAD/.test(document.getElementById('banner').textContent)`, 8000);
-    check("old Claude Code: reduced-mode notice + usage strip says why; the panel's foot says that Claude Code cannot tell; a session that stops right away offers a retry without APAD's extras (R12)", reduced && quick && !!ss5.session, String(await p5.ev(`document.getElementById('banner').textContent`)));
+    check("old Claude Code: the notice names the usage numbers and says why; the panel's foot says that Claude Code cannot tell; a session that stops right away offers a retry without APAD's extras (R12)", reduced && quick && !!ss5.session, String(await p5.ev(`document.getElementById('banner').textContent`)));
     await p5.close();
   } finally { oc.kill("SIGTERM"); await Promise.race([oc.exited, Bun.sleep(6000)]); }
   // QG-16: with a session running, the folded Get started takes no terminal rows (a chip in the top strip)
@@ -767,7 +767,7 @@ echo HELPER-STANDIN; exec cat > /dev/null
       return /HELPER-STANDIN/.test(tx) && /^Claude Code works in part/.test(${barSays}) && !over(g);})()`, 10000);
     await shot(p6, "getstarted-folded");
     await p6.ev(`${pressPage("Get started")}; 0`);
-    const reopened = await p6.waitFor(`!document.getElementById('getstarted').hidden && /usage strip/.test(document.getElementById('getstarted').textContent)`, 4000);
+    const reopened = await p6.waitFor(`!document.getElementById('getstarted').hidden && /usage numbers/.test(document.getElementById('getstarted').textContent)`, 4000);
     check("Get started over a running session: folded into the bar's second line, no terminal rows covered; its menu shows the list (QG-16)", folded && reopened, String(await p6.ev(`JSON.stringify([document.getElementById('getstarted').getBoundingClientRect(), document.getElementById('term').getBoundingClientRect(), ${barSays}])`)));
     await p6.close();
   } finally { oi.kill("SIGTERM"); await Promise.race([oi.exited, Bun.sleep(6000)]); }

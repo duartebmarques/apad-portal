@@ -104,7 +104,7 @@ export function statusLineSettings(cfg: Config, projectDir: string, usageFile: s
   const orig = originalStatusLine(cfg, projectDir, projectSettings);
   const origCmd = orig && orig.type === "command" && typeof orig.command === "string" ? orig.command : "";
   const command = wrapperCommand(usageFile, origCmd);
-  if (!command) return JSON.stringify({}); // usage strip unavailable for this folder; the user's own status line stays
+  if (!command) return JSON.stringify({}); // usage numbers unavailable for this folder; the user's own status line stays
   const sl: Record<string, unknown> = { ...(orig ?? {}), type: "command", command };
   return JSON.stringify({ statusLine: sl });
 }

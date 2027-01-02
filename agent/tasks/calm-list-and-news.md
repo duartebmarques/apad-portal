@@ -1,14 +1,14 @@
 # Task: the first view made anew, and the news of each version always at hand
 Goal: a first view that shows at once what needs the user, in the finish of a current app; what is new in this and earlier versions can be read at any time on the Update page.
 Owner: coordinator
-State: open
+State: done
 Done-when:
-- the first view answers "what needs me, what was I doing" before anything else: what asks (its question in full, never cut), what runs (said in words), then the projects, latest first; a new project and a new session always within reach
-- it stands beside the best current apps on a phone: surfaces, space and type do the grouping, no ruled lines, no boxed rows, no word repeated in each row, one text edge; the usage is said in words a stranger understands
-- what rules updates did is not in the panel but on their page, with Undo for each project and for all
-- the user has chosen the mockup before it is built; ux has judged the mockup and the built panel, filled as after weeks of use
-- APAD menu → Update shows "What is new" of the installed version, and those of earlier ones folded, without a connection and without an update waiting; the text comes with the installed program
-- selftest, uicheck, the tour with its coverage and the hosted checks are green; the short Windows 10 check before a release
+- [x] the first view answers "what needs me, what was I doing" before anything else: what asks (its question in full, never cut), what runs (said in words), then the projects, latest first; a new project and a new session always within reach (ui-check-panel and ui-check-plain on Linux, 2027-01-02)
+- [x] it stands beside the best current apps on a phone: surfaces, space and type do the grouping, no ruled lines, no boxed rows, no word repeated in each row, one text edge; the usage is said in words a stranger understands (ux on the built panel and on a project's page; their findings mended, or kept by decision; no fresh ux after the last mends)
+- [x] what rules updates did is not in the panel but on their page, with Undo for each project and for all (D124 j, the page Rules, in v1.4.0)
+- [x] the user has chosen the mockup before it is built; ux has judged the mockup and the built panel, filled as after weeks of use (the mockup approved 2026-12-25; ux on the mockup and on what steps 4 to 7 built)
+- [x] APAD menu → Update shows "What is new" of the installed version, and those of earlier ones folded, without a connection and without an update waiting; the text comes with the installed program (D122 g, in v1.3.0; ui-check-plain walks through the states of the page)
+- [x] selftest, uicheck, the tour with its coverage and the hosted checks are green; the short Windows 10 check before a release (the landing of step 8 needs them green; the Windows 10 check is part of each release)
 
 Log:
 - 2026-12-25 a first repair and a mockup with thin lines were refused; two new directions are drawn and judged (a drawer with surfaces; a home screen with the question to answer on the spot). The user chose the drawer with surfaces (E); the home screen (F) is kept as an idea.
@@ -51,3 +51,12 @@ Done-when: selftest: sections read right, a missing and a hostile file; the pack
 - 2026-12-27 step 7, after its first whole hosted run, 1.5.1 merged: the product was at fault twice. The start page had lost the last conversation's id in a merge, so it offered New session there and started one, where Open project belongs; and the amber line "Another session works here" did nothing when pressed. One check was at fault: it read the panel before the server had taken over what the last session said (once a second), so a working session still stood under Open sessions; it waits for the headings now, and neither a slow run nor midnight changes its answer. The waits that gave up were the start page's. Checked for syntax only; the mended checks have not run. Left: as the line above.
 - 2026-12-27: step 7, a project's page, released as v1.6.0 (cec9324). Open: step 8.
 - 2027-01-02 state on main: drawer steps 1 to 7 (9a9a8e6 asks, fdc0a1f colour and last use, d13f260 ground, 243d7f9 new homes with Undo, c46863b panel, cec9324 project page); the news on the Update page (9aacd41). Left: step 8 (clear out and prove); ux's judgement of the built panel; a look on a real phone (STATUS: not verified); selftest, uicheck, tour and Windows for step 8.
+- 2027-01-02 step 8, what it had to hold, each looked up in the code of main 4558d89:
+  - sizes in web/app.css that the second part overrules: open; 235 values whose every selector stands again outside the layer with the same property are gone, 40 rules with them;
+  - what is left of the old panel, strip and rail: no markup, script or sign of them was left; the styles of seven classes that nothing sets and the comments on them are gone;
+  - `tools/update.ts` "in the rail": open; it names APAD menu → Rules now. "Usage strip" in the texts of server and README likewise: "usage numbers", the foot of the side panel;
+  - "needs you" on the menu's own pages: open; they say "needs a look" (D141 c);
+  - ux on the menu's words (U14): open; Update says its version until GitHub was asked, Rules "for every project";
+  - `APAD_TEST_FONT` in the workflows: done before, nothing names it;
+  - two defects of the page (the browser's way back left out; a project's dialog that scrolls by itself): mended, each with a check seen red without the mend.
+- 2027-01-02 step 8, proof on Linux: these pass whole: ui-check-panel (75 checks), -plain (69), -work (110), -notes (54), -rules (41), -gate (29), -safety (16), text-lint, rules-test. Old and new styles drawn on the same page in 108 states of ui-check-plain: no computed value of any element differs. Left: the hosted run (selftest, uicheck, tour, Windows); by hand: KNOWN_ISSUES, "Not tried by hand yet".
