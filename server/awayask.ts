@@ -24,15 +24,15 @@ const sum = (x: unknown) => createHash("sha256").update(JSON.stringify(x) ?? "")
 /** What is asked for, without the words around it: a command asked for again with another description is the same one. */
 const asked = (tool: string, i: any) => sum(tool === "ExitPlanMode" ? [tool] : [tool, typeof i?.command === "string" ? i.command : i ?? null]);
 
-/** What the hook answers, or null: the person is there, and it says nothing. `stop`: the answer also ends the turn of who asks. Throws when it cannot count. */
-export function refuse(dir: string, id: string, input: Record<string, unknown>, env: Record<string, string | undefined> = process.env, now = Date.now()): { answer: string; stop: boolean } | null {
+/** What the hook answers, or null: the person is there, and it says nothing. `stop`: the answer also ends the turn of who asks, and why: the same too often, or too many things. Throws when it cannot count. */
+export function refuse(dir: string, id: string, input: Record<string, unknown>, env: Record<string, string | undefined> = process.env, now = Date.now()): { answer: string; stop: "same" | "many" | null } | null {
   const folder = projectOf(input, env); if (!folder || !awayOf(folder, now)) return null;
   const tool = typeof input.tool_name === "string" ? input.tool_name : "", agent = typeof input.agent_id === "string" && input.agent_id ? sum(input.agent_id) : "-", key = asked(tool, input.tool_input);
   const file = refusedFile(dir, id), since = agent === "-" ? readTurn(turnFile(dir, id))?.from ?? 0 : 0;
   try { if (statSync(file).size > FILE_MAX) rmSync(file); } catch {}
   appendFileSync(file, `${now} ${agent} ${key}\n`, { mode: 0o600 }); // one short line at once: hooks of one step run side by side
   const mine = readFileSync(file, "utf8").split("\n").map((l) => l.split(" ")).filter((l) => l[1] === agent && Number(l[0]) >= since), same = mine.filter((l) => l[2] === key).length;
-  const stop = same >= SAME || mine.length >= MANY;
+  const stop = same >= SAME ? "same" : mine.length >= MANY ? "many" : null;
   const message = (Object.hasOwn(SAY, tool) ? SAY[tool] : `${WHO}Leave this step. ${REST}`) + (stop ? "" : same === SAME - 1 ? AGAIN : mine.length === MANY - 1 ? LAST : "");
   return { stop, answer: JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message, ...(stop ? { interrupt: true } : {}) } } }) };
 }

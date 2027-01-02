@@ -43,6 +43,7 @@ import { START_MIN, startFile } from "./notes-start";
 import { MEMORY_MIN, memoryFolder, ownMemory } from "./memory";
 import { lookUp, mainOf, noteHomes } from "./place";
 import { turnsKnown } from "./turnmark";
+import { hooksOff } from "./hooksoff";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
 import { awayMany, endAway, setAway, type Away } from "./away";
@@ -243,7 +244,7 @@ function hostOk(req: Request): boolean {
 
 // ---- projects / sessions / usage ----
 const looks = new ProjectLooks(() => claudeDir(cfg)); // D140: what Claude Code keeps of each project
-const projects = new Projects(cfg, { colours: new Colours(join(STATE, COLOURS_FILE)), looks, used: () => sessions.used(), away: (p) => awayNow.get(p) ?? null, asks: () => sessions.turnsKnown, guard: (p) => pu.guard(p, holdsOwnPointers(p.path)) });
+const projects = new Projects(cfg, { colours: new Colours(join(STATE, COLOURS_FILE)), looks, used: () => sessions.used(), away: (p) => awayNow.get(p) ?? null, asks: (p) => sessions.turnsKnown && !hooksOff(claudeDir(cfg), p), guard: (p) => pu.guard(p, holdsOwnPointers(p.path)) });
 let awayNow = new Map<string, Away>(); // D146: the folders of projects and sessions whose person is away, as last looked at
 // sessions get credentials from the config only (childEnv strips inherited ones), so the config decides billing
 const billing = () => (cfg.apiKey ? "api" : "subscription");
@@ -271,7 +272,7 @@ function gitAfterStart(path: string) { if (cfg.gitCheck) void gitc.check(path, {
 const sessions = new SessionManager(cfg, STATE, usage, opt("--state") ? join(dirname(STATE), "work") : W.work);
 // D124: the projects' rules files (the personal backups folder's project-updates; with --state: beside that folder)
 const PU_BACKUPS = join(opt("--state") ? join(dirname(STATE), "backups") : W.backups, "project-updates");
-const pu = new ProjectUpdates({ state: STATE, backups: PU_BACKUPS, pb: () => playbookDir(), busy: (d) => sessions.turnBusy(d), auto: () => cfg.updateRules, listed: (d) => !existsSync(d) || !!projects.resolve(d),
+const pu = new ProjectUpdates({ state: STATE, backups: PU_BACKUPS, pb: () => playbookDir(), claude: () => claudeDir(cfg), busy: (d) => sessions.turnBusy(d), auto: () => cfg.updateRules, listed: (d) => !existsSync(d) || !!projects.resolve(d),
   onChange: (e) => broadcast({ type: "project-update", project: e }), onGuard: () => broadcast({ type: "projects" }) });
 /** The projects whose rules files APAD keeps current: every listed one but APAD program folders and playbooks (D112). */
 const updatable = () => managedProjects(cfg).filter((p) => !holdsOwnPointers(p.path));
@@ -423,11 +424,11 @@ sessions.onChange = () => {
   for (const s of sessions.sessions.values()) if (s.meta.mode === "task" && !s.running && !tasksEnded.has(s.id)) { tasksEnded.add(s.id); void reprobe(); }
 };
 // D146: is somebody there? A session's guard, a message's words and this page all write the same file, so it is looked at again and again
-sessions.awayIn = (p) => awayNow.get(p) ?? null; sessions.checksIn = (p) => pu.guard({ name: "", path: p }).state === "on";
+sessions.awayIn = (p) => awayNow.get(p) ?? null; sessions.hooksOffIn = (p, own) => !!hooksOff(claudeDir(cfg), own ? p : null); sessions.checksIn = (p) => pu.guard({ name: "", path: p }).state === "on";
 let awaySaid = ""; // what of it the pages were told: who is away, and what of the questions is refused
 const lookAway = () => {
-  const l = [...sessions.sessions.values()]; awayNow = awayMany(new Set([...projects.names().map((p) => p.path), ...l.map((s) => s.meta.path)]));
-  const was = awaySaid; awaySaid = JSON.stringify([[...awayNow], sessions.turnsKnown, l.filter((s) => s.running && !s.turns && s.meta.mode !== "task").map((s) => sessions.checksIn(s.meta.path))]); return awaySaid !== was;
+  const l = [...sessions.sessions.values()], folders = new Set([...projects.names().map((p) => p.path), ...l.map((s) => s.meta.path)]); awayNow = awayMany(folders);
+  const was = awaySaid; awaySaid = JSON.stringify([[...awayNow], sessions.turnsKnown, [...folders].map((p) => hooksOff(claudeDir(cfg), p)), l.filter((s) => s.running && !s.turns && s.meta.mode !== "task").map((s) => sessions.checksIn(s.meta.path))]); return awaySaid !== was;
 };
 const tellAway = () => { broadcast({ type: "projects" }); broadcast({ type: "sessions", sessions: sessions.list() }); };
 lookAway(); every("away-look", 1000, (awayFlow) => { if (!lookAway()) return "same"; awayFlow.step("tell"); tellAway(); return "done"; });

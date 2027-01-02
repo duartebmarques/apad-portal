@@ -32,7 +32,7 @@ export interface Project {
   /** D146: whether it has the checks of risky steps, and why not */ guard: Guard | null;
 }
 /** What the list says beside git, all of it known already: `used` = when APAD's own sessions used each folder last, by its key(). */
-export interface About { colours: Pick<Colours, "of">; looks: Pick<ProjectLooks, "of">; used: () => Map<string, number>; away?: (path: string) => Away | null; guard?: (p: { name: string; path: string }) => Guard | null; /** a session started now gets APAD's hook for Claude Code's own questions */ asks?: () => boolean }
+export interface About { colours: Pick<Colours, "of">; looks: Pick<ProjectLooks, "of">; used: () => Map<string, number>; away?: (path: string) => Away | null; guard?: (p: { name: string; path: string }) => Guard | null; /** a session started now gets APAD's hook for Claude Code's own questions */ asks?: (path: string) => boolean }
 
 const DIRTY_TTL = 25_000, FRESH_TTL = 5_000, GIT_TIMEOUT = 5_000, GIT_PARALLEL = 2;
 /** Never looks into a repository inside the project (a submodule): git would start there by its settings (gitsafe). */
@@ -125,7 +125,7 @@ export class Projects {
         out.push({ name, path: p, root, git: this.git(p),
           brain: existsSync(join(p, "agent", "STATUS.md")),
           claudeMd: existsSync(join(p, "CLAUDE.md")) || existsSync(join(p, ".claude", "CLAUDE.md")),
-          colour: colours?.[i] ?? 0, last: last || null, conversations: seen?.ids.size ?? null, away: this.about?.away?.(p) ?? null, refused: refusedOf(!!this.about?.asks?.(), () => guard?.state === "on"), guard });
+          colour: colours?.[i] ?? 0, last: last || null, conversations: seen?.ids.size ?? null, away: this.about?.away?.(p) ?? null, refused: refusedOf(!!this.about?.asks?.(p), () => guard?.state === "on"), guard });
       }
     }
     return { roots, projects: out };

@@ -19,6 +19,7 @@ import { gitEnv as baseEnv } from "./integrate";
 import { bornMark, ENDED, pythonArgv, writeAtomic, run as runProgram, stillRuns, WIN } from "./os";
 import { inside, samePath } from "./paths";
 import { guardSeen, HOOK_FILE, rulesOf } from "./guardstate";
+import { hooksOff, hooksOffWhy } from "./hooksoff";
 import { guardEnv, inFolder, literalPaths, NO_HOOKS, ofAnother, parseZ, REFUSE, refusal, repoGuardBasis, sameBasis } from "./gitsafe";
 import { GIT_FIX, RULES_FIX, type RulesWrong } from "./say";
 import { halfDone, halfWay, opProblem, type Problem } from "./problem";
@@ -500,6 +501,7 @@ export interface Opts {
   /** the state folder (the records) */ state: string;
   /** the personal backups folder for project updates (one folder per project and time) */ backups: string;
   /** this APAD's playbook */ pb: () => string;
+  /** Claude Code's own folder, for its settings */ claude?: () => string;
   /** a session of that project in the middle of a turn: its name (null: none, or not known) */ busy?: (dir: string) => string | null;
   /** automatic updating is on: asked each time APAD is about to write by itself, and for what a wait's sentence promises (default yes) */ auto?: () => boolean;
   /** the project is still one APAD lists (default yes): one that is not is neither shown nor written */ listed?: (dir: string) => boolean;
@@ -696,6 +698,12 @@ export class ProjectUpdates {
   private pythonHere(): boolean { const t = performance.now(); if (t - this.python.at > 60_000) this.python = { is: !!pythonArgv(), at: t }; return this.python.is; }
   /** What the page says of them, from what is known already; no process starts. `own`: an APAD folder or a playbook, whose rules APAD leaves alone. */
   guard(p: Proj, own = false): Guard {
+    const g = this.guardThere(p, own), h = hooksOff(this.o.claude?.() ?? null, p.path); if (!h) return g;
+    if (h.is === "unsure") return g.state === "on" ? { state: "unknown", why: hooksOffWhy(h), press: null } : inside(h.file, p.path) ? g /* it says so itself */ : { ...g, why: `${g.why} ${hooksOffWhy(h)}` };
+    return ["on", "old", "unknown"].includes(g.state) ? { state: "old", why: hooksOffWhy(h), press: null } : { ...g, why: `${g.why} ${hooksOffWhy(h)}` };
+  }
+  /** The same where hooks run: is its own there, and does it work? */
+  private guardThere(p: Proj, own: boolean): Guard {
     const seen = guardSeen(p.path), e = this.entries.get(p.path), set = e ? e.state !== "not-set-up" : setUpHint(p.path), off = (why: string, press: Guard["press"] = "switch-on"): Guard => ({ state: "off", why, press }), there = seen.at ? ` (${rulesOf(seen.at)})` : "";
     if (process.env.APAD_TEST_NO_PYTHON || !this.pythonHere()) return { state: "python", why: "The checks of risky steps need Python 3, which is not installed on this computer.", press: "python" };
     if (seen.is === "on") return { state: "on", why: null, press: null };

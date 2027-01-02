@@ -24,7 +24,7 @@ export interface Turn {
   /** the limit of the plan that Claude Code's own words name: "session", "weekly" or a model; "none" = they say that it is not one */ plan?: string;
   /** the turn itself is over; only teammates are listed as running, and whether an idle one is listed so is not known */ over?: true;
   /** a finished turn: how many programs (a command in the background, a watch) Claude left running beside it; most wake it when they end */ beside?: number;
-  /** a finished turn: it was stopped because it asked again and again while nobody was here (D146) */ halted?: true;
+  /** a finished turn: it was stopped because of what it asked while nobody was here (D146) */ halted?: true;
   /** the session ended: no hook that comes late writes any more */ closed?: true;
   /** an end that another hook may still hold back (endOf): the conversation's file, and its length when this was written */ log?: { file: string; from: number };
 }
@@ -95,6 +95,7 @@ function planOf(message: unknown): Pick<Turn, "plan"> {
 
 /** What the page shows of a turn that was stopped so (D146). */
 const HALTED = "It was stopped: you were away, and it asked for the same things again and again. Tell it how to go on.";
+const HALTED_MANY = "It was stopped: you were away, and too many of the things it asked for had to be refused. Tell it how to go on.";
 const ASKED: Record<string, string> = { permission: "The session needs your permission to go on.", question: "The session has a question for you. Open it to read it.", form: "A connected tool asks you something." };
 const FAILED = { away: "Claude could not be reached. Open the session to try again.", sign: "Claude is not signed in any more. Menu, More, Sign-in.", account: "There is a problem with your Claude account. The session says which.", other: "The work stopped because of an error. The session says which.", plan: "Your plan's limit is reached. The session says when it resets." };
 const WHY: Record<TurnError, string> = { server_error: FAILED.away, unknown: FAILED.away, rate_limit: FAILED.away, authentication_failed: FAILED.sign, oauth_org_not_allowed: FAILED.sign, cloud_credential_error: FAILED.sign,
@@ -160,7 +161,7 @@ export function nextTurn(cur: Turn | null, event: string, input: Record<string, 
     case "Interrupt": return cur?.halted ? null : { s: "idle", at: now };
     // D146, written by turnhook.ts in place of `PermissionRequest`: it was refused, so nobody is waited for; who asks is stopped with it (a helper: only that one)
     case "Refused": return asks || agent || cur?.s === "work" ? null : { s: "work", at: now, from };
-    case "Halted": return agent ? null : { s: "done", at: now, from: cur?.from ?? now, text: [HALTED], halted: true };
+    case "Halted": case "HaltedMany": return agent ? null : { s: "done", at: now, from: cur?.from ?? now, text: [event === "Halted" ? HALTED : HALTED_MANY], halted: true };
   }
   return null;
 }

@@ -13,6 +13,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { WIN } from "./os";
 import { parseClaude } from "./claudefiles";
+import { managedFiles } from "./hooksoff";
 import { SETTINGS_FIX } from "./say";
 import { inside, key, real } from "./paths";
 import { limit, inTestRun } from "./testswitch";
@@ -36,14 +37,6 @@ export const noGitSource = (cfg: string) => join(cfg, "plugins", "apad-claude-hu
 export interface Choice { off?: boolean; leave?: string; lastFail?: { code: string; at: string; text: string }; lastUpdate?: string }
 export const readChoice = (stateDir: string): Choice => tryJson(join(hudDir(stateDir), "choice.json")) ?? {};
 export const readHudJournal = (stateDir: string): any => tryJson(join(hudDir(stateDir), "journal.json")) ?? null;
-
-/** Organisation-managed settings files Claude Code reads (APAD_HUD_MANAGED: tests, `;`-separated). */
-function managedFiles(): string[] {
-  if (process.env.APAD_HUD_MANAGED !== undefined) return process.env.APAD_HUD_MANAGED.split(";").filter(Boolean);
-  if (WIN) return [join(process.env.ProgramFiles ?? "C:\\Program Files", "ClaudeCode", "managed-settings.json"), join(process.env.ProgramData ?? "C:\\ProgramData", "ClaudeCode", "managed-settings.json")];
-  if (process.platform === "darwin") return ["/Library/Application Support/ClaudeCode/managed-settings.json"];
-  return ["/etc/claude-code/managed-settings.json"];
-}
 
 /** Bun / Node.js programs of this computer that can run the HUD — never one inside the APAD folder (a computer-wide
  *  status line must keep working when the APAD folder is moved or unplugged). Windows: Node.js only (the plugin's rule). */

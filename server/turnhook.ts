@@ -17,7 +17,7 @@ async function answer(stdin: string): Promise<string> {
   try {
     let input = {}; try { const j = JSON.parse(stdin); if (j && typeof j === "object") input = j; } catch {}
     const no = (await import("./awayask" /* only here: this program runs for other events too */)).refuse(dir, id, input); if (!no) return "PermissionRequest";
-    writeSync(1 /* at once: what is still on its way when the program ends is lost on Windows */, no.answer); return no.stop ? "Halted" : "Refused";
+    writeSync(1 /* at once: what is still on its way when the program ends is lost on Windows */, no.answer); return no.stop === "same" ? "Halted" : no.stop ? "HaltedMany" : "Refused";
   } catch (e) { hookFault(dir, id, e); return "PermissionRequest"; }
 }
 const turnFlow = hookFlow("hook-turn", dir, id);
