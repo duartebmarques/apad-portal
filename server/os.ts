@@ -467,8 +467,12 @@ export function pythonCandidates(): string[][] {
   return tries;
 }
 /** Python 3 (at least PY_MIN) for the playbook's tools: the first candidate that runs and says so. null = none. `late` is
- *  called for each one that is there but did not answer in time: then it is not known that this computer has none. */
-export const pythonArgv = (late?: () => void): string[] | null => pythonCandidates().find((a) => pythonVersion(a, late)) ?? null;
+ *  called for each one that is there but did not answer in time: then it is not known that this computer has none.
+ *  `within`: the most the whole look may take (ms), for one that somebody waits for; else each candidate has its own limit. */
+export const pythonArgv = (late?: () => void, within?: number): string[] | null => {
+  const end = within === undefined ? null : performance.now() + limit(within);
+  return pythonCandidates().find((a) => { if (end === null) return pythonVersion(a, late); const left = Math.ceil(end - performance.now()); if (left <= 0) { late?.(); return false; } return pythonVersion(a, late, left); }) ?? null;
+};
 
 /** Windows: is this command a program of the MSYS or Cygwin runtime (Git Bash, MSYS2)? Judged by the runtime's own
  *  file beside the program; Git's bin\bash.exe is a starter for the one in usr\bin. */
