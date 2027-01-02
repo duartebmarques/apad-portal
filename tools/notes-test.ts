@@ -747,6 +747,11 @@ const r = Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", st
     for (const [here, there, left] of [[{ "plan/next.md": null }, THERE, "attic's\n"], [HERE, { "plan/next.md": null }, "cellar's\n"]] as [Files, Files, string][]) { const k = await apart(FROM, here, there), r = await once(k); if (!(r.ok && !r.c.both.length && r.f["plan/next.md"] === left && !Object.keys(r.f).some((f) => f.includes("(from")))) got.push(r.show); }
     check("deleted on one device and changed on the other, both ways: the changed note stays on both, without a second file", !got.length, got.join(" || "));
   }
+  { // deleted on one side, where a note like it is new: git would take the two for one that was renamed, and write the change into the wrong note
+    const many = (a: number, end = "") => `${Array.from({ length: 30 }, (_, i) => `line ${i + a}`).join("\n")}\n${end}`, was = { "tasks/a.md": many(1) }, like = { "tasks/a.md": null, "tasks/b.md": many(1, "another task\n") }, edit = { "tasks/a.md": many(1, "changed\n") }, got: string[] = [];
+    for (const [here, there] of [[like, edit], [edit, like]] as [Files, Files][]) { const k = await apart(was, here, there), r = await once(k); if (!(r.ok && !r.c.both.length && same(r.f, { "tasks/a.md": many(1, "changed\n"), "tasks/b.md": many(1, "another task\n") }))) got.push(r.show); }
+    check("deleted on one device, where a note like it is new, and changed on the other, both ways: the change stays in its own note, the new note is as it was written", !got.length, got.join(" || "));
+  }
   { // a file against a folder of its name
     const got: string[] = [];
     for (const [here, there, who] of [[{ "ideas": "a file\n" }, { "ideas/a.md": "in a folder\n" }, "Cellar"], [{ "ideas/a.md": "in a folder\n" }, { "ideas": "a file\n" }, "Attic"]] as [Files, Files, string][]) { const k = await apart(FROM, here, there), r = await once(k); if (!(r.ok && J(r.c.both) === J([`ideas (from ${who})`]) && same(r.f, { ...FROM, "ideas/a.md": "in a folder\n", [`ideas (from ${who})`]: "a file\n" }))) got.push(`${who}: ${r.show}`); }
