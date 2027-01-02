@@ -1730,7 +1730,7 @@
   const workUpper = () => !!work && $("work").open, pagesOf = (w) => 1 + Number(w.plans) + w.path.length, below = () => (workUpper() ? panel.depth() : 0);
   const workDeep = () => panel.depth() + (workUpper() ? pagesOf(work) : workAway ? pagesOf(workAway) + 1 : 0), workUp = () => { if (!workUpper()) panel.back(); else if (workIn()) workBack(); else $("work").close(); };
   function workTrail() {
-    if (workGoing) return; const deep = workDeep(); if (workAt === deep && deep) history.replaceState(workNote(deep), "");
+    if (workGoing) return; const deep = workDeep(); if (workAt === deep && deep) try { history.replaceState(workNote(deep), ""); } catch {} // refused like the steps below; the entry keeps what it says
     while (workAt < deep) { try { history.pushState(workNote(workAt + 1), ""); } catch { return; } if (((history.state && history.state.work) || 0) === workAt) return; workAt++; } // a browser leaves out steps beyond 200 in 10 s without a word: one counted all the same, and the way back would lead out of APAD
     // the way back can be left out the same way, or refused with an error (Safari): it is given up after a second, so that the next Back counts again
     if (workAt > deep) { workGoing = setTimeout(() => { workGoing = 0; }, 1000); try { history.go(deep - workAt); } catch { clearTimeout(workGoing); workGoing = 0; } }

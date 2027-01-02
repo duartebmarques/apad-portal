@@ -347,8 +347,13 @@ async function reloadChecks({ close, pg, check, open, press }: Tools, root: stri
   const silent = await start1() && (await lost(""), await close(), await went()) && (await givenUp(), await found(), await shutBy());
   const thrown = silent && await entry(0) && await start1() && (await lost("throw new DOMException('too many','SecurityError')"), await close(), await went()) && (await found(), await shutBy());
   // two pages deep with the entry of a third one left over
-  const left = thrown && await entry(0) && await start1() && (await press(card_("watering-reminders")), await entry(2)) && (await press(`document.querySelector('[data-wk=how]')`), await entry(3)) && (await lost(""), await back1(pg), await went()) && (await givenUp(), await found(), await then(`document.getElementById('work').open&&document.querySelector('.work-cols')`)) === true && await entry(1);
-  check("Back: where the browser left out the page's own way back, or refused it, the next Back still closes what is open", left, J([silent, thrown, left])); await close(); if (left) await entry(0);
+  const left = thrown && await entry(0) && await start1() && (await press(card_("watering-reminders")), await entry(2)) && await pg.waitFor(`!!document.querySelector('[data-wk=how]')`, 15000) && (await press(`document.querySelector('[data-wk=how]')`), await entry(3)) && (await lost(""), await back1(pg), await went()) && (await givenUp(), await found(), await then(`document.getElementById('work').open&&document.querySelector('.work-cols')`)) === true && await entry(1);
+  check("Back: where the browser left out the page's own way back, or refused it, the next Back still closes what is open", left, J([silent, thrown, left]));
+  // the same refusal meets the entry that is written anew when the page is opened again
+  let opened: unknown = null; if (left) { await lost("throw new DOMException('too many','SecurityError')"); await close(); await went(); await found();
+    await pg.ev(`window.__errs=[];addEventListener('error',(e)=>window.__errs.push(e.message));history.replaceState=()=>{throw new DOMException('too many','SecurityError')};1`);
+    opened = [await open("garden-planner").then((x) => !!x.line, () => false), await pg.ev(`window.__errs.length`)]; await pg.ev(`delete history.replaceState;1`); }
+  check("Work, opened while the browser refuses more steps of the page: it opens and goes on to the end, no error is left uncaught", J(opened) === "[true,0]", J(opened)); await close(); if (left) await entry(0);
 }
 
 /** What the drawing shows, as a person sees it: read once it stands still. */
