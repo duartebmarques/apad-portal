@@ -516,6 +516,17 @@ export async function init(c: Ctx, o: { id?: string; addresses?: string[] } = {}
 export interface Plan { send: string[]; gone: string[]; /** the names in `gone` as git gave them, each ended by a NUL: one need not be UTF-8 */ goneBytes: Buffer; left: Left[]; /** the notes among `send`, and their size */ notes: number; bytes: number; /** what git's index holds, path → mode and object id; null = git did not list it, or it holds more than plain files */ index: Map<string, Entry> | null; /** with `hash`: the ids of the files to send, from their bytes as they are here */ ids: Map<string, string>; /** files of the last commit that the notes' own .gitignore lists, or their folder, here or not: they stay there as they are */ listed: Set<string>; /** the names of `passedOf` that are still left out here */ past: Set<string>; /** why git could not tell which those are ("" = it did) */ bad: string }
 type Entry = { mode: string; id: string };
 type Hash = "sha1" | "sha256";
+/** Judges a note's text as every upload does: the guard's secret rules R1-R9 and this folder's secrets by value (not its home path: notes may name it). null = it may go. */
+export function textJudge(c: Ctx): (rel: string, bytes: Uint8Array) => { why: string; line: number; lines: number[] } | null {
+  const sc = new Scanner(c.apad, localValues(c.apad), []); let saved: string[] | null = null;
+  const mine = () => saved ??= [...sc.values, ...knownSecrets(where(c.apad).state, where(c.apad).config), c.token ?? ""].filter((v) => v.length >= 8);
+  return (rel, bytes) => {
+    const before = sc.findings.length, text = Buffer.from(bytes).toString("utf8").split(/\r?\n/); text.forEach((l, i) => sc.line(l, i + 1, rel));
+    if (sc.findings.length > before) { const f = sc.findings[before]; return { why: `looks like a secret (line ${f.line}, rule ${f.rule}); read it and remove the secret`, line: f.line, lines: wholeKeys(text, [...sc.findings.slice(before).map((x) => x.line), ...(UNDER_MEMORY.test(rel) ? memoryLines(bytes, mine()) : [])]) }; }
+    const l = UNDER_MEMORY.test(rel) ? memoryLines(bytes, mine()) : []; // Claude's own notes: nobody chose their words
+    return l.length ? { why: `looks like a password or key (line ${l[0]}); read it and take it out`, line: l[0], lines: l } : null;
+  };
+}
 /** What a sync would send: every file git sees (not ignored), each one judged; tracked files that are gone. A link is no
  *  part of the notes, whatever it leads to: nothing behind it is read, and what was sent under its name before stays. */
 export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standard"], hash?: Hash): Plan {
@@ -537,9 +548,8 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
   if (ls.code === 0 && plain) out.index = index;
   const known = [...all.filter((f) => !others.has(f)), ...[...odd.values()].map((o) => o.rel)], past = [...passedOf(M).keys()], off = leftOutOf(m, M, [...known, ...past]);
   if (typeof off === "string") out.bad = off; else { for (const f of known) if (off.get(f)?.kind === "listed") out.listed.add(f); for (const f of past) if (off.has(f)) out.past.add(f); }
-  const sc = new Scanner(c.apad, localValues(c.apad), []); // the guard's secret rules R1-R9 and this folder's secrets by value (not its home path: notes may name it)
-  const noMemory = memoryOut(c), asSent = (rel: string) => { const e = index.get(rel), p = join(M, ...rel.split("/")); try { return !!e && lstatSync(p).isFile() && objectId("blob", readFileSync(p), e.id.length === 64 ? "sha256" : "sha1") === e.id; } catch { return false; } };
-  let saved: string[] | null = null; const mine = () => saved ??= [...sc.values, ...knownSecrets(where(c.apad).state, where(c.apad).config), c.token ?? ""].filter((v) => v.length >= 8), seenCase = new Map<string, string>(), above = linkAbove(M), named = new Set<string>(), gone: Buffer[] = [];
+  const judged = textJudge(c), noMemory = memoryOut(c), asSent = (rel: string) => { const e = index.get(rel), p = join(M, ...rel.split("/")); try { return !!e && lstatSync(p).isFile() && objectId("blob", readFileSync(p), e.id.length === 64 ? "sha256" : "sha1") === e.id; } catch { return false; } };
+  const seenCase = new Map<string, string>(), above = linkAbove(M), named = new Set<string>(), gone: Buffer[] = [];
   for (const { rel, o } of [...[...new Set(all)].map((rel) => ({ rel, o: undefined })), ...[...odd.values()].map((o) => ({ rel: o.rel, o }))].sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))) {
     const left = (kind: LeftKind, why: string, line?: number, path = rel, lines: number[] = []) => { named.add(path); out.left.push({ path, why, kind, ...(line ? { line } : {}), ...(lines.length > 1 ? { lines } : {}) }); };
     const link = above(rel); if (link) { if (!named.has(link)) left("link", "a link", undefined, link); continue; } // the link is named, once
@@ -561,10 +571,8 @@ export function plan(c: Ctx, m: GitCtx = inMount(c), ignore = ["--exclude-standa
     if (st.isDirectory()) { left("repository", "a folder that is a git repository of its own"); continue; }
     if (!st.isFile()) { left("unreadable", "not a regular file"); continue; }
     if (st.size > MAX_NOTE) { left("big", `over 1 MB (${(st.size / 1048576).toFixed(1)} MB)`); continue; }
-    const before = sc.findings.length;
-    let bytes: Buffer, text: string[]; try { bytes = readFileSync(p); text = bytes.toString("utf8").split(/\r?\n/); text.forEach((l, i) => sc.line(l, i + 1, rel)); } catch { left("unreadable", "could not be read"); continue; }
-    if (sc.findings.length > before) { const f = sc.findings[before]; left("secret", `looks like a secret (line ${f.line}, rule ${f.rule}); read it and remove the secret`, f.line, rel, wholeKeys(text, [...sc.findings.slice(before).map((x) => x.line), ...(UNDER_MEMORY.test(rel) ? memoryLines(bytes, mine()) : [])])); continue; }
-    if (UNDER_MEMORY.test(rel)) { const l = memoryLines(bytes, mine()); if (l.length) { left("secret", `looks like a password or key (line ${l[0]}); read it and take it out`, l[0], rel, l); continue; } } // Claude's own notes: nobody chose their words
+    let bytes: Buffer, no: ReturnType<typeof judged>; try { bytes = readFileSync(p); no = judged(rel, bytes); } catch { left("unreadable", "could not be read"); continue; }
+    if (no) { left("secret", no.why, no.line, rel, no.lines); continue; }
     out.send.push(rel); if (hash) out.ids.set(rel, objectId("blob", bytes, hash)); if (isNote(rel) && !COPY.test(rel)) { out.notes++; out.bytes += st.size; }
   }
   if (typeof off !== "string") for (const f of out.past) { // named once, by the link or as the file in the listed folder
@@ -770,7 +778,7 @@ function marksOf(c: Ctx, m: GitCtx, M: string): Marks {
 /** The branch a notes folder is on: from git's own file where that names a notes branch, else asked. */
 const branchOf = (m: GitCtx, M: string) => read(join(M, ".git", "HEAD")).match(/^ref: refs\/heads\/(p\/[a-z0-9][a-z0-9._-]*)\s*$/)?.[1] ?? runGit(m, M, ["symbolic-ref", "--short", "HEAD"]).out.trim();
 /** `f` as the only APAD in a mount that is set up, on its branch, not stopped and (when named) set to `repo`. */
-async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | undefined, f: (m: GitCtx, M: string, branch: string, full: string) => Promise<Result>): Promise<Result> {
+async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | undefined, f: (m: GitCtx, M: string, branch: string, full: string) => Promise<Result>, held = false): Promise<Result> {
   const { say, done } = r;
   const M = mountOf(c);
   if (!existsSync(join(M, ".git"))) { say("notes: the notes folder is not set up — `./apad notes init`"); return done(false); }
@@ -778,15 +786,16 @@ async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | u
   if (refusedBy(m)) { say("notes: the notes folder's own git settings cannot be read in full, so nothing was done"); return done(false, { trouble: { kind: "git", text: "the notes folder's own git settings cannot be read in full" } }); }
   const branch = branchOf(m, M);
   if (!/^p\/[a-z0-9][a-z0-9._-]*$/.test(branch)) { say("notes: the notes folder is not on a notes branch (p/<id>); nothing was done"); return done(false, { trouble: { kind: "git", text: "the notes folder is not on the branch of its notes" } }); }
-  return alone(c, r, async () => {
+  const go = async (): Promise<Result> => {
     const { off, repo: full } = marksOf(c, m, M); if (off) { say(STOPPED); return done(false); }
     if (repo !== undefined && repo.toLowerCase() !== full.toLowerCase()) { say(`notes: this folder is set to ${full || "no repository"}, not to ${repo}; nothing was done`); return done(false, { trouble: { kind: "git", text: `the notes folder is set to ${full || "no repository"}` } }); }
     return f(m, M, branch, full);
-  });
+  };
+  return held ? go() : alone(c, r, go);
 }
 /** `who`: the sessions that live here, for what the record says of open runs. `repo`: the repository private notes are on for; a folder set to another one is not sent. `tip`: the commit of this
- *  project's notes there, as openRound was told it at the round's start (none = GitHub is asked). `laid`: told once the copies of the project's record are there. */
-export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: string; laid?: () => void; who?: ReturnType<Lives> } = {}): Promise<Result> {
+ *  project's notes there, as openRound was told it at the round's start (none = GitHub is asked). `laid`: told once the copies of the project's record are there. `held`: the caller has the folder's lock (holdNotes). */
+export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: string; laid?: () => void; who?: ReturnType<Lives>; held?: boolean } = {}): Promise<Result> {
   c = kept(c); const r = starting(c), { say, done } = r;
   return inFolder(c, r, o.repo, async (m, M, branch, full) => {
     if (!c.mount && recordTold(c).open) { const sc = new Scanner(c.apad, localValues(c.apad), []); layRecord(projectDir(c), (l) => { const n = sc.findings.length; sc.line(l, 1, "work/record"); return sc.findings.length > n; }, Date.now(), [...sc.values, ...knownSecrets(where(c.apad).state, where(c.apad).config), c.token ?? ""], o.who && (() => o.who!)); } o.laid?.();
@@ -807,7 +816,22 @@ export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: st
       }
     }
     const end = await round(c, m, M, branch, { a, url, full, R, at, send: true, why }, r); if (end.state === "synced") tidyNotes(c, M); return end;
-  });
+  }, o.held);
+}
+// ---------------- for the move of a project's plan (server/notes-move.ts) ----------------
+export const notesAt = mountOf, inNotes = inMount, gitAt = (c: Ctx, dir: string): GitCtx => ({ git: c.git, pre: guardOf(c, dir).args });
+/** The lock every sync of this folder takes, for a run of several syncs that must not be parted. */
+export const holdNotes = (c: Ctx) => takeLock(join(mountOf(c), ".git"));
+/** This project's notes as GitHub has them now, asked there, whatever was sent or noted here: path → git's id. The caller has the lock (holdNotes). */
+export async function readBack(c: Ctx): Promise<{ tip: string; files: Map<string, string> } | { why: string }> {
+  c = kept(c); const r = starting({ ...c, out: undefined }); let got: { tip: string; files: Map<string, string> } | null = null, why = "";
+  const end = await inFolder(c, r, undefined, async (m, M, branch, full) => {
+    const no = (w: string) => { why = w; return r.done(false); }, a = signIn(c.token ?? "", c.gh), [ow, nm] = full.split("/"); if (!REPO_RE.test(full)) return no("no notes repository is attached"); if (!a) return no("no GitHub sign-in on this computer");
+    const at = await reach(c, m, M, branch, { a, url: remoteUrl(ow, nm) }); if ("why" in at) return no(at.why); if (!at.R) { got = { tip: "", files: new Map() }; return r.done(true); }
+    const ls = runGit(m, M, ["ls-tree", "-r", "-z", at.R]); if (ls.code !== 0) return no(ls.why);
+    got = { tip: at.R, files: new Map(ls.out.split("\0").filter(Boolean).map((l) => [l.slice(l.indexOf("\t") + 1), l.slice(0, l.indexOf("\t")).split(" ")[2]])) }; return r.done(true);
+  }, true);
+  return got ?? { why: why || end.lines.at(-1) || "the notes folder could not be read" };
 }
 // ---------------- git's own clean-up ----------------
 /** Above so many objects in files of their own git puts them together: a sync makes a few with every change. */

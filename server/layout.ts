@@ -26,7 +26,7 @@ export const CONFIG_NAME = "APAD.config.md";
  *  E1-E8 lies outside the folder): E1 the runtime binaries, E2 the playbook. E8 (development checkout only):
  *  `.git/` and Claude Code's own `.claude/settings.local.json`. */
 export const WRITE_EXCEPTIONS = ["runtime", "agentic-pipeline-playbook"];
-export const DEV_WRITE_EXCEPTIONS = [".git", ".claude/settings.local.json", "agent/private", "agent/evidence", ".claude/agents"]; // D101: the private notes (their own git repository) and the stage evidence; D104: the generated agent types
+export const DEV_WRITE_EXCEPTIONS = [".git", ".claude/settings.local.json", "agent/private", "agent/evidence", ".claude/agents", "agent/STATUS.md", "agent/ideas", "agent/tasks"]; // D101: the private notes (their own git repository) and the stage evidence; D104: the generated agent types; D101 (n): the plan, moved to the notes and back
 
 /** `YYMMDD-HHMMSS` (local time): short names for set-aside copies (long paths). */
 export function stamp(d = new Date()): string {

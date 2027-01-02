@@ -416,6 +416,7 @@ const USAGE = `usage: ${WIN ? "apad.cmd" : "./apad"} <command>
   config show | set <key> <value…>               redacted view / set one non-secret key (the Settings helper uses these)
   playbook status | repoint [--dry-run] | mark <run> | bump [--unchecked <commit>] | fetch
   notes init [--id ID] [--address o/n]... | sync [--local] | status   the private notes of a development checkout (agent/private/)
+  notes look | move [--no-commit] | back [--no-commit]   its plan (STATUS.md, tasks/, the list of plans) into the private notes, and back; look only says what would move
   reports list | show <ref> | label <ref> <state> | close <ref> --commit <sha> | comment <ref> --text-file <file> [--yes]   problem reports on GitHub (developer command)
   agents [--project DIR] [--check]               the playbook's role profiles as agent types in .claude/agents/ (developer command)
   ci-ledger [-n N] [--workflow F] [--branch B] [--json] [--top K] [--clean]   failed checks per system over the last N hosted runs (developer command)
