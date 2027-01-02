@@ -28,7 +28,7 @@ const WORDS_IN = "The plan and state of this project lie here, under the names t
 const WORDS_BACK = "The plan and state of this project lie in the project again, in its agent/ folder. What was here is in archive/.";
 const STATUS = "STATUS.md", BACKLOG = "ideas/BACKLOG.md", README = "README.md", POINTER = Buffer.from(`${STATE_AWAY}\n`), QUIET_S = 10;
 
-export interface Options { /** false: the project's history is left for a commit made by hand */ commit?: boolean; /** Claude Code's folder, for its list of open sessions */ login?: string; /** told after each step; for tests */ at?: (step: string) => unknown; /** told right before a file is compared and written; for tests */ write?: (file: string) => void }
+export interface Options { /** false: the project's history is left for a commit made by hand */ commit?: boolean; /** Claude Code's folder, for its list of open sessions */ login?: string; /** told after each step; for tests */ at?: (step: string) => unknown; /** told right before a file is compared and written; for tests */ write?: (file: string) => void; /** told right after files were read for a decision: a folder, or one file; for tests */ read?: (what: string) => void }
 export interface Outcome { ok: boolean; lines: string[]; /** why nothing, or nothing more, was done */ stops: string[]; /** where the plan counts now */ kind: "project" | "private" | "absent" | "none"; /** nothing is left to do */ done: boolean }
 /** `bytes` and `id`: as git has it; `raw`: as it lies there. `was`: git's id of the version it was written on from, "" = none known. */
 interface Source { key: string; from: string; rel: string; bytes: Buffer; id: string; raw: Buffer; was: string }
@@ -153,8 +153,17 @@ function open(c: Ctx, o: Options) {
       if (!itself(d)) throw new Stop(`${d} is not a folder of its own`);
     }
   };
-  /** `rel` becomes `b` (null: it goes), decided on the bytes `was` (null: there was none), which are in the safe copy before. */
-  const write = (root: Root, rel: string, was: Buffer | null, b: Uint8Array | null) => {
+  /** One reading of these files, for a decision and the write that follows from it. */
+  const reading = (root: Root, ...rels: string[]): Files => {
+    const files: Files = new Map(rels.flatMap((rel) => { const b = bytesAt(at(top[root], rel)); return b ? [[rel, b] as const] : []; }));
+    for (const rel of rels) o.read?.(`${root}/${rel}`);
+    return files;
+  };
+  /** `rel` becomes `b` (null: it goes). `seen` is the reading this was decided on, never a newer one: what it has of `rel` must lie there still, and is
+   *  in the safe copy before; what it does not have is not there, and never deleted. Nothing else here writes or deletes a file of the plan. */
+  const write = (root: Root, rel: string, seen: Files, b: Uint8Array | null) => {
+    const was = seen.get(rel) ?? null;
+    if (!was && !b) throw new Error(`${root}/${rel} would go, and nobody had read it`);
     if (!safe) copyAll();
     if (was) keep(`${root}/${rel}`, was);
     folder(root, rel);
@@ -182,18 +191,24 @@ function open(c: Ctx, o: Options) {
     const lf = Buffer.from(b.toString("latin1").replace(/\r\n/g, "\n"), "latin1"), id = ask(g, d, ["hash-object", "--stdin", `--path=agent/${rel}`], [0], b);
     return id === idOf(lf, id.length) ? lf : b;
   };
-  const sourcesIn = (key: string, dir: string, from: string, was: Map<string, string>): Source[] => {
-    const g = key ? gitAt(c, dir) : pg, d = join(dir, "agent");
+  /** One reading of the plan's files in a checkout, as they lie there, the pointer lines too. */
+  const planAt = (dir: string): Files => {
+    const d = join(dir, "agent");
     for (const n of ["", "tasks", "ideas"]) if (stat(join(d, n)) && !itself(join(d, n))) throw new Stop(`${join(d, n)} is not a folder of its own`);
     const names = ["", "ideas/", "tasks/"].flatMap((n) => (stat(d) ? namesIn(at(d, n)).map((f) => n + f) : [])).filter(isPlan);
-    return names.flatMap((rel) => {
-      const raw = bytesAt(at(d, rel));
-      if (!raw || isPointer(raw)) return [];
+    const files: Files = new Map(names.flatMap((rel) => { const b = bytesAt(at(d, rel)); return b ? [[rel, b] as const] : []; }));
+    o.read?.(d);
+    return files;
+  };
+  const sourcesIn = (key: string, dir: string, from: string, was: Map<string, string>, files = planAt(dir)): Source[] => {
+    const g = key ? gitAt(c, dir) : pg;
+    return [...files].flatMap(([rel, raw]) => {
+      if (isPointer(raw)) return [];
       const bytes = clean(g, dir, rel, raw);
       return [{ key, from, rel, bytes, id: idOf(bytes), raw, was: was.get(rel) ?? "" }];
     });
   };
-  const mainFiles = (was = new Map<string, string>()) => sourcesIn("", P, branchOf(pg, P) || basename(P), was);
+  const mainFiles = (files = planAt(P), was = new Map<string, string>()) => sourcesIn("", P, branchOf(pg, P) || basename(P), was, files);
   /** The worktrees git knows for this project, whose folder is there. */
   const trees = (): Tree[] => {
     const admin = join(commonDir(findGitDir(P)!), "worktrees"), head = commitOf(pg, P);
@@ -235,37 +250,38 @@ function open(c: Ctx, o: Options) {
     const not = [...files].filter(([rel, t]) => { const id = b.files.get(`work/${rel}`); return !id || id !== idOf(t, id.length); }).map(([rel]) => rel);
     if (not.length) throw new Stop(`GitHub does not have ${not.slice(0, 5).join(", ")} as it is here, so the project's own files stay`);
   };
-  return { c, o, P, M, W, A, m, pg, top, found, lines, say, step, kind, ask, commitOf, branchOf, planIn, objects, version, write, list, save, listed, readme, number, mine, clean, mainFiles, trees, same, changedIn, inWork, refused, judged, send, onGitHub, safe: () => safe };
+  return { c, o, P, M, W, A, m, pg, top, found, lines, say, step, kind, ask, commitOf, branchOf, planIn, objects, version, reading, write, planAt, list, save, listed, readme, number, mine, clean, mainFiles, trees, same, changedIn, inWork, refused, judged, send, onGitHub, safe: () => safe };
 }
 type Move = Exclude<ReturnType<typeof open>, string>;
 
 /** The project's texts that the notes do not have: written at the old place since the move, here or in a worktree. No news is what the notes
- *  ever had, and what the project's main branch on GitHub had where this one left it. */
-function news(x: Move): Source[] {
+ *  ever had, and what the project's main branch on GitHub had where this one left it. `now`: the reading of the project's files it judges. */
+function news(x: Move, now: Files): Source[] {
   const main = ["HEAD", "main", "master"].map((b) => x.commitOf(x.pg, x.P, `refs/remotes/origin/${b}`)).find(Boolean);
   const base = main ? x.ask(x.pg, x.P, ["merge-base", "HEAD", main], [0, 1]) : "", old = base ? x.planIn(base) : new Map<string, string>();
   const had = x.commitOf(x.m, x.M) ? x.objects(x.m, x.M, "HEAD", "--", "work") : new Map<string, string>(), known = (s: Source) => had.has(s.id) || x.listed(x.list.texts, s.rel, s.bytes);
-  const status = bytesAt(join(x.A, STATUS)), out = !!status && firstLine(status) === STATE_AWAY; // the files were taken out: one that is there now is a new one
+  const status = now.get(STATUS), out = !!status && firstLine(status) === STATE_AWAY; // the files were taken out: one that is there now is a new one
   const was = new Map([...(x.mine() ? [] : old), ...[...x.planIn("HEAD")].filter(([, id]) => had.has(id))]);
-  return [...x.mainFiles(out ? undefined : was).filter((s) => !known(s) && !x.same(s, old.get(s.rel) ?? "")), ...x.trees().flatMap((t) => x.changedIn(t).filter((s) => !known(s)))];
+  return [...x.mainFiles(now, out ? undefined : was).filter((s) => !known(s) && !x.same(s, old.get(s.rel) ?? "")), ...x.trees().flatMap((t) => x.changedIn(t).filter((s) => !known(s)))];
 }
 /** The version a text was written on from: the newest of the notes that has no line it lacks, else the one git has for its checkout. */
 function origin(x: Move, s: Source): Buffer | null {
   const name = `work/${s.rel}`, had = [...x.objects(x.m, x.M, "HEAD", "--", name)].filter(([, path]) => path === name).map(([id]) => x.version(id, x.m, x.M)!);
   return had.find((b) => goesOn(b, textIn(s.bytes))) ?? x.version(s.was);
 }
-/** News into the notes, which count: joined with what stands there, else beside it; then sent. As often as somebody wrote meanwhile. */
-async function takeIn(x: Move): Promise<void> {
+/** News into the notes, which count: joined with what stands there, else beside it; then sent. As often as somebody wrote meanwhile. Gives the
+ *  reading of the project's files that had no news: what may be replaced or taken out. */
+async function takeIn(x: Move): Promise<Files> {
   for (let n = 0; ; n++) {
-    const late = news(x), where = (s: Source) => `agent/${s.rel}${s.key ? ` in the worktree ${s.from}` : ""}`;
-    if (!late.length) return;
+    const now = x.planAt(x.P), late = news(x, now), where = (s: Source) => `agent/${s.rel}${s.key ? ` in the worktree ${s.from}` : ""}`;
+    if (!late.length) return now;
     if (n >= 5) throw new Stop(`${where(late[0])} is written all the time; run it again`);
     const held = late.flatMap((s) => { const no = x.refused(s.rel, textIn(s.bytes)); return no ? [`${where(s)} was written after the move and ${no}; it stays where it is`] : []; });
     if (held.length) throw new Stop(held.join("; "));
     for (const s of late) {
-      const text = textIn(s.bytes), here = bytesAt(at(x.W, s.rel)), one = here ? oneOf(s.rel, origin(x, s), here, text) : text, as = one ? s.rel : secondFor(x, s, text);
-      const old = bytesAt(at(x.W, as)), b = one ?? text;
-      if (!old?.equals(b)) x.write("work", as, old, b);
+      const text = textIn(s.bytes), seen = x.reading("work", s.rel), here = seen.get(s.rel), one = here ? oneOf(s.rel, origin(x, s), here, text) : text;
+      const second = one ? null : secondFor(x, s, text), as = second?.as ?? s.rel, b = one ?? text, on = second?.seen ?? seen;
+      if (!on.get(as)?.equals(b)) x.write("work", as, on, b);
       x.save({ texts: [...x.list.texts, `${s.id} ${s.rel}`, `${idOf(text)} ${as}`] });
       x.say(`joined in: ${where(s)}, written after the move${one ? "" : `, as ${as}`}`);
     }
@@ -273,9 +289,11 @@ async function takeIn(x: Move): Promise<void> {
   }
 }
 /** The name of a second version: the one this source has already, where the notes did not change it since. */
-function secondFor(x: Move, s: Source, text: Buffer): string {
-  const first = secondName(join(x.M, ".git", "none"), new Map(), s.rel, s.from, ""), there = bytesAt(at(x.W, first));
-  return there && x.listed(x.list.texts, first, there) ? first : secondName(x.W, new Map(), s.rel, s.from, idOf(text));
+function secondFor(x: Move, s: Source, text: Buffer): { as: string; seen: Files } {
+  const first = secondName(join(x.M, ".git", "none"), new Map(), s.rel, s.from, ""), seen = x.reading("work", first), there = seen.get(first);
+  if (there && x.listed(x.list.texts, first, there)) return { as: first, seen };
+  const as = secondName(x.W, new Map(), s.rel, s.from, idOf(text));
+  return { as, seen: x.reading("work", as) };
 }
 
 /** What would lie in `work`, out of the main checkout and its worktrees. */
@@ -324,33 +342,31 @@ function archive(x: Move, work: Files): string {
   let name = own ?? `work-${today()}`;
   for (let i = 2; !own && stat(join(x.top.archive, name)); i++) name = `work-${today()}-${i}`;
   const dir = join(x.top.archive, name), list = `The plan as it went back into the project. Git's id of each file, by which a later change of one is seen:\nMarker: ${x.number()}\n${[...work].map(([rel, b]) => `- ${idOf(b)} ${rel}\n`).join("")}`;
-  const want: Files = new Map([[README, Buffer.from(list)], ...work]), had = own ? filesIn(dir) : [];
-  for (const [rel, b] of want) {
-    const old = bytesAt(at(dir, rel));
-    if (!old?.equals(b)) x.write("archive", `${name}/${rel}`, old, b);
-  }
-  for (const rel of had) if (!want.has(rel)) x.write("archive", `${name}/${rel}`, bytesAt(at(dir, rel)), null);
+  const want: Files = new Map([[README, Buffer.from(list)], ...work]), had = x.reading("archive", ...(own ? filesIn(dir).map((rel) => `${name}/${rel}`) : []));
+  for (const [rel, b] of want) if (!had.get(`${name}/${rel}`)?.equals(b)) x.write("archive", `${name}/${rel}`, had, b);
+  for (const path of had.keys()) if (!want.has(path.slice(name.length + 1))) x.write("archive", path, had, null);
   return name;
 }
 /** Out of `work` goes what the archive has; any other text stays there, and `strays` names it. */
 function clear(x: Move): void {
-  for (const [rel, b] of x.inWork()) if (archived(x, rel, b)) x.write("work", rel, b, null);
+  const seen = x.inWork();
+  for (const [rel, b] of seen) if (archived(x, rel, b)) x.write("work", rel, seen, null);
   for (const d of ["tasks", "ideas"]) try { rmdirSync(join(x.W, d)); } catch {} // not empty: what stays is there
 }
 
 /** work/README.md with this first line and a number of its own; what somebody wrote below it stays. */
 function mark(x: Move, line: string, words: string): void {
-  const was = x.readme(), text = was?.toString("utf8") ?? "", id = randomBytes(6).toString("hex");
+  const seen = x.reading("work", README), was = seen.get(README) ?? null, text = was?.toString("utf8") ?? "", id = randomBytes(6).toString("hex");
   const rest = [STATE_MARK, STATE_BACK].includes(firstLine(was)) ? text.replace(/^\ufeff?[^\n]*\n?/, "") : text;
   const own = rest.replace(`${WORDS_IN}\n`, "").replace(`${WORDS_BACK}\n`, "").replace(MARKER, "").replace(BEGUN, "");
   if (line === STATE_MARK) x.save({ moved: id });
-  x.write("work", README, was, Buffer.from(`${line}\nMarker: ${id}\n${words}\n${own}`));
+  x.write("work", README, seen, Buffer.from(`${line}\nMarker: ${id}\n${words}\n${own}`));
 }
-const begun = (x: Move) => (x.readme()?.toString("utf8") ?? "").search(BEGUN) >= 0;
+const begun = (x: Move, b = x.readme()) => (b?.toString("utf8") ?? "").search(BEGUN) >= 0;
 /** Says in the notes that a way back has begun, or that it was given up; the marker and its number stay. */
 function announce(x: Move, on: boolean): void {
-  const was = x.readme()!, without = was.toString("utf8").replace(BEGUN, "");
-  if (on !== begun(x)) x.write("work", README, was, Buffer.from(on ? without.replace(/^[^\n]*(\n|$)/, (l) => `${l.trimEnd()}\n${STATE_BEGUN}\n`) : without));
+  const seen = x.reading("work", README), was = seen.get(README)!, without = was.toString("utf8").replace(BEGUN, "");
+  if (on !== begun(x, was)) x.write("work", README, seen, Buffer.from(on ? without.replace(/^[^\n]*(\n|$)/, (l) => `${l.trimEnd()}\n${STATE_BEGUN}\n`) : without));
 }
 
 /** Why the project cannot take a commit now, "" = it can. */
@@ -405,18 +421,19 @@ async function run(c: Ctx, o: Options, f: (x: Move, done: (lines?: string[], all
 
 const absent = (x: Move) => (firstLine(x.readme()) === STATE_BACK ? "another device took the plan back into the project, and this checkout still has the line of the move in agent/STATUS.md: it has to get the project's newest version, and without the move's own commit where that was made here; the notes keep the files in archive/" : "the plan lies in private notes that are not on this computer");
 /** A move was ended before its commit, and another device took the plan back: what it had taken out is in the project's history. */
-function takenOut(x: Move): [string, string][] {
-  const head = x.kind() === "absent" && firstLine(x.readme()) === STATE_BACK ? x.planIn("HEAD") : new Map<string, string>(), status = head.get(STATUS) ?? "";
-  if (!status || isPointer(x.version(status)!)) return [];
-  return [...head].filter(([rel]) => { const b = bytesAt(at(x.A, rel)); return !b || isPointer(b); }).sort(([a], [b]) => Number(a === STATUS) - Number(b === STATUS)); // STATUS last: its line says that this is not done
+function takenOut(x: Move): { out: [string, string][]; seen: Files } {
+  const head = x.kind() === "absent" && firstLine(x.readme()) === STATE_BACK ? x.planIn("HEAD") : new Map<string, string>(), status = head.get(STATUS) ?? "", seen: Files = head.size ? x.planAt(x.P) : new Map();
+  if (!status || isPointer(x.version(status)!)) return { out: [], seen };
+  const out = [...head].filter(([rel]) => { const b = seen.get(rel); return !b || isPointer(b); }).sort(([a], [b]) => Number(a === STATUS) - Number(b === STATUS)); // STATUS last: its line says that this is not done
+  return { out, seen };
 }
 /** What both ways begin with. */
 async function begin(x: Move): Promise<void> {
   const who = await busy(x);
   if (who) throw new Stop(who);
   await x.send("the notes are not the same as on GitHub", true);
-  const out = takenOut(x), lost = strays(x);
-  for (const [rel, id] of out) x.write("agent", rel, bytesAt(at(x.A, rel)), x.version(id));
+  const { out, seen } = takenOut(x), lost = strays(x);
+  for (const [rel, id] of out) x.write("agent", rel, seen, x.version(id));
   if (out.length) x.say(`back in the project, where an ended move had taken them out: ${out.map(([rel]) => `agent/${rel}`).join(", ")}`);
   if (lost) x.say(lost);
   if (x.kind() === "absent") throw new Stop(absent(x));
@@ -425,12 +442,12 @@ async function begin(x: Move): Promise<void> {
 /** What a move would take along and what stops it. Changes no file; it asks GitHub what it has. */
 export function look(c: Ctx, o: Options = {}): Promise<Outcome> {
   return run(c, o, async (x, end) => {
-    const out = takenOut(x), lost = strays(x), tasks = (rels: Iterable<string>) => [...rels].filter((r) => r.startsWith("tasks/")).length;
+    const { out } = takenOut(x), lost = strays(x), tasks = (rels: Iterable<string>) => [...rels].filter((r) => r.startsWith("tasks/")).length;
     if (lost) x.say(lost);
     if (out.length) x.say(`taken out of the project by a move that was ended; the next run puts them back: ${out.map(([rel]) => `agent/${rel}`).join(", ")}`);
     if (x.kind() === "absent") return end([absent(x)]);
     if (x.kind() === "private") {
-      const late = news(x), left = tasks(x.planIn("HEAD").keys());
+      const late = news(x, x.planAt(x.P)), left = tasks(x.planIn("HEAD").keys());
       x.say(`the plan lies in the private notes: ${many(x.inWork().size, "file")}`);
       for (const s of late) x.say(`written at the old place since: agent/${s.rel}${s.key ? ` in the worktree ${s.from}` : ""}`);
       if (left) x.say(`the project still has ${many(left, "task file")}; ${x.mine() ? "the next run takes them out" : "they go with its next pull"}`);
@@ -457,8 +474,8 @@ export function move(c: Ctx, o: Options = {}): Promise<Outcome> {
       const g = gather(x), had = x.inWork(), stops = [...g.stops, ...foreign(x, g.want, had)];
       if (stops.length) return end(stops);
       x.save({ laid: [...new Set([...x.list.laid, ...g.texts])] }); // listed first: a copy of a run that is ended is known as one
-      for (const rel of had.keys()) if (!g.want.has(rel)) x.write("work", rel, had.get(rel)!, null);
-      for (const [rel, b] of g.want) if (!had.get(rel)?.equals(b)) x.write("work", rel, had.get(rel) ?? null, b);
+      for (const rel of had.keys()) if (!g.want.has(rel)) x.write("work", rel, had, null);
+      for (const [rel, b] of g.want) if (!had.get(rel)?.equals(b)) x.write("work", rel, had, b);
       await x.step("copied");
       await x.send("the copies are not on GitHub yet, so the project's own files still count");
       await x.onGitHub(g.want);
@@ -484,11 +501,12 @@ export function move(c: Ctx, o: Options = {}): Promise<Outcome> {
     const no = noCommit(x);
     if (no) return end([`the plan counts in the private notes; the project's own files stay for now: ${no}`]);
     await x.onGitHub(x.inWork());
-    if (news(x).length) return end([`agent/${news(x)[0].rel} was written just now: run it again`]);
-    const files = x.mainFiles(), points = [STATUS, ...(x.planIn("HEAD").has(BACKLOG) || stat(at(x.A, BACKLOG)) ? [BACKLOG] : [])]; // the line first: it says what the missing files mean
-    for (const rel of points) { const b = bytesAt(at(x.A, rel)); if (!b || !isPointer(b)) x.write("agent", rel, b, POINTER); }
+    const now = x.planAt(x.P), late = news(x, now); // what was judged here is what goes, and nothing else
+    if (late.length) return end([`agent/${late[0].rel} was written just now: run it again`]);
+    const points = [STATUS, ...(x.planIn("HEAD").has(BACKLOG) || now.has(BACKLOG) ? [BACKLOG] : [])]; // the line first: it says what the missing files mean
+    for (const rel of points) { const b = now.get(rel); if (!b || !isPointer(b)) x.write("agent", rel, now, POINTER); }
     await x.step("pointed");
-    for (const s of files) if (!points.includes(s.rel)) x.write("agent", s.rel, s.raw, null);
+    for (const [rel, b] of now) if (!points.includes(rel) && !isPointer(b)) x.write("agent", rel, now, null);
     try { rmdirSync(join(x.A, "tasks")); } catch {} // not empty: what stays is there
     await x.step("out");
     commit(x, new Map(points.map((rel) => [rel, POINTER])), "chore: the plan and state of this project are kept in its private notes");
@@ -532,17 +550,16 @@ export function back(c: Ctx, o: Options = {}): Promise<Outcome> {
     await x.step("announced");
     let work: Files;
     do { // again when another device wrote meanwhile
-      await takeIn(x);
+      const now = await takeIn(x);
       work = fit(x);
       let wrote = 0;
       for (const [rel, b] of work) {
-        const raw = bytesAt(at(x.A, rel));
+        const raw = now.get(rel);
         if (raw && !isPointer(raw) && x.clean(x.pg, x.P, rel, raw).equals(b)) continue;
-        x.write("agent", rel, raw, b);
+        x.write("agent", rel, now, b);
         wrote++;
       }
-      for (const s of x.mainFiles()) if (!work.has(s.rel)) x.write("agent", s.rel, s.raw, null); // deleted in the notes since the move
-      for (const rel of [STATUS, BACKLOG]) { const b = bytesAt(at(x.A, rel)); if (b && isPointer(b)) x.write("agent", rel, b, null); } // the notes have none
+      for (const [rel, b] of now) if (!work.has(rel) && (!isPointer(b) || rel === STATUS || rel === BACKLOG)) x.write("agent", rel, now, null); // deleted in the notes since the move, or a line for what they do not have
       if (wrote) x.say(`into the project: ${many(wrote, "file")}`);
       await x.step("put");
       if (o.commit !== false) commit(x, work, "chore: the plan and state of this project are in the project again");
