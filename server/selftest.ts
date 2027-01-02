@@ -564,7 +564,7 @@ async function m2m3() {
     check("D127: what is not a session (plugin commands, usage check, probes) never gets the sign-in token under the reviewer's name",
       o.CLAUDE_CODE_OAUTH_TOKEN === "tok" && k.ANTHROPIC_API_KEY === "sk-test" && ![k, o].some((e) => "PLAYBOOK_REVIEW_SIGNIN_TOKEN" in e));
     const { Session: SX } = await import(join(APAD_DIR, "server", "sessions.ts")), ud = join(tmp, "d127"), T = { apiKey: "", oauthToken: "tok", configDir: join(tmp, "d127-none") } as any;
-    const has = (meta: any, cfg = T) => (SX.prototype as any).envFor.call({ id: "d127", meta: { path: tmp, ...meta }, mgr: { usageDir: ud, faultDirs: new Set() } }, cfg).PLAYBOOK_REVIEW_SIGNIN_TOKEN === "tok";
+    const has = (meta: any, cfg = T) => (SX.prototype as any).envFor.call({ id: "d127", argv: [], meta: { path: tmp, ...meta }, mgr: { usageDir: ud, faultDirs: new Set() } }, cfg).PLAYBOOK_REVIEW_SIGNIN_TOKEN === "tok";
     const got = [has({ mode: "new" }), has({ mode: "resume" }), has({ mode: "task" }), has({ mode: "new", rc: { on: true, machineLogin: true } }), has({ mode: "new" }, { ...T, apiKey: "sk-test" })];
     check("D127: conversations get the token under the reviewer's name; portal tasks, Remote Control on the machine login and API-key sessions do not", got.join() === "true,true,false,false,false", got.join()); }
   const capDir = join(tmp, "cap dir ü 日本"); mkdirSync(capDir, { recursive: true });
@@ -3494,7 +3494,7 @@ async function sessionStartPhase() {
     const tCon = rc(tok, { signIn: { state: "token" }, machineSignIn: { state: "machine", method: "console" } }), tExp = rc(tok, { signIn: { state: "token" }, machineSignIn: { state: "expired", method: "claude.ai" } });
     const tOff = rc(tok + "- remote_control: no\n", { signIn: { state: "token" }, machineSignIn: { state: "machine", method: "claude.ai" } });
     const { Session } = await import("./sessions") as any;
-    const envOf = (m: any) => Session.prototype.envFor.call({ meta: m, mgr: { usageDir: tmp } }, tCfg);
+    const envOf = (m: any) => Session.prototype.envFor.call({ argv: [], meta: m, mgr: { usageDir: tmp } }, tCfg);
     check("remote control with the portable token: on with this computer's own claude.ai login, and that session starts without the token; off (with the reason) with no, an expired or a non-claude.ai own login, or when switched off (D113)",
       tOwn.a[0] === "--remote-control" && tOwn.rc?.machineLogin === true && !("CLAUDE_CODE_OAUTH_TOKEN" in envOf(tOwn.m)) && tokenC.rc?.on === false && /no claude\.ai sign-in of its own/.test(tokenC.rc!.why!)
       && [tCon, tExp, tOff].every((x) => x.a.length === 0 && x.rc?.on === false) && /^sk-ant-oat01-/.test(envOf(tOff.m).CLAUDE_CODE_OAUTH_TOKEN ?? "") && /^sk-ant-oat01-/.test(envOf(tCon.m).CLAUDE_CODE_OAUTH_TOKEN ?? ""),

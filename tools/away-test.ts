@@ -55,8 +55,8 @@ try {
     const there = PLACES.filter(([, d]) => d !== lost), its2 = name("os.path.normcase(os.path.realpath(p))", there.map(([, d]) => (d === bare ? d : resolve(d, G(d, "rev-parse", "--git-common-dir").trim())))), mine2 = there.map(([, d]) => awayName(d));
     check("the name of the file is that of the git folder git itself names, made by Python as the guard makes it", J(mine2) === J(its2), there.map(([w], i) => [w, mine2[i], its2[i]]));
     const PATHS = ["C:\\Users\\Zoë Ü\\Proj\\.git", "c:/users/x/.git", "D:\\İstanbul ΟΔΟΣ\\ẞ.git", "\\\\SERVER\\Share\\É\\.git"];
-    const mine = PATHS.map((p) => fileOfKey(caseKey(p, true))), its = name("ntpath.normcase(p)", PATHS); // off Windows Python lowers with `str.lower`, which differs for the third
-    check("a Windows path becomes the same name as with the guard's Python: small letters, backslashes, other alphabets", mine.every((n, i) => n === its[i] || (!WIN && i === 2)) && caseKey("C:/İ ΟΔΟΣ É", true) === "c:\\İ οδοσ é" && caseKey("/A É", false) === "/A É", [mine, its]);
+    const mine = PATHS.map((p) => fileOfKey(caseKey(p, true))), its = name("ntpath.normcase(p)", PATHS); // off Windows Python lowers with `str.lower`, which differs for the third: its name here is the one Python gave on Windows
+    check("a Windows path becomes the same name as with the guard's Python: small letters, backslashes, other alphabets", mine.every((n, i) => n === its[i] || (!WIN && i === 2)) && mine[2] === "e05801a75321cdaed47551a7234f5282b5be7846.json" && caseKey("C:/İ ΟΔΟΣ É", true) === "c:\\İ οδοσ é" && caseKey("/A É", false) === "/A É", [mine, its]);
   });
   await part("broken files", () => {
     setAway(a, null); const f = fileFor(a), bad: [string, string | Uint8Array][] = [["empty", ""], ["half", '{"until": nu'], ["a list", "[1]"], ["nothing", "null"], ["no end", "{}"], ["words", '{"until":"soon"}'], ["a far end", '{"until":1e300}'], ["past", `{"until":${NOW / 1000 - 1}}`], ["no text", new Uint8Array([...Buffer.from('{"until":null,"project":"'), 255, 34, 125])]];

@@ -33,8 +33,8 @@ function realOf(p: string): string {
     const up = dirname(at); if (up === at) return abs; rest.unshift(basename(at)); at = up;
   }
 }
-/** Python's `normcase`. Windows lowers each sign by itself and keeps the length of the text, which `toLowerCase` of a whole text does not ("İ", a "Σ" at a word's end). */
-export const caseKey = (p: string, win = WIN): string => (win ? p.replace(/\//g, "\\").replace(/[^]/g, (c) => { const l = c.toLowerCase(); return l.length === 1 ? l : c; }) : p);
+/** Python's `normcase`. Windows lowers each sign by itself, and only one whose small letter leads back to it: "İ" and "ẞ" stay, and a "Σ" at a word's end is a plain one. */
+export const caseKey = (p: string, win = WIN): string => (win ? p.replace(/\//g, "\\").replace(/[^]/g, (c) => { const l = c.toLowerCase(); return l.length === 1 && l.toUpperCase() === c ? l : c; }) : p);
 export const fileOfKey = (key: string): string => `${createHash("sha256").update(key, "utf8").digest("hex").slice(0, 40)}.json`;
 const isFile = (p: string) => { try { return statSync(p).isFile(); } catch { return false; } };
 const textOf = (p: string) => { try { return readFileSync(p, "utf8").replace(/^\ufeff/, ""); } catch { return ""; } };
