@@ -177,7 +177,12 @@ function open(c: Ctx, o: Options) {
   // ---- the marker, and the one list of this device, a text as `<git's id> <name>`. `laid`: what a run lays into `work` before the marker; `texts`: what
   // of the project is in the notes that count; `moved`, `back`: the numbers of the markers it set, and began a way back from ----
   const LIST = join(GD, "apad-move.json"), list = { laid: [] as string[], texts: [] as string[], moved: "", back: "" };
-  try { Object.assign(list, JSON.parse(bytesAt(LIST)?.toString("utf8") ?? "{}")); } catch (e) { if (e instanceof Stop) throw e; }
+  let branch = "";
+  /** What a run goes by from its begin on, read once it has the lock: the one before it may have written the list while this one waited. */
+  const load = () => {
+    try { Object.assign(list, JSON.parse(bytesAt(LIST)?.toString("utf8") ?? "{}")); } catch (e) { if (e instanceof Stop) throw e; }
+    branch = branchOf(pg, P);
+  };
   const save = (change: Partial<typeof list> = {}) => { Object.assign(list, change); put(LIST, Buffer.from(JSON.stringify(list))); };
   const listed = (of: string[], rel: string, b: Buffer) => of.includes(`${idOf(b)} ${rel}`);
   const readme = () => bytesAt(join(W, README));
@@ -250,7 +255,7 @@ function open(c: Ctx, o: Options) {
     const not = [...files].filter(([rel, t]) => { const id = b.files.get(`work/${rel}`); return !id || id !== idOf(t, id.length); }).map(([rel]) => rel);
     if (not.length) throw new Stop(`GitHub does not have ${not.slice(0, 5).join(", ")} as it is here, so the project's own files stay`);
   };
-  return { c, o, P, M, W, A, m, pg, top, found, lines, say, step, kind, ask, commitOf, branchOf, planIn, objects, version, reading, write, planAt, list, save, listed, readme, number, mine, clean, mainFiles, trees, same, changedIn, inWork, refused, judged, send, onGitHub, safe: () => safe };
+  return { c, o, P, M, W, A, m, pg, top, found, lines, say, step, kind, ask, commitOf, branchOf, planIn, objects, version, reading, write, planAt, load, branch: () => branch, list, save, listed, readme, number, mine, clean, mainFiles, trees, same, changedIn, inWork, refused, judged, send, onGitHub, safe: () => safe };
 }
 type Move = Exclude<ReturnType<typeof open>, string>;
 
@@ -411,6 +416,7 @@ async function run(c: Ctx, o: Options, f: (x: Move, done: (lines?: string[], all
     for (let n = 0; n < 120 && (lock = holdNotes(x.c)) === "busy"; n++) await Bun.sleep(500);
     if (lock === "busy") return stop("another APAD works in the notes folder all the time; run it again");
     if ("error" in lock) return stop(`the notes folder cannot be written (${lock.error})`);
+    x.load();
     return await f(x, (stops = [], done = false) => (stops.length ? stop(stops.join("; ")) : { ok: true, lines: x!.lines, stops, kind: x!.kind(), done }));
   } catch (e) {
     if (e instanceof Stop) return stop(e.message);
