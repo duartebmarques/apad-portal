@@ -2,7 +2,7 @@
 // no process starts and nothing is written. Who switches it on: projectupdate.ts.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, normalize } from "node:path";
 
 /** Where the guard's hook stands: the file `route-gate --install` writes, then the one a team may share. */
 export const HOOK_FILE = ".claude/settings.local.json";
@@ -48,5 +48,5 @@ export function guardSeen(dir: string): GuardSeen {
   }
   return worse ?? bad ?? { is: "none" };
 }
-/** Only for a message: the folder of the rules that copy belongs to. */
-export const rulesOf = (gate: string): string => dirname(dirname(gate));
+/** Only for a message: the folder of the rules that copy belongs to, spelled as this system does (settings on Windows name it with "/"). */
+export const rulesOf = (gate: string): string => normalize(dirname(dirname(gate)));
