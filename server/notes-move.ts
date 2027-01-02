@@ -3,7 +3,7 @@
 // the first of work/README.md (STATE_MARK, `lookUp` in server/place.ts), so each step before it changes nothing for anyone:
 //   in    look → copy → sync, and read GitHub's files back → look at the sources again → the marker, sync → what was written
 //         meanwhile is joined in → the project's own commit: the files out, a pointer line in
-//   back  join what is late, sync → the texts pass the leak guard → copy into the project → its commit → compare again → the
+//   back  join what is late, sync → the texts pass the leak guard → a line in work/README.md says that it has begun (STATE_BEGUN), sync → copy into the project → its commit → compare again → the
 //         first line says `agent-work: back` → the files go to archive/work-<date>/
 // Ended at any moment, the next run goes on: what this device had done is noted in the notes' own `.git` (NOTE), never sent. The note
 // counts only while the marker in work/README.md is one it names (markNow, Note.on): each marker has a number of its own, so what
@@ -28,7 +28,7 @@ import { renameRetry, replaceFile } from "./os";
 import { nameProblem, real, samePath } from "./paths";
 import { commonDir, findGitDir, itself, lookUp, STATE_AWAY, STATE_MARK } from "./place";
 
-export const STATE_BACK = "agent-work: back";
+export const STATE_BACK = "agent-work: back", /** a later line while a way back is under way: the playbook's bin/land lets the project's commit of it pass */ STATE_BEGUN = "agent-work-back: begun";
 const WORDS_IN = "The plan and state of this project lie here, under the names they had in its agent/ folder: STATUS.md, tasks/, ideas/. One place for every branch, worktree and device.";
 const WORDS_BACK = "The plan and state of this project lie in the project again, in its agent/ folder. What was here is in archive/.";
 const STATUS = "STATUS.md", BACKLOG = "ideas/BACKLOG.md", NOTE = "apad-move.json", OUT = "apad-moved", POINTER = Buffer.from(`${STATE_AWAY}\n`);
@@ -55,6 +55,7 @@ const isPointer = (b: Buffer) => firstLine(b) === STATE_AWAY && !textIn(b).toStr
 const isPlan = (rel: string) => { const first = rel.replace(/\.md$/, "").replace(SECOND, ""); return rel.endsWith(".md") && (first === "STATUS" || first === "ideas/BACKLOG" || /^tasks\/[^/]+$/.test(rel)); };
 const namesIn = (d: string) => { try { return readdirSync(d).sort(); } catch (e) { if (codeOf(e) === "ENOENT") return []; throw new Stop(`the folder ${d.replace(/[\\/]$/, "")} could not be listed (${codeOf(e)}), so nobody knows what is in it`); } };
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const BEGUN = new RegExp(`^${STATE_BEGUN}[ \\t]*(?:\\r?\\n|$)`, "gm");
 const MARKER = /^Marker: ([0-9a-f]+)\r?\n?/m;
 /** Which marker stands in the notes: its first line and its number. */
 const markIn = (b: Uint8Array | null) => `${firstLine(b)}|${MARKER.exec(b ? Buffer.from(b).toString("utf8") : "")?.[1] ?? ""}`;
@@ -242,9 +243,15 @@ const readme = (x: { W: string }) => bytesOf(join(x.W, "README.md"));
  *  a run ended while it is out of reach would leave no place that counts. */
 function mark(x: Move, n: Note, line: string, words: string): void {
   if (!x.holds(n)) throw new Stop(CHANGED); const id = randomBytes(6).toString("hex"); n.on = [x.markNow(), `${line}|${id}`]; x.save(n);
-  const was = readme(x)?.toString("utf8") ?? "", first = firstLine(readme(x)), rest = [STATE_MARK, STATE_BACK].includes(first) ? was.replace(/^\ufeff?[^\n]*\n?/, "") : was, own = [WORDS_IN, WORDS_BACK].reduce((t, w) => t.replace(`${w}\n`, ""), rest).replace(MARKER, "");
+  const was = readme(x)?.toString("utf8") ?? "", first = firstLine(readme(x)), rest = [STATE_MARK, STATE_BACK].includes(first) ? was.replace(/^\ufeff?[^\n]*\n?/, "") : was, own = [WORDS_IN, WORDS_BACK].reduce((t, w) => t.replace(`${w}\n`, ""), rest).replace(MARKER, "").replace(BEGUN, "");
   x.folder("work", "README.md"); x.put(join(x.W, "README.md"), Buffer.from(`${line}\nMarker: ${id}\n${words}\n${own}`));
 }
+/** Says in the notes that a way back has begun, or that it was given up; the marker and its number stay. true = the file is another now. */
+function announce(x: Move, on: boolean): boolean {
+  if (!x.holds(x.load() ?? x.fresh())) throw new Stop(CHANGED); const was = readme(x)?.toString("utf8") ?? "", without = was.replace(BEGUN, ""); if (on === (without !== was)) return false;
+  x.put(join(x.W, "README.md"), Buffer.from(on ? was.replace(/^[^\n]*(\n|$)/, (l) => `${l.trimEnd()}\n${STATE_BEGUN}\n`) : without)); return true;
+}
+const begun = (x: Move) => (readme(x)?.toString("utf8") ?? "").search(BEGUN) >= 0;
 async function run(c: Ctx, o: Options, f: (x: Move, done: (ok: boolean, stops?: string[], all?: boolean) => Outcome) => Promise<Outcome>, alone = true): Promise<Outcome> {
   let x: ReturnType<typeof open>; try { x = open(c, o); } catch (e) { if (!(e instanceof Stop)) throw e; x = e.message; } if (typeof x === "string") { c.out?.(`stopped: ${x}`); return { ok: false, lines: [`stopped: ${x}`], stops: [x], kind: "none", done: false }; }
   const end = (ok: boolean, stops: string[] = [], done = false): Outcome => { for (const s of stops) x.say(`stopped: ${s}`); return { ok, lines: x.lines, stops, kind: lookUp(x.P)?.kind ?? "none", done }; };
@@ -278,7 +285,7 @@ export function look(c: Ctx, o: Options = {}): Promise<Outcome> {
     if (kind === "private") {
       const odd: string[] = [], l = x.lateOnes(n ?? x.fresh(true), odd), left = [...x.planIn("HEAD").keys()].filter((r) => r.startsWith("tasks/")).length;
       x.say(`the plan lies in the private notes: ${many(x.inWork().size, "file")}`); for (const e of l) x.say(`written at the old place since: agent/${e.s.rel}${e.s.key ? ` in the worktree ${e.s.from}` : ""}`);
-      if (left) x.say(`the project still has ${many(left, "task file")}${n && !n.theirs ? "; the next run takes them out" : "; they go with its next pull"}`); if (n?.way === "back") x.say("the way back has begun and is not finished"); return end(!odd.length, odd, !l.length && !left);
+      if (left) x.say(`the project still has ${many(left, "task file")}${n && !n.theirs ? "; the next run takes them out" : "; they go with its next pull"}`); if (n?.way === "back" || begun(x)) x.say(`the way back has begun${n?.way === "back" ? "" : " on another device"} and is not finished; the private notes count until the project's history has the files`); return end(!odd.length, odd, !l.length && !left);
     }
     if (wayBackOpen(x)) return end(false, ["the way back is not finished: run it again"]);
     const g = x.gather(), stops = [...g.stops, ...x.present(g, n)], b = await x.asked(), mine = runGit(x.m, x.M, ["rev-parse", "--verify", "--quiet", "HEAD"]).out.trim(); if (!playbookKnows(x.P)) stops.push("the playbook of this project does not know a moved plan yet (it has no bin/state-folder)"); if (!g.mine.length) stops.push("the project has no plan to move");
@@ -295,7 +302,7 @@ export function look(c: Ctx, o: Options = {}): Promise<Outcome> {
 export function move(c: Ctx, o: Options = {}): Promise<Outcome> {
   return run(c, o, async (x, end) => {
     restore(x); if (lookUp(x.P)?.kind === "absent") return end(false, [absent(x)]);
-    if (wayBackOpen(x) || x.load()?.way === "back") return end(false, ["the way back is not finished: run it again"]);
+    if (wayBackOpen(x)) return end(false, ["the way back is not finished: run it again"]);
     const first = await x.synced(), lost = strays(x); if (lost.length) x.say(LOST + lost.join(", ")); if (first.state !== "synced") return end(false, [`the notes are not the same as on GitHub: ${x.whyNot(first)}`]);
     restore(x); let n = x.load(); const kind = lookUp(x.P)?.kind; if (kind === "absent") return end(false, [absent(x)]);
     if (kind !== "private") { // the sync may have brought another device's marker
@@ -310,6 +317,7 @@ export function move(c: Ctx, o: Options = {}): Promise<Outcome> {
       x.say(`copied: ${many(g.want.size, "file")}, on GitHub with the same bytes`); for (const s of g.seconds) x.say(`two versions are kept beside each other: ${s}`);
       mark(x, n, STATE_MARK, WORDS_IN); await x.step("marked");
     }
+    if (n?.way === "back") { announce(x, false); n.way = "in"; delete n.landed; delete n.archive; x.save(n); x.say("the way back that had begun here is given up"); await x.step("given-up"); }
     n ??= x.fresh(true); if (Object.keys(n.wrote).length) { n.wrote = {}; n.on = [x.markNow()]; x.save(n); } // the copies are notes now, like any other
     const still = () => { if (!x.holds(n!)) throw new Stop(CHANGED); };
     const s = await x.synced(); if (s.state !== "synced") return end(false, [`the plan counts in the private notes of this computer, and GitHub does not know it yet: ${x.whyNot(s)}`]); still();
@@ -355,7 +363,7 @@ export function back(c: Ctx, o: Options = {}): Promise<Outcome> {
       left(x, n);
       for (;;) { const old: Source[] = [], l = x.late(n, old); if (l.held.length) return end(false, l.held); if (l.took) { await sync1(); continue; } for (const s of old) n.seen[`|${s.rel}`] ??= { id: s.id }; break; } // as often as somebody wrote while it was sent
       delete n.theirs; n.way = "back"; x.save(n); await x.step("joined");
-      const stops = guard(x); if (stops.length) return end(false, stops);
+      let stops = guard(x); if (stops.length) return end(false, stops); if (announce(x, true)) { await sync1(); stops = guard(x); if (stops.length) return end(false, stops); } await x.step("announced");
       await into(x, n, o); await x.step("committed-back");
       if (o.commit === false && !n.landed) { const has = x.planIn("HEAD"), not = [...x.inWork().keys()].filter((r) => { const b = x.version(has.get(r) ?? ""); return !b || firstLine(b) === STATE_AWAY; }); if (not.length || !has.size) { x.say(`the files are in the project folder, and ${many(not.length, "file")} not in its history yet; the private notes count until then. Commit them, bring them to the main checkout, then run this again`); return end(true); } }
       n.landed = true; x.save(n);

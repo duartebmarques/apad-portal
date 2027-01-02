@@ -1,4 +1,4 @@
-// bun tools/notes-move-test.ts [-v] [--part there|cut|know|race] [--older DIR] — D101 (n) the move of a project's plan into its private notes and the way
+// bun tools/notes-move-test.ts [-v] [--part there|cut|know|race|told] [--older DIR] — D101 (n) the move of a project's plan into its private notes and the way
 // back (server/notes-move.ts), both systems, headless, no network: GitHub's API is the local stand-in (tools/github-standin.ts),
 // its git side local bare repositories. Two devices, each with a clone of one made-up project and its notes, made once and copied
 // for every case. Part `there`: look changes nothing; the bytes and the count of lines before and after, forward and back; a
@@ -6,7 +6,7 @@
 // with words that must stay private, with changes made meanwhile; what stops a move. Part `cut`: ended after each step, both ways,
 // as if killed, and run again. Part `know`: what a run cannot know by itself
 // (another device went on with the plan, a text that cannot be compared, a folder in use) ends in both texts or a name, never in silence. Part `race`: what somebody writes between a look and a write, below the pointer
-// line, or where a folder cannot be listed. --older DIR = the program files of an older APAD (`git archive <tag> server tools`), which
+// line, or where a folder cannot be listed. Part `told`: the line of a way back that has begun. --older DIR = the program files of an older APAD (`git archive <tag> server tools`), which
 // then syncs the other device (olderThere). One line per check.
 import "./help";
 import { checker, dropFolder, endFolder, testGit } from "./suite";
@@ -18,7 +18,7 @@ import { githubStandIn } from "./github-standin";
 import { quietNetSelf, stopIfInstalled } from "../server/os";
 await quietNetSelf(); // D109
 process.env.APAD_TEST = "1";
-const PARTS = ["there", "cut", "know", "race"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
+const PARTS = ["there", "cut", "know", "race", "told"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
 if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
 if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
 const older = process.argv.includes("--older") ? resolve(process.argv[process.argv.indexOf("--older") + 1]) : ""; if (older) await stopIfInstalled(older); // D126
@@ -162,7 +162,7 @@ async function olderThere(): Promise<void> {
   const r = await desk.back(), d = await old(); check("older: the way back reaches it too", r.ok && d.ok && kind(lap) === "project" && !Object.keys(plan(lap)).length, `${all(r)} || ${all(d)}`); await k.done();
 }
 
-const IN = ["copied", "sent", "marked", "told", "late", "out", "pointed", "compared", "committed"], BACK = ["joined", "put", "committed-back", "compared-back", "marked-back", "archiving", "archived"];
+const IN = ["copied", "sent", "marked", "told", "late", "out", "pointed", "compared", "committed"], BACK = ["joined", "announced", "put", "committed-back", "compared-back", "marked-back", "archiving", "archived"];
 async function cut(): Promise<void> {
   const wrong: string[] = [], LATE = "- 2027-01-02 written after the end\n";
   for (const [i, step] of IN.entries()) {
@@ -174,12 +174,25 @@ async function cut(): Promise<void> {
   check(`a move ended after each of its ${IN.length} steps: before the marker the project counts and is as it was, after it the notes have all; the next run ends it, with what was written meanwhile, in one commit`, !wrong.length, wrong.join("\n")); wrong.length = 0;
   { const k = await world(), { desk } = k, c = await cutAt(desk, "move", "out"); put(desk.P, { "agent/tasks/old.md": "written anew\n" }); const r = await desk.move(), f = plan(desk); check("ended with the files taken out, and one written anew there before the next run: both are in the notes, as two versions", c.cut && r.ok && same(f, { ...PLANNED, "tasks/old (from main).md": "written anew\n" }) && same(ofProject(desk), MOVED), `${c.text} ${all(r)} ${J(f)}`); await k.done(); }
   for (const step of BACK) {
-    const k = await world(), { desk, lap } = k; await desk.move(); const c = await cutAt(desk, "back", step), first = BACK.indexOf(step) < 4; if (!c.cut) wrong.push(`${step}: not ended (${c.text.slice(0, 400)})`);
+    const k = await world(), { desk, lap } = k; await desk.move(); const c = await cutAt(desk, "back", step), first = BACK.indexOf(step) < BACK.indexOf("marked-back"); if (!c.cut) wrong.push(`${step}: not ended (${c.text.slice(0, 400)})`);
     if (first ? kind(desk) !== "private" || !same(plan(desk), PLANNED) : kind(desk) !== "project" || !same(ofProject(desk), PLANNED)) wrong.push(`${step}: what is there after the end: ${kind(desk)} ${J(ofProject(desk))}`);
-    const m = await desk.move(); if (m.ok) wrong.push(`${step}: a move began in the middle of it`); writeFileSync(first ? join(desk.W, "tasks/door.md") : join(desk.P, "agent/tasks/door.md"), T("door") + LATE);
+    if (!first && (await desk.move()).ok) wrong.push(`${step}: a move began in the middle of it`); writeFileSync(first ? join(desk.W, "tasks/door.md") : join(desk.P, "agent/tasks/door.md"), T("door") + LATE);
     const r = await desk.back(); await lap.sync(); const day = readdirSync(join(desk.M, "archive")); if (!(r.ok && r.done && kind(lap) === "project" && same(ofProject(desk), { ...PLANNED, "tasks/door.md": inWork({ x: T("door") + LATE }).x }) && !Object.keys(plan(desk)).length && day.length === 1 && Object.keys(archived(lap, day[0])).length === 6)) wrong.push(`${step}: the next run: ${all(r)} ${J(ofProject(desk))} ${J(plan(desk))} ${day}`); await k.done();
   }
-  check(`the way back ended after each of its ${BACK.length} steps: until the last ones the notes count and have all, then the project does; no move begins meanwhile, the next run ends it with what was written since`, !wrong.length, wrong.join("\n"));
+  check(`the way back ended after each of its ${BACK.length} steps: until the last ones the notes count and have all, then the project does, and no move begins; the next run ends it with what was written since`, !wrong.length, wrong.join("\n"));
+}
+/** The way back says in the notes that it has begun, before the project's commit is made or asked for, and no longer than it takes. */
+async function told(): Promise<void> {
+  const SAYS = "agent-work-back: begun", says = (t: string | null) => !!t?.split("\n").slice(1).includes(SAYS), here = (d: Dev) => says(read(join(d.W, "README.md"))), line = "- 2027-01-02 in the project meanwhile\n";
+  for (const giveUp of [false, true]) {
+    const k = await world(), { desk, lap } = k; await desk.move(); put(desk.W, { "README.md": `${read(join(desk.W, "README.md"))}a line of somebody\n` }); const number = /^Marker: .+$/m.exec(read(join(desk.W, "README.md"))!)?.[0] ?? "-", b = await desk.back({ commit: false }), sent = says(k.sent("work/README.md")); await lap.sync(); const l = await desk.look(), l2 = await lap.look();
+    check(`the way back while its commit is awaited${giveUp ? ", once more" : ""}: the notes say so, here, on GitHub and on the other device; first line and number of the marker stay, the plan counts in the notes, and look names it on both`, b.ok && !b.done && here(desk) && sent && here(lap) && [desk, lap].every((d) => mark(d) === STATE_MARK && kind(d) === "private" && read(join(d.W, "README.md"))!.includes(number)) && [l, l2].every((x) => /the way back has begun/.test(all(x))) && /on another device/.test(all(l2)), `${all(b)} || ${all(l)} || ${all(l2)} ${read(join(desk.W, "README.md"))}`);
+    if (giveUp) put(desk.P, { "agent/tasks/door.md": T("door") + line }); else { G(desk.P, "add", "-A"); G(desk.P, "commit", "-qm", "by hand"); } const r = giveUp ? await desk.move() : await desk.back({ commit: false }); await lap.sync(); const f = plan(desk), t = read(join(desk.W, "README.md"))!;
+    check(giveUp ? "given up by a move: the line is gone here, on GitHub and on the other device, what was written in the project meanwhile is in the notes, and the project has the pointer lines" : "the way back is done: the line is gone here, on GitHub and on the other device", r.ok && r.done && !t.includes(SAYS) && !k.sent("work/README.md")!.includes(SAYS) && !here(lap) && t.includes("a line of somebody\n") && (giveUp ? kind(desk) === "private" && same(f, { ...PLANNED, "tasks/door.md": inWork({ x: T("door") + line }).x }) && same(ofProject(desk), MOVED) && !clean(desk) && /given up/.test(all(r)) : kind(desk) === "project" && same(ofProject(desk), PLANNED)), `${all(r)} ${t} ${J(f)} ${clean(desk)}`); await k.done();
+  }
+  const wrong: string[] = []; for (const step of ["joined", "announced", "put", "committed-back", "compared-back"]) { const k = await world(), { desk } = k; await desk.move(); const c = await cutAt(desk, "back", step), r = await desk.move(); if (!(c.cut && r.ok && r.done && kind(desk) === "private" && !here(desk) && !says(k.sent("work/README.md")) && same(plan(desk), PLANNED) && same(ofProject(desk), MOVED) && !clean(desk))) wrong.push(`${step}: ${c.text} ${all(r)} ${J(ofProject(desk))} ${clean(desk)}`); await k.done(); }
+  check("a way back ended after a step before the marker, and then a move: it is given up, and the notes have the plan as before", !wrong.length, wrong.join("\n"));
+  { const k = await world(), { desk } = k; let before: boolean | null = null, at = ""; await desk.move(); const h = G(desk.P, "rev-parse", "HEAD").out, r = await desk.back({ write: (f: string) => { if (before === null && f.startsWith("agent/")) { before = says(k.sent("work/README.md")); at = G(desk.P, "rev-parse", "HEAD").out; } } }); check("with a commit of its own too the line is on GitHub before the first file is put into the project", r.ok && r.done && before === true && at === h && !here(desk), `${all(r)} ${before}`); await k.done(); }
 }
 /** A run that cannot know which text counts keeps both and names them, or stops and names the file where it lies. */
 async function know(): Promise<void> {
@@ -270,5 +283,5 @@ async function race(): Promise<void> {
     const c = await cutAt(desk, way, "aside"), l = await desk.look(), r = await desk[way]({ commit: way === "move" }), f = way === "move" ? plan(desk) : ofProject(desk); check(`ended while it has a file out of reach (${way}): look says where it lies, and the next run puts it back and goes on`, c.cut && /apad-moved\/(work|agent)\/tasks\/door\.md/.test(all(l)) && r.ok && same(f, want) && !existsSync(join(desk.M, ".git", "apad-moved")), `${c.text} || ${all(l)} || ${all(r)} ${J(f)}`); await k.done();
   }
 }
-try { await (PART === "race" ? race() : PART === "know" ? know() : PART === "cut" ? cut() : older ? olderThere() : there()); } catch (e) { check("the run", false, (e as Error).stack ?? e); } finally { await (gh as any).stop?.(); await endFolder(base); }
+try { await (PART === "told" ? told() : PART === "race" ? race() : PART === "know" ? know() : PART === "cut" ? cut() : older ? olderThere() : there()); } catch (e) { check("the run", false, (e as Error).stack ?? e); } finally { await (gh as any).stop?.(); await endFolder(base); }
 const bad = results.filter((x) => !x).length; console.log(`notes-move-test ${PART}: ${results.length - bad}/${results.length} ok`); process.exit(bad ? 1 : 0);
