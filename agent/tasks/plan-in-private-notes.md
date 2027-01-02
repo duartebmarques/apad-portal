@@ -48,6 +48,7 @@ Log:
 - Answer: changed, the marker is neutral (`agent-work: 1`) and the tool is called `state-folder` (step 5).
 - Answer: changed, an answer that showed another project's record is no answer to keep (step 5).
 - Answer: kept, because no black-box pass can see step 5: without the marker nothing differs; it comes with step 8.
+- 2027-01-02 the engine of the move (D101 n), on `feat/notes-move`: `server/notes-move.ts` (look, move, back), the rule for a task's fields in `joinText` (D101 h), phase `notes-move`; developer command only. Beyond the design: a version the main branch has had since a worktree's fork point is no second version; a file that was taken out of the project and is there again counts as a new one, so no line of the notes reads as removed; `--no-commit` for a project that takes commits by landing. Observed with git 2.47.3: `git merge-tree` finds renames also with `merge.renames=false` and `-Xno-renames`, so what a device wrote offline into `work/` lands in `archive/` after the way back; the archive's README.md lists the ids, and the three commands name such a file. The same holds for any note moved to another folder on one device and changed on the other (server/notes.ts sets that option and git does not follow it): its text follows the move, nothing is lost. Left: the phases on Windows, beside older versions (`--older`), a real GitHub, the whole selftest; a page (step 6 of the design).
 
 Open, for the design:
 - decisions (docs/spec) and rules (agent/RULES.md) belong to the code and stay in the project

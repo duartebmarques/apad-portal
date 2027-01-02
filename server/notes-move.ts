@@ -254,7 +254,7 @@ export function move(c: Ctx, o: Options = {}): Promise<Outcome> {
     await x.step("told"); const held: string[] = [], again = async () => { const r = x.late(n!); held.push(...r.held); if (r.took) { const z = await x.synced(); if (z.state !== "synced") throw new Stop(`what was written since is joined in, and not on GitHub yet: ${x.whyNot(z)}`); } };
     left(x, n); await again(); await x.step("late"); if (held.length) return end(false, held);
     if (n.theirs) { x.say("the plan was moved by another device; the project's own files go with the next pull"); return end(true, [], true); }
-    if (o.commit === false) { x.say("the project's own files are left for a commit made by hand: agent/tasks/ out, the pointer line in agent/STATUS.md and agent/ideas/BACKLOG.md"); return end(true); }
+    if (o.commit === false) { x.say("the project's own files are left for a commit of another way: the tasks out, the pointer line in STATUS and in the list of plans"); return end(true); }
     const no = x.noCommit(); if (no) return end(false, [`the plan counts in the private notes; the project's own files stay for now: ${no}`]);
     const miss = await x.missing([...x.inWork()].flatMap(([r, b]) => (b ? [[r, b] as [string, Buffer]] : []))); if (miss.length) return end(false, [`not on GitHub as it is here, so the project's own files stay: ${miss.slice(0, 5).join(", ")}`]);
     await takeOut(x, n); await again(); if (held.length) return end(false, held); await x.step("finished"); x.say("the plan lies in the private notes, and the project keeps a line that says so; its commit is not pushed"); return end(true, [], true);
