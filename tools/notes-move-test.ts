@@ -1,14 +1,15 @@
-// bun tools/notes-move-test.ts [-v] [--part there|cut] [--older DIR] — D101 (n) the move of a project's plan into its private notes and the way
+// bun tools/notes-move-test.ts [-v] [--part there|cut|know] [--older DIR] — D101 (n) the move of a project's plan into its private notes and the way
 // back (server/notes-move.ts), both systems, headless, no network: GitHub's API is the local stand-in (tools/github-standin.ts),
 // its git side local bare repositories. Two devices, each with a clone of one made-up project and its notes, made once and copied
 // for every case. Part `there`: look changes nothing; the bytes and the count of lines before and after, forward and back; a
 // worktree with changed tasks; a writer at every step; a file with a key; the other device; the way back with an offline device,
 // with words that must stay private, with changes made meanwhile; what stops a move. Part `cut`: ended after each step, both ways,
-// as if killed, and run again. --older DIR = the program files of an older APAD (`git archive <tag> server tools`), which
+// as if killed, and run again. Part `know`: what a run cannot know by itself
+// (another device went on with the plan, a text that cannot be compared, a folder in use) ends in both texts or a name, never in silence. --older DIR = the program files of an older APAD (`git archive <tag> server tools`), which
 // then syncs the other device (olderThere). One line per check.
 import "./help";
 import { checker, testGit } from "./suite";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -16,7 +17,7 @@ import { githubStandIn } from "./github-standin";
 import { quietNetSelf, stopIfInstalled } from "../server/os";
 await quietNetSelf(); // D109
 process.env.APAD_TEST = "1";
-const PARTS = ["there", "cut"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
+const PARTS = ["there", "cut", "know"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
 if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
 if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
 const older = process.argv.includes("--older") ? resolve(process.argv[process.argv.indexOf("--older") + 1]) : ""; if (older) await stopIfInstalled(older); // D126
@@ -25,7 +26,7 @@ const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-move-test-")))
 delete process.env.APAD_NO_FETCH; process.env.APAD_TEST_GITHUB_API = gh.url;
 writeFileSync(join(base, "fake-gh.ts"), `console.log(${J(TOKEN)});`); const GH = [process.execPath, join(base, "fake-gh.ts")];
 const PB = join(base, "agentic-pipeline-playbook"); cpSync(join(import.meta.dir, "..", "server", "fixtures", "playbook"), PB, { recursive: true }); writeFileSync(join(PB, "bin", "state-folder"), "# the look-up\n"); process.env.APAD_PLAYBOOK_DIR = PB;
-const N = await import("../server/notes"), V = await import("../server/notes-move"), { lookUp, STATE_AWAY, STATE_MARK } = await import("../server/place");
+const { takeLock } = await import("../server/notegit"), N = await import("../server/notes"), V = await import("../server/notes-move"), { lookUp, STATE_AWAY, STATE_MARK } = await import("../server/place");
 
 type Files = Record<string, string | null>;
 const G = (cwd: string, ...a: string[]) => testGit(["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", ...a]);
@@ -179,5 +180,55 @@ async function cut(): Promise<void> {
   }
   check(`the way back ended after each of its ${BACK.length} steps: until the last ones the notes count and have all, then the project does; no move begins meanwhile, the next run ends it with what was written since`, !wrong.length, wrong.join("\n"));
 }
-try { await (PART === "cut" ? cut() : older ? olderThere() : there()); } catch (e) { check("the run", false, (e as Error).stack ?? e); } finally { await (gh as any).stop?.(); rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); }
+/** A run that cannot know which text counts keeps both and names them, or stops and names the file where it lies. */
+async function know(): Promise<void> {
+  const key = `token = ${"gh" + "p_"}${"a1B2c3D4e5".repeat(4).slice(0, 36)}`, line = (t: string) => `- 2027-01-02 ${t}\n`, head = (d: Dev) => G(d.P, "rev-parse", "HEAD").out, MV = (d: Dev) => join(d.M, ".git", "apad-moved");
+  const push = (d: Dev) => G(d.P, "push", "-q", "origin", "main"), pull = (d: Dev) => { const r = G(d.P, "pull", "-q", "--ff-only"); if (r.code !== 0) throw new Error(`no pull on ${d.name}: ${r.err ?? r.out}`); };
+  /** moved on Desk, and Lap has all of it */
+  const moved = async (desk: Dev, lap: Dev) => { await desk.move(); push(desk); await lap.sync(); pull(lap); };
+  for (const more of [true, false]) { // the way back ended while it put the files away, then a text in work/ again
+    const k = await world(), { desk } = k, old = PLAN["agent/STATUS.md"], text = more ? `${old}${line("a session still open")}` : "# STATUS\nGoal: what another device had\n"; await desk.move(); const c = await cutAt(desk, "back", "archiving"), gone = !existsSync(join(desk.W, "STATUS.md")); put(desk.W, { "STATUS.md": text }); const r = await desk.back(), f = ofProject(desk), day = archived(desk, readdirSync(join(desk.M, "archive"))[0]);
+    const want = more ? { ...PLANNED, "STATUS.md": text } : { ...PLANNED, "STATUS (from the notes).md": text };
+    check(more ? "the way back ended while it put the files away, and one of them written on in the notes: the newer text is in the project and in the archive" : "the same with a text that does not go on from the one put away: both are in the project and in the archive, and named", c.cut && gone && r.ok && r.done && same(f, want) && same(day, want) && !Object.keys(plan(desk)).length && (more || /STATUS \(from the notes\)\.md/.test(all(r))), `${c.text} ${all(r)} ${J(f)} ${J(day)}`); k.done();
+  }
+  for (const commit of [true, false]) { // a way back begun here, ended by the other device
+    const k = await world(), { desk, lap } = k; await moved(desk, lap); if (commit) { put(desk.M, { "terms.txt": "Hidden Valley\n" }); put(desk.W, { "tasks/door.md": `${T("door")}- seen in Hidden Valley\n` }); } const b = await desk.back({ commit }), open = kind(desk) === "private" && !b.done;
+    if (commit) put(desk.W, { "tasks/door.md": T("door") }); else { G(desk.P, "checkout", "-q", "--", "agent"); G(desk.P, "clean", "-qfd", "agent/tasks"); } await desk.sync(); await lap.sync(); const e = await lap.back(); push(lap); await desk.sync(); pull(desk);
+    const l = await desk.look(), again = await desk.back(), m = await desk.move(); check(`a way back begun here, ${commit ? "stopped at a private word" : "waiting for its commit"}, and ended by another device: look and back say the plan is in the project, and a new move works`, open && e.ok && l.ok && !/not finished/.test(all(l)) && /lies in the project already/.test(again.stops.join()) && m.ok && m.done && same(plan(desk), PLANNED), `${all(b)} || ${all(e)} || ${all(l)} || ${all(again)} || ${all(m)}`); k.done();
+  }
+  { // moved here, taken back there, changed, moved again there
+    const k = await world(), { desk, lap } = k; await moved(desk, lap); const b = await lap.back(); put(lap.P, { "agent/tasks/door.md": T("door") + line("in the project again") }); G(lap.P, "commit", "-qam", "door"); push(lap); await desk.sync(); pull(desk); const m = await lap.move(); put(lap.W, { "tasks/door.md": T("door") + line("in the project again") + line("in the notes again") }); await lap.sync();
+    const h = head(desk), l = await desk.look(), r = await desk.move(); check("moved here, taken back and moved again by another device: this device's old record does not count, so no second version comes and the project's files are left to the pull", b.ok && m.ok && r.ok && /moved by another device/.test(all(r)) && !/written at the old place/.test(all(l)) && head(desk) === h && same(plan(desk), plan(lap)) && Object.keys(plan(desk)).length === 6, `${all(m)} || ${all(l)} || ${all(r)} ${J(Object.keys(plan(desk)))}`); k.done();
+  }
+  { // the device whose text went into the archive had moved the plan itself
+    const k = await world(), { desk, lap } = k; await moved(desk, lap); await k.offline(async () => { put(desk.W, { "tasks/door.md": T("door") + line("offline") }); await desk.sync(); }); const b = await lap.back(); push(lap); await desk.sync(); const RE = /not in the project: .*tasks\/door\.md/, first = [await desk.look(), await desk.move(), await desk.back()]; pull(desk); const then = [await desk.look(), await desk.back(), await desk.move()];
+    check("a text that git laid into the archive is named by look, move and back on the device that wrote it too, though it had moved the plan itself; before its pull and after it", b.ok && first.every((x) => !x.ok && RE.test(all(x))) && then.every((x) => RE.test(all(x))), `${first.map(all).join(" || ")} ||| ${then.map(all).join(" || ")}`); k.done();
+  }
+  for (const pushed of [false, true]) { // the other device is on a branch of its own
+    const k = await world(), { desk, lap } = k; put(desk.P, { "agent/tasks/roof.md": "newer than what Lap has\n" }); G(desk.P, "commit", "-qam", "roof"); G(lap.P, "checkout", "-q", "-b", "feat"); put(lap.P, { "agent/tasks/door.md": T("door") + line("committed on the branch"), "agent/tasks/own.md": T("own") }); G(lap.P, "add", "-A"); G(lap.P, "commit", "-qm", "feat"); if (pushed) G(lap.P, "push", "-q", "-u", "origin", "feat");
+    await desk.move(); await lap.sync(); const l = await lap.look(), r = await lap.move(), want = { ...PLANNED, ...inWork({ "tasks/roof.md": "newer than what Lap has\n", "tasks/door.md": T("door") + line("committed on the branch"), "tasks/own.md": T("own") }) };
+    check(`what the other device has committed on a branch of its own${pushed ? ", pushed" : ", not pushed"}, is named by look and joined in by its next run; an older version it still has is not`, r.ok && same(plan(lap), want) && ["door", "own"].every((x) => all(l).includes(`since: agent/tasks/${x}.md`)) && !all(l).includes("since: agent/tasks/roof.md"), `${all(l)} || ${all(r)} ${J(plan(lap))}`); k.done();
+  }
+  { // another APAD works in the notes folder just now
+    const k = await world(), { desk } = k, hold = () => { const l = takeLock(join(desk.M, ".git")); if (l === "busy" || "error" in l) throw new Error("no lock"); setTimeout(() => l.release(), 700); };
+    hold(); const l = await desk.look(), r = await desk.move({ at: (s: string) => { if (s === "late") hold(); } }); check("look and the question to GitHub in the middle of a move wait for another sync in the notes folder", l.ok && r.ok && r.done && same(ofProject(desk), MOVED), `${all(l)} || ${all(r)}`); k.done();
+  }
+  { // refused once it was out of reach
+    const k = await world(), { desk } = k, r = await desk.move({ at: (s: string) => { if (s === "late") put(desk.P, { "agent/STATUS.md": `${PLAN["agent/STATUS.md"]}${key}\n` }); } }), there = read(join(desk.P, "agent/STATUS.md")), r2 = await desk.move();
+    put(desk.P, { "agent/STATUS.md": `${PLAN["agent/STATUS.md"]}and more\n` }); const r3 = await desk.move(); check("a STATUS.md with a key, written in the last moment: it lies in the project again, where the message says; put right there, the next run takes it", !r.ok && /agent\/STATUS\.md .*looks like a secret/.test(r.stops.join()) && there === `${PLAN["agent/STATUS.md"]}${key}\n` && !existsSync(MV(desk)) && !r2.ok && r3.ok && r3.done && same(plan(desk), { ...PLANNED, "STATUS.md": `${PLAN["agent/STATUS.md"]}and more\n` }) && same(ofProject(desk), MOVED), `${all(r)} || ${there} || ${all(r2)} || ${all(r3)}`); k.done();
+  }
+  { // taken out, and not readable
+    const k = await world(), { desk } = k, c = await cutAt(desk, "move", "out"), f = join(MV(desk), "tasks", "old.md"), other = join(k.dir, "elsewhere"), link = process.platform === "win32" || process.getuid?.() === 0; if (link) { mkdirSync(other); rmSync(f); symlinkSync(other, f, "junction"); } else { writeFileSync(f, "a last change\n"); chmodSync(f, 0); }
+    const r = await desk.move(), p = join(desk.P, "agent/tasks/old.md"); let is = false; try { is = !!lstatSync(p); } catch {} const r2 = await desk.move(); if (is) { if (link) { rmSync(p, { force: true }); put(desk.P, { "agent/tasks/old.md": "a last change\n" }); } else chmodSync(p, 0o644); } const r3 = await desk.move();
+    check("a file taken out that cannot be read is not deleted: it lies in the project again and is named there; readable once more, its change comes along", c.cut && !r.ok && /agent\/tasks\/old\.md/.test(r.stops.join()) && is && !r2.ok && r3.ok && r3.done && plan(desk)["tasks/old.md"] === "a last change\n" && !existsSync(MV(desk)), `${all(r)} || ${all(r2)} || ${all(r3)} ${J(plan(desk))}`); k.done();
+  }
+  { // the other device took the plan back, and this one hears of it in the middle of its own run
+    const k = await world(), { desk, lap } = k; await moved(desk, lap); await lap.back(); push(lap); pull(desk); const h = head(desk), r = await desk.back(); check("a way back on a device that only hears by its first sync that another one did it: the project's files stay as they are", !r.ok && /lies in the project already/.test(r.stops.join()) && same(ofProject(desk), PLANNED) && head(desk) === h && !clean(desk), `${all(r)} ${J(ofProject(desk))}`); k.done();
+    const w = await world(), d = w.desk, h2 = head(d); let b: any; const m = await d.move({ at: async (s: string) => { if (s !== "late") return; await w.lap.sync(); b = await w.lap.back(); await d.sync(); process.env.APAD_TEST_MACHINE = "raw-Desk"; } }); check("the same in the middle of a move: it takes nothing out of the project", b?.ok && !m.ok && /another device/.test(m.stops.join()) && kind(d) === "project" && same(ofProject(d), PLANNED) && head(d) === h2, `${all(m)} ${J(ofProject(d))}`); w.done();
+  }
+  { // ended with the files taken out, then the plan is in the project again by another device
+    const k = await world(), { desk, lap } = k, c = await cutAt(desk, "move", "pointed"); await lap.sync(); const b = await lap.back(); await desk.sync(); const l = await desk.look(), r = await desk.back(); check("ended with the files taken out, and another device took the plan back: look names them where they lie, and the next run puts them back into the project", c.cut && b.ok && /agent\/private\/\.git\/apad-moved\/STATUS\.md/.test(all(l)) && /lies in the project already/.test(r.stops.join()) && same(ofProject(desk), PLANNED) && !clean(desk) && !existsSync(MV(desk)), `${all(l)} || ${all(r)} ${J(ofProject(desk))}`); k.done();
+  }
+}
+try { await (PART === "know" ? know() : PART === "cut" ? cut() : older ? olderThere() : there()); } catch (e) { check("the run", false, (e as Error).stack ?? e); } finally { await (gh as any).stop?.(); rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); }
 const bad = results.filter((x) => !x).length; console.log(`notes-move-test ${PART}: ${results.length - bad}/${results.length} ok`); process.exit(bad ? 1 : 0);
