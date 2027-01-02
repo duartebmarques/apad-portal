@@ -141,7 +141,6 @@ const under = (x: Text, field: number) => { const i = x.lines.findIndex((l) => l
 function joined(ids: Map<string, number>, was: Text, a: Text, b: Text): Text | null {
   const [inWas, inA, inB] = [was, a, b].map((x) => counted(x.lines)), everywhere = (k: number) => inWas.has(k) && inA.has(k) && inB.has(k); // a task's field may come or go, like a list line
   const heads = [was, a, b].map((x) => x.lines.filter((l) => l.head && (!l.field || everywhere(l.key))).map((l) => l.key)); if (new Set(heads[0]).size !== heads[0].length || heads.some((h) => h.join() !== heads[0].join())) return null;
-  if ([was, a, b].some((x) => { const f = x.lines.filter((l) => l.field); return new Set(f.map((l) => l.key)).size !== f.length; })) return null; // which of the two is it?
   const goes = (k: number) => inWas.has(k) && !(inA.has(k) && inB.has(k)), gone = new Set<string>();
   for (const [side, n, other] of [[a, inA, b], [b, inB, a]] as const) {
     const there = new Map(other.lines.map((l) => [l.key, l.t]));
