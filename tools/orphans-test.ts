@@ -6,7 +6,7 @@
 // per check; exit 1 on a failure. Leaves no temp folder and no program.
 import "./help";
 import { gitBash } from "./session-guards";
-import { checker, programsNaming } from "./suite";
+import { checker, dropFolder, endFolder, programsNaming } from "./suite";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -68,8 +68,8 @@ writeFileSync(join(d, "up"), ""); if (process.argv[3] === "close") { await b.clo
     if (!WIN) await hold("ctrl-c", "the same by Ctrl+C in its terminal", (p) => process.kill(-p.pid, "SIGINT"));
 
     { // a test whose home folder is in its own temp folder, as tests that run git have it
-      const f = join(base, "home.ts"), t = place("home"), d = join(t, "apad-x"); writeFileSync(f, `import { startTestServer } from ${J(join(TOOLS, "test-server.ts"))}; import { quietNetSelf } from ${J(join(APAD_DIR, "server", "os.ts"))}; import { mkdirSync, rmSync } from "node:fs"; import { join } from "node:path";
-await quietNetSelf(); const d = process.argv[2], h = join(d, "home"); mkdirSync(h, { recursive: true }); mkdirSync(join(d, "state")); process.env.HOME = process.env.USERPROFILE = h; const s = await startTestServer({ apad: ${J(A)}, config: "none", args: ["--port", "0"], state: join(d, "state"), env: process.env }); s.proc.kill("SIGKILL"); await s.proc.exited; rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); process.exit(0);`);
+      const f = join(base, "home.ts"), t = place("home"), d = join(t, "apad-x"); writeFileSync(f, `import { startTestServer } from ${J(join(TOOLS, "test-server.ts"))}; import { quietNetSelf } from ${J(join(APAD_DIR, "server", "os.ts"))}; import { dropFolder } from ${J(join(TOOLS, "suite.ts"))}; import { mkdirSync } from "node:fs"; import { join } from "node:path";
+await quietNetSelf(); const d = process.argv[2], h = join(d, "home"); mkdirSync(h, { recursive: true }); mkdirSync(join(d, "state")); process.env.HOME = process.env.USERPROFILE = h; const s = await startTestServer({ apad: ${J(A)}, config: "none", args: ["--port", "0"], state: join(d, "state"), env: process.env }); s.proc.kill("SIGKILL"); await s.proc.exited; await dropFolder(d); process.exit(0);`);
       const p = start(f, [d], t), code = await p.exited, over = await until(() => !guards(t).length && !named(t).length); check("the guard makes nothing again in a folder that its test deleted, also when that held the test's home folder", code === 0 && over && !existsSync(d), J({ code, over, made: existsSync(d) ? readdirSync(d, { recursive: true }) : [] }));
     }
 
@@ -131,5 +131,5 @@ await quietNetSelf(); const d = process.argv[2], h = join(d, "home"); mkdirSync(
     check("`--help` prints the usage, makes no file and starts nothing", !wrong.length, wrong.join(" | "));
   }
 } catch (e) { check("ran to the end", false, String((e as Error).stack ?? e)); }
-finally { for (const p of own) if (p.exitCode === null && p.signalCode === null) await killTreeAsync(p.pid); for (const p of named(base)) await killTreeAsync(p.pid); for (let i = 0; i < 20; i++) try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(500); } }
+finally { for (const p of own) if (p.exitCode === null && p.signalCode === null) await killTreeAsync(p.pid); for (const p of named(base)) await killTreeAsync(p.pid); await endFolder(base); }
 const bad = results.filter((x) => !x).length; console.log(`orphans-test: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`); process.exit(bad ? 1 : 0);

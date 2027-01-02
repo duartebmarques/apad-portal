@@ -14,7 +14,7 @@
 // The parts run side by side in the selftest, each with an install of its own; without --part one after the other.
 // Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
 import "./help";
-import { checker } from "./suite";
+import { checker, endFolder } from "./suite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -568,7 +568,7 @@ finally {
   await Bun.sleep(300);
   // APAD_TEST_KEEP_DIR (tools/repeat-run.ts): a failed run keeps its server logs, journal and records, bounded
   if (results.some((x) => !x)) try { (await import("./keep-tree")).keepForFailure(base, "update-test"); } catch {}
-  for (let i = 0; i < 10; i++) { try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(500); } }
+  await endFolder(base);
 }
 const bad = results.filter((x) => !x).length;
 console.log(`update-test: ${results.length - bad}/${results.length} ok`);

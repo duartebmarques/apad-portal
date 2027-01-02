@@ -11,7 +11,7 @@
 //  staged:  the server's other answers (cannot be sent, refused, slow), in their words, at 1280, 390 and 360.
 //  asks:    a turn that perhaps asked for a report leaves one line there, that can be closed and opens the form.
 import "./help";
-import { HOOK_ARGV, NO_AGENTS } from "./suite";
+import { endFolder, HOOK_ARGV, NO_AGENTS } from "./suite";
 import { until } from "./wait";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -247,6 +247,6 @@ if (import.meta.main) {
   try {
     await askedPageChecks({ b, tmp, apadDir: resolve(import.meta.dir, ".."), check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

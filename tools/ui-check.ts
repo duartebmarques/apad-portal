@@ -5,6 +5,7 @@
 // tab shows interrupted + Resume, dimmed), QA-03 (touch key bar bytes, focus kept), QA-08 (size hint),
 // QA-10 (nothing before login, rejected token never stored). One verdict line; exit 1 on fail.
 import "./help";
+import { dropFolder } from "./suite";
 import { safetyAnswered } from "./safety-answered";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -156,7 +157,7 @@ try {
   check("add brain: offered for a project without one, stamps it", addBrain && stamped && !existsSync(join(proj, ".git")));
 
   // ---- QB-01: a project made outside shows up on a visible page by itself ----
-  mkdirSync(join(root, "made-outside"), { recursive: true }); check("panel: a new project folder is there by itself, with nothing pressed", await p1.waitFor(projectKnown("made-outside"), 35000)); rmSync(join(root, "made-outside"), { recursive: true, force: true });
+  mkdirSync(join(root, "made-outside"), { recursive: true }); check("panel: a new project folder is there by itself, with nothing pressed", await p1.waitFor(projectKnown("made-outside"), 35000)); await dropFolder(join(root, "made-outside"));
   { // an idle page costs little: its timer (here 150 times as fast) never makes the server look into the folders, and draws nothing that is the same
     const pi = await b.page(url, `(()=>{const f=window.fetch,s=window.setInterval;window.__asked=[];window.fetch=(u,o)=>{window.__asked.push(String(u));return f(u,o)};window.setInterval=(g,ms,...a)=>s(g,ms>=10000&&ms<=20000?100:ms,...a)})()`);
     const drawn = await pi.waitFor(`${projectRows}.length>0&&!/checking/.test(document.getElementById('nav-playbook').textContent)`, 20000); await Bun.sleep(1500);
@@ -324,7 +325,7 @@ try {
     check("files (D117): a pasted image, two dropped files and a file picked with Attach are each saved outside the APAD folder under their own names, and their paths reach the program as one paste (marked except on Windows)",
       pImg.length === 1 && /shot\.png$/.test(pImg[0]) && holds(pImg[0], png) && pDrop.length === 2 && /report\.pdf$/.test(pDrop[0]) && holds(pDrop[0], pdf) && /b\.png$/.test(pDrop[1]) && holds(pDrop[1], png)
       && attachShown && pAtt.length === 1 && /picked_notes\.txt$/.test(pAtt[0]) && holds(pAtt[0], [...Buffer.from("notes\n")]), JSON.stringify({ img, drop, att, attachShown }));
-    for (const x of [...pImg, ...pDrop, ...pAtt]) try { rmSync(dirname(x), { recursive: true, force: true }); } catch {}
+    for (const x of [...pImg, ...pDrop, ...pAtt]) await dropFolder(dirname(x));
   }
   await fetch(`${srv.base}/api/sessions/${ps.id}`, { method: "DELETE", headers: keyH });
   await p1.ev(`${openSessionRow("qa")}; 0`);
@@ -1183,9 +1184,8 @@ finally {
   await b.close();
   await stopServer(srv);
   if (sessPid) { try { process.kill(-sessPid, "SIGKILL"); } catch {} }
-  // Windows keeps files locked a moment after their processes end: retry, never let cleanup hide the verdict
   try { (await import(join(APAD_DIR, "server", "playbook.ts"))).removePendingRunDirs(tmp); } catch {} // sync runs the stopped servers left
-  for (let i = 0; i < 10; i++) { try { rmSync(tmp, { recursive: true, force: true }); break; } catch { await Bun.sleep(500); } }
+  await dropFolder(tmp).catch((e) => check("the folder of this run goes at its end: no program is left that holds it", false, (e as Error).message));
   await restoreRuntime();
 }
 check("no wait in a page gave up (also one whose result is thrown away)", !gaveUp.length, gaveUp.join(" | "));

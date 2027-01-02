@@ -3,8 +3,8 @@
 // have a bare remote of their own; judged is only what the remote and the records hold then. The locks are the git
 // hooks and the tools themselves, none of an agent's own hooks. Selftest phase `dumb-agent`.
 import "./help";
-import { checker } from "./suite";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { checker, endFolder } from "./suite";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gateFixture } from "./gate-fixture";
 import { record, recordGreen, resultFor, treeOf } from "./commit-gate";
@@ -146,7 +146,7 @@ git push -q origin main; git push -q origin HEAD:refs/heads/feat/a`);
   ];
   const ends = await Promise.allSettled(cases.map((f) => f())), bad = ends.find((e) => e.status === "rejected"); if (bad) throw (bad as PromiseRejectedResult).reason /* once no other case works in the folder */;
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
-finally { rmSync(base, { recursive: true, force: true }); }
+finally { await endFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(`dumb-agent-test: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`);
 process.exit(bad ? 1 : 0);

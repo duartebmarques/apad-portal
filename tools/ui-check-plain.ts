@@ -14,7 +14,7 @@
 //           waiting one and earlier ones: at a glance, whole, by keyboard, on a phone
 //  words:   the locked page names a way that works from there; an APAD that stopped is "not answering"
 import "./help";
-import { NO_AGENTS } from "./suite";
+import { endFolder, NO_AGENTS } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { CONTRAST, GROUNDS } from "./contrast";
@@ -509,6 +509,6 @@ if (import.meta.main) {
   try {
     await plainPageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

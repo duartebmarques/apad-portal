@@ -11,7 +11,7 @@
 //            never shows them.
 import "./help";
 import { numbered } from "../server/report-schema";
-import { checker, testGit } from "./suite";
+import { checker, endFolder, testGit } from "./suite";
 import { CAP_MS, until } from "./wait";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -230,7 +230,7 @@ try {
   }
   await serverPart();
 } catch (e) { check("the test ran to its end", false, String((e as Error)?.stack ?? e)); }
-finally { for (const p of procs) try { p.kill("SIGKILL"); } catch {} gh.stop(); try { rmSync(base, { recursive: true, force: true }); } catch {} }
+finally { for (const p of procs) try { p.kill("SIGKILL"); } catch {} gh.stop(); await endFolder(base); }
 
 /** End to end: an install's own server (a copy of this program, no .git) whose update check sees a newer release
  *  with the machine lines shows the row fixed through GET /api/reports. */

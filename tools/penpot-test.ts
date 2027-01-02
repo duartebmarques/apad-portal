@@ -4,7 +4,7 @@
 // fail, and where the token went. Without a browser only what needs none is checked. `--real <file.html> <out>`: one file
 // with the real library, fetched from npm (by hand; needs the internet). Selftest phase `penpot` reads the lines.
 import "./help";
-import { checker } from "./suite";
+import { checker, dropFolder, endFolder } from "./suite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -153,7 +153,7 @@ try {
       } finally { for (const h of [ends, stays]) { h.kill("SIGKILL"); await h.exited; } }
     }
     let l: string[] = []; await until(async () => !(l = await list()).length, 60_000, 500, "no browser runs any more"); check("a browser ends with what started it, also when that is ended hard", ran > 0 && !l.length, { ran, running: l });
-    const works = readdirSync(base).filter((n) => /^state/.test(n)).flatMap((n) => { try { return readdirSync(join(base, n, "penpot", "work")).map((q) => join(base, n, "penpot", "work", q)); } catch { return []; } }), kept = works.filter((w) => { try { rmSync(w, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); return false; } catch { return true; } });
+    const works = readdirSync(base).filter((n) => /^state/.test(n)).flatMap((n) => { try { return readdirSync(join(base, n, "penpot", "work")).map((q) => join(base, n, "penpot", "work", q)); } catch { return []; } }), kept: string[] = []; for (const w of works) await dropFolder(w).catch((e) => kept.push((e as Error).message));
     check("then nothing holds a folder of these mockups", !kept.length, kept);
   }
   { // the token
@@ -164,5 +164,5 @@ try {
     await Bun.sleep(1000); const r = Bun.spawnSync(["coredumpctl", "info", "--no-pager", `--since=@${began}`], { stdout: "pipe", stderr: "ignore" }).stdout.toString().split("\n").filter((l) => l.includes("Command Line:") && l.includes(base)); check("no browser crashed", r.length === 0, r.join("\n"));
   }
 } catch (e) { if (e !== 0) check("ran to the end", false, String((e as Error).stack ?? e)); }
-finally { if (srv) { srv.proc.kill("SIGTERM"); await srv.proc.exited; } pen.stop(); rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+finally { if (srv) { srv.proc.kill("SIGTERM"); await srv.proc.exited; } pen.stop(); await endFolder(base); }
 const bad = results.filter((x) => !x).length; console.log(`penpot: ${bad ? "FAIL" : "OK"} — ${results.length - bad}/${results.length}`); process.exit(bad ? 1 : 0);

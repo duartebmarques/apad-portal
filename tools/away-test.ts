@@ -3,7 +3,7 @@
 // message count; whose words they are; the real hook program before a real forced push; Claude Code's own questions refused by the real hook program, and what stops one that asks for ever; then a real server's list, switch and news.
 // Everything happens in a state folder of its own. One line per check; selftest phase `away` reads them.
 import "./help";
-import { checker, NO_AGENTS, testGit } from "./suite";
+import { checker, endFolder, NO_AGENTS, testGit } from "./suite";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -291,6 +291,6 @@ try {
     else { const later: any[] = []; ws = new WebSocket(`${srv.base.replace("http", "ws")}/ws/events?token=${srv.token}`); ws.onmessage = (e) => { try { later.push(JSON.parse(String(e.data))); } catch {} }; await until(() => ws!.readyState === 1); const g = join(mk("rules", "bin"), "route-gate"); writeFileSync(g, '"--unattended"'); mk("projects", "One ü", ".claude"); writeFileSync(join(p1, ".claude", "settings.local.json"), J({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: `python3 "${g.replaceAll("\\", "/")}"` }] }] } }));
       const came2 = await until(() => later.some((m) => m.type === "sessions" && m.sessions.some((x: any) => x.id === o.id && x.refused === "risky"))), now2 = [await own(), await its()], U2 = join(base, "home", "settings.json"); writeFileSync(U2, '{"disableAllHooks":true}'); const none2 = [await own(), await its()]; rmSync(U2); later.length = 0; rmSync(join(p1, ".claude", "settings.local.json")); const went2 = await until(() => later.some((m) => m.type === "sessions" && m.sessions.some((x: any) => x.id === o.id && x.refused === "none"))); check("... with those checks, what they would ask is, and the open pages hear of it, also when they are gone again; with disableAllHooks nothing is, though they are there", came2 && !!went2 && J(now2) === J(["risky", "risky"]) && J(none2) === J(["none", "none"]), [came2, now2, none2, went2]); }
   });
-} finally { ws?.close(); if (srv) { srv.proc.kill(); await srv.proc.exited; } rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+} finally { ws?.close(); if (srv) { srv.proc.kill(); await srv.proc.exited; } await endFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(bad ? `FAILED ${bad} of ${results.length}` : `PASS ${results.length}`); process.exit(bad ? 1 : 0);

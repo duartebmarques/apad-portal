@@ -19,7 +19,7 @@
 //  S10:     an error thrown by the page's own code is listed (GET /api/faults and the page's list); a stack from an
 //           extension is never sent; at most 10 a minute leave the page; quoted text and a URL's query never do.
 import "./help";
-import { NO_AGENTS } from "./suite";
+import { endFolder, NO_AGENTS } from "./suite";
 import { until } from "./wait";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -669,12 +669,12 @@ export async function reportsTableChecks(o: { p: Page; repo: string; /** the rep
 
 if (import.meta.main) {
   const { launchBrowser } = await import("./ui-shot"), { quietNetSelf } = await import("../server/os"); await quietNetSelf();
-  const { mkdtempSync, rmSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
+  const { mkdtempSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uireports-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null;
   const b = await launchBrowser(join(tmp, "browser")); let bad = 0;
   try {
     await reportsPageChecks({ b, tmp, apadDir: resolve(import.meta.dir, ".."), check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

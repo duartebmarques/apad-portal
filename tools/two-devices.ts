@@ -18,6 +18,7 @@ import "./help";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, appendFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join, resolve } from "node:path";
+import { dropFolder } from "./suite";
 import { notesFixture, type Dev } from "./notes-fixture";
 import { endNaming } from "./test-guard";
 import { bornMark, quietNetSelf, stillRuns, stopIfInstalled } from "../server/os";
@@ -109,7 +110,7 @@ async function stage(): Promise<void> {
     await f.close(); await endNaming(devices.map((d) => ({ kind: "server" as const, path: d.state }))); // also one that restarted itself
     for (const p of proxies) { p.close(); p.closeAllConnections(); }
     // only what this run made (the stand-in's seed-* clones too): a file somebody else put there stays
-    for (const n of readdirSync(base)) if ([...NAMES, ...NAMES.map(handed), "github", "stage.json", "stage.json.tmp"].includes(n) || n.startsWith("seed-")) rmSync(join(base, n), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    for (const n of readdirSync(base)) if ([...NAMES, ...NAMES.map(handed), "github", "stage.json", "stage.json.tmp"].includes(n) || n.startsWith("seed-")) await dropFolder(join(base, n));
     if (made) try { rmdirSync(base); } catch { console.error(`two-devices: ${base} stays: it holds files the stage did not make.`); }
     process.exit(code);
   })());

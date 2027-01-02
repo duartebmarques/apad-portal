@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { notesFixture } from "./notes-fixture";
-import { NO_AGENTS } from "./suite";
+import { endFolder, NO_AGENTS } from "./suite";
 import type { launchBrowser, Page } from "./ui-shot";
 import { inProjects, openProjectSettings, closeProject, openMenu, MENU_ENTRIES, openMenuPage, panelAway, IN_REACH, notesPlaced } from "./ui-panel";
 
@@ -126,12 +126,12 @@ export async function safetyPageChecks(o: { b: Awaited<ReturnType<typeof launchB
 
 if (import.meta.main) {
   const { launchBrowser } = await import("./ui-shot"), { quietNetSelf } = await import("../server/os"); await quietNetSelf();
-  const { mkdtempSync, rmSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
+  const { mkdtempSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uisafety-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null;
   const b = await launchBrowser(join(tmp, "browser")); let bad = 0;
   try {
     await safetyPageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

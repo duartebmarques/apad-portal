@@ -3,8 +3,8 @@
 // prints its argv). Temp folders only; never the real ~/.claude. In the selftest as phase `integrate`.
 // --real-github (manual, network): also clones one small public GitHub repository.
 import "./help";
-import { checker, testGit } from "./suite";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { checker, endFolder, testGit } from "./suite";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import * as pih from "../server/integrate";
@@ -412,7 +412,7 @@ console.log("FAKE READY"); for await (const l of console) if (l === "quit") proc
     check("real GitHub: a missing repository → a plain reason (no repository there, or a private one)", !r2.ok && (r2.kind === "not-found" || (r2.kind === "no-access" && /no repository at that link/.test(r2.message))), JSON.stringify(r2));
   }
 } catch (e) { check("the integration test ran", false, (e as Error).stack ?? String(e)); }
-finally { try { rmSync(base, { recursive: true, force: true }); } catch {} }
+finally { await endFolder(base); }
 const failed = results.filter((x) => !x).length;
 console.log(`integrate-test: ${failed ? "FAIL" : "OK"} — ${results.length - failed}/${results.length}`);
 process.exit(failed ? 1 : 0);

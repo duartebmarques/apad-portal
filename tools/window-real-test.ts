@@ -8,7 +8,7 @@
 // another window with the same title), so the close-box cases need KWin scripting: they are skipped (not failed)
 // when org.kde.KWin is not on the session bus. A button = its accessibility action (AT-SPI), no pointer or key input.
 import "./help";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { quietNetSelf } from "../server/os";
@@ -20,6 +20,7 @@ const verbose = process.argv.includes("-v");
 const onlyAt = process.argv.indexOf("--only"), only = onlyAt > 0 ? (process.argv[onlyAt + 1] ?? "").split(",") : null;
 const results: [boolean | null, string, string][] = [];
 const check = (name: string, ok: boolean | null, detail = "") => { results.push([ok, name, detail]); console.log(`${ok === null ? "skip" : ok ? "ok  " : "FAIL"} ${name}${ok !== true || verbose ? ` — ${detail.slice(0, 700)}` : ""}`); };
+import { endFolder } from "./suite";
 import { CAP_MS, until } from "./wait";
 const alive = (pid: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch { return false; } };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
@@ -121,7 +122,7 @@ try {
   await serverCase("z-close", true, "close");
   await serverCase("z-stop", true, "stop");
   await askCase();
-} finally { await Bun.sleep(300); try { rmSync(base, { recursive: true, force: true }); } catch {} }
+} finally { await Bun.sleep(300); await endFolder(base); }
 const f = results.filter((r) => r[0] === false), sk = results.filter((r) => r[0] === null);
 console.log(`apad window-real-test: ${f.length ? "FAIL" : "PASS"} — ${results.filter((r) => r[0] === true).length}/${results.length} checks${sk.length ? `, ${sk.length} skipped` : ""}`);
 process.exit(f.length ? 1 : 0);

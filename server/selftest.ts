@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { FIXTURE, fixtureDiff } from "./devrecord";
-import { endLeftPrograms, suiteRun, testGit } from "../tools/suite";
+import { dropFolder, endLeftPrograms, OWN_FOLDER, suiteRun, testGit } from "../tools/suite";
 import { quietNetSelf } from "./os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 // The system temp folder of the run is a folder of its own, given to every program it starts (TMPDIR, TEMP, TMP): at
@@ -18,14 +18,14 @@ if (!process.env.APAD_SELFTEST_TMP) {
   const runTmp = mkdtempSync(join(tmpdir(), "apad-t-")); void import("../tools/test-guard").then((g) => g.sweep()).catch(() => {}); // what a test that is gone left running
   const p = Bun.spawn([process.execPath, ...process.argv.slice(1)], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, APAD_SELFTEST_TMP: runTmp, TMPDIR: runTmp, TEMP: runTmp, TMP: runTmp } });
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => p.kill(sig));
-  const code = await p.exited;
+  let code = await p.exited;
   // exit 2 is the run's own refusal of its arguments: it started nothing. A run stopped from outside (a signal, a
   // timeout) can leave servers running in this folder, and a server whose
   // folder is deleted under it keeps running without it: then the folder stays, and its path is printed
   if (p.signalCode || (code !== 0 && code !== 1 && code !== 2)) {
     let kept = ""; try { if (existsSync(join(import.meta.dir, "..", ".git"))) kept = (await import("../tools/commit-gate")).keepOutput(resolve(import.meta.dir, ".."), `stopped (${p.signalCode ?? `exit ${code}`})\n${readFileSync(join(runTmp, OUTPUT_NAME), "utf8")}`); } catch {} // nothing printed yet, or no git
     console.log(`apad selftest: stopped (${p.signalCode ?? `exit ${code}`}); ${kept ? `its output is kept: ${kept}; ` : ""}${process.argv.includes("--failed") ? "the one rerun this code gets is used, only a whole run that passes clears it; " : ""}its temp folder is left for programs that may still use it: ${runTmp}`);
-  } else rmSync(runTmp, { recursive: true, force: true });
+  } else await dropFolder(runTmp).catch((e) => { console.log(`apad selftest: FAIL — ${(e as Error).message}`); code ||= 1; });
   process.exit(code);
 }
 const RUN_TMP = process.env.APAD_SELFTEST_TMP, OWN_ENV = process.env;
@@ -764,7 +764,7 @@ for await (const line of console) {
         && Bun.spawnSync(["git", "-C", join(dirname(state3), "notes", "artifacts"), "cat-file", "-e", `${sha}:artifacts/apad-shape-test-a--00000000/index.html`]).exitCode === 0
         && slow.code === 0 && /^APAD is still making its copy of this artifact\. .*APAD menu → Published pages/.test(slowCtx) && e1.code === 0 && e1.out === "" && e2.code === 0 && e2.out === "" && e3.exitCode === 0 && e3.stdout.length === 0 && !existsSync(join(lone, "s-1.artifacts")),
       JSON.stringify({ hookAt, p1, screen: p1 ? undefined : vb.text.slice(-300), slow, e1, e2, lone: existsSync(join(lone, "s-1.artifacts")) ? require("node:fs").readdirSync(join(lone, "s-1.artifacts")) : [] }));
-    rmSync(lone, { recursive: true, force: true });
+    await dropFolder(lone);
     // the rendered view: a key for one folder of one commit, served with the sandbox headers only
     const FA = "artifacts/apad-shape-test-a--00000000", vres: Response[] = [];
     const vget = async (path: string) => { const r = await fetch(`${s3.base}${path}`, { headers: { "accept-encoding": "identity" } }); vres.push(r); return { status: r.status, h: r.headers, text: await r.text() }; };
@@ -814,7 +814,7 @@ for await (const line of console) {
         && JSON.stringify(apiBad) === "[400,400,404]" && lat.status === 200 && /^[0-9a-f]{40}$/.test(latJ.commit ?? "") && !!latPage?.text.includes("<p>one</p>") && latMissing === 404 && listed.some((x) => x.folder === FA) && listed.some((x) => x.folder === FB) && ctx2.includes(`http://localhost:${s3.base.split(":").pop()}/#artifact=`),
       JSON.stringify({ vw: vw.status, artPath, good: [good.status, csp, good.h.get("content-type")], mediaBad, bad: bad.map((b) => b.status), bin: [bin.status, bin.h.get("content-type"), bin.h.get("content-disposition")], apiBad, lat: [lat.status, latJ.commit, latMissing], ctx2: ctx2.slice(0, 200), listed: listed.length }));
     await fetch(`${s3.base}/api/info`, { headers: H() }); // the portal's address back to the usual one
-    rmSync(pd, { recursive: true, force: true });
+    await dropFolder(pd);
   }
   { // D121 usage cutoff notes: the account's 5-hour window staged through the session's own status line; the injected
     // hooks run as Claude Code runs them (each matching group, its stdin) — a note at 86 %, once; none at 80 %
@@ -852,7 +852,7 @@ for await (const line of console) {
     writeFileSync(mark, `${t0 + 700}\n`); utimesSync(mark, tick, tick); const p2 = us.pollDone("t");
     check("done sound: a second turn end with the same file time (coarse FAT/exFAT timestamps) is still pushed once (D111)",
       p1 === t0 && p1b === null && p2 === t0 + 700, JSON.stringify([p1, p1b, p2, t0]));
-    } finally { rmSync(doneDir, { recursive: true, force: true }); }
+    } finally { await dropFolder(doneDir); }
   }
 
   // modes
@@ -2108,8 +2108,8 @@ async function qe() {
 // ================= the suites: tools of their own (tools/*-test.ts, on tools/suite.ts), their checks as ours =================
 /** `<label>: ` lines are its checks; one that fails without such a line (a crash, a hang) is a failed check with all it said. */
 async function suitePhase(label: string, file = `${label}-test.ts`, part = "") {
-  const r = await suiteRun(join(APAD_DIR, "tools", file), part ? ["--part", part] : [], suiteEnv()), lines = r.out.split("\n").map((l) => l.match(/^(ok  |FAIL) (.*?)(?: — (.*))?$/)).filter((m) => m?.[2].startsWith(`${label}: `)) as RegExpMatchArray[];
-  for (const m of lines) check(m[2], m[1] === "ok  ", m[3] ?? "");
+  const r = await suiteRun(join(APAD_DIR, "tools", file), part ? ["--part", part] : [], suiteEnv()), lines = r.out.split("\n").map((l) => l.match(/^(ok  |FAIL) (.*?)(?: — (.*))?$/)).filter((m) => m?.[2].startsWith(`${label}: `) || m?.[2] === OWN_FOLDER) as RegExpMatchArray[];
+  for (const m of lines) check(m[2] === OWN_FOLDER ? `${label}: ${m[2]}` : m[2], m[1] === "ok  ", m[3] ?? "");
   if (!lines.length || r.hung || (r.code !== 0 && !lines.some((m) => m[1] === "FAIL"))) check(`${label}: the ${file} suite${part && ` (${part})`} ran to its end`, false, `${r.hung}exit ${r.code}\n${r.out.split("\n").filter((l) => !l.startsWith("ok  ")).join("\n")}${r.err}`);
 }
 /** D124: side by side, one after the other they take over 10 minutes on a hosted Windows. */
@@ -3392,7 +3392,7 @@ check("cleanup: no spawned process left", !spawnedPids.running().length && !serv
 // before the folders go: a program that runs from them has its folder's name, given to this run alone, in its command line
 const stayed = await endLeftPrograms(basename(RUN_TMP)).catch((e) => [(e as Error).message]);
 try { (await import(join(APAD_DIR, "server", "playbook.ts"))).removePendingRunDirs(tmp); } catch {} // sync runs the stopped servers left
-rmSync(tmp, { recursive: true, force: true }); rmSync(ARGV_DIR, { recursive: true, force: true });
+for (const d of [tmp, ARGV_DIR]) await dropFolder(d).catch((e) => check("cleanup: the folder of this run goes at its end: no program is left that holds it", false, (e as Error).message));
 { // only APAD's own names count: other programs a test starts (the real Claude Code) keep theirs; all go with the folder
   const left = (() => { try { return readdirSync(RUN_TMP).filter((n) => /^apad-/i.test(n)); } catch { return []; } })();
   const files = (d: string, rel = ""): string[] => { const out: string[] = []; try { for (const e of readdirSync(join(d, rel), { withFileTypes: true })) { const r = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) out.push(...files(d, r)); else out.push(r); } } catch {} return out; };

@@ -4,7 +4,7 @@
 // data; a real server is asked with planted standstills, each as long as the test's file is there and two minutes at most, and
 // its looks count as on time, with a share of the processor the test names, however loaded this computer is (APAD_TEST_LOOK_SHARE).
 import "./help";
-import { checker } from "./suite";
+import { checker, endFolder } from "./suite";
 import { alive, OwnPids, until } from "./wait";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -193,7 +193,7 @@ try {
   await launcherPart();
 } finally {
   pids.end(); await until(() => !pids.running().length);
-  rmSync(base, { recursive: true, force: true });
+  await endFolder(base);
 }
 
 // ---- a real server with a planted standstill ----

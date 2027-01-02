@@ -16,8 +16,8 @@
 //  - the validator refuses a body with anything added or changed; a journal entry and its report share one signature.
 // One line per check; selftest phase `reports` reads them.
 import "./help";
-import { checker, testGit } from "./suite";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { checker, endFolder, testGit } from "./suite";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../server/report-schema";
@@ -314,7 +314,7 @@ try {
     check("a user's report that something private showed goes only privately; about another trouble it is public", R.privateOnly({ what: "showed-private" }) && !R.privateOnly({ what: "stuck", frames: [] }) && R.privateOnly({ frames: ["server/os.ts:peerOf"] }));
   }
 } finally {
-  rmSync(base, { recursive: true, force: true });
+  await endFolder(base);
 }
 const failed = results.filter((r) => !r).length;
 console.log(`reports: ${results.length - failed}/${results.length} passed`);

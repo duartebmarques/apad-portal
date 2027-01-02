@@ -15,7 +15,7 @@ import { notesFixture } from "./notes-fixture";
 import { turnFile } from "../server/turnmark";
 import { GIT_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, SETTINGS_FIX, STAMP_FIX } from "../server/say";
 import { pythonArgv } from "../server/os";
-import { NO_AGENTS } from "./suite";
+import { dropFolder, endFolder, NO_AGENTS } from "./suite";
 import { githubStandIn } from "./github-standin";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
@@ -124,7 +124,7 @@ export async function fixChoiceChecks(o: { b: Awaited<ReturnType<typeof launchBr
     const row = await is(FOLDER, `Fix it*|${CAPTION}`), closed = await p.ev(`!${at(FOLDER)}.closest('li').querySelector('[aria-expanded]')`); await looks(FOLDER, "folder"); await go(FOLDER); await until(async () => (await ours(NOTES_FOLDER)).length === 1, 20000); const c = (await ours(NOTES_FOLDER))[0], up2 = !!c && await shown(c.id); await page(); says(c.id, "work"); const works = await is(FOLDER, `Open the session|${OPEN}`); await go(FOLDER); const same2 = await shown(c.id) && (await ours(NOTES_FOLDER)).length === 1;
     await page(); ended(c.id); const left = await is(FOLDER, `Open the session*+Start again|${itEnded("these notes still do not sync")}`); await looks(FOLDER, "folder-stopped");
     // solved by the time of the press: said in the row, nothing starts
-    await p.ev(`(()=>{const f=window.fetch;window.fetch=async(u,q)=>{if(String(u)!=='/api/fix')return f(u,q);await new Promise((go)=>{window.__go=go});window.fetch=f;return f(u,q)};return 1})()`); await go(`${FOLDER}:again`); await p.waitFor(`typeof window.__go==='function'`); rmSync(join(F.notesOf(garden), ".git"), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); /* Windows refuses while a git of APAD still looks at it */ await p.ev(`window.__go();1`); const gone = await p.waitFor(`!${at(FOLDER)}&&document.activeElement.dataset.k===${J(`row:${garden}`)}`, 20000), syncs = await until(async () => F.row(await desk.call(""), "garden")?.group === "in", 30000);
+    await p.ev(`(()=>{const f=window.fetch;window.fetch=async(u,q)=>{if(String(u)!=='/api/fix')return f(u,q);await new Promise((go)=>{window.__go=go});window.fetch=f;return f(u,q)};return 1})()`); await go(`${FOLDER}:again`); await p.waitFor(`typeof window.__go==='function'`); await dropFolder(join(F.notesOf(garden), ".git")); await p.ev(`window.__go();1`); const gone = await p.waitFor(`!${at(FOLDER)}&&document.activeElement.dataset.k===${J(`row:${garden}`)}`, 20000), syncs = await until(async () => F.row(await desk.call(""), "garden")?.group === "in", 30000);
     check("private notes: Fix it, in the row of a notes folder that APAD leaves alone, starts one session in that project; the row itself does not open; a second press opens the session, Start again stands there once it has stopped; solved meanwhile, nothing starts, the button goes, the focus is on that row, and the notes sync", states[1] === "cannot" && states[2] === NOTES_FOLDER && row && closed === true && up2 && c.path === garden && works && same2 && left && gone && syncs && (await ours(NOTES_FOLDER)).length === 1, J({ states, row, closed, up2, at: c?.path, works, same2, left, gone, syncs, bad, row2: F.row(await desk.call(""), "garden") }));
   } catch (e) { check("Fix it, notes by choice: ran to the end", false, `${(e as Error).stack ?? e}\n${bad.join("\n")}`); }
   finally { try { await pg?.close(); } catch {} await F.close(); }
@@ -415,6 +415,6 @@ if (import.meta.main) {
   try {
     const o = { b, tmp, check: (n: string, ok: boolean, d?: string) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p: Page, n: string) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } };
     const only = ["--page", "--git", "--choice", "--own", "--line", "--bring"].find((x) => process.argv.includes(x)); if (!only || only === "--page") await fixPageChecks(o); if (!only || only === "--choice") await fixChoiceChecks(o); if (!only || only === "--git") await fixGitChecks(o); if (!only || only === "--own") await fixOwnChecks(o); if (!only || only === "--line") await fixLineChecks(o); if (!only || only === "--bring") await fixBringChecks(o);
-  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

@@ -1,6 +1,7 @@
 // The scratch repository of the commit gate's suites (tools/gate-test.ts, tools/dumb-agent-test.ts; SPEC D126): a small
 // copy of this checkout with real git, the real hooks and the real selftest's own first and last part, its checks planted.
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dropFolder } from "./suite";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const APAD_DIR = resolve(import.meta.dir, "..");
@@ -42,5 +43,5 @@ export async function gateFixture() {
     const commit = async (msg: string, files: string[] = [], cwd = src) => { const n = await commits(cwd); if (!files.length) await run(["git", "add", "-A"], cwd); const r = await run(["git", "commit", "-q", "-m", msg, ...(files.length ? ["--", ...files] : [])], cwd); return { done: (await commits(cwd)) === n + 1 && r.code === 0, out: r.out }; };
     await G("init", "-q"); await G("add", "-A"); await G("-c", "core.hooksPath=", "commit", "-q", "-m", "base");
     return { base, env, run, src, G, selftest, edit, commits, commit };
-  } catch (e) { rmSync(base, { recursive: true, force: true }); throw e; }
+  } catch (e) { await dropFolder(base); throw e; }
 }

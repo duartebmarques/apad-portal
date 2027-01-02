@@ -13,7 +13,7 @@
 // give every check a full copy of it (copyWorld); a prepared world that a check wrote into fails the part (treeHash).
 // The parts are phases of their own in the selftest, each with a stand-in and folders of its own; none = all of them.
 import "./help";
-import { checker, testGit } from "./suite";
+import { checker, endFolder, testGit } from "./suite";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -226,7 +226,7 @@ try {
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {
   gh.stop();
-  for (let i = 0; i < 10; i++) { try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(300); } }
+  await endFolder(base);
 }
 /** The engine's guards, each in a project of its own in the same repository. Device names are invented. `apadDir`,
  *  `ownSecret`: an APAD folder whose settings hold that secret. */

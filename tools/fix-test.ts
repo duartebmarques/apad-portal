@@ -2,7 +2,7 @@
 // within the limit, hostile names and keys in it, the browser check that presses it), the rules all sessions share, the press alone with a
 // made-up kind, each cause of the kind "git" in a real repository until it is solved there by hand, Claude Code's own files (the masked copy of its settings file and the program that mends it), the safety copy and the user's instructions in made-up home folders, then a real server with the stand-in Claude Code and private notes that cannot be sent. Invented names only.
 import "./help";
-import { checker } from "./suite";
+import { checker, endFolder } from "./suite";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -387,7 +387,7 @@ try {
     check("real server, a press while a look waits for GitHub: the answer to bringing in the newer version is that of a look after it", w2.state?.behind === 1 && w2.state.ahead === 1 && !!w2.notAuto && put2 && done.j.ok === true && done.j.playbook?.state.behind === 0 && !done.j.playbook.notAuto, [w2.state, w2.notAuto, put2, done]); }
   }
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
-finally { await close(); for (let i = 0; i < 20; i++) { try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(300); } } }
+finally { await close(); await endFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(`fix-test: ${bad ? "FAIL" : "OK"} — ${results.length - bad}/${results.length}`);
 process.exit(bad ? 1 : 0);

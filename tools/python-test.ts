@@ -4,7 +4,7 @@
 // downloaded or installed. In the selftest as phase `python`; both systems. One line per check; exit 1 on a failure.
 process.env.APAD_TEST = "1";
 import "./help";
-import { checker } from "./suite";
+import { checker, endFolder } from "./suite";
 import { chmodSync, existsSync, linkSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -271,7 +271,7 @@ try {
 } finally {
   for (const s of servers) try { s.proc.kill(); } catch {}
   await Bun.sleep(200);
-  try { rmSync(base, { recursive: true, force: true }); } catch {}
+  await endFolder(base);
 }
 const failed = results.filter((r) => !r).length;
 console.log(`python: ${results.length - failed}/${results.length} passed`);

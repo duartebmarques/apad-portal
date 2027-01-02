@@ -1,6 +1,8 @@
 // What the test suites share: how a check is printed, and how a test runs git for itself.
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { killTreeAsync } from "../server/os";
+import { holderOf } from "./swap";
 import { CAP_MS, until } from "./wait";
 const verbose = process.argv.includes("-v");
 /** One line per check: the selftest reads a suite line by line. A failed check's detail is whole, whatever its length:
@@ -40,6 +42,46 @@ export async function endLeftPrograms(mark: string, wait = (f: () => boolean) =>
   let left: { pid: number; line: string }[] = []; if (await wait(() => !(left = programsNaming(mark)).length)) return [];
   for (const p of left) await killTreeAsync(p.pid);
   return left.map((p) => `${p.pid}: ${p.line.slice(0, 300)}`);
+}
+
+/** What is left of `dir` once all that lets itself be deleted is gone: the files and the empty folders that something holds. */
+function heldIn(dir: string): string[] {
+  const out: string[] = []; let all: import("node:fs").Dirent[]; try { all = readdirSync(dir, { withFileTypes: true }); } catch { return existsSync(dir) ? [dir] : []; }
+  for (const e of all) { const p = join(dir, e.name); if (e.isDirectory()) out.push(...heldIn(p)); else try { unlinkSync(p); } catch { try { rmSync(p, { force: true }); } catch { out.push(p); } } }
+  if (!out.length) try { rmdirSync(dir); } catch { out.push(dir); }
+  return out;
+}
+/** The one way a test deletes a folder in which a program ran or runs (its own whole folder, a project of a running server): Windows
+ *  refuses while one has a file in it open or works in it. Tries until the folder is gone, which is when that program lets go; it ends
+ *  none, and one that stays is an error that names what is held and by whom. Bun's `rmSync` knows no `maxRetries`: it fails at once. */
+export async function dropFolder(dir: string, o: { remove?: (dir: string) => void; wait?: (f: () => boolean) => Promise<boolean> } = {}): Promise<void> {
+  const remove = o.remove ?? ((d) => rmSync(d, { recursive: true, force: true })), wait = o.wait ?? ((f) => until(f, 0, 100, `${dir} can be deleted`));
+  const held = process.platform === "win32" ? ["EBUSY", "EPERM", "EACCES", "ENOTEMPTY"] : ["EBUSY", "ENOTEMPTY"]; let why: any = null;
+  const over = await wait(() => { why = null; try { remove(dir); } catch (e) { why = e; } return why ? !held.includes(why.code) : !existsSync(dir); });
+  if (over && !why) return;
+  if (over) throw why; // another reason than a program: waiting would not help
+  const left = heldIn(dir), s = (t: string) => t.replace(/\\/g, "/").toLowerCase(); let by = ""; for (const p of left.slice(0, 5)) if ((by = holderOf(p) ?? "")) break; /* each asks a program on Windows */ let names: string[]; try { names = programsNaming("").filter((p) => s(p.line).includes(s(dir))).map((p) => `${p.pid}: ${p.line.slice(0, 200)}`); } catch (e) { names = [(e as Error).message]; }
+  throw new Error(`the test's folder ${dir} cannot be deleted (${why?.code ?? "it is still there"}): a program holds ${left.slice(0, 5).join(", ") || "what was let go only now"}${by ? `; it is ${by}` : ""}; programs that name the folder: ${names.join(" | ") || "none"}`);
+}
+/** The line endFolder prints, which the selftest takes from each suite beside the suite's labelled ones. */
+export const OWN_FOLDER = "the test's own folder goes at its end: no program is left that holds it";
+/** dropFolder at a test's end. An error thrown there, in a `finally`, would take the place of the one that ended the test, and the verdict
+ *  line would be missing: a folder that stays is a FAIL line of its own, and the run ends red whatever it says afterwards. */
+export async function endFolder(dir: string, drop: (dir: string) => Promise<void> = dropFolder): Promise<void> {
+  try { await drop(dir); } catch (e) { console.log(checkLine(OWN_FOLDER, false, (e as Error).message)); process.on("exit", (code) => { if (!code) process.exitCode = 1; }); }
+}
+/** Test tools (name → source) that delete such a folder by hand: `file:line`. The folder a test made for itself (mkdtempSync), any folder
+ *  in a page check, whose server runs all the time, and a delete that counts on `maxRetries`. Not the last try at a process's "exit", which cannot wait. */
+export function heldDeletes(files: Record<string, string>): string[] {
+  const out: string[] = [];
+  for (const [name, src] of Object.entries(files)) {
+    const own = new Set([...src.matchAll(/(\w+) = (?:[\w.()":]+\()?mkdtempSync\(/g)].map((m) => m[1])), page = /^ui-(check|tour)/.test(name);
+    for (const [i, l] of src.split("\n").entries()) {
+      if (/process\.on\("exit"/.test(l)) continue;
+      if ([...l.matchAll(/\brmSync\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?), \{([^}]*)\}/g)].some((m) => /\bmaxRetries\b/.test(m[2]) || (/\brecursive\b/.test(m[2]) && (page || own.has(m[1]))))) out.push(`${name}:${i + 1}`);
+    }
+  }
+  return out;
 }
 
 /** Runs a tool of tests to its end. One that says nothing for a time in which every healthy one has another check done hangs, or when

@@ -3,7 +3,7 @@
 // bounded copy of a failed test's temp folder (tools/keep-tree.ts); GitHub's green before main (tools/hosted-first.ts). In the selftest as phase `ci-tools`. One line per check; exit 1 on
 // a failure. Leaves no temp folder.
 import "./help";
-import { checker, checkLine, endLeftPrograms, GitAnswer, programsNaming, suiteRun, testGit } from "./suite";
+import { checker, checkLine, dropFolder, endFolder, endLeftPrograms, GitAnswer, heldDeletes, programsNaming, suiteRun, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -303,6 +303,20 @@ if (n === 2 || n === 4) { writeFileSync(join(process.env.APAD_SELFTEST_TMP, "ser
   const decides = Object.entries({ ...tools, "selftest.ts": readFileSync(join(APAD_DIR, "server", "selftest.ts"), "utf8") }).filter(([n]) => /^(.*-test|ui-check.*|selftest)\.ts$/.test(n) && !/-real-test\.ts$|^real-/.test(n)), byTime = ownWaits(Object.fromEntries(decides));
   const W = "wait" + "Exit", FOR = "for (let i = 0; i <", RACE = "Promise." + "race";
   check("tests: what decides waits through tools/wait.ts, none with a short limit of its own or by a process number alone", !byTime.length && JSON.stringify(ownWaits({ "a-test.ts": `const g = await ${W}(p, 10000);\n${FOR} 50; i++) { if (ok()) break; await Bun.sleep(100); }\n${RACE}([p.exited.then(() => true), Bun.sleep(8000).then(() => false)]);\n${FOR} 900; i++) { if (ok()) break; await Bun.sleep(100); }\n${FOR} 10; i++) { try { rmSync(b); break; } catch { await Bun.sleep(300); } }\nawait ${RACE}([p.exited, Bun.sleep(6000)]); p.kill();` })) === '["a-test.ts:1","a-test.ts:2","a-test.ts:3"]', byTime.join(", "));
+  // ---- a folder in which a program works: deleted once that program lets go, and by no test in another way ----
+  const byHand = heldDeletes({ ...Object.fromEntries(decides), "ui-tour.ts": tools["ui-tour.ts"], "api-sweep.ts": tools["api-sweep.ts"], ...Object.fromEntries(Object.entries(tools).filter(([n]) => /fixture|two-devices|-real-test/.test(n))) }), RM = "rm" + "Sync", MK = "mkdtemp" + "Sync", ALL = "{ recursive: true, force: true }";
+  const seen = heldDeletes({ "a-test.ts": `const base = realpathSync.native(${MK}(join(tmpdir(), "x")));\n${RM}(base, ${ALL});\n${RM}(join(base, "plain"), ${ALL});\n${RM}(f, { recursive: true, max${"Retries"}: 10 });\nprocess.on("exit", () => { ${RM}(base, ${ALL}); });\n${RM}(f);`, "ui-check-x.ts": `${RM}(join(F.notesOf(garden), ".git"), ${ALL});\n${RM}(lock, { force: true });` });
+  check("tests: a folder in which a program ran or runs is deleted by dropFolder (tools/suite.ts), which waits until that program lets go: a test's own whole folder, any folder in a page check, and nowhere by maxRetries, which Bun does not know", !byHand.length && JSON.stringify(seen) === '["a-test.ts:2","a-test.ts:4","ui-check-x.ts:1"]', JSON.stringify([byHand, seen]));
+  { // Windows refuses by itself while a program works in the folder; elsewhere the stand-in for its refusal looks at the same program
+    const WIN = process.platform === "win32", dir = join(base, "held folder"), start = async () => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "a.txt"), "a"); const p = Bun.spawn([process.execPath, "-e", "console.log('up'); process.stdin.on('end', () => process.exit(0)).resume()", dir], { cwd: dir, stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true } as any) as any; await p.stdout.getReader().read(); return p; };
+    const plain = (p: any) => { if (!WIN && p.exitCode === null) throw Object.assign(new Error("test: in use"), { code: "EBUSY" }); rmSync(dir, { recursive: true, force: true }); }, code = (f: () => void) => { try { f(); return ""; } catch (e) { return String((e as any).code); } };
+    const p = await start(), refused = code(() => plain(p)); let tries = 0; await dropFolder(dir, { remove: () => { if (++tries === 3) p.stdin.end(); plain(p); } }); const gone = !existsSync(dir) && await p.exited === 0;
+    const q = await start(), stays = await dropFolder(dir, { remove: () => plain(q), wait: async (f) => f() }).then(() => "", (e) => e.message as string), runs = q.exitCode === null; q.stdin.end(); await q.exited;
+    let once = 0; const other = await dropFolder(dir, { remove: () => { once++; throw Object.assign(new Error("full"), { code: "ENOSPC" }); } }).then(() => "", (e) => e.message as string);
+    check("dropFolder: a folder a program works in, which a plain delete refuses, goes once that program has ended; one that stays is left running and named with the folder; another error is not waited for", !!refused && tries > 3 && gone && stays.includes(dir) && stays.includes(`${q.pid}: `) && runs && other === "full" && once === 1, { refused, tries, gone, stays, runs, other, once }); await dropFolder(dir);
+    const end = (last: string) => { const f = join(base, "end.ts"); writeFileSync(f, `import { endFolder } from ${JSON.stringify(join(import.meta.dir, "suite.ts"))};\ntry { ${last} } finally { await endFolder("x", async () => { throw new Error("is held"); }); }\nconsole.log("verdict"); process.exit(0);\n`); const e = Bun.spawnSync([process.execPath, f], { stdout: "pipe", stderr: "pipe", windowsHide: true } as any); return [e.exitCode, `${e.stdout}${e.stderr}`] as const; }, whole = end(""), thrown = end('throw new Error("the real reason")');
+    check("endFolder: a folder that stays at a test's end is a FAIL line of its own and ends the run red, after the verdict, and hides no error that ended the test", whole[0] === 1 && /FAIL .*is held/.test(whole[1]) && whole[1].includes("verdict") && thrown[0] !== 0 && /FAIL .*is held/.test(thrown[1]) && thrown[1].includes("the real reason"), [whole, thrown]);
+  }
   // a comment put into the middle of a line takes the rest of it along: the page then lacks that step without a word
   const lost = (src: string) => src.split("\n").flatMap((l, i) => (/\/\/ .*\$\("[a-z0-9-]+"\)\.[a-zA-Z.]+(\(.*\)| = .*);/.test(l) ? [i + 1] : [])), web = readdirSync(join(APAD_DIR, "web")).filter((n) => n.endsWith(".js")).flatMap((n) => lost(readFileSync(join(APAD_DIR, "web", n), "utf8")).map((i) => `${n}:${i}`));
   check("the page's code: no comment holds a step that was meant to run", !web.length && lost('a = 1; // why $("x-y").hidden = b;\n$("x").hidden = b; // why\n// say $("x") = the box').join() === "1", web.join(", "));
@@ -357,7 +371,7 @@ setTimeout(() => {}, 3600_000);`);
   const named = await endLeftPrograms(mark, async (f) => f()), ended = await until(() => run1.exitCode !== null || run1.signalCode !== null), none2 = await endLeftPrograms(mark, async (f) => f()), alone = await endLeftPrograms(`${mark}-of-nobody`, async (f) => f());
   check("a program still running from a run's temp folder is named and ended; without one nothing is named", named.length === 1 && named[0].startsWith(`${run1.pid}: `) && named[0].includes("stays.ts") && ended && !none2.length && !alone.length, JSON.stringify([named, ended, none2, alone]));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
-rmSync(base, { recursive: true, force: true });
+await endFolder(base);
 const bad = results.filter((x) => !x).length;
 console.log(`ci-tools-test: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`);
 process.exit(bad ? 1 : 0);

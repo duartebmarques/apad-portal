@@ -3,6 +3,7 @@
 // by the portal's own Make a copy… code into a temp path with spaces and non-ASCII characters, starts it with another
 // home folder and a bare PATH, checks UI + API from the copy, stops it and removes everything. One verdict line.
 import "./help";
+import { endFolder } from "./suite";
 import { CAP_MS } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,7 +57,7 @@ try {
 } catch (e) { check("sticktest ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {
   if (existsSync(join(C, "PERSONAL", "state", "apad.pid"))) cli("stop");
-  if (!process.argv.includes("--keep")) { try { rmSync(T, { recursive: true, force: true }); } catch {} }
+  if (!process.argv.includes("--keep")) { await endFolder(T); }
 }
 const failed = results.filter((x) => !x[0]);
 console.log(`apad sticktest (${WIN ? "Windows" : "Linux"}, TypeScript): ${failed.length ? "FAIL" : "PASS"} — ${results.length - failed.length}/${results.length} checks`);

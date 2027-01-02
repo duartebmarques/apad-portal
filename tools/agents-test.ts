@@ -1,7 +1,7 @@
 // bun tools/agents-test.ts [-v] — SPEC D104: the playbook's role profiles as agent types (`server/agents.ts`) on a
 // fixture playbook made here. In the selftest as phase `agents`; both systems. One line per check; exit 1 on a failure.
 import "./help";
-import { checker, testGit } from "./suite";
+import { checker, endFolder, testGit } from "./suite";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -173,5 +173,5 @@ try {
   check("./apad agents on a project without a pointer: says so, writes nothing", c4.code === 0 && /no playbook pointer/.test(c4.out) && !existsSync(join(none, ".claude")), c4.out);
   check("roles() of the fixture lists every role folder but the session's", (roles(pb, "x") ?? []).map((r) => r.role).join() === "backend,odd,qa", JSON.stringify(roles(pb, "x")?.map((r) => r.role)));
 } catch (e) { check("the agents test ran to the end", false, (e as Error).stack ?? String(e)); }
-finally { try { rmSync(base, { recursive: true, force: true }); } catch {} }
+finally { await endFolder(base); }
 process.exit(results.every(Boolean) ? 0 : 1);
