@@ -228,7 +228,7 @@ const LIST = "README.md";
 const LOST = "written in the notes after the way back, by a device that did not know of it, and not in the project: ";
 const named = (x: Move) => { const s = strays(x); return s.length ? `; ${LOST}${s.join(", ")}` : ""; };
 /** The project has the pointer line, and the notes here do not count. */
-const absent = (x: Move) => (firstLine(readme(x)) === STATE_BACK ? "another device took the plan back into the project, and this checkout still has the line of the move in agent/STATUS.md: it has to get the project's newest version; the notes keep the files in archive/" : "the plan lies in private notes that are not on this computer") + named(x);
+const absent = (x: Move) => (firstLine(readme(x)) === STATE_BACK ? "another device took the plan back into the project, and this checkout still has the line of the move in agent/STATUS.md: it has to get the project's newest version, and without the move's own commit where that was made here; the notes keep the files in archive/" : "the plan lies in private notes that are not on this computer") + named(x);
 /** A file that a move had taken out goes back to where it was, over the pointer line; beside it, where another text stands by now. Its name there. */
 function putBack(x: Move, rel: string): string {
   const A = join(x.P, "agent"), from = at(outOf(x), rel), b = bytesOf(from), there = stat(at(A, rel)), now = bytesOf(at(A, rel)); if (b && now?.equals(b)) { rmSync(from); return rel; }
