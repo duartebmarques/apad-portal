@@ -3347,7 +3347,7 @@
   /** What is public of an unfinished sending, as a failed answer says it: newer than what this page was told. An answer that was lost says nothing of it. */
   const sugLeft = (b) => { if (b.half !== undefined) sug.r.half = b.half; };
   /** It is sent, by this page or another one. */
-  function sugDone(r) { sug.sent = { ...r, at: Date.now() }; sugOver = ""; if (actionNote && actionNote.stays) { actionNote = null; setInfo(info); } if (!$("suggest").open) pbSay(r.updated ? "Suggestion updated." : "Suggestion sent."); sugList(); }
+  function sugDone(r) { sug.sent = r; sugOver = ""; if (actionNote && actionNote.stays) { actionNote = null; setInfo(info); } if (!$("suggest").open) pbSay(r.updated ? "Suggestion updated." : "Suggestion sent."); sugList(); }
   /** the answers that end a sending; any other one is about what would be sent, which is shown anew then */
   const SUG_ENDS = ["not-sent", "no-answer", "text", "part", "unknown"];
   /** It did not go as it should: said once, with the next step. Without a `code` nobody knows whether it was sent. `detail`: what git said, folded. */
