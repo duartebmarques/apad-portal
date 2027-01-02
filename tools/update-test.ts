@@ -301,7 +301,7 @@ async function swapCases() {
 
   // ---- another server of this folder still running (its own pid file, not the pid handed over) → nothing changes ----
   { const fs = require("node:fs"), d = join(base, "busy folder"), st = join(d, "PERSONAL", "state"); fs.mkdirSync(join(d, "PERSONAL", "update"), { recursive: true }); fs.mkdirSync(st, { recursive: true });
-    const live = Bun.spawn([process.execPath, "-e", "await Bun.sleep(3600_000)", asServerOf(d)], { stdout: "ignore", stderr: "ignore" }); writeFileSync(join(st, "apad.pid"), `${live.pid}\n`);
+    const live = Bun.spawn([process.execPath, "-e", "await Bun.sleep(3600_000)", asServerOf(d)], { stdout: "ignore", stderr: "ignore" }); await until(() => !!SWP.commandLine(live.pid)?.includes("Bun.sleep(3600_000)")); /* its own command line: just after the fork it still shows this process's */ writeFileSync(join(st, "apad.pid"), `${live.pid}\n`);
     writeFileSync(join(d, "PERSONAL", "update", "journal.json"), JSON.stringify({ state: "swapping", kind: "update", version: "new", fromVersion: "old", pid: 2_147_483_644 /* no system gives this number out; that of a program just ended may be another's a moment later (Windows) */, argv: [], bun: process.execPath, stateDir: st, steps: [], at: new Date().toISOString() }));
     const prev = process.env.APAD_TEST_SWAP_RETRY_MS; process.env.APAD_TEST_SWAP_RETRY_MS = "600";
     const rc = await (await import("./swap")).run(d); process.env.APAD_TEST_SWAP_RETRY_MS = prev ?? ""; if (!prev) delete process.env.APAD_TEST_SWAP_RETRY_MS;

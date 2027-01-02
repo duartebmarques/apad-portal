@@ -2754,7 +2754,7 @@ console.log("stand-in installer: claude placed");`);
   const wa = (await post("/api/sessions", { path: proj, args: weirdArgs })).j.session;
   let argvSeen: string[] = [];
   const argvFile = goodS.replace(/\.exe$/i, ".argv.json");
-  if (wa) { await until(async () => !(!existsSync(argvFile))); try { argvSeen = JSON.parse(readFileSync(argvFile, "utf8")); } catch {} }
+  if (wa) await until(() => { try { argvSeen = JSON.parse(readFileSync(argvFile, "utf8")); return true; } catch { return false; } }); // there and whole: it is seen before it is written
   check("extra arguments reach Claude Code exactly, never through a shell (spaces, quotes, backslashes, %VAR%, ^&|<>, non-ASCII)", weirdArgs.every((w) => argvSeen.includes(w)) && !existsSync(join(proj, "PWNED3")), JSON.stringify(argvSeen));
   // QG-05: a setup-token task's screen (it prints the token) is never written to disk, not even at shutdown
   const stt = (await post("/api/tasks/setup-token", { cols: 100, rows: 30 })).j.session;
