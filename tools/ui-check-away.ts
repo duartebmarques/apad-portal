@@ -89,8 +89,8 @@ export async function awayPageChecks(o: { b: Awaited<ReturnType<typeof launchBro
 
     // ---- where not every question is refused, no place says more than is so ----
     const wrong: unknown[] = [], RISKY = "While you are away, risky steps are refused and named at the end. Other questions may wait for your answer.", WAITS = "While you are away, questions of this project's sessions may wait for your answer.", MENU = "For the whole project. ";
-    const ROW = { risky: "You are away: not all questions are refused", none: "You are away, but you may be asked" }, PROJECT = { risky: "You are away, but only risky steps are sure to be refused", none: "You are away, but questions here may wait for you" }, LINE = { risky: "You are away, but only risky steps are refused", none: "You are away, but this session's questions will wait for you" };
-    const HERE_ALL = `${MENU}This session's questions are refused.`, HERE_RISKY = `${MENU}Only risky steps are refused here.`, HERE_NONE = `${MENU}This session's questions will wait for you.`;
+    const ROW = { risky: "You are away: not all questions are refused", none: "You are away, but you may be asked" }, PROJECT = { risky: "You are away, but only risky steps are sure to be refused", none: "You are away, but questions here may wait for you" }, LINE = { risky: "You are away, but only risky steps are refused", none: "You are away, but this session's questions will wait" };
+    const HERE_ALL = `${MENU}This session's questions are refused.`, HERE_RISKY = `${MENU}Only risky steps are refused here.`, HERE_NONE = `${MENU}This session's questions will wait.`;
     const cases: [string, string, string, string, string, string, string][] = [ // of the open session, of one started now; then the line, the project's row, its page and settings, its settings while one is there, the menu
       ["all", "all", SAYS, SAYS, SAYS, OFFERS.split(" | ")[0], HERE_ALL], ["all", "risky", SAYS, ROW.risky, PROJECT.risky, RISKY, HERE_ALL], ["risky", "risky", LINE.risky, ROW.risky, PROJECT.risky, RISKY, HERE_RISKY],
       ["none", "all", LINE.none, ROW.none, PROJECT.none, WAITS, HERE_NONE], ["none", "none", LINE.none, ROW.none, PROJECT.none, WAITS, HERE_NONE]];
@@ -99,7 +99,7 @@ export async function awayPageChecks(o: { b: Awaited<ReturnType<typeof launchBro
       await at(partly(own, fresh, null)); const menu = String(await p.ev(pageSays(GONE))); await p.ev(closeSmallMenu); await open({ ...partly(own, fresh, null), page: NAME }); const before2 = String(await p.ev(awaySettings)); await p.ev("document.getElementById('launch').close();1");
       const is = [...l, page, set, menu, before2], want = [`${line} | ${HERE}`, short, `${whole} | ${HERE}`, `${whole} | ${HERE}`, says, `${offer} | ${GONE}`]; if (J(is) !== J(want)) wrong.push([own, fresh, is, want]);
     }
-    await at(partly("none", "none", UNTIL)); const late = String(await p.ev(awayHere)); if (!/^You are away until Sat.*8:00.*, but this session's questions will wait for you \| I'm here$/.test(late)) wrong.push(late);
+    await at(partly("none", "none", UNTIL)); const late = String(await p.ev(awayHere)); if (!/^You are away until Sat.*8:00.*, but this session's questions will wait \| I'm here$/.test(late)) wrong.push(late);
     check("away where a session's own questions, or all of them, still wait: the line under the bar, the project's row, its page, its settings and the menu say what is refused and what still waits", !wrong.length, J(wrong));
 
     // ---- each state at each size ----
@@ -108,7 +108,7 @@ export async function awayPageChecks(o: { b: Awaited<ReturnType<typeof launchBro
     for (const z of PANEL_SIZES) {
       await size(z); for (const n of ["away", "away-page", "away-asked-before"]) { await at(n); if (z[4]) { await p.ev("document.body.classList.remove('panel-open');1"); await p.waitFor(panelAway, 5000); } await p.waitFor(`!${free}`, 5000); await look(`${n}-${z[0]}`, "away-here"); }
       for (const own of ["risky", "none"]) { await at({ ...partly(own, own, UNTIL), shut: true }); if (z[4]) { await p.ev("document.body.classList.remove('panel-open');1"); await p.waitFor(panelAway, 5000); } await p.waitFor(`!${free}`, 5000); await look(`${own}-${z[0]}`, "away-here"); await at({ ...partly(own, own, UNTIL), page: NAME }); await p.waitFor(panelInView, 5000); await look(`project-${own}-${z[0]}`, "proj-away"); await at(partly(own, own, UNTIL)); await p.waitFor(panelInView, 5000); tall(`list-${own}-${z[0]}`, z, await json(rowLines)); await shot(p, `away-list-${own}-${z[0]}`); }
-      await at({ ...partly("none", "none", null), shut: true }); await p.ev(openPageMenu); await shot(p, `away-menu-${z[0]}`); await p.ev(closeSmallMenu);
+      await at({ ...partly("none", "none", null), shut: true }); if (z[4]) await p.waitFor(panelAway, 5000); await p.ev(openPageMenu); await p.waitFor("[...document.querySelectorAll('[role=menu]')].every((m)=>!m.getAnimations().length)", 5000); await shot(p, `away-menu-${z[0]}`); await p.ev(closeSmallMenu);
       await at("away"); await p.waitFor(panelInView, 5000); tall(`list-${z[0]}`, z, await json(rowLines)); await shot(p, `away-list-${z[0]}`); await at("away-project"); await p.waitFor(panelInView, 5000); await look(`project-${z[0]}`, "proj-away");
       for (const away of [true, false]) { await open(noChecks(away)); await p.ev("document.getElementById('launch-guard').scrollIntoView({block:'start'});1"); await look(`settings-${away ? "away" : "here"}-${z[0]}`, "launch"); await p.ev("document.getElementById('launch').close();1"); }
     }
