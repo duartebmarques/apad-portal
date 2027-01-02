@@ -401,16 +401,15 @@ function commit(x: Move, want: Files, message: string): void {
   if (t.tree !== git(["rev-parse", `${head}^{tree}`])) git(["update-ref", "-m", `commit: ${message}`, "HEAD", git(["commit-tree", t.tree, "-p", head, "-m", message]), head]);
 }
 
-/** Who works in the project now; "" = nobody. Claude Code's own list tells it, without this session; where there is none, the times of the plan's files. */
+/** Who works in the project now; "" = nobody. Claude Code's own list tells it, without this session, and always the times of the plan's files too:
+ *  the list as read here names no session that a program runs, and no editor; an older Claude Code has none. */
 async function busy(x: Move): Promise<string> {
-  const login = x.o.login ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), alive = sessionsAlive(login), all = alive && (await machineSessions(null, {}, login));
-  if (all) {
-    const open = all.filter((s) => s.sessionId !== process.env.CLAUDE_CODE_SESSION_ID && alive.some((a) => a.sid === s.sessionId) && projectOf(s.cwd, [{ path: x.P, key: repoKey(x.P) }]));
-    return open.length ? `${many(open.length, "other session")} ${open.length === 1 ? "is" : "are"} open in this project (by this computer's list of sessions); end ${open.length === 1 ? "it" : "them"} first` : "";
-  }
+  const login = x.o.login ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), alive = sessionsAlive(login), all = (alive && (await machineSessions(null, {}, login))) || [];
+  const open = all.filter((s) => s.sessionId !== process.env.CLAUDE_CODE_SESSION_ID && alive!.some((a) => a.sid === s.sessionId) && projectOf(s.cwd, [{ path: x.P, key: repoKey(x.P) }]));
+  if (open.length) return `${many(open.length, "other session")} ${open.length === 1 ? "is" : "are"} open in this project (by this computer's list of sessions); end ${open.length === 1 ? "it" : "them"} first`;
   const files = [...x.mainFiles().map((s) => at(x.A, s.rel)), ...x.trees().flatMap((t) => x.changedIn(t).map((s) => at(join(t.dir, "agent"), s.rel))), ...[...x.inWork().keys()].map((rel) => at(x.W, rel))];
   const now = files.find((f) => Math.abs(Date.now() - (stat(f)?.mtimeMs ?? 0)) < QUIET_S * 1000);
-  return now ? `${now} was written less than ${QUIET_S} seconds ago, and this computer has no list of sessions to ask; run it again when nobody works here` : "";
+  return now ? `${now} was written less than ${QUIET_S} seconds ago, so somebody may work here; run it again when nobody does` : "";
 }
 async function run(c: Ctx, o: Options, f: (x: Move, done: (lines?: string[], all?: boolean) => Outcome) => Promise<Outcome>): Promise<Outcome> {
   let x: Move | null = null, lock: ReturnType<typeof holdNotes> = "busy";

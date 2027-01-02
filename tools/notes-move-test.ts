@@ -1,4 +1,4 @@
-// bun tools/notes-move-test.ts [-v] [--part there|cut|know|race|told] [--older DIR] — D101 (n) the move of a project's plan into its private notes and the way
+// bun tools/notes-move-test.ts [-v] [--part there|cut|know|race|told|goes|found] [--older DIR] — D101 (n) the move of a project's plan into its private notes and the way
 // back (server/notes-move.ts), both systems, headless, no network: GitHub's API is the local stand-in (tools/github-standin.ts),
 // its git side local bare repositories. Two devices, each with a clone of one made-up project and its notes, made once and copied
 // for every case. Part `there`: look changes nothing; the bytes and the count of lines before and after, forward and back; a
@@ -18,7 +18,7 @@ import { githubStandIn } from "./github-standin";
 import { quietNetSelf, stopIfInstalled } from "../server/os";
 await quietNetSelf(); // D109
 process.env.APAD_TEST = "1";
-const PARTS = ["there", "cut", "know", "race", "told", "found"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
+const PARTS = ["there", "cut", "know", "race", "told", "goes", "found"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
 if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
 if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
 const older = process.argv.includes("--older") ? resolve(process.argv[process.argv.indexOf("--older") + 1]) : ""; if (older) await stopIfInstalled(older); // D126
@@ -50,7 +50,12 @@ const PLANNED = inWork(PLAN);
 
 // ---- two devices with the project and its notes, the same on both ----
 const on = async <X>(name: string, f: () => Promise<X>) => { process.env.APAD_TEST_MACHINE = `raw-${name}`; try { return await f(); } finally { delete process.env.APAD_TEST_MACHINE; } };
-const device = (dir: string, name: string) => { const P = join(dir, name, "site"), said: string[] = [], c = { apad: join(dir, name, "apad"), project: P, store: join(dir, name, "store"), gh: GH, out: (s: string) => void said.push(s) }; return { name, P, M: join(P, "agent", "private"), W: join(P, "agent", "private", "work"), c, said, sync: () => on(name, () => N.sync(c)), look: () => on(name, () => V.look(c)), move: (o = {}) => on(name, () => V.move(c, o)), back: (o = {}) => on(name, () => V.back(c, o)) }; };
+const device = (dir: string, name: string) => { const P = join(dir, name, "site"), said: string[] = [], c = { apad: join(dir, name, "apad"), project: P, store: join(dir, name, "store"), gh: GH, out: (s: string) => void said.push(s) }; return { name, P, M: join(P, "agent", "private"), W: join(P, "agent", "private", "work"), c, said, sync: () => on(name, () => N.sync(c)), look: () => on(name, () => (aged(dir, name), V.look(c))), move: (o = {}) => on(name, () => (aged(dir, name), V.move(c, o))), back: (o = {}) => on(name, () => (aged(dir, name), V.back(c, o))) }; };
+/** A run begins only where the plan's files were not written just now: here they are all an hour old, in the worktrees too. */
+function aged(dir: string, name: string): void {
+  const then = new Date(Date.now() - 3600_000), d = join(dir, name);
+  for (const c of existsSync(d) ? readdirSync(d).filter((x) => x === "site" || x.startsWith("wt-")) : []) for (const f of ["agent", "agent/private/work"].flatMap((a) => ["", "tasks", "ideas"].map((s) => join(d, c, a, s)))) { let names: string[] = []; try { names = readdirSync(f); } catch {} for (const x of names) if (x.endsWith(".md")) try { utimesSync(join(f, x), then, then); } catch {} }
+}
 type Dev = ReturnType<typeof device>;
 let repo: any = null, n = 0; const FIRST = join(base, "first");
 async function prepare(): Promise<void> {
@@ -76,6 +81,7 @@ const MOVED = { "STATUS.md": `${STATE_AWAY}\n`, "ideas/BACKLOG.md": `${STATE_AWA
 const all = (r: { lines: string[] }) => r.lines.join(" | ");
 /** the run as a program of its own, ended after a step as if killed */
 async function cutAt(d: Dev, way: "move" | "back", step: string): Promise<{ cut: boolean; text: string }> {
+  aged(join(d.P, "..", ".."), d.name);
   const { out: _, ...c } = d.c, p = Bun.spawn([process.execPath, "-e", `const V = await import(${J(join(import.meta.dir, "..", "server", "notes-move.ts"))}); const r = await V.${way}(${J(c)}); console.log(JSON.stringify(r)); process.exit(0);`], { stdout: "pipe", stderr: "pipe", env: { ...process.env, APAD_TEST_MACHINE: `raw-${d.name}`, APAD_TEST_NOTES_END_AFTER: step }, windowsHide: true } as any) as any; // not spawnSync: the stand-in answers from this process
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); return { cut: out === "", text: out + err };
 }
@@ -102,7 +108,7 @@ async function there(): Promise<void> {
     const l = await desk.look(), r = await desk.move(), f = plan(desk), want = { ...PLANNED, ...inWork({ "STATUS.md": "# STATUS\nGoal: a better site\n", "tasks/old.md": "landed\nand more\n", "tasks/extra.md": T("extra"), "ideas/BACKLOG.md": "# BACKLOG\n- [todo] one\n- [todo] two\n- [todo] not committed\n", "tasks/door.md": `${T("door").replace("State: open", "State: paused")}- 2027-01-02 in the main checkout\n- 2027-01-02 in the worktree\n`, "tasks/roof.md": `${T("roof")}\nA text changed here\n`, "tasks/roof (from fix-roof).md": `${T("roof")}\nAnother text\n` }) };
     check("worktrees: what is changed there, committed or not, comes along: joined where that is plain, a new task as it is, a free text changed at both as a second version named after its branch; a version the main branch has had already, an unchanged one and a folder that is gone add nothing", r.ok && same(f, want) && /3 worktrees read, 5 changed files/.test(all(l)) && /tasks\/roof \(from fix-roof\)\.md/.test(all(l)), `${all(l)} || ${all(r)} || ${J(f)}`);
     const d = k.tree(desk, "late"); G(d, "reset", "-q", "--hard", "HEAD~1"); put(d, { "agent/tasks/door.md": `${read(join(d, "agent/tasks/door.md"))}- 2027-01-03 a session that began before\n` }); put(b, { "agent/tasks/roof.md": `${T("roof")}\nAnother text, later\n` }); const r2 = await desk.move(), g = plan(desk);
-    check("what such a session writes at the old place after the move is joined in by the next run: into the task, or into its own second version", r2.ok && same(g, { ...want, "tasks/door.md": `${want["tasks/door.md"]}- 2027-01-03 a session that began before\n`, "tasks/roof (from fix-roof).md": inWork({ x: `${T("roof")}\nAnother text, later\n` }).x }), `${all(r2)} || ${J(g)}`); await k.done();
+    check("what such a session writes at the old place after the move is joined in by the next run: into the task, or beside its earlier second version, which stays", r2.ok && same(g, { ...want, "tasks/door.md": `${want["tasks/door.md"]}- 2027-01-03 a session that began before\n`, "tasks/roof (from fix-roof) 2.md": inWork({ x: `${T("roof")}\nAnother text, later\n` }).x }), `${all(r2)} || ${J(g)}`); await k.done();
   }
   { // a writer at every step, at the place that counts for it
     const wrong: string[] = [], steps: string[] = [], k = await world(), { desk } = k, tasks: string[] = []; let i = 0;
@@ -127,8 +133,8 @@ async function there(): Promise<void> {
     check("the way back brings what the notes have by then: a changed task, a new one, one less, and a line written while it ran", r.ok && same(ofProject(desk), want) && !clean(desk), `${all(r)} ${J(ofProject(desk))} ${clean(desk)}`); await k.done();
   }
   { // only the notes' half, as where the project takes commits another way
-    const { "tasks/old.md": _, ...noOld } = PLANNED, k = await world(), { desk } = k, h = () => G(desk.P, "rev-parse", "HEAD").out, was = h(), m = await desk.move({ commit: false }), still = same(ofProject(desk), PLANNED) && !clean(desk) && kind(desk) === "private"; put(desk.W, { "tasks/door.md": `${T("door")}- 2027-01-02 in the notes\n`, "tasks/old.md": null }); const fast = await desk.back({ commit: false });
-    check("without a commit the move leaves the project's files and history alone; the way back is then the notes' half and what changed since, a deleted task too", m.ok && !m.done && still && fast.ok && fast.done && kind(desk) === "project" && h() === was && same(ofProject(desk), { ...noOld, ...inWork({ "tasks/door.md": `${T("door")}- 2027-01-02 in the notes\n` }) }), `${all(m)} || ${all(fast)}`);
+    const { "tasks/old.md": _, ...noOld } = PLANNED, k = await world(), { desk } = k, h = () => G(desk.P, "rev-parse", "HEAD").out, was = h(), m = await desk.move({ commit: false }), still = same(ofProject(desk), PLANNED) && !clean(desk) && kind(desk) === "private"; put(desk.W, { "tasks/door.md": `${T("door")}- 2027-01-02 in the notes\n`, "tasks/old.md": null }); const fast = await desk.back({ commit: false }), early = kind(desk) !== "private", then = h(); G(desk.P, "add", "-A"); G(desk.P, "commit", "-q", "-m", "by hand"); const slow = await desk.back({ commit: false });
+    check("without a commit the move leaves the project's files and history alone; the way back puts what changed since there, a deleted task too, and waits while the history has the older texts; once it has these, it is done", m.ok && !m.done && still && fast.ok && !fast.done && !early && /2 files not in its history yet/.test(all(fast)) && slow.ok && slow.done && kind(desk) === "project" && then === was && same(ofProject(desk), { ...noOld, ...inWork({ "tasks/door.md": `${T("door")}- 2027-01-02 in the notes\n` }) }), `${all(m)} || ${all(fast)} || ${all(slow)}`);
     await desk.move(); const b1 = await desk.back({ commit: false }), waits = !b1.done && kind(desk) === "private" && same(ofProject(desk), { ...noOld, ...inWork({ "tasks/door.md": `${T("door")}- 2027-01-02 in the notes\n` }) }); G(desk.P, "add", "-A"); G(desk.P, "commit", "-q", "-m", "by hand"); const b2 = await desk.back({ commit: false });
     check("the way back without a commit puts the files there and waits: the notes count until the project's history has them", b1.ok && waits && b2.ok && b2.done && kind(desk) === "project" && !clean(desk), `${all(b1)} || ${all(b2)}`); await k.done();
   }
@@ -142,7 +148,7 @@ async function there(): Promise<void> {
     check("the way back stops at a word terms.txt keeps private and at what looks like a key, names file and line and not the word, and puts nothing into the project", !r.ok && /work\/tasks\/door\.md names something that terms\.txt keeps private \(line 9\)/.test(r.stops.join()) && /work\/tasks\/old\.md looks like a secret \(line 1/.test(r.stops.join()) && !all(r).includes("Valley") && J(ofProject(desk)) === was && kind(desk) === "private", all(r)); await k.done();
   }
   { // what stops a move
-    const k = await world(), { desk } = k, t = k.tree(desk, "side"), wrong: string[] = [], stops = async (what: string, re: RegExp, c = desk.c) => { const was = J([snap(desk.P), snap(desk.M)]), r = await on("Desk", () => V.move(c)); if (r.ok || !re.test(r.stops.join()) || J([snap(desk.P), snap(desk.M)]) !== was || kind(desk) !== "project") wrong.push(`${what}: ${all(r)}`); };
+    const k = await world(), { desk } = k, t = k.tree(desk, "side"), wrong: string[] = [], stops = async (what: string, re: RegExp, c = desk.c) => { const was = J([snap(desk.P), snap(desk.M)]), r = await on("Desk", () => (aged(k.dir, "Desk"), V.move(c))); if (r.ok || !re.test(r.stops.join()) || J([snap(desk.P), snap(desk.M)]) !== was || kind(desk) !== "project") wrong.push(`${what}: ${all(r)}`); };
     await stops("a worktree", /not the project's main checkout/, { ...desk.c, project: t }); await k.offline(() => stops("offline", /not the same as on GitHub/)); const sf = join(PB, "bin", "state-folder"); rmSync(sf); await stops("an old playbook", /does not know a moved plan/); writeFileSync(sf, "# the look-up\n");
     put(desk.M, { "work/tasks/door.md": "another text\n" }); await stops("another text in the notes", /work\/tasks\/door\.md is there already/); put(desk.M, { "work/tasks/door.md": null }); put(desk.M, { ".gitignore": `${N.IGNORE}work/tasks/old.md\n` }); await stops("a file the notes' list leaves out", /leaves work\/tasks\/old\.md out/); put(desk.M, { ".gitignore": N.IGNORE });
     check("a worktree instead of the main checkout, no connection, a playbook without the look-up, another text in the notes, a file the notes' own list leaves out: the move stops, says why and changes nothing", !wrong.length, wrong.join("\n"));
@@ -301,6 +307,26 @@ async function race(): Promise<void> {
     check("a new task alone, written there in that moment, is not taken for one that was deleted in the notes", wrote && ofProject(d)["tasks/fresh.md"] === T("fresh"), `${all(n)} ${J(ofProject(d))}`); await w.done();
   }
 }
+/** What a run goes by: the list of this device, the names of second versions, the branch of its begin, a safe copy that is whole. */
+async function goes(): Promise<void> {
+  const line = (t: string) => `- 2027-01-02 ${t}\n`, head = (d: Dev) => G(d.P, "rev-parse", "HEAD").out;
+  { // a second run waits for the lock while the first one sets the marker
+    const k = await world(), { desk } = k; let second: Promise<any> | null = null; const first = await desk.move({ commit: false, at: (s: string) => { if (s === "sent") second = desk.move(); } }); process.env.APAD_TEST_MACHINE = "raw-Desk"; const r = await second!;
+    check("a move that waited for another one of this device knows that the move is its own, and takes the files out", first.ok && !first.done && r.ok && r.done && !/another device/.test(all(r)) && same(ofProject(desk), MOVED) && !clean(desk), `${all(first)} || ${all(r)}`); await k.done();
+  }
+  { // two branches whose names give one file name
+    const k = await world(), { desk } = k, a = k.tree(desk, "fix(roof"), b = k.tree(desk, "fix-roof"), one = `${T("roof")}\nThe first text\n`, two = `${T("roof")}\nThe second text\n`; put(a, { "agent/tasks/roof.md": one }); put(desk.P, { "agent/tasks/roof.md": `${T("roof")}\nThe text here\n` }); const r = await desk.move(); put(b, { "agent/tasks/roof.md": two }); const r2 = await desk.move(), f = plan(desk);
+    check("a later second version whose name another branch's text has gets the next number; both texts stay", r.ok && r2.ok && f["tasks/roof (from fix-roof).md"] === one && f["tasks/roof (from fix-roof) 2.md"] === two && Object.keys(f).length === 8, `${all(r)} || ${all(r2)} ${J(f)}`); await k.done();
+  }
+  for (const way of ["move", "back"] as const) for (const to of ["--detach", "-b other"]) { // the branch changes while it runs
+    const k = await world(), { desk } = k; if (way === "back") await desk.move(); const h = head(desk), r = await desk[way]({ at: (s: string) => { if (s === (way === "move" ? "out" : "put")) G(desk.P, "checkout", "-q", ...to.split(" ")); } }), still = head(desk) === h && kind(desk) === "private"; G(desk.P, "checkout", "-q", "main"); const r2 = await desk[way]();
+    check(`the project's branch changes while a ${way} runs (checkout ${to}): no commit there, the notes count, and back on the branch the next run ends it`, !r.ok && /commit was not made/.test(r.stops.join()) && still && r2.ok && r2.done && !clean(desk) && same(ofProject(desk), way === "move" ? MOVED : PLANNED) && G(desk.P, "rev-list", "--count", `${h}..main`).out === "1", `${all(r)} || ${all(r2)} ${clean(desk)}`); await k.done();
+  }
+  { // the safe copy fails halfway
+    const k = await world(), { desk } = k, d = join(desk.M, ".git", "apad-moved"), names = () => (existsSync(d) ? readdirSync(d) : []); let seen: string[] = []; const r = await desk.move({ read: () => { if (names().length) throw Object.assign(new Error("test"), { code: "ENOSPC" }); } }), part = names(), r2 = await desk.move({ write: () => { if (!seen.length) seen = names().filter((x) => !part.includes(x)); } });
+    check("a safe copy that could not be made whole is not told as one, and its name says so; a whole one has its plain name before the first file changes", !r.ok && !/as it was before this run/.test(all(r)) && part.length === 1 && part[0].endsWith("-not-whole") && same(ofProject(desk), r2.ok ? MOVED : PLANNED) && r2.ok && seen.length === 1 && !seen[0].includes("not-whole"), `${all(r)} ${part} || ${all(r2)} ${seen}`); await k.done();
+  }
+}
 /** What ended, failed or went on beside an earlier design of the move. */
 async function found(): Promise<void> {
   const line = (t: string) => `- 2027-01-02 ${t}\n`, more = T("door") + line("more"), fails = (f: string) => { let once = false; return (x: string) => { if (x === f && !once) { once = true; throw Object.assign(new Error("test"), { code: "EIO" }); } }; };
@@ -313,7 +339,7 @@ async function found(): Promise<void> {
   for (const cmd of ["merge-base", "ls-files -u"]) { // a git that fails at one question
     const k = await world(), { desk } = k, t = k.tree(desk, "side"), h = G(desk.P, "rev-parse", "HEAD").out, sh = join(k.dir, "git.ts"); put(t, { "agent/tasks/roof.md": "another text\n" });
     writeFileSync(sh, `const a = process.argv.slice(2); const where = process.cwd() + a.join(" "); if (where.includes(${J(cmd)}) && !where.includes("private")) process.exit(128); process.exit(Bun.spawnSync(["git", ...a], { stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true }).exitCode ?? 1);`);
-    const r = await on("Desk", () => V.move({ ...desk.c, git: [process.execPath, sh] } as any)), still = same(ofProject(desk), PLANNED) && G(desk.P, "rev-parse", "HEAD").out === h, r2 = await desk.move(); check(`a git that fails (${cmd}) stops the move, which says so, and is no empty answer; the next run ends it`, !r.ok && /git could not answer/.test(r.stops.join()) && still && r2.ok && r2.done && same(ofProject(desk), MOVED), `${all(r)} || ${all(r2)}`); await k.done();
+    const r = await on("Desk", () => (aged(k.dir, "Desk"), V.move({ ...desk.c, git: [process.execPath, sh] } as any))), still = same(ofProject(desk), PLANNED) && G(desk.P, "rev-parse", "HEAD").out === h, r2 = await desk.move(); check(`a git that fails (${cmd}) stops the move, which says so, and is no empty answer; the next run ends it`, !r.ok && /git could not answer/.test(r.stops.join()) && still && r2.ok && r2.done && same(ofProject(desk), MOVED), `${all(r)} || ${all(r2)}`); await k.done();
   }
   { // the replacement cannot be written
     const k = await world(), { desk } = k, tmp = join(desk.M, ".git", "apad-move.tmp"); await desk.move({ commit: false }); put(desk.P, { "agent/tasks/door.md": more }); const r = await desk.move({ commit: false, write: (f: string) => { if (f === "work/tasks/door.md") mkdirSync(tmp); } }), there = read(join(desk.W, "tasks/door.md")); rmSync(tmp, { recursive: true, force: true }); const r2 = await desk.move();
@@ -327,9 +353,9 @@ async function found(): Promise<void> {
   }
   { // who works here
     const k = await world(), { desk } = k, list = join(LOGIN, "sessions"), mine = join(list, `${process.pid}.json`), before = J([snap(desk.P), snap(desk.M)]), t = k.tree(desk, "side"); writeFileSync(mine, J({ pid: process.pid, cwd: t, kind: "interactive", sessionId: "s-other", startedAt: 1 })); const r = await desk.move(), l = await desk.look(), still = J([snap(desk.P), snap(desk.M)]) === before;
-    process.env.CLAUDE_CODE_SESSION_ID = "s-other"; const own = await desk.look(); delete process.env.CLAUDE_CODE_SESSION_ID; rmSync(list, { recursive: true }); const young = await desk.move(), old = new Date(Date.now() - 60_000); for (const f of Object.keys(PLAN)) utimesSync(join(desk.P, f), old, old); const r2 = await desk.move(); mkdirSync(list);
-    check("with another session open in the project, in a worktree too, a move does not begin, and look says so; the session that runs it does not count. Without a list of sessions the plan's files must be unchanged for some seconds", [r, l].every((x) => !x.ok && /1 other session is open/.test(x.stops.join())) && still && own.ok && !young.ok && /less than 10 seconds ago/.test(young.stops.join()) && r2.ok && r2.done, `${all(r)} || ${all(own)} || ${all(young)} || ${all(r2)}`); await k.done();
+    process.env.CLAUDE_CODE_SESSION_ID = "s-other"; const own = await desk.look(); delete process.env.CLAUDE_CODE_SESSION_ID; rmSync(mine); const now = () => on("Desk", () => (put(desk.P, { "agent/tasks/door.md": T("door") }), V.move(desk.c))), young = await now(); rmSync(list, { recursive: true }); const none = await now(); mkdirSync(list); const r2 = await desk.move();
+    check("with another session open in the project, in a worktree too, a move does not begin, and look says so; the session that runs it does not count. With a list of sessions and without one the plan's files must be unchanged for some seconds", [r, l].every((x) => !x.ok && /1 other session is open/.test(x.stops.join())) && still && own.ok && [young, none].every((x) => !x.ok && /less than 10 seconds ago/.test(x.stops.join())) && r2.ok && r2.done, `${all(r)} || ${all(own)} || ${all(young)} || ${all(none)} || ${all(r2)}`); await k.done();
   }
 }
-try { await (PART === "found" ? found() : PART === "told" ? told() : PART === "race" ? race() : PART === "know" ? know() : PART === "cut" ? cut() : older ? olderThere() : there()); } catch (e) { check("the run", false, (e as Error).stack ?? e); } finally { await (gh as any).stop?.(); await endFolder(base); }
+try { await (PART === "found" ? found() : PART === "goes" ? goes() : PART === "told" ? told() : PART === "race" ? race() : PART === "know" ? know() : PART === "cut" ? cut() : older ? olderThere() : there()); } catch (e) { check("the run", false, (e as Error).stack ?? e); } finally { await (gh as any).stop?.(); await endFolder(base); }
 const bad = results.filter((x) => !x).length; console.log(`notes-move-test ${PART}: ${results.length - bad}/${results.length} ok`); process.exit(bad ? 1 : 0);
