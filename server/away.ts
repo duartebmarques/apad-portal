@@ -106,7 +106,7 @@ const WORK = "(?:(?:on|with|through) (?:(?!(?:that|which|how|whether|who|when|wh
 const TOLD = "(?:(?:you (?:can|may|should|must|have to|need to|are to|will)|(?:i want|i need|i would like|i'd like) you to|let's|feel free to) )?(?:(?:please|just|now|then|also|simply) )*";
 const ONLY = "(?! ?(?:only|if|when|once)\\b)(?!.* (?:only if|only when|if|when|once)\\b)"; // a condition or a rule, not a word about now
 const GO = "(?:keep (?:going|working|on|it up|at it)(?: on)?|keep|continue(?: working| going| to work)?|go on|go ahead|carry on|proceed|move on|work|working)";
-const END = "(?= (?:(?:until|till|for|from|now|today|tonight|all|the|and|so|but|while|over|this|during|at|a|then|soon|again|already|anyway|here)\\b|in (?:a|\\d+|five|ten|half) )| §|$)";
+const END = "(?= (?:(?:until|till|for|from|now|today|tonight|all|the|and|so|but|while|over|this|during|at|a|then|soon|again|already|anyway|here|please|pls|just|keep|continue|finish|carry|go on|don't|dont|do not|you|thanks|bye|good ?night)\\b|in (?:a|\\d+|five|ten|half) )| §|$)";
 const NIGHT = "(?:(?:(?:heading|going) (?:out|off|home)|off|out|gone|leaving) for (?:the (?:night|day|evening|weekend)|tonight|today)|calling it a (?:night|day))";
 const AWAY = `(?:(?:now|then|also|soon|all|probably|mostly|out and) )*(?:away|absent|offline|asleep|afk|(?:going|off|heading) to (?:bed|sleep)|${NIGHT})`;
 const ME = `(?:i(?:'ll|ll| will) (?:then |now |also |soon |probably |mostly )*be|i(?:'m|m| am)(?: going to be| about to be)?) ${AWAY}${END}`;
@@ -124,19 +124,28 @@ const SAYS = [
 const HERE = new RegExp(`^${FILL}(?:(?:because|since|as) )?i(?:'m|m| am) (?:(?:still|right|now|already|always|finally|just) )*(?:here|back|home|awake|around|at (?:the|my) (?:computer|keyboard|desk))(?= (?:now|again|and|so|already|too|anyway|today|if|when|whenever)\\b| §|$)`, "iu"), LEAVES = new RegExp(`^${FILL}(?:${ME}|${BED})`, "iu");
 /** A part of a sentence after which the rest is not said about now: a refusal that goes on after a comma, or somebody else's words. */
 const TURNS = /(?:^| )(?:do not|don't|dont|never|not|said|says|say|saying|wrote|writes|told \S+|asked|asks|answered|reads|called|titled|e\.?g\.?|for example|like|such as)$/i;
-/** A wish not to go on without them: it stands against everything else in the message, also against a leave. Work that only looks ("don't change anything") is none. */
+/** An unmistakable wish not to go on WITHOUT THEM; only that stands against a leave. A refusal of one thing is none, nor is any sentence with a condition. */
 const DONT = "(?:(?:i )?(?:do not|don't|dont)(?: want you to)?|never|you (?:should not|shouldn't|must not|mustn't|may not|cannot|can't|are not to)|i (?:want|would like) you (?:to not|not to)|no need to)(?: (?:ever|just|please|simply))*";
-const ALONG = "(?:by yourself|by yourselves|on your own|alone|autonomously|unattended|without (?:me|asking|my))", SELF = "(?:while|when|until|till|if|as|after|once|as soon as) (?:i|i'm|im|i'll)", OVER = `(?=(?: (?:${ALONG}|${SELF}|now|then|tonight|overnight|any ?more|any further|at all|today)\\b| §|$))`;
-const ON = `(?:${GO}(?: ${WORK}(?=${ALONG}\\b)|${OVER})|(?:run|stay|act|operate|finish (?:it|this|that|everything)|do (?:it|this|that|everything)) ${ALONG}\\b|do anything${OVER}|start anything (?:${ALONG}|${SELF})\\b)`;
-const REFUSED = new RegExp(`^${FILL}(?:${DONT} ${ON}|(?:stop|pause)(?: (?:working|there|here|everything|it|all work|the work|now))? ${SELF}\\b|stop (?:working|everything|all work|the work)${OVER}|(?:wait|stay) (?:for me${OVER}|until (?:i|i'm|im)\\b)|do nothing${OVER})`, "iu"), DONT_ONLY = new RegExp(`^${FILL}${DONT}$`, "iu"), ON_THEN = new RegExp(`^${ON}`, "iu");
-/** The sentences of a text and their parts; `ask`: it ends in a question mark. */
-const sentences = (text: string) => text.split(/(?<=[.!?…;])(?=\s|$)|\n|(?=\s[-–—]\s)/).map((s) => ({ ask: /\?\s*$/.test(s), parts: s.replace(/^[\s\-–—*•]+(\d+[.)]\s)?/, "").split(/[,()]| [-–—] /).map((p) => p.replace(/[.!?…;:\s]+/g, " ").trim()) }));
+const GONE = "(?:while|when|once|after|as soon as|if) i(?:'m|m| am|'ve|'ll)? (?:(?:be|have|just|now|not|all) )*(?:away|gone|asleep|sleep(?:ing)?|in bed|out|off|absent|offline|afk|leav(?:e|ing)|left|(?:go|going)(?! (?:over|through|on|ahead|with)\\b)|here|there|around)\\b(?<!(?<!not )(?:here|there|around))";
+const THEM = `(?:by (?:yourself|yourselves)|on your own|alone|autonomously|unattended|without (?:me|asking)|${GONE}|(?:until|till) i(?:'m|m|'ve|'ll)?)\\b(?! (?:on|with) )`;
+const WHOLE = `(?: (?:now|then|please|here|tonight|overnight|today|yet|any ?more|any further|at all|for now|before (?:you )?(?:${GO}|continuing|going on)))*$`;
+const REFUSED = new RegExp(`^${FILL}(?:${DONT} (?:(?:${GO}|(?:run|stay|act|operate|finish|do|start|work on)(?: (?:it|this|that|everything|anything))?) ${THEM}|(?:(?!keep\\b(?! (?:going|working|on|it|at)\\b))${GO}|do anything)${WHOLE})`
+  + `|(?:stop|pause)(?: (?:working|there|here|everything|it|all work|the work|now))? (?:${GONE}|(?:until|till) i\\b)|(?:stop (?:working|everything|all work|the work)|do nothing)(?: ${THEM}|${WHOLE})|wait (?:here )?(?:for me(?: to (?:be|come|get) back)?|(?:until|till) i(?:'m|m| am)? (?:back|here|up|awake|return|wake up|come back|get back)(?: (?:again|home))?)${WHOLE})`, "iu");
+/** What makes it a rule for a case or for later; their own leaving is none. */
+const CASE = new RegExp(`\\b(?:if|unless|when|whenever|once|after|as soon as|in case|then (?:please |just )*(?:stop|pause|wait|do|don't|dont))\\b`, "iu"), OWN = new RegExp(`\\b(?!if\\b)${GONE}`, "giu");
+/** The sentences of a text and their parts; `ask`: it ends in a question mark, `dash`: it goes on after one. */
+const sentences = (text: string) => text.split(/(?<=[.!?…;])(?=\s|$)|\n|(?=\s[-–—]\s)/).map((s) => ({ ask: /\?\s*$/.test(s), dash: /^\s+[-–—]\s/.test(s), parts: s.replace(/^[\s\-–—*•]+(\d+[.)]\s)?/, "").split(/[,()]| [-–—] /).map((p) => p.replace(/[.!?…;:\s]+/g, " ").trim()) }));
 const says = (r: RegExp, p: string) => r.test(p) || r.test(p.replace(/^.*§§ /, ""));
 /** Do the person's own words say that nobody will answer? A few whole phrases in English, each at the beginning of a part of a sentence, so that
  *  a word about somebody else's work, a refusal and a question do not count. It guesses towards yes: a wrong yes costs one press, a wrong no the night. */
 export function saysAway(prompt: string): boolean {
   const all = sentences(typed(prompt));
-  if (all.some(({ parts }) => parts.some((p, i) => says(REFUSED, p) || (says(DONT_ONLY, p) && parts.slice(i + 1).some((q) => ON_THEN.test(q)))))) return false;
+  let on = ""; // the sentence so far: a dash does not end it
+  for (const { dash, parts } of all) {
+    on = `${dash ? on : ""} ${parts.join(" , ")}`; if (CASE.test(on.replace(OWN, ""))) continue;
+    // "do not, whatever happens, go on" is read without what stands between
+    if (parts.some((p, i) => [p, ...(TURNS.test(p) ? parts.slice(i + 1).map((q) => `${p} ${q}`) : [])].some((q) => q.split(/ (?:so|but) | (?:and )?(?=(?:do not|don't|dont|never)\b)/i).some((x) => says(REFUSED, x))))) return false;
+  }
   for (const { ask, parts } of all) {
     if (parts.some((p) => says(HERE, p)) && !parts.some((p) => says(LEAVES, p))) continue;
     for (const [i, p] of parts.entries()) {
@@ -151,8 +160,9 @@ export function saysAway(prompt: string): boolean {
 const GREET = "(?:(?:ok(?:ay)?|hi|hey|hello|thanks|thank you|great|good morning|morning|good|perfect|fine|yes|yep|so|well|alright|right|anyway|sorry|claude|there) ?)*", I = "i(?:'m|m| am)(?: (?:now|finally|just))*";
 const NEXT = "(?= (?:and (?!(?:then|forth|off|gone|out|away|will|later)\\b)|so\\b|please\\b|what'?s?\\b|how\\b|where\\b|thanks\\b|§§)|$)";
 const BACK = new RegExp(`^${GREET}(?:${I} (?:back(?: (?:again|home|online|at (?:the|my) (?:computer|keyboard|desk)))?|here(?: again)?|up(?: again)?)(?: (?:now|already))*|back now)${NEXT}`, "iu"), ONLY_GREET = new RegExp(`^${GREET}$`, "iu");
-/** What takes it back: they are not here yet, for a moment only, or leave again; or somebody else said it. */
-const YET = /^(?:but|not|almost|nearly|soon|tomorrow|tonight|later|until|till|at \d|by \d|around \d|in (?:a|an|\d+|five|ten|half)|(?:only |just )?for|only|just kidding|(?:(?:he|she|they|it|i|\S+) )?(?:said|says|wrote|writes|reads)|(?:is|was|as) )(?: |$)/i;
+/** What takes it back in the next part: a time, a length of time or "soon" anywhere in it; not here yet; or somebody else said it. */
+const NUM = "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|a quarter)";
+const YET = new RegExp(`^(?:but|not|almost|nearly|only|just (?:for|kidding)|(?:(?:he|she|they|it|i|\\S+) )?(?:said|says|wrote|writes|reads)|(?:is|was|as) )(?: |$)|^${NUM}(?: \\d\\d)?$|[@~] ?\\d|\\b(?:(?:at|by|around|about|until|till|til|from|in|for|after|before|past|towards?) (?:(?:about|around) )?${NUM}|\\d+ ?(?:h|am|pm|[ap] m|ish|o'clock)|soon|later|tomorrow|tonight|noon|midnight|morning|afternoon|evening|(?:a|few) (?:sec|second|bit|while)|secs|seconds|moments?|min(?:ute)?s?|hours?|days?|weeks?|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b`, "i");
 const GOES = new RegExp("\\b(?:(?:i(?:'m|m| am|'ll|ll| will|'ve| have)?|let me|gotta|got to) (?:(?:just|then|now|also|soon|again|still|only|about to|going to|got to|gotta|have to|need to|must|want to|be|probably|already) )*(?:leav(?:e|ing)|(?:go|going)(?! (?:over|through|on|ahead|with)\\b)|off|out|away|gone|heading|head|asleep|sleep|offline|afk|absent|back (?:at (?!my\\b|the\\b)|in|by|on|later|soon|tomorrow))"
   + "|(?:heading|going|off) (?:out|off|home|away|offline|to (?:bed|sleep))|leaving (?:again|soon|now|in|at|for)|be (?:back|away|gone|offline)|good ?night|bye|brb|see you|gotta (?:go|run)|for (?:a|an|one|two|five|ten|\\d+) (?:few |short |quick )*(?:min|sec|moment|bit|while|hour|look))", "i");
 /** Nobody has to be there for it. An order to stop or to wait is none of these: who gives it is there. */
@@ -189,7 +199,7 @@ function timeOf([before, word, hour, minute, half, after, late]: (string | undef
   if (h < 1 || h > 12 || /^0/.test(hour!)) return next(h);
   if (pm) return h === 12 ? null : next(h + 12); // "tonight 12", "12 in the evening": not sure
   if (minute || am || sleeps || tomorrow) return next(h); // 12 on the morning side is its end, noon
-  return Math.min(next(h) ?? Infinity, next((h + 12) % 24) ?? Infinity);
+  const both = [next(h), next((h + 12) % 24)].filter((t) => t !== null); return both.length ? Math.min(...both) : null;
 }
 
 // ---- at a prompt ----
@@ -245,7 +255,7 @@ export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?
   if (!leaves && !was) { forget(); return ""; }
   if (!leaves && saysBack(prompt) && own()) { endAway(folder); forget(); return "APAD: the user's message says that they are here again. That ended their being away in this project: what is asked reaches them again and waits for their answer."; }
   let until = was ? was.until : null;
-  if (leaves) { const end = endSaid(prompt, now) ?? now + WORDS_HOLD; until = was && (was.until === null || was.until > end) ? was.until : end; if (!was || was.until !== until) setAway(folder, until); }
+  if (leaves) { const said = endSaid(prompt, now), end = said !== null && Number.isFinite(said) && said > now ? said : now + WORDS_HOLD; until = was && (was.until === null || was.until > end) ? was.until : end; if (!was || was.until !== until) setAway(folder, until); }
   const mode = told && String(statSync(join(awayDir(), awayName(folder))).mtimeMs); // one mode, one note: the file is written anew when it is switched on
   if (!leaves && (!told || textOf(told) === mode)) return "";
   const d = until === null ? null : new Date(until), two = (n: number) => String(n).padStart(2, "0"), command = ending(folder);
