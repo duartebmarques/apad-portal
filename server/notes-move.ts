@@ -33,7 +33,7 @@ export interface Outcome { ok: boolean; lines: string[]; /** why nothing, or not
 /** `bytes` and `id`: as git has it; `raw`: as it lies there. `was`: git's id of the version it was written on from, "" = none known. */
 interface Source { key: string; from: string; rel: string; bytes: Buffer; id: string; raw: Buffer; was: string }
 /** `was`: the plan's files where the worktree's branch began; `had`: the versions the main checkout's branch has had since. */
-interface Tree { key: string; dir: string; from: string; was: Map<string, string>; had: Set<string> }
+interface Tree { key: string; dir: string; from: string; was: Map<string, string>; had: Map<string, string> }
 type Files = Map<string, Buffer>;
 type Root = "agent" | "work" | "archive";
 
@@ -108,10 +108,11 @@ function open(c: Ctx, o: Options) {
   const branchOf = (g: GitCtx, d: string) => ask(g, d, ["symbolic-ref", "--quiet", "--short", "HEAD"], [0, 1]);
   /** The plan's files in a commit of the project: name → id. */
   const planIn = (rev: string) => new Map(ask(pg, P, ["ls-tree", "-r", "-z", rev, "--", "agent"]).split("\0").filter(Boolean).map((l): [string, string] => [l.slice(l.indexOf("\t") + 7), l.split(/[ \t]/)[2]]).filter(([rel]) => isPlan(rel)));
-  const objects = (g: GitCtx, d: string, ...revs: string[]) => new Set(ask(g, d, ["rev-list", "--objects", ...revs]).split("\n").map((l) => l.split(" ")[0]));
-  const version = (id: string): Buffer | null => {
+  /** What commits brought, the newest first: git's id → path. */
+  const objects = (g: GitCtx, d: string, ...revs: string[]) => new Map(ask(g, d, ["rev-list", "--objects", ...revs]).split("\n").map((l): [string, string] => [l.split(" ")[0], l.slice(l.indexOf(" ") + 1)]));
+  const version = (id: string, g = pg, d = P): Buffer | null => {
     if (!id) return null;
-    const r = runGit(pg, P, ["cat-file", "blob", id]);
+    const r = runGit(g, d, ["cat-file", "blob", id]);
     if (r.code !== 0) throw new Stop(`git could not read an earlier version: ${r.why}`);
     return Buffer.from(r.raw!);
   };
@@ -201,11 +202,11 @@ function open(c: Ctx, o: Options) {
       const file = resolve(join(admin, key), own), dir = stat(file)?.isFile() ? real(dirname(file)) : null, l = dir && lookUp(dir); // git may record it relative to its own folder
       if (!dir || !l || !samePath(l.top, dir) || !samePath(l.main, P)) return []; // gone, or another repository's by now
       const g = gitAt(c, dir), tip = commitOf(g, dir), base = tip && head ? ask(pg, P, ["merge-base", head, tip], [0, 1]) : "";
-      return [{ key, dir, from: branchOf(g, dir) || basename(dir), was: base ? planIn(base) : new Map(), had: base ? objects(pg, P, head, `^${base}`, "--", "agent") : new Set<string>() }];
+      return [{ key, dir, from: branchOf(g, dir) || basename(dir), was: base ? planIn(base) : new Map(), had: base ? objects(pg, P, head, `^${base}`, "--", "agent") : new Map<string, string>() }];
     });
   };
   const same = (s: Source, id: string) => !!id && id === idOf(s.bytes, id.length);
-  const changedIn = (t: Tree) => sourcesIn(t.key, t.dir, t.from, t.was).filter((s) => !same(s, s.was) && ![...t.had].some((id) => same(s, id)));
+  const changedIn = (t: Tree) => sourcesIn(t.key, t.dir, t.from, t.was).filter((s) => !same(s, s.was) && ![...t.had.keys()].some((id) => same(s, id)));
   /** The plan's files in the notes, and whatever else lies in their folders. */
   const inWork = (): Files => new Map(namesIn(W).filter((n) => n === "tasks" || n === "ideas" || isPlan(n)).flatMap((n) => (stat(join(W, n))?.isDirectory() ? filesIn(W, `${n}/`) : [n])).map((rel) => [rel, bytesAt(at(W, rel))!]));
   /** Why the notes would not take a file, "" = they would. */
@@ -242,10 +243,19 @@ type Move = Exclude<ReturnType<typeof open>, string>;
 function news(x: Move): Source[] {
   const main = ["HEAD", "main", "master"].map((b) => x.commitOf(x.pg, x.P, `refs/remotes/origin/${b}`)).find(Boolean);
   const base = main ? x.ask(x.pg, x.P, ["merge-base", "HEAD", main], [0, 1]) : "", old = base ? x.planIn(base) : new Map<string, string>();
-  const had = x.commitOf(x.m, x.M) ? x.objects(x.m, x.M, "HEAD", "--", "work") : new Set<string>(), known = (s: Source) => had.has(s.id) || x.laid(s.rel, s.bytes);
+  const had = x.commitOf(x.m, x.M) ? x.objects(x.m, x.M, "HEAD", "--", "work") : new Map<string, string>(), known = (s: Source) => had.has(s.id) || x.laid(s.rel, s.bytes);
   const status = bytesAt(join(x.A, STATUS)), out = !!status && firstLine(status) === STATE_AWAY; // the files were taken out: one that is there now is a new one
   const was = new Map([...(x.mine() ? [] : old), ...[...x.planIn("HEAD")].filter(([, id]) => had.has(id))]);
   return [...x.mainFiles(out ? undefined : was).filter((s) => !known(s) && !x.same(s, old.get(s.rel) ?? "")), ...x.trees().flatMap((t) => x.changedIn(t).filter((s) => !known(s)))];
+}
+/** The version a text was written on from: the newest of the notes that has no line it lacks, else the one git has for its checkout. */
+function origin(x: Move, s: Source): Buffer | null {
+  const ids = [...x.objects(x.m, x.M, "HEAD", "--", `work/${s.rel}`)].filter(([, path]) => path === `work/${s.rel}`).map(([id]) => id);
+  for (const id of ids) {
+    const b = x.version(id, x.m, x.M);
+    if (b && goesOn(b, textIn(s.bytes))) return b;
+  }
+  return x.version(s.was);
 }
 /** News into the notes, which count: joined with what stands there, else beside it; then sent. As often as somebody wrote meanwhile. */
 async function takeIn(x: Move): Promise<void> {
@@ -256,7 +266,7 @@ async function takeIn(x: Move): Promise<void> {
     const held = late.flatMap((s) => { const no = x.refused(s.rel, textIn(s.bytes)); return no ? [`${where(s)} was written after the move and ${no}; it stays where it is`] : []; });
     if (held.length) throw new Stop(held.join("; "));
     for (const s of late) {
-      const text = textIn(s.bytes), here = bytesAt(at(x.W, s.rel)), one = here ? oneOf(s.rel, x.version(s.was), here, text) : text, as = one ? s.rel : secondFor(x, s, text);
+      const text = textIn(s.bytes), here = bytesAt(at(x.W, s.rel)), one = here ? oneOf(s.rel, origin(x, s), here, text) : text, as = one ? s.rel : secondFor(x, s, text);
       const old = bytesAt(at(x.W, as)), b = one ?? text;
       if (!old?.equals(b)) x.write("work", as, old, b);
       x.save([`${s.id} ${s.rel}`, `${idOf(text)} ${as}`]);
