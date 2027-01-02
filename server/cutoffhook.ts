@@ -4,14 +4,14 @@
 // folder) and, once per threshold (85 %, 95 %) per window (5-hour, weekly) per session, tells Claude to record its
 // resume point before the cutoff (server/cutoff.ts); it also hands over the server's note about the project's mockups in
 // Penpot, once (D135, server/penpotnote.ts), and at a prompt that may ask to report a problem of APAD how that is done (D123 o), and at one
-// that says nobody will answer it notes that for the project (D146, server/away.ts). Silent otherwise; it never blocks: exit 0 on every path.
+// that says nobody will answer, or that the person is back, it notes that for the project (D146, server/away.ts). Silent otherwise; it never blocks: exit 0 on every path.
 import { existsSync, readFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { cutoffNote } from "./cutoff";
 import { hookFault, hookTestFault } from "./hookfault";
 import { hookFlow } from "./hookmark";
 import { takeNote } from "./penpotnote";
-import { markTurn } from "./turnmark";
+import { markTurn, turnFile } from "./turnmark";
 
 const EVENTS = ["PostToolUse", "UserPromptSubmit"];
 const say = (event: string, text: string): never => {
@@ -31,7 +31,7 @@ try {
   if (EVENTS.includes(event)) markTurn(usageDir, id, event, input); // D131: the session works
   const penpot = EVENTS.includes(event) ? takeNote(dirname(usageDir), id)?.text ?? "" : ""; // D135: what the user changed in Penpot
   let hint = ""; if (event === "UserPromptSubmit") { let j: any = null; try { j = JSON.parse(input); } catch {} const R = await import("./reportend" /* only here: this program also runs after every tool */); hint = R.atPrompt(usageDir, id, j ?? {}, R.readFacts(packed, join(import.meta.dir, "moved.json")).repos); // D123 (o)
-    try { const A = await import("./away"); hint = [A.awayAtPrompt(j ?? {}), hint].filter(Boolean).join("\n\n"); } catch (e) { hookFault(usageDir, id, e); } } // D146: the person's words say that nobody will answer
+    try { const A = await import("./away"); hint = [A.awayAtPrompt(j ?? {}, process.env, Date.now(), A.toldFile(turnFile(usageDir, id))), hint].filter(Boolean).join("\n\n"); } catch (e) { hookFault(usageDir, id, e); } } // D146: the person's words say that nobody will answer, or that they are back
   let account: unknown = null;
   try { account = JSON.parse(readFileSync(join(dirname(usageDir), "usage-account.json"), "utf8")); } catch { say(event, [penpot, hint].filter(Boolean).join("\n\n")); }
   say(event, [cutoffNote(account, usageDir, id), penpot, hint].filter(Boolean).join("\n\n"));
