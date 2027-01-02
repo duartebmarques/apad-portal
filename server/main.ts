@@ -339,7 +339,7 @@ process.on("unhandledRejection", crashed);
 /** D123 test switch APAD_TEST_FAULT (test runs only): api = the health route throws; uncaught = an error nobody catches
  *  half a second after the start; health = the health program crashes (server/doctor.ts); loop, steps, wait, naps, repeat, busy,
  *  watcher = testStall below; viewer = a session's first
- *  attach, then its first live send to a viewer, throw (server/sessions.ts). */
+ *  attach, then its first live send to a viewer, throw (server/sessions.ts); stop = at a stop, a round of the notes does not end. */
 const TEST_FAULT = testSwitch("APAD_TEST_FAULT");
 function testFaultThrow(): never { throw new TypeError("test fault switch: forced exception"); }
 /** What the recorder (D123 p) is there for, planted, for as long as the test's file APAD_TEST_STALL_HOLD is there and never longer than
@@ -2143,7 +2143,10 @@ async function shutdown(sig: string, restart = false) {
   if (restart && restartNote) { broadcast({ type: "restarting", ...restartNote }); for (const t = performance.now(); eventSockets.size && performance.now() - t < 1500;) await Bun.sleep(10); }
   server.stop(true); stopFlow?.step("sessions");
   for (const hold = restart && testSwitch("APAD_TEST_CLOSE_HOLD"); hold && existsSync(hold);) await Bun.sleep(50); // tests: sessions that take long to close
-  await Promise.race([Promise.all([sessions.shutdown(), notes.stop()]), Bun.sleep(5000)]); await notes.end(); // a round of the notes at work gets the same time
+  // D123: a stop counts as clean once the sessions have ended. A computer that is switched off gives a few seconds only, and a round of the notes may
+  // need them all: cut off there, this was no crash
+  const closed = sessions.shutdown().then(() => { if (!restart) runMark.clean(); }), rounds = TEST_FAULT === "stop" ? new Promise(() => {}) /* a round that does not end */ : notes.stop();
+  await Promise.race([Promise.all([closed, rounds]), Bun.sleep(5000)]); await notes.end(); // a round of the notes at work gets the same time
   endProbes(); // a check of Claude Code still running must not outlive the server
   stopFlow?.step("save"); restartFlow?.step("check");
   if (!restart) for (const f of [PIDFILE, URLFILE]) try { rmSync(f); } catch {}
