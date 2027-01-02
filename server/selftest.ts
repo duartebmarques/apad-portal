@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { FIXTURE, fixtureDiff } from "./devrecord";
-import { dropFolder, endLeftPrograms, suiteRun, testGit } from "../tools/suite";
+import { dropFolder, endLeftPrograms, OWN_FOLDER, suiteRun, testGit } from "../tools/suite";
 import { quietNetSelf } from "./os";
 await quietNetSelf(); // D109: started directly, it moves into the private test network itself
 // The system temp folder of the run is a folder of its own, given to every program it starts (TMPDIR, TEMP, TMP): at
@@ -2108,8 +2108,8 @@ async function qe() {
 // ================= the suites: tools of their own (tools/*-test.ts, on tools/suite.ts), their checks as ours =================
 /** `<label>: ` lines are its checks; one that fails without such a line (a crash, a hang) is a failed check with all it said. */
 async function suitePhase(label: string, file = `${label}-test.ts`, part = "") {
-  const r = await suiteRun(join(APAD_DIR, "tools", file), part ? ["--part", part] : [], suiteEnv()), lines = r.out.split("\n").map((l) => l.match(/^(ok  |FAIL) (.*?)(?: — (.*))?$/)).filter((m) => m?.[2].startsWith(`${label}: `)) as RegExpMatchArray[];
-  for (const m of lines) check(m[2], m[1] === "ok  ", m[3] ?? "");
+  const r = await suiteRun(join(APAD_DIR, "tools", file), part ? ["--part", part] : [], suiteEnv()), lines = r.out.split("\n").map((l) => l.match(/^(ok  |FAIL) (.*?)(?: — (.*))?$/)).filter((m) => m?.[2].startsWith(`${label}: `) || m?.[2] === OWN_FOLDER) as RegExpMatchArray[];
+  for (const m of lines) check(m[2] === OWN_FOLDER ? `${label}: ${m[2]}` : m[2], m[1] === "ok  ", m[3] ?? "");
   if (!lines.length || r.hung || (r.code !== 0 && !lines.some((m) => m[1] === "FAIL"))) check(`${label}: the ${file} suite${part && ` (${part})`} ran to its end`, false, `${r.hung}exit ${r.code}\n${r.out.split("\n").filter((l) => !l.startsWith("ok  ")).join("\n")}${r.err}`);
 }
 /** D124: side by side, one after the other they take over 10 minutes on a hosted Windows. */

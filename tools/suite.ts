@@ -63,10 +63,12 @@ export async function dropFolder(dir: string, o: { remove?: (dir: string) => voi
   const left = heldIn(dir), s = (t: string) => t.replace(/\\/g, "/").toLowerCase(); let by = ""; for (const p of left.slice(0, 5)) if ((by = holderOf(p) ?? "")) break; /* each asks a program on Windows */ let names: string[]; try { names = programsNaming("").filter((p) => s(p.line).includes(s(dir))).map((p) => `${p.pid}: ${p.line.slice(0, 200)}`); } catch (e) { names = [(e as Error).message]; }
   throw new Error(`the test's folder ${dir} cannot be deleted (${why?.code ?? "it is still there"}): a program holds ${left.slice(0, 5).join(", ") || "what was let go only now"}${by ? `; it is ${by}` : ""}; programs that name the folder: ${names.join(" | ") || "none"}`);
 }
+/** The line endFolder prints, which the selftest takes from each suite beside the suite's labelled ones. */
+export const OWN_FOLDER = "the test's own folder goes at its end: no program is left that holds it";
 /** dropFolder at a test's end. An error thrown there, in a `finally`, would take the place of the one that ended the test, and the verdict
  *  line would be missing: a folder that stays is a FAIL line of its own, and the run ends red whatever it says afterwards. */
 export async function endFolder(dir: string, drop: (dir: string) => Promise<void> = dropFolder): Promise<void> {
-  try { await drop(dir); } catch (e) { console.log(checkLine("the test's own folder goes at its end: no program is left that holds it", false, (e as Error).message)); process.on("exit", (code) => { if (!code) process.exitCode = 1; }); }
+  try { await drop(dir); } catch (e) { console.log(checkLine(OWN_FOLDER, false, (e as Error).message)); process.on("exit", (code) => { if (!code) process.exitCode = 1; }); }
 }
 /** Test tools (name → source) that delete such a folder by hand: `file:line`. The folder a test made for itself (mkdtempSync), any folder
  *  in a page check, whose server runs all the time, and a delete that counts on `maxRetries`. Not the last try at a process's "exit", which cannot wait. */
