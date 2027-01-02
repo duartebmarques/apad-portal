@@ -431,18 +431,21 @@ async function doneCases() {
 }
 async function afterCases() {
   const { X, Y } = versions();
-  // a start while a healthy swap is half-way through the files (it waits there: `slowswap:<s>`): it waits for it and
-  // uses the server the swap started; one that takes longer than the start waits is left alone, said in plain words
+  // a start while a healthy swap is half-way through the files (it is held there: `holdswap`): it waits for it and
+  // uses the server the swap started; one that takes longer than the start waits is left alone, said in plain words. The swap goes on
+  // once the start is seen to wait, or has given up: no time of the one is measured against the other's
   { const worst: string[] = [];
-    for (const [secs, wait] of [[5, 60000], [12, 2000]] as const) {
-      const next = version() === "test-X" ? Y : X, want = version() === "test-X" ? "test-Y" : "test-X", was = journal()?.at, sg = await api("/api/update/stage", "POST", { source: next }); writeFileSync(cutFile, `slowswap:${secs}`);
+    const HOLD = `${cutFile}.hold`, WAITING = `${cutFile}.waiting`;
+    for (const [gives, wait] of [[false, 60000], [true, 2000]] as const) {
+      const next = version() === "test-X" ? Y : X, want = version() === "test-X" ? "test-Y" : "test-X", was = journal()?.at, sg = await api("/api/update/stage", "POST", { source: next }); rmSync(WAITING, { force: true }); writeFileSync(HOLD, ""); writeFileSync(cutFile, "holdswap");
       const ap = await applyNow(), half = await until(() => { const j = journal(); return !!j && j.at !== was && j.state === "swapping" && j.steps.length > 0; }, WIN ? 150000 : 30000);
       env.APAD_TEST_RECOVER_WAIT_MS = String(wait); const s = Bun.spawn([process.execPath, join(A, "server", "cli.ts"), "start", "-d"], { cwd: base, env, stdout: "pipe", stderr: "pipe", windowsHide: true } as any) as any;
-      const out = (await new Response(s.stdout).text()) + (await new Response(s.stderr).text()), code = await s.exited, atEnd = journal()?.state; delete env.APAD_TEST_RECOVER_WAIT_MS;
+      const waits = await until(() => existsSync(WAITING) || s.exitCode !== null) && existsSync(WAITING); if (!gives) rmSync(HOLD, { force: true });
+      const out = (await new Response(s.stdout).text()) + (await new Response(s.stderr).text()), code = await s.exited, atEnd = journal()?.state; delete env.APAD_TEST_RECOVER_WAIT_MS; rmSync(HOLD, { force: true });
       const done = await until(() => journal()?.state === "done", WIN ? 200000 : 60000); await swapGone(); rmSync(cutFile, { force: true }); pids.add(pidNow());
       const up = await until(async () => { try { return (await api("/api/info")).status === 200; } catch { return false; } }, 30000), c = up ? (await coreSettled()).j : { last: journal() };
-      const told = wait > 10000 ? code === 0 && /already running/.test(out) : code === 1 && atEnd === "swapping" && out.includes(SWP.STILL_SWAPPING);
-      if (sg.status !== 200 || ap.status !== 200 || !half || !told || !done || !up || version() !== want || c.last?.state !== "done") worst.push(`${secs} s, the start waits ${wait} ms: stage ${said(sg)} apply ${said(ap)} half-way ${half}; start ${code} ${JSON.stringify(out.replace(/token=[^\s"]+/g, "token=…").slice(-300))} journal then ${atEnd}; done ${done} up ${up} ${version()} (wanted ${want}) ${c.last?.state} ${c.last?.error ?? ""}`);
+      const told = waits && !gives ? code === 0 && /already running/.test(out) : waits && code === 1 && atEnd === "swapping" && out.includes(SWP.STILL_SWAPPING);
+      if (sg.status !== 200 || ap.status !== 200 || !half || !told || !done || !up || version() !== want || c.last?.state !== "done") worst.push(`the start waits ${wait} ms (seen to wait ${waits}): stage ${said(sg)} apply ${said(ap)} half-way ${half}; start ${code} ${JSON.stringify(out.replace(/token=[^\s"]+/g, "token=…").slice(-300))} journal then ${atEnd}; done ${done} up ${up} ${version()} (wanted ${want}) ${c.last?.state} ${c.last?.error ?? ""}`);
       if (!done || !up) { cli("stop"); cli("start", "-d"); pids.add(pidNow()); }
     }
     check("a start while an update is half-way through the files: it waits, and the new version's own server is used; when that takes too long it starts nothing and says so; both end as the new version", worst.length === 0, worst.join(" || "));
