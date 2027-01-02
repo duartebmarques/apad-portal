@@ -380,6 +380,12 @@ function noCommit(x: Move): string {
   if (["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"].some((r) => x.commitOf(x.pg, x.P, r))) return "the project is in the middle of a merge";
   return x.ask(x.pg, x.P, ["ls-files", "-u", "-z"]) ? "the project has files with a merge that is not finished" : "";
 }
+/** What the project's history lacks for its plan to be `want`: path and git's id, "" = it has to go. */
+function missing(x: Move, want: Files): [string, string][] {
+  const had = x.planIn("HEAD"), taken = [...want].filter(([rel]) => had.has(rel) || !x.ask(x.pg, x.P, ["check-ignore", `agent/${rel}`], [0, 1])); // one of a folder its git leaves out is no part of its history
+  const ids = taken.map(([rel, b]): [string, string] => [rel, x.ask(x.pg, x.P, ["hash-object", "-w", "--stdin", `--path=agent/${rel}`], [0], b)]);
+  return [...[...had.keys()].filter((rel) => !want.has(rel)).map((rel): [string, string] => [`agent/${rel}`, ""]), ...ids.filter(([rel, id]) => had.get(rel) !== id).map(([rel, id]): [string, string] => [`agent/${rel}`, id])];
+}
 /** One commit of the project in which its plan is `want`, and of nothing else, whatever is changed or staged. */
 function commit(x: Move, want: Files, message: string): void {
   const head = x.commitOf(x.pg, x.P), had = x.planIn(head), git = (args: string[], input?: string | Buffer) => x.ask(x.pg, x.P, args, [0], input);
@@ -570,7 +576,7 @@ export function back(c: Ctx, o: Options = {}): Promise<Outcome> {
       await x.step("put");
       if (o.commit !== false) commit(x, work, "chore: the plan and state of this project are in the project again");
       await x.step("committed-back");
-      const has = x.planIn("HEAD"), not = [...work.keys()].filter((rel) => o.commit === false && (!has.has(rel) || isPointer(x.version(has.get(rel)!)!)));
+      const not = o.commit === false ? missing(x, work) : []; // its texts as they are now, not only a file of each name
       if (not.length) { x.say(`the files are in the project folder, and ${many(not.length, "file")} not in its history yet; the private notes count until then. Commit them, bring them to the main checkout, then run this again`); return end(); }
       await x.send("the notes are not the same as on GitHub");
       await x.step("compared-back");
