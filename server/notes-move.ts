@@ -388,6 +388,8 @@ function missing(x: Move, want: Files): [string, string][] {
 }
 /** One commit of the project in which its plan is `want`, and of nothing else, whatever is changed or staged. */
 function commit(x: Move, want: Files, message: string): void {
+  const no = noCommit(x) || (x.branch() !== x.branchOf(x.pg, x.P) ? `the project was on the branch ${x.branch()} when this run began, and is on another one now` : "");
+  if (no) throw new Stop(`the project's commit was not made, and the plan counts in the private notes: ${no}; go back to where it was, then run it again`);
   const head = x.commitOf(x.pg, x.P), had = x.planIn(head), git = (args: string[], input?: string | Buffer) => x.ask(x.pg, x.P, args, [0], input);
   const taken = [...want].filter(([rel]) => had.has(rel) || !x.ask(x.pg, x.P, ["check-ignore", `agent/${rel}`], [0, 1])); // one of a folder its git leaves out is no part of its history
   const of = [...[...had.keys()].filter((rel) => !want.has(rel)).map((rel): [string, string] => [`agent/${rel}`, ""]), ...taken.map(([rel, b]): [string, string] => [`agent/${rel}`, git(["hash-object", "-w", "--stdin", `--path=agent/${rel}`], b)])];
