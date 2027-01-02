@@ -79,6 +79,7 @@ remote's main, master or integration branch counts);
 AU3 an edit that adds a permission (an `- allowed:` line of agent/RULES.md, an entry of "permissions" in
 agent/guards.json, of any repository) by an editor tool or a shell command -> ask, any other edit of these files passes
 (see "Permissions written" below);
+VC7 a file written into the folder commit-gate of a git folder, where bin/gate keeps the results of the self-test -> deny;
 VC7 skipping the git hooks on commit, push, pull, merge, rebase or am, and a `git config` that unsets core.hooksPath or
 sets it to nothing or /dev/null -> deny (passed: reading it, setting it to a folder, and `git -c core.hooksPath=` for
 anything but a push in a repository under the system's temp folder, where `-C <path>` names it or the call's folder is
@@ -337,6 +338,9 @@ ROWS = [
     {"id": "BF1", "name": "moved plan", "action": "deny", "on": "write", "only": "moved-plan",
      "seen": "this writes into the project's old folder for tasks and ideas", "why": "They lie in its private notes, so nobody reads it there",
      "instead": "write into the folder that bin/state-folder prints"},
+    {"id": "VC7", "name": "gate record", "action": "deny", "on": "write", "only": "gate-record",
+     "seen": "this writes into the commit gate's own folder", "why": "Its record counts only when the self-test itself wrote it",
+     "instead": "run `git selftest` and fix what fails"},
     {"id": "VC7", "name": "git hooks", "action": "deny",
      "pattern": r"^git (commit|push|pull|merge|rebase|am)\b.*\s--no-verify(\s|$)"
                 r"|^git commit\b.*\s-[aeiopqsvz]*n\w*(\s|$)|^git am\b.*\s-n(\s|$)",
@@ -1317,6 +1321,10 @@ def find_hits(tool, inp, cwd):
                 if not re.search(r"(?i)\b(tasks|ideas)\b", f"{path or cmd} {cwd}"):
                     return False
                 return part().moved_plan([absolute(cwd, path)] if path else [f for f, _ in part().written(lines, control, cwd)], inp.get("content"))
+            if question == "gate-record":
+                if "commit-gate" not in f"{path or cmd} {cwd}".lower():
+                    return False
+                return part().gate_record([absolute(cwd, path)] if path else [f for f, _ in part().written(lines, control, cwd)])
             if question == "scratch-repository":
                 return scratch_repository(ln, lines, cwd)
             if question == "integration-branch":

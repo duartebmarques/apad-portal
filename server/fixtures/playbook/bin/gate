@@ -20,6 +20,7 @@
 # commit changes must be as it was in one of the last 20 runs (a deleted one: gone in the last run), and the newest such run
 # must have passed. The first commit of all, and a project without a self-test command, have the key search alone. A key
 # found by mistake passes by `gate.allow`, for that file version only.
+# A push that would leave a `wip:` commit as the newest one of main is refused; one further down stands on the newest one's run.
 # Record: <common git folder>/commit-gate/results, a line per run, tabs between: 1, pass|fail, git's tree of all files not
 # ignored when the run started, UTC time, seconds, exit code. Beside it, changed: the code files that changed during the
 # last run.
@@ -229,6 +230,11 @@ on_push() {
   while read -r _ new ref old; do
     case $ref in refs/heads/*) is_main "${ref#refs/heads/}" || continue ;; *) continue ;; esac
     case $new in *[!0]*) ;; *) continue ;; esac # a deletion
+    subject=$(git log -1 --format=%s "$new")
+    case $subject in [Ww][Ii][Pp]:*)
+      say "Refused: ${ref#refs/heads/} would end with the unfinished commit \"$subject\". Finish it, run \"git selftest\", give it its real subject with \"git commit --amend\" and push again; another branch can be pushed as it is."
+      exit 1 ;;
+    esac
     # from nothing when the branch is new there, or when its commit is not known here
     found=$(changed diff-tree -r --raw --no-abbrev --no-renames "$old" "$new" 2>/dev/null | LC_ALL=C awk "$SEARCH") ||
       found=$(changed diff-tree -r --raw --no-abbrev --no-renames "$(git hash-object -t tree --stdin </dev/null)" "$new" | LC_ALL=C awk "$SEARCH") || {
