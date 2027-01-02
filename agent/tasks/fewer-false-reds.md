@@ -1,7 +1,7 @@
 # Task: a red check means a fault, and it comes before main
 Goal: a check that fails points at a fault of the product, and is seen before the change reaches `main`; the causes of false reds go as a class, not one check at a time.
 Owner: coordinator
-State: open: step 1 on main (645bfb3, a86a8b3); steps 2 to 7 not on main; the three measures are not yet counted
+State: open: steps 1 and 2 on main (645bfb3, 4558d89); steps 3 to 7 not begun; the two counts are not measured yet
 Measured (117 hosted red runs, 20 December to 1 January): 45 % the check itself (timing, its set-up, an outdated expectation), 22 % the product, 17 % never explained, 9 % a rule of the repository (a text too long, a picture missing), 6 % the environment. Of 46 updates of `main` that changed documents alone, 12 were red.
 Done-when:
 - red first runs on `main`: 0 of the next 20 (24 of 97 before)
