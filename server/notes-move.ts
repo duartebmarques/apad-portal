@@ -121,9 +121,9 @@ function open(c: Ctx, o: Options) {
   const top = { agent: A, work: W, archive: join(M, "archive") }, called = { agent: "agent", work: "agent/private/work", archive: "agent/private/archive" };
   let safe = "", writes = 0;
   /** A text into the safe copy, read back; under a further name where another text has this one. */
-  const keep = (rel: string, b: Buffer) => {
+  const keep = (dir: string, rel: string, b: Buffer) => {
     for (let n = 1; ; n++) {
-      const p = at(safe, n > 1 ? `${rel}.${n}` : rel), old = bytesAt(p);
+      const p = at(dir, n > 1 ? `${rel}.${n}` : rel), old = bytesAt(p);
       if (old?.equals(b)) return;
       if (old) continue;
       mkdirSync(dirname(p), { recursive: true });
@@ -134,11 +134,13 @@ function open(c: Ctx, o: Options) {
   };
   const copyAll = () => {
     const name = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(2).toString("hex")}`;
-    safe = join(GD, "apad-moved", name);
-    mkdirSync(safe, { recursive: true });
-    for (const s of mainFiles()) keep(`agent/${s.rel}`, s.raw);
-    for (const t of trees()) for (const s of sourcesIn(t.key, t.dir, t.from, t.was)) keep(`worktrees/${t.key}/${s.rel}`, s.raw);
-    for (const [rel, b] of inWork()) keep(`work/${rel}`, b);
+    const whole = join(GD, "apad-moved", name), part = `${whole}-not-whole`; // its name until every text in it was read back
+    mkdirSync(part, { recursive: true });
+    for (const s of mainFiles()) keep(part, `agent/${s.rel}`, s.raw);
+    for (const t of trees()) for (const s of sourcesIn(t.key, t.dir, t.from, t.was)) keep(part, `worktrees/${t.key}/${s.rel}`, s.raw);
+    for (const [rel, b] of inWork()) keep(part, `work/${rel}`, b);
+    replaceFile(part, whole);
+    safe = whole;
   };
   const put = (p: string, b: Uint8Array) => {
     const tmp = join(GD, "apad-move.tmp");
@@ -165,7 +167,7 @@ function open(c: Ctx, o: Options) {
     const was = seen.get(rel) ?? null;
     if (!was && !b) throw new Error(`${root}/${rel} would go, and nobody had read it`);
     if (!safe) copyAll();
-    if (was) keep(`${root}/${rel}`, was);
+    if (was) keep(safe, `${root}/${rel}`, was);
     folder(root, rel);
     o.write?.(`${root}/${rel}`);
     const p = at(top[root], rel), now = bytesAt(p);
