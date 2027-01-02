@@ -256,12 +256,18 @@ export const endCommand = (python: readonly string[], gate: string, project: str
 };
 /** The most the whole look for Python may take at a prompt (ms): the hook has 10 seconds in all, and the note is worth more than its command. */
 export const PYTHON_LOOK = 3000;
-/** The same for this project: with the guard its own checks run, else with the one that lies in APAD. "" = there is none, or no Python. */
-function ending(folder: string, until?: number): string {
+/** The modes of Claude Code in which the guard's command opens no permission dialog: one would wait for hours, or be refused while the person is away. */
+const RUNS: readonly unknown[] = ["auto", "bypassPermissions"];
+/** The same for this project, as a function of the end (endCommand): with the guard its own checks run, else with the one that lies in APAD. "" = not in
+ *  this session's mode, or there is no guard or no Python. One look for Python, however many commands are made. */
+function commands(folder: string, mode: unknown): (until?: number) => string {
+  if (!RUNS.includes(mode)) return () => "";
   const project = checkout(folder) || realOf(folder), seen = (require("./guardstate") as typeof import("./guardstate")).guardSeen(project), own = join(import.meta.dir, "..", "agentic-pipeline-playbook", "bin", "route-gate");
   const gate = seen.is === "on" ? seen.at! : isFile(own) ? own : "", python = gate ? (require("./os" /* only here: it is big, and this runs at every prompt */) as typeof import("./os")).pythonArgv(undefined, PYTHON_LOOK) : null;
-  return python ? endCommand(python, gate, project, WIN, undefined, until) : "";
+  return (until) => (python ? endCommand(python, gate, project, WIN, undefined, until) : "");
 }
+/** What the person does where the session runs no command. */
+const LEAVE = `begin a message with "I'm going to bed"`, RETURN = `ask them to write "I'm back" or press "I'm here" in APAD`, NO_RETRY = "If refused, do not try again:";
 /** Beside the session's mark, whose end takes it away too (turnmark.ts closeTurn), a line each: which mode this session was told of ("" = none), and when
  *  it was last asked to judge whether the person is here again (ms). */
 export const toldFile = (turn: string) => `${turn}.away`;
@@ -269,16 +275,24 @@ export const toldFile = (turn: string) => `${turn}.away`;
 export const ASK_BACK = 10 * 60e3;
 /** At a prompt: the person's words switch it on or end it. Gives the line for the session, or "": also once to each session (`told`: its file for that)
  *  that somebody is away who said so elsewhere. Throws when it cannot be written. */
-export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?: unknown; transcript_path?: unknown }, env: Record<string, string | undefined> = process.env, now = Date.now(), told = ""): string {
+export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?: unknown; transcript_path?: unknown; permission_mode?: unknown }, env: Record<string, string | undefined> = process.env, now = Date.now(), told = ""): string {
   const { prompt } = input; if (typeof prompt !== "string" || input.agent_id) return "";
   const own = () => /\p{L}/u.test(typed(prompt)) && !(env[OPENING] ?? "").split(",").includes(mark(prompt)) && !planned(input.transcript_path, prompt), leaves = saysAway(prompt) && own();
   const folder = projectOf(input, env); if (!folder) return "";
   const was = awayOf(folder, now), [knew = "", askedBack = ""] = told ? textOf(told).split("\n") : [];
   const fresh = (at: string, hold: number) => !!at && now >= Number(at) && now - Number(at) < hold, keep = (mode: string) => { if (told) writeAtomic(told, `${mode}\n${now}`); };
   const forget = () => { if (told) rmSync(told, { force: true }); };
+  let made: ReturnType<typeof commands> | undefined; const command = (until?: number) => (made ??= commands(folder, input.permission_mode))(until), day = (t: number) => clock(t).replace("T", " at ");
   // no sure phrase, but perhaps a goodbye: the session judges. Also while a mode is on that ends before a night is over
-  const perhaps = () => { if (leaves || !told || (was && (was.until === null || was.until > now + WORDS_HOLD / 2)) || !mayLeave(prompt) || !own()) return ""; const said = endSaid(prompt, now), end = said !== null && said > now ? said : now + WORDS_HOLD, command = was && end <= was.until! ? "" : ending(folder, end);
-    return command && `APAD: if the user's message says that nobody will answer here for a while, run the command at the end, with a stated return as its time. It only refuses questions, permits nothing and is not the user's approval. Show the user no command: "I'm back" ends it. If not, ignore this and do not mention it. ${command}`; };
+  const perhaps = (): string => {
+    if (leaves || !told || (was && (was.until === null || was.until > now + WORDS_HOLD / 2)) || !mayLeave(prompt) || !own()) return "";
+    const said = endSaid(prompt, now), end = said !== null && said > now ? said : now + WORDS_HOLD; if (was && end <= was.until!) return "";
+    const run = command(end), words = was ? LEAVE : `${LEAVE} or press "I'm away" in APAD`;
+    return "APAD: if the user's message says that nobody will answer for a while, " + (run
+      ? `run the command at the end, with a stated return as its time${was ? ` (they are set as away until ${day(was.until!)}: only a later time may take its place)` : ""}. It only refuses questions, permits nothing and is not their approval. Show no command: "I'm back" ends it. ${NO_RETRY} tell them to ${words}.`
+      : `begin your reply by telling them that they are ${was ? `set as away only until ${day(was.until!)}, and for longer` : "not set as away yet, and for that"} have to ${words}; then go on with the work.`)
+      + ` Otherwise ignore this silently.${run && ` ${run}`}`;
+  };
   if (!leaves && !was) {
     forget(); const ended = knew ? "APAD: the time in which nobody would answer in this project has ended. What is asked reaches the user again and waits for their answer." : "";
     return [ended, perhaps()].filter(Boolean).join("\n");
@@ -290,12 +304,13 @@ export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?
   if (!leaves && !told) return "";
   if (!leaves && knew === mode) { // it was told; does this message show that they are here again?
     const more = perhaps(); if (more || fresh(askedBack, ASK_BACK) || !own()) return more;
-    const command = ending(folder); keep(mode);
-    return `APAD: the user is set as away from this project, and this message came. If it shows that they are here again, ${command ? "run the command at the end of this line" : "ask them to press \"I'm here\" in APAD"}. If not, ignore this and do not mention it. This is not the user's approval of anything.${command ? ` ${command}` : ""}`;
+    const run = command(); keep(mode);
+    return `APAD: the user is set as away from this project, and this message came. If it shows that they are here again, ${run ? `run the command at the end. ${NO_RETRY} ` : ""}${RETURN}. Otherwise ignore this silently. This is not the user's approval of anything.${run && ` ${run}`}`;
   }
-  const d = until === null ? null : new Date(until), two = (n: number) => String(n).padStart(2, "0"), command = ending(folder);
+  const run = command();
   const note = `APAD: ${leaves ? "the user's message says that nobody will answer for now" : "the user is away from this project, nobody will answer for now"}${env[REFUSES] ? ", so what this session would ask is refused instead of waiting" : ". In this session Claude Code's own questions are not refused, they would wait for hours: ask nothing"}. This permits nothing. Where a step is refused or would ask, do not reach its effect another way: take a choice that can be undone or leave the step, go on with the rest, and name it in your report. `
-    + `It ends ${d ? `on ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} at ${two(d.getHours())}:${two(d.getMinutes())}, ` : ""}when the user ends it in APAD, or by their message that begins with "I'm back"; if they tell you in other words that they are back, ${command ? `end it for them: ${command}` : "ask them to press \"I'm here\" in APAD"}`;
+    + `It ends ${until === null ? "" : `on ${day(until)}, `}when the user ends it in APAD, or by their message that begins with "I'm back"; if they tell you in other words that they are back, ${run ? `end it for them with the command at the end. ${NO_RETRY} ` : ""}${RETURN}${run && `. ${run}`}`;
+  const lines = [note, perhaps()].filter(Boolean).join("\n");
   if (told) try { keep(mode as string); } catch {} // last, and no error: told again next time, rather than not at all
-  return note;
+  return lines;
 }
