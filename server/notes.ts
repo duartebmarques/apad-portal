@@ -778,7 +778,7 @@ function marksOf(c: Ctx, m: GitCtx, M: string): Marks {
 /** The branch a notes folder is on: from git's own file where that names a notes branch, else asked. */
 const branchOf = (m: GitCtx, M: string) => read(join(M, ".git", "HEAD")).match(/^ref: refs\/heads\/(p\/[a-z0-9][a-z0-9._-]*)\s*$/)?.[1] ?? runGit(m, M, ["symbolic-ref", "--short", "HEAD"]).out.trim();
 /** `f` as the only APAD in a mount that is set up, on its branch, not stopped and (when named) set to `repo`. */
-async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | undefined, f: (m: GitCtx, M: string, branch: string, full: string) => Promise<Result>): Promise<Result> {
+async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | undefined, f: (m: GitCtx, M: string, branch: string, full: string) => Promise<Result>, held = false): Promise<Result> {
   const { say, done } = r;
   const M = mountOf(c);
   if (!existsSync(join(M, ".git"))) { say("notes: the notes folder is not set up — `./apad notes init`"); return done(false); }
@@ -786,15 +786,16 @@ async function inFolder(c: Ctx, r: ReturnType<typeof starting>, repo: string | u
   if (refusedBy(m)) { say("notes: the notes folder's own git settings cannot be read in full, so nothing was done"); return done(false, { trouble: { kind: "git", text: "the notes folder's own git settings cannot be read in full" } }); }
   const branch = branchOf(m, M);
   if (!/^p\/[a-z0-9][a-z0-9._-]*$/.test(branch)) { say("notes: the notes folder is not on a notes branch (p/<id>); nothing was done"); return done(false, { trouble: { kind: "git", text: "the notes folder is not on the branch of its notes" } }); }
-  return alone(c, r, async () => {
+  const go = async (): Promise<Result> => {
     const { off, repo: full } = marksOf(c, m, M); if (off) { say(STOPPED); return done(false); }
     if (repo !== undefined && repo.toLowerCase() !== full.toLowerCase()) { say(`notes: this folder is set to ${full || "no repository"}, not to ${repo}; nothing was done`); return done(false, { trouble: { kind: "git", text: `the notes folder is set to ${full || "no repository"}` } }); }
     return f(m, M, branch, full);
-  });
+  };
+  return held ? go() : alone(c, r, go);
 }
 /** `who`: the sessions that live here, for what the record says of open runs. `repo`: the repository private notes are on for; a folder set to another one is not sent. `tip`: the commit of this
- *  project's notes there, as openRound was told it at the round's start (none = GitHub is asked). `laid`: told once the copies of the project's record are there. */
-export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: string; laid?: () => void; who?: ReturnType<Lives> } = {}): Promise<Result> {
+ *  project's notes there, as openRound was told it at the round's start (none = GitHub is asked). `laid`: told once the copies of the project's record are there. `held`: the caller has the folder's lock (holdNotes). */
+export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: string; laid?: () => void; who?: ReturnType<Lives>; held?: boolean } = {}): Promise<Result> {
   c = kept(c); const r = starting(c), { say, done } = r;
   return inFolder(c, r, o.repo, async (m, M, branch, full) => {
     if (!c.mount && recordTold(c).open) { const sc = new Scanner(c.apad, localValues(c.apad), []); layRecord(projectDir(c), (l) => { const n = sc.findings.length; sc.line(l, 1, "work/record"); return sc.findings.length > n; }, Date.now(), [...sc.values, ...knownSecrets(where(c.apad).state, where(c.apad).config), c.token ?? ""], o.who && (() => o.who!)); } o.laid?.();
@@ -815,20 +816,22 @@ export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: st
       }
     }
     const end = await round(c, m, M, branch, { a, url, full, R, at, send: true, why }, r); if (end.state === "synced") tidyNotes(c, M); return end;
-  });
+  }, o.held);
 }
 // ---------------- for the move of a project's plan (server/notes-move.ts) ----------------
 export const notesAt = mountOf, inNotes = inMount, gitAt = (c: Ctx, dir: string): GitCtx => ({ git: c.git, pre: guardOf(c, dir).args });
-/** This project's notes as GitHub has them now, asked there, whatever was sent or noted here: path → git's id. */
-export async function readBack(c: Ctx): Promise<{ tip: string; files: Map<string, string> } | { why: string; /** another APAD works in the folder */ busy?: boolean }> {
+/** The lock every sync of this folder takes, for a run of several syncs that must not be parted. */
+export const holdNotes = (c: Ctx) => takeLock(join(mountOf(c), ".git"));
+/** This project's notes as GitHub has them now, asked there, whatever was sent or noted here: path → git's id. The caller has the lock (holdNotes). */
+export async function readBack(c: Ctx): Promise<{ tip: string; files: Map<string, string> } | { why: string }> {
   c = kept(c); const r = starting({ ...c, out: undefined }); let got: { tip: string; files: Map<string, string> } | null = null, why = "";
   const end = await inFolder(c, r, undefined, async (m, M, branch, full) => {
     const no = (w: string) => { why = w; return r.done(false); }, a = signIn(c.token ?? "", c.gh), [ow, nm] = full.split("/"); if (!REPO_RE.test(full)) return no("no notes repository is attached"); if (!a) return no("no GitHub sign-in on this computer");
     const at = await reach(c, m, M, branch, { a, url: remoteUrl(ow, nm) }); if ("why" in at) return no(at.why); if (!at.R) { got = { tip: "", files: new Map() }; return r.done(true); }
     const ls = runGit(m, M, ["ls-tree", "-r", "-z", at.R]); if (ls.code !== 0) return no(ls.why);
     got = { tip: at.R, files: new Map(ls.out.split("\0").filter(Boolean).map((l) => [l.slice(l.indexOf("\t") + 1), l.slice(0, l.indexOf("\t")).split(" ")[2]])) }; return r.done(true);
-  });
-  return got ?? { why: why || end.lines.at(-1) || "the notes folder could not be read", busy: end.state === "busy" };
+  }, true);
+  return got ?? { why: why || end.lines.at(-1) || "the notes folder could not be read" };
 }
 // ---------------- git's own clean-up ----------------
 /** Above so many objects in files of their own git puts them together: a sync makes a few with every change. */
