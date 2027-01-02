@@ -24,6 +24,7 @@ export interface Turn {
   /** the limit of the plan that Claude Code's own words name: "session", "weekly" or a model; "none" = they say that it is not one */ plan?: string;
   /** the turn itself is over; only teammates are listed as running, and whether an idle one is listed so is not known */ over?: true;
   /** a finished turn: how many programs (a command in the background, a watch) Claude left running beside it; most wake it when they end */ beside?: number;
+  /** a finished turn: it was stopped because of what it asked while nobody was here (D146) */ halted?: true;
   /** the session ended: no hook that comes late writes any more */ closed?: true;
   /** an end that another hook may still hold back (endOf): the conversation's file, and its length when this was written */ log?: { file: string; from: number };
 }
@@ -92,6 +93,9 @@ function planOf(message: unknown): Pick<Turn, "plan"> {
   return hit ? { plan: hit[1].toLowerCase() } : /\bnot your usage limit\b/i.test(m) ? { plan: "none" } : {};
 }
 
+/** What the page shows of a turn that was stopped so (D146). */
+const HALTED = "It was stopped: you were away, and it asked for the same things again and again. Tell it how to go on.";
+const HALTED_MANY = "It was stopped: you were away, and too many of the things it asked for had to be refused. Tell it how to go on.";
 const ASKED: Record<string, string> = { permission: "The session needs your permission to go on.", question: "The session has a question for you. Open it to read it.", form: "A connected tool asks you something." };
 const FAILED = { away: "Claude could not be reached. Open the session to try again.", sign: "Claude is not signed in any more. Menu, More, Sign-in.", account: "There is a problem with your Claude account. The session says which.", other: "The work stopped because of an error. The session says which.", plan: "Your plan's limit is reached. The session says when it resets." };
 const WHY: Record<TurnError, string> = { server_error: FAILED.away, unknown: FAILED.away, rate_limit: FAILED.away, authentication_failed: FAILED.sign, oauth_org_not_allowed: FAILED.sign, cloud_credential_error: FAILED.sign,
@@ -154,7 +158,10 @@ export function nextTurn(cur: Turn | null, event: string, input: Record<string, 
       const beside = programs(input.background_tasks); return { s: "done", at: now, from, ...lastQuestion(input.last_assistant_message), ...(beside ? { beside } : {}) };
     }
     case "StopFailure": return { s: "done", at: now, what: "error", from, error: TURN_ERRORS.find((e) => e === input.error) ?? "unknown", ...planOf(input.last_assistant_message) };
-    case "Interrupt": return { s: "idle", at: now };
+    case "Interrupt": return cur?.halted ? null : { s: "idle", at: now };
+    // D146, written by turnhook.ts in place of `PermissionRequest`: it was refused, so nobody is waited for; who asks is stopped with it (a helper: only that one)
+    case "Refused": return asks || agent || cur?.s === "work" ? null : { s: "work", at: now, from };
+    case "Halted": case "HaltedMany": return agent ? null : { s: "done", at: now, from: cur?.from ?? now, text: [event === "Halted" ? HALTED : HALTED_MANY], halted: true };
   }
   return null;
 }
@@ -218,7 +225,7 @@ export function readTurn(file: string): Turn | null {
     if (!STATES.includes(j?.s) || !Number.isFinite(j.at)) return null;
     const text = texts(j.text, QUESTIONS_MAX), rows = Array.isArray(j.choices) && j.choices.length <= QUESTIONS_MAX ? j.choices.map((c: unknown) => texts(c, CHOICES_MAX)) : [undefined], t: Turn = { s: j.s, at: j.at, tool: str(j.tool), agent: str(j.agent) };
     if (WHATS.includes(j.what)) t.what = j.what; if (time(j.since) !== undefined) t.since = j.since; if (time(j.from) !== undefined) t.from = j.from; if (TURN_ERRORS.includes(j.error)) t.error = j.error; if (typeof j.plan === "string" && /^[a-z]{1,20}$/.test(j.plan)) t.plan = j.plan;
-    if (text?.length) { t.text = text; if (rows.every(Boolean)) t.choices = rows; if (j.cut === true) t.cut = true; } if (j.over === true) t.over = true; if (Number.isInteger(j.beside) && j.beside > 0) t.beside = j.beside; if (j.closed === true) t.closed = true;
+    if (text?.length) { t.text = text; if (rows.every(Boolean)) t.choices = rows; if (j.cut === true) t.cut = true; } if (j.over === true) t.over = true; if (Number.isInteger(j.beside) && j.beside > 0) t.beside = j.beside; if (j.halted === true) t.halted = true; if (j.closed === true) t.closed = true;
     if (typeof j.log?.file === "string" && Number.isInteger(j.log.from) && j.log.from >= 0) t.log = { file: j.log.file, from: j.log.from };
     return t;
   } catch { return null; }

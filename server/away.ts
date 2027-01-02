@@ -1,0 +1,176 @@
+// D146 "Nobody is here": the questions of a project's sessions are refused instead of waiting for an answer. The one truth is the
+// file of the playbook's guard (bin/route-gate --unattended, --attended): one for each project and computer, shared by all its
+// worktrees. APAD shows it, writes it and takes it away. Being away only refuses, it never permits anything.
+// The name and the form of that file are the guard's (`unattended_file` in bin/route-gate-part); tools/away-test.ts holds this file against it.
+// Kept free of APAD's bigger modules: a hook starts with it at every prompt (server/cutoffhook.ts).
+import { createHash } from "node:crypto";
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { writeAtomic } from "./atomic";
+
+const WIN = process.platform === "win32";
+/** `until`: when it ends by itself (ms), null = only when somebody ends it */
+export interface Away { until: number | null }
+/** What a session asks is refused while nobody is here: "all" = also Claude Code's own questions (APAD's hook `PermissionRequest` runs in it), "risky" = only what
+ *  the project's checks of risky steps would ask, "none" = every question waits. */
+export type Refused = "all" | "risky" | "none";
+export const refusedOf = (hook: boolean, checks: () => boolean): Refused => (hook ? "all" : checks() ? "risky" : "none");
+/** How long it holds when the words of a message switched it on. */
+export const WORDS_HOLD = 24 * 3600e3;
+
+// ---- which file ----
+/** The folder of the guard's files, as `data_dir` names it. */
+export function awayDir(env: Record<string, string | undefined> = process.env, win = WIN): string {
+  const base = win ? env.LOCALAPPDATA || join(env.USERPROFILE || homedir(), "AppData", "Local") : env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local", "state");
+  return join(base, "agentic-pipeline-playbook", "unattended");
+}
+/** Real path as Python's `realpath`: also of what is not there (then its real beginning and the rest as written). */
+function realOf(p: string): string {
+  const abs = resolve(p); let at = abs; const rest: string[] = [];
+  for (;;) {
+    try { const r = realpathSync.native(at); return join(WIN ? r.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, "") : r, ...rest); } catch {}
+    const up = dirname(at); if (up === at) return abs; rest.unshift(basename(at)); at = up;
+  }
+}
+/** Python's `normcase`. Windows lowers each sign by itself, and only one whose small letter leads back to it: "İ" and "ẞ" stay, and a "Σ" at a word's end is a plain one. */
+export const caseKey = (p: string, win = WIN): string => (win ? p.replace(/\//g, "\\").replace(/[^]/g, (c) => { const l = c.toLowerCase(); return l.length === 1 && l.toUpperCase() === c ? l : c; }) : p);
+export const fileOfKey = (key: string): string => `${createHash("sha256").update(key, "utf8").digest("hex").slice(0, 40)}.json`;
+const isFile = (p: string) => { try { return statSync(p).isFile(); } catch { return false; } };
+const textOf = (p: string) => { try { return readFileSync(p, "utf8").replace(/^\ufeff/, ""); } catch { return ""; } };
+/** The nearest folder at or above with .git, "" for none. */
+function checkout(folder: string): string {
+  for (let d = realOf(folder); ; d = dirname(d)) { try { lstatSync(join(d, ".git")); return d; } catch {} if (dirname(d) === d) return ""; }
+}
+/** The name of the file that holds it for this folder's project. */
+export function awayName(folder: string): string {
+  const top = checkout(folder); let git = top ? join(top, ".git") : realOf(folder);
+  if (isFile(git)) { // a worktree or a submodule: "gitdir: <folder>"
+    const t = textOf(git), i = t.indexOf("gitdir:"); git = resolve(top, i < 0 ? "" : t.slice(i + 7).trim());
+    git = resolve(git, textOf(join(git, "commondir")).trim());
+  }
+  return fileOfKey(caseKey(realOf(git)));
+}
+
+// ---- reading and writing it ----
+/** What such a file says, null = somebody is there. One that cannot be read or is half written counts as that, as for the guard, which then asks. */
+function readAway(file: string, now: number): Away | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, "r"); if (!fstatSync(fd).isFile()) return null;
+    const b = Buffer.alloc(64 * 1024), j = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b.subarray(0, readSync(fd, b, 0, b.length, 0))));
+    const until = j && typeof j === "object" && "until" in j ? j.until : undefined;
+    if (until === null) return { until: null };
+    return typeof until === "number" && until * 1000 > now && until * 1000 <= 8.64e15 ? { until: Math.round(until * 1000) } : null;
+  } catch { return null; } finally { if (fd !== null) closeSync(fd); }
+}
+/** Is the person away from this folder's project? */
+export const awayOf = (folder: string, now = Date.now()): Away | null => readAway(join(awayDir(), awayName(folder)), now);
+/** The same for many folders, asked every second: where nobody is away from anything, one look into the guard's folder is all it costs. */
+export function awayMany(folders: Iterable<string>, now = Date.now()): Map<string, Away> {
+  const out = new Map<string, Away>(), dir = awayDir(), on = new Map<string, Away>();
+  let names: string[] = []; try { names = readdirSync(dir); } catch {}
+  for (const n of names) if (/^[0-9a-f]{40}\.json$/.test(n)) { const a = readAway(join(dir, n), now); if (a) on.set(n, a); }
+  if (on.size) for (const f of folders) { const a = on.get(awayName(f)); if (a) out.set(f, a); }
+  return out;
+}
+/** The person is away until then (null: until somebody ends it). Throws when it cannot be written. */
+export function setAway(folder: string, until: number | null): void {
+  const dir = awayDir(); mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeAtomic(join(dir, awayName(folder)), JSON.stringify({ until: until === null ? null : until / 1000, project: checkout(folder) || realOf(folder) }));
+}
+/** The person is here again. Throws when the file stays. */
+export const endAway = (folder: string): void => rmSync(join(awayDir(), awayName(folder)), { force: true });
+
+// ---- the words of a message ----
+/** What Claude Code itself puts into a prompt that no person wrote: a report of a helper, another session's message. */
+const MACHINE = /^[ \t]*<\/?(task-notification|agent-message|cross-session-message|teammate-message|channel|system-reminder)\b/m;
+/** What lies at the beginning of a message beside its words: the paths and pictures of attached files. */
+const ATTACHED = /^\s*(?:(?:"(?:~?\/|[A-Za-z]:[\\/]|\\\\)[^"\n]*"|'(?:~?\/|[A-Za-z]:[\\/]|\\\\)[^'\n]*'|@?(?:~?\/|[A-Za-z]:[\\/]|\\\\)(?:\\ |\S)*|\[Image #\d+\]|§§)(?:\s+|$))+/;
+/** Only the sentences that the person typed; what they quote becomes a sign that no phrase has, and what they pasted or attached one that a phrase may follow. */
+function typed(prompt: string): string {
+  const gap = " § ", own = prompt.replace(/<pasted_content\b[^>]*>[^]*?(<\/pasted_content\b[^>]*>|$)/g, " §§ ");
+  if (/^\s*([<!]|\/[\w:-]+(\s|$))/.test(own) || MACHINE.test(own) || /^\s*Another \w+ session sent a message:/.test(own)) return "";
+  return own.slice(0, 4000).replace(ATTACHED, "")
+    .replace(/(```|~~~)[^]*?(\1|$)/g, gap).replace(/`[^`]*(`|$)/g, gap)
+    .replace(/^[ \t]*[>#|].*$/gm, gap)
+    .replace(/"[^"]*("|$)|[“„][^“”]*([“”]|$)|«[^»]*(»|$)|‘[^‘\n]*?’(?!\p{L})/gu, gap).replace(/[’`´]/g, "'")
+    .replace(/(?<![\p{L}\p{N}])'(?=\S)[^\n]*?\S'(?![\p{L}\p{N}])/gu, gap);
+}
+const FILL = "(?:(?:ok(?:ay)?|hi|hey|hello|thanks|thank you|great|good|perfect|fine|yes|yep|no|so|and|but|then|now|also|just|please|pls|well|alright|anyway|meanwhile|from now on|for now|by the way|btw|sorry) )*";
+const HOW = "(?:(?:fully|completely|totally|entirely|all|more|just|on|being|be) )*";
+/** the word itself; "autonomous" and "unattended" also stand before a thing ("the autonomous mode"), so what follows them counts */
+const ALONE = `${HOW}(?:autonomously(?! (?:is|was|were|means|did|does|has|had|sounds|instead)\\b)|(?:autonomous|unattended)(?= (?:until|till|while|for|and|on|with|through|from|now|today|tonight|overnight|as|since|because|please|then|again|all|here|§)\\b| §|$))`;
+/** what the work is: a few words, none of which begins a thought of its own */
+const WORK = "(?:(?:on|with|through) (?:(?!(?:that|which|how|whether|who|when|where|if|lets?|letting|ma[kd]e|makes|making|not|never|without|to)\\b)[^ ]+ ){1,8}(?<!ing ))?";
+const TOLD = "(?:(?:you (?:can|may|should|must|have to|need to|are to|will)|(?:i want|i need|i would like|i'd like) you to|let's|feel free to) )?(?:(?:please|just|now|then|also|simply) )*";
+const ONLY = "(?! ?(?:only|if|when|once)\\b)(?!.* (?:only if|only when|if|when|once)\\b)"; // a condition or a rule, not a word about now
+const GO = "(?:keep (?:going|working|on|it up|at it)(?: on)?|keep|continue(?: working| going| to work)?|go on|go ahead|carry on|proceed|move on|work|working)";
+const END = "(?= (?:(?:until|till|for|from|now|today|tonight|all|the|and|so|but|while|over|this|during|at|a|then|soon|again|already|anyway|here)\\b|in (?:a|\\d+|five|ten|half) )| §|$)";
+const AWAY = `(?:(?:now|then|also|soon|all|probably|mostly|out and) )*(?:away|absent|offline|asleep|afk|(?:going|off|heading) to (?:bed|sleep))`;
+const ME = `(?:i(?:'ll|ll| will) (?:then |now |also |soon |probably |mostly )*be|i(?:'m|m| am)(?: going to be| about to be)?) ${AWAY}${END}`;
+const NO = "(?:do not|don't|dont|never|no need to|you (?:do not|don't|dont|need not|needn't) (?:have to |need to )?|there is no need to )";
+const SAYS = [
+  `${FILL}${TOLD}${GO} ${WORK}${ALONE}${ONLY}`, `${FILL}${TOLD}(?:run|stay|act|operate|remain|be|go|do (?:it|this|that|everything|all of it|the rest)) ${ALONE}${ONLY}`,
+  `${FILL}${TOLD}${HOW}autonomously (?:keep|continue|go on|carry on|proceed|work)\\b${ONLY}`,
+  `${FILL}(?:(?:because|since|as|while) )?${ME}`, `${FILL}(?:going|off|heading) to bed${END}`,
+  `${FILL}${TOLD}(?:${GO}|finish|do|${NO} ?stop)(?: (?!not\\b)[^ ]+){0,10}? (?:while|because|since) ${ME}`,
+  `${FILL}(?:(?:because|since|as|while) )?(?:(?:there (?:is|will be)|there'll be|there's) (?:nobody|no one|no-one)|(?:nobody|no one|no-one|nobody else) (?:is|will be)) (?:here|there|around|home|at the computer|at the keyboard)${END}`,
+  `${FILL}${NO} ?(?:ever )?wait for (?:me|my (?:answers?|reply|replies|ok|okay|input|approval|confirmation))(?! here\\b)${END}`,
+].map((s) => new RegExp(`^${s}`, "iu"));
+/** The person says that they are there: a sentence with it switches nothing on, unless it also says that they leave. */
+const HERE = new RegExp(`^${FILL}(?:(?:because|since|as) )?i(?:'m|m| am) (?:(?:still|right|now|already|always|finally|just) )*(?:here|back|home|awake|around|at (?:the|my) (?:computer|keyboard|desk))(?= (?:now|again|and|so|already|too|anyway|today|if|when|whenever)\\b| §|$)`, "iu"), LEAVES = new RegExp(`^${FILL}(?:${ME}|(?:going|off|heading) to bed${END})`, "iu");
+/** A part of a sentence after which the rest is not said about now: a refusal that goes on after a comma, or somebody else's words. */
+const TURNS = /(?:^| )(?:do not|don't|dont|never|not|said|says|say|saying|wrote|writes|told \S+|asked|asks|answered|reads|called|titled|e\.?g\.?|for example|like|such as)$/i;
+/** Do the person's own words say that nobody will answer? A few whole phrases in English, each at the beginning of a part of a sentence, so that
+ *  a word about somebody else's work, a refusal and a question do not count. It guesses towards yes: a wrong yes costs one press, a wrong no the night. */
+export function saysAway(prompt: string): boolean {
+  for (const sentence of typed(prompt).split(/(?<=[.!?…;])(?=\s|$)|\n|(?=\s[-–—]\s)/)) {
+    const ask = /\?\s*$/.test(sentence);
+    const parts = sentence.replace(/^[\s\-–—*•]+(\d+[.)]\s)?/, "").split(/[,()]| [-–—] /).map((p) => p.replace(/[.!?…;:\s]+/g, " ").trim()), says = (r: RegExp, p: string) => r.test(p) || r.test(p.replace(/^.*§§ /, ""));
+    if (parts.some((p) => says(HERE, p)) && !parts.some((p) => says(LEAVES, p))) continue;
+    for (const [i, p] of parts.entries()) {
+      if (i && TURNS.test(parts[i - 1])) break;
+      if (!(ask && i === parts.length - 1) && SAYS.some((r) => says(r, p))) return true;
+    }
+  }
+  return false;
+}
+
+// ---- at a prompt ----
+/** How a session knows the words that APAD itself opened it with: no person typed them. Set for its program, read by the hook. */
+export const OPENING = "APAD_OPENING";
+/** Set for its program where the session's own questions are refused too ("all"). */
+export const REFUSES = "APAD_REFUSES";
+const mark = (t: string) => createHash("sha256").update(t.trim(), "utf8").digest("hex").slice(0, 16);
+export const openingOf = (argv: readonly string[]): string => argv.slice(1).filter((a) => /^[^-{]/.test(a) && /\s/.test(a)).map(mark).join(",");
+const TALK = 64 * 1024 * 1024;
+/** Did a session plan this prompt itself? One that a timer sends looks as if it was typed; only the conversation tells, by the call that set it up. */
+function planned(talk: unknown, prompt: string): boolean {
+  if (typeof talk !== "string" || !talk) return false;
+  let fd: number | null = null;
+  try {
+    fd = openSync(talk, "r"); const size = fstatSync(fd).size, b = Buffer.alloc(Math.min(size, TALK)), n = readSync(fd, b, 0, b.length, size - b.length);
+    for (let at = 0; at < n;) {
+      let end = b.indexOf(10, at); if (end < 0) end = n;
+      const line = b.subarray(at, end); at = end + 1;
+      if (!line.includes('"CronCreate"') && !line.includes('"ScheduleWakeup"')) continue;
+      try { const c = JSON.parse(line.toString("utf8"))?.message?.content; if (Array.isArray(c) && c.some((x: any) => x?.type === "tool_use" && /^(CronCreate|ScheduleWakeup)$/.test(x.name) && typeof x.input?.prompt === "string" && x.input.prompt.trim() === prompt.trim())) return true; } catch {}
+    }
+  } catch {} finally { if (fd !== null) closeSync(fd); }
+  return false;
+}
+/** The project a hook runs for, as the guard takes it: the folder the session was started in, else the one it is in now. */
+export const projectOf = (input: { cwd?: unknown }, env: Record<string, string | undefined> = process.env): string | undefined =>
+  [env.CLAUDE_PROJECT_DIR, input.cwd].find((d): d is string => { try { return typeof d === "string" && !!d && statSync(d).isDirectory(); } catch { return false; } });
+/** At a prompt: switches it on when the person's words say so, and gives the line for the session, or "". Throws when it cannot be written. */
+export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?: unknown; transcript_path?: unknown }, env: Record<string, string | undefined> = process.env, now = Date.now()): string {
+  const { prompt } = input; if (typeof prompt !== "string" || input.agent_id || !saysAway(prompt)) return "";
+  if ((env[OPENING] ?? "").split(",").includes(mark(prompt)) || planned(input.transcript_path, prompt)) return "";
+  const folder = projectOf(input, env); if (!folder) return "";
+  const was = awayOf(folder, now), until = was && (was.until === null || was.until > now + WORDS_HOLD) ? was.until : now + WORDS_HOLD;
+  if (!was || was.until !== until) setAway(folder, until);
+  const d = until === null ? null : new Date(until), two = (n: number) => String(n).padStart(2, "0");
+  return `APAD: the user's message says that nobody will answer for now${env[REFUSES] ? ", so what this session would ask is refused instead of waiting" : ". In this session Claude Code's own questions are not refused, they would wait for hours: ask nothing"}. This permits nothing. Where a step is refused or would ask, do not reach its effect another way: take a choice that can be undone or leave the step, go on with the rest, and name it in your report. `
+    + `It ends ${d ? `on ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} at ${two(d.getHours())}:${two(d.getMinutes())} or ` : ""}when the user ends it in APAD; if they tell you that they are back, end it for them (route-gate --attended).`;
+}

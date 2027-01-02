@@ -1,7 +1,7 @@
 name: leak
 # D60 leak guard by hand: every tracked file plus the added lines and messages of the last 50 commits.
-# The same check runs before every commit and push (tools/githooks) and on each pull request and push to
-# main (pr.yml), which is what keeps a secret from reaching GitHub; a hit here would mean it already did.
+# The same check runs before every commit and push (tools/githooks), which is what keeps a secret from reaching
+# GitHub, and on each pull request, before every landing (pr.yml); a hit here would mean it already did.
 on:
   workflow_dispatch:
 permissions:

@@ -1028,9 +1028,11 @@ async function fullTour() {
 }
 /** D141: the side panel in each of its homes, staged with the mockup's sample (ui-panel-states.ts); its clock is that of the sample. */
 async function panelTour() {
-  if (match && !Object.keys(HOMES).some((n) => match.test(`home-${n}`))) return;
+  if (match && ![...Object.keys(HOMES).map((n) => `home-${n}`), "project-dialog-no-checks", "project-dialog-away"].some((n) => match.test(n))) return;
   const s = await startServer(join(tmp, "stateP")), p = await b.page(s.url, STAGE_INIT); await p.waitFor(`window.apad&&window.apad.refresh&&!document.body.classList.contains('locked')`, 15000); await p.send("Emulation.setLocaleOverride", { locale: "en-GB" }); await p.reload(`window.apad&&!document.body.classList.contains('locked')`); await p.ev(SCREEN);
   for (const [n, make] of Object.entries(HOMES)) await shoot(p, `home-${n}`, `the side panel: ${make().what}`, async (q) => { await q.ev(hidePast); const r = await q.ev(staged(n)); if (r !== 1) throw new Error(`the panel's state ${n} could not be shown: ${r}`); await q.ev(`document.querySelector('#getstarted button[title^="Hide"]')?.click(); 1`); if (make().focus) { await q.ev(`document.getElementById('new-project').focus(); 1`); await q.key("Tab", { vk: 9 }); } });
+  const { noChecks } = await import("./ui-check-away");
+  for (const [n, what, away] of [["project-dialog-no-checks", "Project settings where the checks of risky steps are missing, with the press that mends it, and I'm away", false], ["project-dialog-away", "the same while the person is away: what is still refused", true]] as const) await shoot(p, n, what, async (q) => { await q.ev(staged(noChecks(away))); await q.ev(`document.getElementById('proj-settings').click(); document.getElementById('launch-guard').scrollIntoView({ block: 'start' }); 1`); }, PROJECT_DIALOG);
   await p.close(); await stop(s);
 }
 /** D139 (e): the Work page, against projects of its own whose sessions ask, work and rest. */

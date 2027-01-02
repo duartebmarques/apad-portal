@@ -41,6 +41,15 @@ export const barSays = `(${byId("bar-who")}.hidden?'':${byId("bar-say")}.textCon
 export const openSession = `(document.body.classList.contains('has-session')?${byId("bar-who")}.getAttribute('aria-label'):'')`;
 /** How many sessions ask, in the bar's button on a phone ("" = none). */
 export const barAsks = `(${byId("bar-asks")}.hidden?'':${byId("bar-asks")}.textContent)`;
+/** Nobody is here (D146): the line under the bar, and on a project's page: `its words | why a press failed | its button` ("" = somebody is). */
+const awayLine = (id: string) => `(()=>{const e=${byId(id)};return e.checkVisibility()?[...e.children].filter((x)=>!x.hidden).map((x)=>x.textContent).join(' | '):''})()`;
+export const AWAY_HERE = "#away-here button", AWAY_PROJECT = "#proj-away button";
+export const awayHere = awayLine("away-here"), awayOnProject = awayLine("proj-away");
+/** ... in the project's row ("" = not said), and in its settings; there also the checks of risky steps, where they are missing. */
+export const awayInRow = (name: string) => `([...(${projectRow(name)}?.querySelectorAll('small:not([hidden])')??[])].map((e)=>e.textContent).find((t)=>/away/.test(t))??'')`;
+export const AWAY_SETTINGS = "#launch-away button", GUARD_SETTINGS = "#launch-guard button";
+const parts = (id: string) => `(${byId(id)}.checkVisibility()?[...${byId(id)}.children].map((e)=>e.textContent.trim()).join(' | '):'')`;
+export const awaySettings = parts("launch-away"), guardSettings = parts("launch-guard");
 export const PAGE_MENU = "#bar-more";
 export const openPageMenu = `(()=>{const b=${byId("bar-more")};if(b.getAttribute('aria-expanded')!=='true')b.click();return 1})()`;
 /** An item of that menu: its second line ("" = it is not there, also in a menu opened anew: an open one takes nothing new in); the menu stays open. */

@@ -5,7 +5,7 @@
 // on two devices. Nothing is written or read through a link. Reads files only, starts no git.
 // Also where its state files lie (`lookUp`): the plan, the tasks and the list of plans, in the project or in its private notes.
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { sender } from "./hide";
 import { deviceId } from "./notes-devices";
@@ -69,6 +69,10 @@ export function lookUp(path: string): { kind: "private" | "project" | "absent"; 
   const top = topOf(here), main = mainCheckout(top); let at = main;
   if (["agent", "private", "work"].every((n) => itself(at = join(at, n)))) { const f = join(at, "README.md"); try { if (lstatSync(f).isFile() && firstLine(f) === STATE_MARK) return { kind: "private", at, top, main }; } catch {} }
   at = join(top, "agent"); return firstLine(join(at, "STATUS.md")) === STATE_AWAY ? { kind: "absent", at: "", top, main } : { kind: "project", at, top, main };
+}
+/** The top of the main checkout that `path` belongs to; null = no such folder, or in no checkout. */
+export function checkoutOf(path: string): string | null {
+  const here = real(path), top = here && topOf(here); return top && existsSync(join(top, ".git")) ? mainCheckout(top) : null;
 }
 /** The main checkout of a worktree, for its private notes; null = `dir` is none, or that repository does not know it. */
 export function mainOf(dir: string): string | null {

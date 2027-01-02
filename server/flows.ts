@@ -42,6 +42,7 @@ flow | session-start | sessions | command settings program | 20 | Starts Claude 
 flow | session-output | sessions | read keep show | - | Passes on what a terminal prints | server/sessions.ts | Showing a terminal's text
 flow | session-end | sessions | ended collect tidy | 20 | Settles a session whose program ended | server/sessions.ts | Ending a session
 flow | turns | sessions | look tell | 700 | Sees whether a session works, waits for an answer or is done | server/sessions.ts | Seeing whether a session waits
+flow | away-look | sessions | look tell | 700 | Sees whether the user is away from a project, so that its questions are refused | server/away.ts | Seeing whether you are away
 flow | remote | sessions | look | 130 | Sees whether a session is connected for use from another device | server/sessions.ts | Following Remote Control
 flow | parallel-scan | sessions | ask compare tell | 15 | Finds sessions started outside this APAD | server/parallel.ts | Finding other sessions
 flow | hook-done | sessions | read mark | - | Tells APAD that a turn has ended | server/donehook.ts | Hearing that a turn has ended

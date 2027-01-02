@@ -572,7 +572,7 @@
   /** what stands in the bar: null = no session is open; `warn`: what needs a word, the weightiest first */
   function pageNow() {
     const s = current; if (!s) return null; const p = s.mode !== "task" && !!projOf(s.path), g = pageGit(), o = pageOthers(), stuck = !(info.claude && info.claude.usable); // "works in part" is the lightest word, "sign in again" the weightiest
-    return { name: s.name, title: s.title || (p ? "New session" : ""), project: p, state: panel.needs(s), warn: [stuck ? gsWaits : "", strangers(o) ? othersWords(o) : "", g && gitOdd(g) && (!g.movedElsewhere || g.state === "behind" || g.state === "diverged") ? gitWords(g) : "", stuck ? "" : gsWaits].filter(Boolean) };
+    return { name: s.name, title: s.title || (p ? "New session" : ""), project: p, state: panel.needs(s), away: s.mode === "task" ? null : awayAt(s.path, s.away, "session", s.running && s.refused), warn: [stuck ? gsWaits : "", strangers(o) ? othersWords(o) : "", g && gitOdd(g) && (!g.movedElsewhere || g.state === "behind" || g.state === "diverged") ? gitWords(g) : "", stuck ? "" : gsWaits].filter(Boolean) };
   }
   /** the open session's own numbers first, then Remote Control, git and who else is at work: a line says it, a press says more or does it */
   function pageMenu() {
@@ -582,10 +582,34 @@
     return { label: "This session", of: s.id, items: [
       ...(phone && s.running ? [{ label: "Attach files", sub: "Pictures or any other file, for this session", run: pickFiles }] : []), ...(phone ? [keys] : []),
       { label: (su && su.model) || "Model not known yet", sub: su && (su.ctxPct != null || cost) ? [su.ctxPct == null ? "" : `Context ${pct(su.ctxPct).replace("%", " %")} full`, cost].filter(Boolean).join(" · ") : "Context and cost come with the first answer", run: openUsageBox },
+      ...(s.running && s.mode !== "task" && !s.away ? [{ label: "I'm away", sub: `For the whole project. ${AWAY_HERE[s.refused] || AWAY_HERE.none}`, run: () => sayAway(s.path, true, "session") }] : []),
       ...(gsWaits ? [{ label: "Get started", sub: gsWaits, tone: "warn", run: () => { gsOpen = true; renderGetStarted(); } }] : []),
       ...(o.n ? [{ label: "Others at work", sub: othersWords(o), tone: strangers(o) ? "warn" : "", run: othersNote }] : []),
       ...(g ? [{ label: "Git", sub: gitWords(g), tone: gitOdd(g) ? "warn" : "", run: () => { fixFresh("note", g.path); gitNote(g); } }] : []),
       ...(rc ? [{ label: "Remote Control", sub: !rc.on ? "Off for this session" : rc.link ? "On: use it in the Claude app" : "Asked for, not connected yet", run: () => rcSay(rc) }] : []), ...(phone ? [] : [keys]) ] };
+  }
+  // ---- D146: nobody is here: the questions of a project's sessions are refused. The server says where (`away` of a project and of a session);
+  // one press ends it, the other begins it, and the page shows what the server answered. Other folders of the same project follow with its next word ----
+  let awayBusy = false, awayNo = { path: "", at: "", text: "", on: false }; const AWAY_OK = awayNo; // `at`: where the press was that failed: its reason stands there alone
+  // What is refused the server says too (`refused`): "all", "risky" = only what the checks of risky steps would ask, "none". Of a project: the least of a session started now and of those open there
+  const AWAY_LESS = ["none", "risky", "all"], awayLeast = (path) => { const l = [projOf(path), ...lastSessions.filter((s) => (s.running || !projOf(path)) && s.mode !== "task" && pkey(s.path) === pkey(path))].filter(Boolean).map((x) => AWAY_LESS.indexOf(x.refused)); return AWAY_LESS[l.length ? Math.max(0, Math.min(...l)) : 0]; }; // not known = nothing is promised
+  const AWAY_HERE = { all: "This session's questions are refused.", risky: "Only risky steps are refused here.", none: "This session's questions will wait." };
+  /** after "You are away": of the open session, of a project (one of its sessions can have more refused than the least), and short, for a project's row: two lines on a phone, its end stands on the project's page */
+  const AWAY_SAYS = { session: { risky: ", but only risky steps are refused", none: ", but this session's questions will wait" }, project: { risky: ", but only risky steps are sure to be refused", none: ", but questions here may wait for you" }, row: { risky: ": not all questions are refused", none: ", but you may be asked" } };
+  const awaySays = (a, refused, where) => { if (!a) return ""; const end = where === "row" ? "" : awayEnd(a); return refused === "all" ? `You are away: questions are refused${end}` : `You are away${end}${AWAY_SAYS[where][refused] || AWAY_SAYS[where].none}`; };
+  const awayEnd = (a) => { if (a.until == null) return ""; const days = Math.round((new Date(a.until).setHours(0, 0, 0, 0) - new Date(now()).setHours(0, 0, 0, 0)) / 86400e3); return ` until ${clock(a.until, days < 1 ? undefined : days < 7 ? { weekday: "short" } : { month: "short", day: "numeric" })}`; };
+  /** why the press there failed, until what it was to change is so by other means: an end time passed, another page, the person's own words */
+  const awayWhy = (path, at, away) => { if (awayNo.at !== at || awayNo.path !== pkey(path)) return ""; if (awayNo.on === !!away) awayNo = AWAY_OK; return awayNo.text; };
+  /** for web/panel.js: the words where somebody is away ("" = nobody is), why a press there failed, and the press. `at`: under the bar ("session"), on the project's page ("project"), or nothing: in its row */
+  const awayAt = (path, away, at, own) => ({ says: awaySays(away, own || (away && awayLeast(path)), own ? "session" : at ? "project" : "row"), no: awayWhy(path, at, away), busy: awayBusy, run: () => sayAway(path, false, at) });
+  const awayDraw = () => { panel.draw(); if ($("launch").open && launchProject) renderLaunchAway(launchProject); };
+  async function sayAway(path, on, at) {
+    if (awayBusy) return; awayBusy = true; awayNo = AWAY_OK; awayDraw();
+    try {
+      const r = await api("/api/projects/away", { method: "POST", body: JSON.stringify({ path, on }) }), same = (x) => [path, r.path].some((y) => pkey(x) === pkey(y));
+      for (const x of [...lastProjects.projects, ...lastSessions, ...(current ? [current] : [])]) if (same(x.path)) x.away = r.away; projectsAnew();
+    } catch (e) { if (e.message === "unauthorized") {} else if (at === "session" && on) actionTopnote(esc(e.message), [{ label: "I'm away", run: () => { setInfo(info); sayAway(path, on, at); } }]), actionNote.away = pkey(path); /* the menu it was pressed in is shut */ else awayNo = { path: pkey(path), at, text: e.message, on }; }
+    awayBusy = false; awayDraw();
   }
   function rcSay(rc) {
     if (rc.on && rc.link) { if (/^https:\/\//.test(rc.link)) window.open(rc.link, "_blank", "noopener"); return; }
@@ -1024,7 +1048,30 @@
   }
   function renderParallel() {
     panel.others();
-    if ($("launch").open && launchProject) renderLaunchOthers(launchProject);
+    if ($("launch").open && launchProject) { renderLaunchOthers(launchProject); renderLaunchAway(launchProject); } // an open session may wait where a new one would not
+  }
+  /** D146 in the project's dialog: I'm away with what it does, or that one is away with the way back; then, where the checks of risky steps are missing, what still holds */
+  const AWAY_DOES = { all: "While you are away, sessions of this project do not wait for an answer. What needs one is refused and named at the end.", risky: "While you are away, risky steps are refused and named at the end. Other questions may wait for your answer.", none: "While you are away, questions of this project's sessions may wait for your answer." };
+  function renderLaunchAway(p) {
+    const x = projOf(p.path) || p, el = $("launch-away"), ui = { busy: awayBusy ? "away" : null }, a = x.away, refused = awayLeast(p.path), says = awaySays(a, refused, "project"), no = awayWhy(p.path, "settings", a), less = a && x.guard && ["off", "not-set-up", "python"].includes(x.guard.state);
+    const key = JSON.stringify([p.path, says, refused, no, less, awayBusy]); if (el._as === key) return; el._as = key; // drawn anew it would be spoken anew
+    const go = nBtn(a ? "I'm here" : "I'm away", { k: "away", ui, post: true, cls: "banner-act quiet" }, () => sayAway(p.path, !a, "settings")), had = el.contains(document.activeElement);
+    el.replaceChildren(...[a ? nEl("b", "away-head", says) : nEl("span", "ln-say", AWAY_DOES[refused]),
+      less && nEl("span", "ln-say", "Only Claude Code's own questions come up here: the checks of risky steps are missing."), nEl("span", "ln-acts", go), no && nEl("span", "ln-err", no)].filter(Boolean));
+    if (no) el.lastChild.setAttribute("role", "alert"); if (had) go.focus({ preventScroll: true });
+  }
+  /** D146 (i): the checks of risky steps, where they are missing or old: the server's sentence and the press that mends it */
+  const GUARD = "launch-guard", GUARD_DO = { "switch-on": "Switch on", "set-up": "Set it up…", python: "Check APAD…" };
+  function renderLaunchGuard(p) {
+    const el = $("launch-guard"), g = (projOf(p.path) || p).guard, ui = fixUi(GUARD, p.path), had = el.contains(document.activeElement), on = !!g && g.state === "on"; el.hidden = !g || (on && !ui.came); const key = JSON.stringify([p.path, g, ui]); if (el._as === key) return; el._as = key; if (el.hidden) { el.replaceChildren(); if (had) $("launch-cancel").focus({ preventScroll: true }); return; }
+    const head = on ? "Risky steps are checked now." : g.state === "old" ? "The checks of risky steps do not work as they should." : g.state === "unknown" ? "APAD cannot tell whether risky steps are checked here." : "The checks of risky steps are missing.", run = { "switch-on": () => guardOn(p), "set-up": () => { $("launch").close(); openInteg(p.path); }, python: shutFor(() => openMenu("health")) }[g.press];
+    const go = run && nBtn(GUARD_DO[g.press], { k: "guard", ui, post: true, wait: "Switching on…", cls: "banner-act quiet" }, run), err = ui.err && ui.err.text !== g.why && nEl("span", "ln-err", ui.err.text); if (err) err.setAttribute("role", "alert");
+    el.replaceChildren(...[nEl("b", "ln-head", on ? signEl("tick") : g.press ? signEl("warn") : null, head), g.why && nEl("span", "ln-say", g.why), go && nEl("span", "ln-acts", go), err].filter(Boolean)); if (had) (go || $("launch-cancel")).focus({ preventScroll: true });
+  }
+  async function guardOn(p) {
+    const ui = fixUi(GUARD, p.path), draw = () => { if ($("launch").open && launchProject === p) { renderLaunchGuard(p); renderLaunchAway(p); } }; ui.busy = "guard"; ui.err = null; draw(); let now = null;
+    try { now = (await api("/api/projects/guard", { method: "POST", body: JSON.stringify({ path: p.path }) })).guard; ui.came = true; } catch (e) { now = e.body && e.body.guard; if (e.message !== "unauthorized") ui.err = { text: e.message }; }
+    const x = projOf(p.path) || p; if (now) x.guard = now; ui.busy = null; projectsAnew(); draw();
   }
   /** The project's dialog: one's own open sessions are the normal case, a calm line each that leads there; only who works here without this APAD is a warning. */
   function renderLaunchOthers(p) {
@@ -1278,6 +1325,7 @@
     const ends = list.map((s) => `${s.id} ${s.running} ${s.turn && s.turn.s === "done" ? s.turn.at : ""}`).join(); // a session started or ended, or a turn did
     const moved = endsSeen !== null && endsSeen !== ends; if (moved) lookAgain(); endsSeen = ends;
     if (actionNote && actionNote.of && !actionNote.stays && list.some((s) => s.id === actionNote.of && ((actionNote.after ? s.turn && s.turn.s === "work" && s.turn.at > actionNote.after /* it went on since, and has it */ : actionNote.works ? s.turn && s.turn.s !== "work" : s.turn) || !s.running))) { const s = list.find((x) => x.id === actionNote.of); dropSay(); if (s.id === sugOver && current && current.id === s.id) backNote(s); }
+    if (actionNote && actionNote.away && list.some((s) => s.away && pkey(s.path) === actionNote.away)) { actionNote = null; setInfo(info); } // D146: I'm away was not taken, and now it is so
     const had = !!current && lastSessions.some((s) => s.id === current.id); const fixers = nFixers(); lastSessions = list; if (fixers !== nFixers()) { if (notes) nDraw(); drawFixes(); } if (info.update) renderUpdateNote(); // how many the restart paused
     // R10: a finished "Update APAD" task → offer the restart right away
     const upd = list.find((s) => s.taskId === "update" && s.state === "ended" && s.exitCode === 0 && (!info.startedAt || s.endedAt > info.startedAt)); // QE-10: not after the restart
@@ -1371,7 +1419,7 @@
     sessions: () => lastSessions, projects: () => lastProjects.projects, loaded: () => lastProjects !== NOT_ASKED, current: () => (current ? current.id : null), now, clock, key: pkey,
     project: (s) => (s.mode === "task" ? null : projOf(s.path)), care: (p) => [copyOf(p) && copyOf(p).needs && "Not backed up", p.git && p.git.fails && "Its test fails"].filter(Boolean).join(". "),
     open: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) attach(s); }, acts: entryActs, menu: apadMenu, askMenu, trail: () => workTrail(),
-    enter: enterProject, work: projWork, talks: projTalks, older: () => askTalks(true), goOn, resume: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) return resumeSession(s); }, others: (p) => { const o = othersFor(p.path, null); return strangers(o) ? othersWords({ ...o, here: [] }) : ""; }, startIn: (p) => startSession(p), openWork: (path) => { const p = projOf(path); if (p) openWork(p); }, settings: (path) => { const p = projOf(path); if (p) openLaunch(p); },
+    enter: enterProject, work: projWork, talks: projTalks, older: () => askTalks(true), goOn, resume: (id) => { const s = lastSessions.find((x) => x.id === id); if (s) return resumeSession(s); }, others: (p) => { const o = othersFor(p.path, null); return strangers(o) ? othersWords({ ...o, here: [] }) : ""; }, away: awayAt, startIn: (p) => startSession(p), openWork: (path) => { const p = projOf(path); if (p) openWork(p); }, settings: (path) => { const p = projOf(path); if (p) openLaunch(p); },
     usage: footUsage, news: menuNews, openUsage: openUsageBox, page: pageNow, pageMenu, openPage: () => { const p = current && projOf(current.path); if (p) panel.project(p.path); }, newProject: () => newProject(),
   });
   function drawSessions() { seeTurn(); const n = lastSessions.filter(waits).length; document.title = n ? `(${n}) APAD` : "APAD"; panel.draw(); renderHome(); }
@@ -1447,11 +1495,13 @@
   // a page that shows the same as before is not drawn again: `changed(what, answer)` = is it another answer than the last one
   const shownAs = {};
   const changed = (what, v) => { const t = JSON.stringify(v); return shownAs[what] !== t && (shownAs[what] = t, true); };
+  /** after a change in the list at hand: drawn as an answer of the server, so that the next one is compared with it; a list that has not come yet stays one that has not come */
+  const projectsAnew = () => { if (lastProjects !== NOT_ASKED) setProjects({ ...lastProjects }); };
   function setProjects(pr) {
     // its history may be made while its dialog is open, first the branch and later a commit: asked again until there is a line
     const p = $("launch").open && launchProject, now = p && $("launch-copy").hidden && pr.projects.find((x) => x.path === p.path);
     if (now && now.git) { p.git = p.git || now.git; if (info.projectBackup) loadCopy(p); }
-    const none = !lastProjects.projects.length; lastProjects = pr; if (workWas) workAgain(pr.projects); if (none && pr.projects.length) setInfo(info); talksLook(); if (!changed("projects", pr)) return; panel.draw(); renderHome();
+    const none = !lastProjects.projects.length; lastProjects = pr; if (workWas) workAgain(pr.projects); if (none && pr.projects.length) setInfo(info); talksLook(); if (!changed("projects", pr)) return; panel.draw(); renderHome(); if ($("launch").open && launchProject) { renderLaunchGuard(launchProject); renderLaunchAway(launchProject); }
   }
   // QB-01, QC-02: what stands in a visible page stays current. `fresh` (the server looks into the folders now): when the
   // user comes back to the page, after a turn's end and after the user's own step; the timer only asks what the server knows
@@ -1918,6 +1968,7 @@
     renderCopy(copyOf(p)); loadCopy(p).finally(looked("copy")); // D132; asked for every project: the row may be older than its history
     renderGate(p.git && p.git.fails ? { path: p.path, test: "fails", fix: "apad:test", early: true } : null); loadGate(p).finally(looked("gate")); // D134; its row knows already that the self-test fails
     renderMockups(null); loadMockups(p); // D135
+    fixFresh(GUARD, p.path); fixUi(GUARD, p.path).came = false; awayNo = AWAY_OK; renderLaunchGuard(p); renderLaunchAway(p); // D146
     { const g = gitStates.get(pkey(p.path)); renderLaunchGit(g || null); // D96: what is known now, then a fresh answer (asked once a minute at most)
       if (p.git && info && info.gitCheck !== false) { launchLooks.add("git"); launchFixes();
         api("/api/git?path=" + encodeURIComponent(p.path)).then((r) => { const now = gitStates.get(pkey(p.path)); if (r.git) { if (!now || !(now.at > r.git.at)) setGit(r.git); } else if (r.moved && launchProject === p) { gitStates.delete(pkey(p.path)); $("launch-gitstate").hidden = true; } else if (!r.checking) renderLaunchGit(null); if (!r.checking && !r.moved) looked("git")(); }).catch(() => { if (!g) renderLaunchGit(null); looked("git")(); });
@@ -3138,8 +3189,9 @@
   const OUT_UNSEEN = /(?:[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0e\ufeff\uffa0\ufffc\u{1d173}-\u{1d17a}\u{e0000}-\u{e01ef}]|(?<!\p{Extended_Pictographic})\ufe0f(?!\u20e3))+/gu, OUT_UNSEEN_NAME = new RegExp(OUT_UNSEEN.source.replace("-\\u0008\\u000b", ""), "gu");
   const outUnseen = (x, code) => { const l = [...x]; return `[${l.length > 1 ? `${l.length} hidden characters` : "hidden character"}${code ? ` ${l.map((c) => `U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`).join(" ")}` : ""}]`; };
   function outText(t, name, code) { const out = []; let at = 0; for (const m of t.matchAll(name ? OUT_UNSEEN_NAME : OUT_UNSEEN)) { out.push(t.slice(at, m.index), nEl("span", "out-unseen", outUnseen(m[0], code))); at = m.index + m[0].length; } out.push(t.slice(at)); return out; }
-  /** a name as plain words, its unseen signs told too */
-  const outSays = (t, code) => outShort(t).replace(OUT_UNSEEN_NAME, (x) => outUnseen(x, code));
+  /** a name as plain words, its unseen signs told too; in the file's view with their numbers. Two functions: `.map` gives a second argument of its own */
+  const outSays = (t) => outShort(t).replace(OUT_UNSEEN_NAME, (x) => outUnseen(x));
+  const outSaysCode = (t) => outShort(t).replace(OUT_UNSEEN_NAME, (x) => outUnseen(x, true));
   /** the last part of a path stands out; it breaks only where it must */
   const outPath = (tag, cls, whole, code) => { const path = outShort(whole), i = path.lastIndexOf("/") + 1; return nEl(tag, cls, i ? nEl("span", "out-dir", ...outText(path.slice(0, i), true, code)) : null, ...outText(path.slice(i), true, code)); };
   /** Finds of one kind and value are one row, also when one stands in the title and one in a file. */
@@ -3210,7 +3262,7 @@
     const rowOf = new Map(); if (f.text) f.lines.forEach((l, n) => { if (l.sign !== "-") rowOf.set(l.n, n); });
     const places = mine.filter((p) => p.line && rowOf.has(p.line)).sort((a, b) => a.line - b.line || a.from - b.from), here = (l) => mine.map((p) => p.line && l.sign !== "-" && outMark(p, l.n, l.t.length)).filter(Boolean);
     const home = nBtn("", { k: "out:back", cls: "back" }, back); home.innerHTML = ic("back"); home.append(backText); const inName = mine.filter((p) => !p.line), form = f.form || {};
-    const rows = [], starts = [], body = nEl("div", "out-code"); body.tabIndex = 0; body.setAttribute("role", "region"); body.setAttribute("aria-label", `The text of ${outSays(path, true)}`);
+    const rows = [], starts = [], body = nEl("div", "out-code"); body.tabIndex = 0; body.setAttribute("role", "region"); body.setAttribute("aria-label", `The text of ${outSaysCode(path)}`);
     const same = (s) => f.lines.filter((l) => l.sign === s).map((l) => l.t.replace(/\r$/, "")).join("\n"), ends = f.text && f.kind !== "new" && f.kind !== "removed" && f.lines.some((l) => l.sign === "+") && same("+") === same("-"); // only how its lines end differs
     if (f.text) f.lines.forEach((l, n) => {
       if (l.sign !== " " && (!n || f.lines[n - 1].sign === " ")) starts.push(n);
@@ -3231,7 +3283,7 @@
     const moved = f.text && f.lines.some((l) => l.sign !== " "), key = !f.text ? "" : f.before ? `The version before ${f.before === "too-large" ? "is too large to be shown" : "was no plain text"}, so every line counts as new.` : ends ? "Only the way the lines end changes: each of these lines stands here twice and reads the same." : f.kind === "new" ? (f.lines.length && !withKey ? "Every line is sent." : "") : f.kind === "removed" ? "The text is public already." : moved ? "+ added, − taken out. Grey lines stay as they are and are public already." : "Every line is public already.";
     const kind = form.is && form.is !== "file" ? `It is ${OUT_FORM[form.is]}.` : form.was && form.is ? `It was ${OUT_FORM[form.was]} and becomes a plain file.` : "", title = outPath("h2", "", path, true); title.id = "out-name"; if (inName.length) title.replaceChildren(...outMarked(path, inName, true));
     const by = (text, d) => { const b = nBtn(text, { k: `out:${text}` }, () => next(files[i + d].path)); b.disabled = !files[i + d]; return b; };
-    return { parts: [nEl("div", "out-head", home, title, nEl("p", "dim", [`${OUT_KIND[f.kind]}${f.from ? ` from ${outSays(f.from, true)}` : ""}, ${outCount(f)}.`, kind, key, withKey && "Nothing is sent while this key is in the file."].filter(Boolean).join(" ")), ...whys(inName), step || mend ? nEl("div", "out-key", step || null, mend || null) : null), body, files.length > 1 ? nEl("div", "out-foot", nEl("p", "", `File ${i + 1} of ${files.length}`), by("Previous file", -1), by("Next file", 1)) : null].filter(Boolean),
+    return { parts: [nEl("div", "out-head", home, title, nEl("p", "dim", [`${OUT_KIND[f.kind]}${f.from ? ` from ${outSaysCode(f.from)}` : ""}, ${outCount(f)}.`, kind, key, withKey && "Nothing is sent while this key is in the file."].filter(Boolean).join(" ")), ...whys(inName), step || mend ? nEl("div", "out-key", step || null, mend || null) : null), body, files.length > 1 ? nEl("div", "out-foot", nEl("p", "", `File ${i + 1} of ${files.length}`), by("Previous file", -1), by("Next file", 1)) : null].filter(Boolean),
       shown: () => { const m = at && at.bytes && body.querySelector(".out-strings mark"); if (target >= 0 && exact < 0) show(target); else if (cur >= 0 && (exact >= 0 || stops.length > 1 || f.kind === "changed" || f.kind === "renamed")) showStop(); else if (m) to(m); else if (starts.length && (starts.length > 1 || f.kind === "changed" || f.kind === "renamed")) show(starts[0], true); home.focus({ preventScroll: true }); } };
   }
   /** What can be read in a file that is no text, the finds in it marked; of a picture it is folded, unless something was found there. */

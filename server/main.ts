@@ -43,8 +43,10 @@ import { START_MIN, startFile } from "./notes-start";
 import { MEMORY_MIN, memoryFolder, ownMemory } from "./memory";
 import { lookUp, mainOf, noteHomes } from "./place";
 import { turnsKnown } from "./turnmark";
+import { hooksOff } from "./hooksoff";
 import { redact, shownTail, startReason, tail4 } from "./redact";
 import { settingHelp } from "../tools/swap";
+import { awayMany, endAway, setAway, type Away } from "./away";
 import { BOARD_FIX, OWN_TASK, SAY_MAX, sayText, STAMP_FIX, type LookFacts } from "./say";
 import { Fixes, kinds } from "./fixes";
 import { Instructions } from "./instructions";
@@ -242,7 +244,8 @@ function hostOk(req: Request): boolean {
 
 // ---- projects / sessions / usage ----
 const looks = new ProjectLooks(() => claudeDir(cfg)); // D140: what Claude Code keeps of each project
-const projects = new Projects(cfg, { colours: new Colours(join(STATE, COLOURS_FILE)), looks, used: () => sessions.used() });
+const projects = new Projects(cfg, { colours: new Colours(join(STATE, COLOURS_FILE)), looks, used: () => sessions.used(), away: (p) => awayNow.get(p) ?? null, asks: (p) => sessions.turnsKnown && !hooksOff(claudeDir(cfg), p), guard: (p) => pu.guard(p, holdsOwnPointers(p.path)) });
+let awayNow = new Map<string, Away>(); // D146: the folders of projects and sessions whose person is away, as last looked at
 // sessions get credentials from the config only (childEnv strips inherited ones), so the config decides billing
 const billing = () => (cfg.apiKey ? "api" : "subscription");
 const usage = new UsageStore(STATE, billing);
@@ -269,8 +272,8 @@ function gitAfterStart(path: string) { if (cfg.gitCheck) void gitc.check(path, {
 const sessions = new SessionManager(cfg, STATE, usage, opt("--state") ? join(dirname(STATE), "work") : W.work);
 // D124: the projects' rules files (the personal backups folder's project-updates; with --state: beside that folder)
 const PU_BACKUPS = join(opt("--state") ? join(dirname(STATE), "backups") : W.backups, "project-updates");
-const pu = new ProjectUpdates({ state: STATE, backups: PU_BACKUPS, pb: () => playbookDir(), busy: (d) => sessions.turnBusy(d), auto: () => cfg.updateRules, listed: (d) => !existsSync(d) || !!projects.resolve(d),
-  onChange: (e) => broadcast({ type: "project-update", project: e }) });
+const pu = new ProjectUpdates({ state: STATE, backups: PU_BACKUPS, pb: () => playbookDir(), claude: () => claudeDir(cfg), busy: (d) => sessions.turnBusy(d), auto: () => cfg.updateRules, listed: (d) => !existsSync(d) || !!projects.resolve(d),
+  onChange: (e) => broadcast({ type: "project-update", project: e }), onGuard: () => broadcast({ type: "projects" }) });
 /** The projects whose rules files APAD keeps current: every listed one but APAD program folders and playbooks (D112). */
 const updatable = () => managedProjects(cfg).filter((p) => !holdsOwnPointers(p.path));
 async function scanRules(force = false) {
@@ -420,6 +423,15 @@ sessions.onChange = () => {
   // R12: a fix (install, sign-in…) just ended → re-check Claude Code so the checklist updates by itself
   for (const s of sessions.sessions.values()) if (s.meta.mode === "task" && !s.running && !tasksEnded.has(s.id)) { tasksEnded.add(s.id); void reprobe(); }
 };
+// D146: is somebody there? A session's guard, a message's words and this page all write the same file, so it is looked at again and again
+sessions.awayIn = (p) => awayNow.get(p) ?? null; sessions.hooksOffIn = (p, own) => !!hooksOff(claudeDir(cfg), own ? p : null); sessions.checksIn = (p) => pu.guard({ name: "", path: p }).state === "on";
+let awaySaid = ""; // what of it the pages were told: who is away, and what of the questions is refused
+const lookAway = () => {
+  const l = [...sessions.sessions.values()], folders = new Set([...projects.names().map((p) => p.path), ...l.map((s) => s.meta.path)]); awayNow = awayMany(folders);
+  const was = awaySaid; awaySaid = JSON.stringify([[...awayNow], sessions.turnsKnown, [...folders].map((p) => hooksOff(claudeDir(cfg), p)), l.filter((s) => s.running && !s.turns && s.meta.mode !== "task").map((s) => sessions.checksIn(s.meta.path))]); return awaySaid !== was;
+};
+const tellAway = () => { broadcast({ type: "projects" }); broadcast({ type: "sessions", sessions: sessions.list() }); };
+lookAway(); every("away-look", 1000, (awayFlow) => { if (!lookAway()) return "same"; awayFlow.step("tell"); tellAway(); return "done"; });
 setTimeout(() => void reprobe(), 50);
 projects.onChange = looks.onChange = () => broadcast({ type: "projects" });
 // D140: when each project was used last, its conversations counted, and the sessions' names: at the start and every 5 minutes; after a turn's end below
@@ -1536,6 +1548,20 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = await body(req), proj = typeof b?.path === "string" && b.path ? projects.resolve(resolve(b.path)) : null;
     if (!proj) return json({ error: "That is not one of the listed projects." }, 404);
     return (await openUrl(proj.path)) ? json({ ok: true, path: proj.path }) : json({ error: `The folder could not be opened here. It is at ${proj.path}` }, 500);
+  }
+  if (p === "/api/projects/away" && req.method === "POST") { // D146: nobody answers this project's questions, or somebody does again
+    const b = await body(req); if (typeof b?.path !== "string" || typeof b.on !== "boolean") return json({ error: "Say which project, and whether you are away." }, 400);
+    // a session's own folder too: its message may have switched it on where no project is listed
+    const path = projects.resolve(b.path)?.path ?? [...sessions.sessions.values()].find((s) => samePath(s.meta.path, b.path))?.meta.path;
+    if (!path) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
+    try { if (b.on) setAway(path, null); else endAway(path); } catch (e) { return json({ error: `That could not be saved (${(e as any)?.code ?? "no reason given"}). Try again.` }, 500); }
+    if (lookAway()) tellAway(); return json({ ok: true, path, away: awayNow.get(path) ?? null });
+  }
+  if (p === "/api/projects/guard" && req.method === "POST") { // D146: the checks of risky steps of a project, switched on by the person
+    const b = await body(req); if (typeof b?.path !== "string") return json({ error: "Say which project." }, 400);
+    const proj = projects.resolve(b.path); if (!proj) return json({ error: "This folder is not one of the projects in your projects folders (APAD menu → Settings)." }, 403);
+    if (holdsOwnPointers(proj.path)) return json({ error: pu.guard(proj, true).why ?? "APAD leaves the rules of this folder alone.", guard: pu.guard(proj, true) }, 409);
+    const r = await pu.switchOn({ name: proj.name, path: proj.path }); return "error" in r ? json({ error: r.error, guard: r.guard }, r.status) : json({ ok: true, path: proj.path, guard: r.guard });
   }
   if (p === "/api/personal" && req.method === "GET") return json(personalStatement()); // D60: counts and yes/no, never values
   /** QJ-13c: a folder the user typed must be a full path (or start at the home folder); a relative one is asked again */

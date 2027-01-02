@@ -102,12 +102,12 @@ window.apadPanel = (app) => {
   function row(p, twin) {
     let l = rows.get(p.path);
     if (!l) {
-      const t = mk("span", "p-tile"), n = mk("span", "nm"), sub = mk("small"), r = mk("span", "p-r"), b = button("p-row", t, mk("span", "p-tx", n, sub), r, drawn(GO));
-      t.setAttribute("aria-hidden", "true"); l = mk("li", "", b); l._p = { t, n, sub, r, b }; b.onclick = () => project(p.path); rows.set(p.path, l);
+      const t = mk("span", "p-tile"), n = mk("span", "nm"), sub = mk("small"), gone = mk("small"), r = mk("span", "p-r"), b = button("p-row", t, mk("span", "p-tx", n, sub), r, drawn(GO));
+      t.setAttribute("aria-hidden", "true"); l = mk("li", "", b); l._p = { t, n, sub, gone, r, b }; b.onclick = () => project(p.path); rows.set(p.path, l);
     }
-    const { t, n, sub, r, b } = l._p, care = app.care(p), where = twin ? folderOf(p) : "", when = p.last ? stamp(p.last) : "";
-    tile(t, p.name, p); name(n, p.name); text(r, when); cls(sub, care ? "care" : ""); text(sub, care || where); hide(sub, !(care || where));
-    attr(b, "aria-label", [p.name, where, care, when && `last used ${when}`].filter(Boolean).join(", ")); attr(l, "data-project", p.name);
+    const { t, n, sub, gone, r, b } = l._p, care = app.care(p), leave = app.away(p.path, p.away).says, where = twin ? folderOf(p) : "", when = p.last ? stamp(p.last) : "";
+    tile(t, p.name, p); name(n, p.name); text(r, when); cls(sub, care ? "care" : ""); text(sub, care || where); hide(sub, !(care || where)); if (leave) { text(gone, leave); if (!gone.parentNode) n.parentNode.append(gone); } else gone.remove();
+    attr(b, "aria-label", [p.name, where, care, leave, when && `last used ${when}`].filter(Boolean).join(", ")); attr(l, "data-project", p.name);
     return l;
   }
   const latest = (a, b) => (b.last || 0) - (a.last || 0) || a.name.localeCompare(b.name);
@@ -204,6 +204,7 @@ window.apadPanel = (app) => {
     name(last, top ? top.title : "\u00a0"); hide(last, !has || (T.failed && !top)); // its place is kept until the name is there
     hide(go, !has); text(go, busy === "go on" ? "Opening…" : "Continue"); go.onclick = () => begin("go on", () => (kept ? app.resume(ended.s.id) : app.goOn(p, top ? top.id : null))); cls(fresh, `p-big${asks ? "" : " go"}`); /* its question comes first */ text(fresh, busy === "new" ? "Opening…" : "New session"); fresh.onclick = () => begin("new", () => app.startIn(p));
     { const e = $("proj-others"), t = app.others(p); text(e.firstChild, t); hide(e, !t); } // who works here without this APAD: said before another session starts; one's own stand above, each a press away
+    { const e = $("proj-away"), mine = e.contains(document.activeElement); awayLine(e, app.away(p.path, p.away, "project")); if (mine && e.hidden) first().focus({ preventScroll: true }); }
     // to do and done, where the project keeps such notes
     const on = !!w && !!w.noted, tab = page.tab; hide($("proj-tabs"), !on); hide($("proj-todo"), !on || tab !== "todo"); hide($("proj-done"), !on || tab !== "done"); const wait = $("proj-wait"), says = !w ? "Reading what is to do here…" : w.failed ? "What is to do here could not be read. APAD tries again by itself." : ""; text(wait, says); cls(wait, `p-note${w ? "" : " late"}`); hide(wait, !says);
     if (on) {
@@ -225,6 +226,11 @@ window.apadPanel = (app) => {
   for (const k of ["todo", "done"]) $(`proj-tab-${k}`).onclick = () => { page.tab = k; draw(); };
   $("proj-tabs").addEventListener("keydown", (e) => { const to = { ArrowRight: 1, ArrowLeft: 1, Home: 0, End: 2 }[e.key]; if (to === undefined || lostSince) return; e.preventDefault(); page.tab = to === 0 ? "todo" : to === 2 ? "done" : page.tab === "todo" ? "done" : "todo"; draw(); $(`proj-tab-${page.tab}`).focus(); });
   $("proj-settings").onclick = $("proj-others").onclick = () => app.settings(page.path);
+  /** D146: nobody answers, and the press that ends it: on a project's page and under the bar, in the same words. `x`: { says, no: why the press failed, busy, run } */
+  function awayLine(box, x) {
+    const [p, no] = box.querySelectorAll("p"), b = box.querySelector("button"); text(p, x.says); if (no) { text(no, x.no); hide(no, !x.no); }
+    attr(b, "aria-disabled", x.busy || lostSince ? "true" : null); b.onclick = () => { if (!b.getAttribute("aria-disabled")) x.run(); }; hide(box, !x.says);
+  }
   /** who asks elsewhere, above the page: one session is a press away, several are in the list */
   function asksElsewhere(ses) {
     const l = page && !lostSince ? ses.filter((x) => x.at.is === "asks" && !(app.project(x.s) && app.key(x.s.path) === app.key(page.path))) : [], n = [...new Set(l.map((x) => x.s.name))], b = $("proj-asks"); hide(b, !l.length); if (!l.length) return;
@@ -337,6 +343,7 @@ window.apadPanel = (app) => {
   // ---- the bar above the page: the open session's project, below it its title or what needs a word; on a phone also how many
   // sessions ask and a limit near its end, as the panel is out of sight there ----
   const who = $("bar-who"), line = $("bar-say"), more = $("bar-more"), count = $("bar-asks"); let lostSays = "";
+  const left = $("away-here"); new ResizeObserver(() => document.body.style.setProperty("--away-h", `${left.offsetHeight}px`)).observe(left);
   function bar() {
     menuStill();
     const p = app.page(), asks = app.sessions().filter((s) => s.id !== app.current() && placeOf(s).is === "asks"), n = lostSince ? 0 : asks.length, u = narrow.matches && !lostSince ? app.usage() : {}, warn = p && !lostSince ? p.warn : [], state = !lostSince && !u.near && p ? p.state : null, says = lostSince ? lostSays : u.near ? (p ? u.main : u.sub) : state ? state.words : warn[0] || (p ? p.title : "");
@@ -344,6 +351,8 @@ window.apadPanel = (app) => {
     hide(who, !p && !u.near); hide(more, !p); text(who.querySelector(".b-one"), p ? p.name : u.main || ""); text(line, says); cls(line, lostSince ? "" : u.near ? "near" : state ? (state.is === "asks" ? "warn" : "bad") : warn.length ? "warn" : ""); hide(who.querySelector(".p-go"), !!p && !p.project);
     const off = !!lostSince || (!!p && !p.project); attr(who, "aria-disabled", off ? "true" : null); attr(who, "aria-label", p ? `${p.project ? `Open the project ${p.name}. ` : `${p.name}. `}${p.title ? `This session: ${p.title}` : ""}${says && says !== p.title ? `. ${says}` : ""}` : `Usage: ${u.main}. ${u.sub}`);
     const rest = warn.length > (u.near || state || !warn.length ? 0 : 1); more.classList.toggle("mark", rest); attr(more, "aria-label", `More about this session${rest ? "; something there needs a look" : ""}`); for (const b of [more, $("attach")]) attr(b, "aria-disabled", lostSince ? "true" : null);
+    const a = p && p.away, mine = left.contains(document.activeElement); awayLine(left, a || { says: "", no: "" }); if (document.body.classList.contains("away-line") !== !left.hidden) document.body.classList.toggle("away-line", !left.hidden);
+    if (mine && left.hidden) more.focus({ preventScroll: true }); // the press is done: where "I'm away" is
   }
   who.onclick = () => { if (who.getAttribute("aria-disabled")) return; if (app.page()) app.openPage(); else app.openUsage(); };
   more.append(drawn(DOTS)); more.onclick = () => { if (!lostSince) menuAt(more, "page", app.pageMenu, more); };
@@ -365,7 +374,7 @@ window.apadPanel = (app) => {
   $("new-project").onclick = () => app.newProject();
 
   // ---- a phone: the panel is a drawer over the page, which cannot be reached meanwhile ----
-  const behind = ["bar", "main", "keys"].map($);
+  const behind = ["bar", "away-here", "main", "keys"].map($);
   const open = () => document.body.classList.contains("panel-open");
   narrow.addEventListener("change", () => bar());
   const settle = () => {
