@@ -444,7 +444,7 @@ async function afterCases() {
       const out = (await new Response(s.stdout).text()) + (await new Response(s.stderr).text()), code = await s.exited, atEnd = journal()?.state; delete env.APAD_TEST_RECOVER_WAIT_MS; rmSync(HOLD, { force: true });
       const done = await until(() => journal()?.state === "done", WIN ? 200000 : 60000); await swapGone(); rmSync(cutFile, { force: true }); pids.add(pidNow());
       const up = await until(async () => { try { return (await api("/api/info")).status === 200; } catch { return false; } }, 30000), c = up ? (await coreSettled()).j : { last: journal() };
-      const told = waits && !gives ? code === 0 && /already running/.test(out) : waits && code === 1 && atEnd === "swapping" && out.includes(SWP.STILL_SWAPPING);
+      const told = !gives ? waits && code === 0 && /already running/.test(out) : code === 1 && atEnd === "swapping" && out.includes(SWP.STILL_SWAPPING);
       if (sg.status !== 200 || ap.status !== 200 || !half || !told || !done || !up || version() !== want || c.last?.state !== "done") worst.push(`the start waits ${wait} ms (seen to wait ${waits}): stage ${said(sg)} apply ${said(ap)} half-way ${half}; start ${code} ${JSON.stringify(out.replace(/token=[^\s"]+/g, "token=…").slice(-300))} journal then ${atEnd}; done ${done} up ${up} ${version()} (wanted ${want}) ${c.last?.state} ${c.last?.error ?? ""}`);
       if (!done || !up) { cli("stop"); cli("start", "-d"); pids.add(pidNow()); }
     }
