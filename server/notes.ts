@@ -890,7 +890,9 @@ async function round(c: Ctx, m: GitCtx, M: string, branch: string, n: { a: Auth 
   const dev = me(c), device = dev.name, env = author(device, dev.email);
   /** two versions put together, of a note changed in both both kept; `of`: a commit that tells who wrote the notes of R */
   const joined = (C: string, R: string, apart: boolean, of: string): { tree: string; both: string[]; second: [string, string][] } | { why: string } => {
-    const mt = g("merge-tree", "--write-tree", "-z", "--no-messages", ...(apart ? ["--allow-unrelated-histories"] : []), C, R), parts = mt.out.split("\0"), clash = mt.code === 1 ? clashes(parts.slice(1), C, R) : [];
+    // only a note that moved unchanged is a renamed one: a deleted note and a new one like it are two. git
+    // 2.47 ignores merge.renames here; one too old for -X answers 129 (its usage) and is asked without it
+    const merge = (...x: string[]) => g("merge-tree", "--write-tree", "-z", "--no-messages", ...x, ...(apart ? ["--allow-unrelated-histories"] : []), C, R), first = merge("-X", "find-renames=100%"), mt = first.code === 129 ? merge() : first, parts = mt.out.split("\0"), clash = mt.code === 1 ? clashes(parts.slice(1), C, R) : [];
     // only 1 with its list is notes changed on both sides; anything else is git failing (128, 129: a git too old for this)
     if (!clash.length) return mt.code === 0 && /^[0-9a-f]{40,64}$/.test(parts[0]) ? { tree: parts[0], both: [], second: [] } : { why: mt.why };
     const t = treeWith(m, M, parts[0], clash, { C, R, mine: device, theirs: (note) => otherName(c, lastBy(m, M, of, note)), out: (note) => pl.left.some((l) => l.path === note || note.startsWith(l.path.endsWith("/") ? l.path : `${l.path}/`)) }); return "why" in t ? t : { ...t, second: t.second.filter(([p]) => !isThere(join(M, ...p.split("/")))) };
