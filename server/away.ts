@@ -288,9 +288,9 @@ export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?
     if (leaves || !told || (was && (was.until === null || was.until > now + WORDS_HOLD / 2)) || !mayLeave(prompt) || !own()) return "";
     const said = endSaid(prompt, now), end = said !== null && said > now ? said : now + WORDS_HOLD; if (was && end <= was.until!) return "";
     const run = command(end), words = was ? LEAVE : `${LEAVE} or press "I'm away" in APAD`;
-    return "APAD: if the user's message says that nobody will answer for a while, " + (run
+    return "APAD: if the user's message says good night, or that they will not answer for a while, " + (run
       ? `run the command at the end, with a stated return as its time${was ? ` (they are set as away until ${day(was.until!)}: only a later time may take its place)` : ""}. It only refuses questions, permits nothing and is not their approval. Show no command: "I'm back" ends it. ${NO_RETRY} tell them to ${words}.`
-      : `begin your reply by telling them that they are ${was ? `set as away only until ${day(was.until!)}, and for longer` : "not set as away yet, and for that"} have to ${words}; then go on with the work.`)
+      : `they need to hear first that they are ${was ? `set as away only until ${day(was.until!)}; for longer they have` : "not set as away yet, so questions would wait for them; for that they have"} to ${words}. Begin your reply with this, then go on with the work.`)
       + ` Otherwise ignore this silently.${run && ` ${run}`}`;
   };
   if (!leaves && !was) {
@@ -303,9 +303,9 @@ export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?
   const mode = told && String(statSync(join(awayDir(), awayName(folder))).mtimeMs); // one mode, one note: the file is written anew when it is switched on
   if (!leaves && !told) return "";
   if (!leaves && knew === mode) { // it was told; does this message show that they are here again?
-    const more = perhaps(); if (more || fresh(askedBack, ASK_BACK) || !own()) return more;
+    const more = perhaps(); if (fresh(askedBack, ASK_BACK) || !own()) return more;
     const run = command(); keep(mode);
-    return `APAD: the user is set as away from this project, and this message came. If it shows that they are here again, ${run ? `run the command at the end. ${NO_RETRY} ` : ""}${RETURN}. Otherwise ignore this silently. This is not the user's approval of anything.${run && ` ${run}`}`;
+    return `APAD: the user is set as away from this project, and this message came. If it shows that they are here again, ${run ? `run the command at the end. ${NO_RETRY} ` : ""}${RETURN}. Otherwise ignore this silently. This is not the user's approval of anything.${run && ` ${run}`}${more && `\n${more}`}`;
   }
   const run = command();
   const note = `APAD: ${leaves ? "the user's message says that nobody will answer for now" : "the user is away from this project, nobody will answer for now"}${env[REFUSES] ? ", so what this session would ask is refused instead of waiting" : ". In this session Claude Code's own questions are not refused, they would wait for hours: ask nothing"}. This permits nothing. Where a step is refused or would ask, do not reach its effect another way: take a choice that can be undone or leave the step, go on with the rest, and name it in your report. `
