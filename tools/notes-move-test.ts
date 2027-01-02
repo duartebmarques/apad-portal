@@ -1,23 +1,25 @@
-// bun tools/notes-move-test.ts [-v] [--part there|cut] — D101 (n) the move of a project's plan into its private notes and the way
+// bun tools/notes-move-test.ts [-v] [--part there|cut] [--older DIR] — D101 (n) the move of a project's plan into its private notes and the way
 // back (server/notes-move.ts), both systems, headless, no network: GitHub's API is the local stand-in (tools/github-standin.ts),
 // its git side local bare repositories. Two devices, each with a clone of one made-up project and its notes, made once and copied
 // for every case. Part `there`: look changes nothing; the bytes and the count of lines before and after, forward and back; a
 // worktree with changed tasks; a writer at every step; a file with a key; the other device; the way back with an offline device,
 // with words that must stay private, with changes made meanwhile; what stops a move. Part `cut`: ended after each step, both ways,
-// as if killed, and run again. One line per check.
+// as if killed, and run again. --older DIR = the program files of an older APAD (`git archive <tag> server tools`), which
+// then syncs the other device (olderThere). One line per check.
 import "./help";
 import { checker, testGit } from "./suite";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { githubStandIn } from "./github-standin";
-import { quietNetSelf } from "../server/os";
+import { quietNetSelf, stopIfInstalled } from "../server/os";
 await quietNetSelf(); // D109
 process.env.APAD_TEST = "1";
 const PARTS = ["there", "cut"], PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "";
 if (process.argv.includes("--part") && !PARTS.includes(PART)) throw new Error(`no part ${PART}`);
 if (!PART) { let bad = 0; for (const p of PARTS) bad += (await Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2), "--part", p], { stdout: "inherit", stderr: "inherit", windowsHide: true } as any).exited) ? 1 : 0; process.exit(bad ? 1 : 0); }
+const older = process.argv.includes("--older") ? resolve(process.argv[process.argv.indexOf("--older") + 1]) : ""; if (older) await stopIfInstalled(older); // D126
 const results: boolean[] = [], check = checker("notes-move", results), J = JSON.stringify;
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-move-test-"))), gh = githubStandIn(), TOKEN = `${"gh" + "o_"}fake${randomBytes(16).toString("hex")}`;
 delete process.env.APAD_NO_FETCH; process.env.APAD_TEST_GITHUB_API = gh.url;
@@ -150,6 +152,14 @@ async function there(): Promise<void> {
   }
 }
 
+/** An older APAD on the other device: it carries the plan as ordinary notes, writes into it, and hears of the way back. */
+async function olderThere(): Promise<void> {
+  const O = await import(join(older, "server", "notes.ts")), k = await world(), { desk, lap } = k, old = () => on("Lap", () => O.sync(lap.c)) as Promise<any>; await desk.move(); const a = await old(), got = same(plan(lap), PLANNED) && mark(lap) === STATE_MARK;
+  put(lap.W, { "tasks/door.md": `${T("door").replace("State: open", "State: done")}- 2027-01-02 on the older one\n` }); const b = await old(); put(desk.W, { "tasks/door.md": `${T("door")}- 2027-01-02 on the newer one\n` }); await desk.sync(); const c = await old();
+  check("older: the other device's older version takes the moved plan as ordinary notes; what it writes into a task is joined with what this one logged", a.ok && got && b.ok && c.ok && same(plan(desk), { ...PLANNED, "tasks/door.md": `${T("door").replace("State: open", "State: done")}- 2027-01-02 on the newer one\n- 2027-01-02 on the older one\n` }) && same(plan(lap), plan(desk)), `${all(a)} || ${all(b)} || ${all(c)} ${J(plan(desk))}`);
+  const r = await desk.back(), d = await old(); check("older: the way back reaches it too", r.ok && d.ok && kind(lap) === "project" && !Object.keys(plan(lap)).length, `${all(r)} || ${all(d)}`); k.done();
+}
+
 const IN = ["copied", "sent", "marked", "told", "late", "out", "pointed", "compared", "committed"], BACK = ["joined", "put", "committed-back", "compared-back", "marked-back", "archiving", "archived"];
 async function cut(): Promise<void> {
   const wrong: string[] = [], LATE = "- 2027-01-02 written after the end\n";
@@ -168,5 +178,5 @@ async function cut(): Promise<void> {
   }
   check(`the way back ended after each of its ${BACK.length} steps: until the last ones the notes count and have all, then the project does; no move begins meanwhile, the next run ends it with what was written since`, !wrong.length, wrong.join("\n"));
 }
-try { await (PART === "cut" ? cut() : there()); } catch (e) { check("the run", false, (e as Error).stack ?? e); } finally { await (gh as any).stop?.(); rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); }
+try { await (PART === "cut" ? cut() : older ? olderThere() : there()); } catch (e) { check("the run", false, (e as Error).stack ?? e); } finally { await (gh as any).stop?.(); rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); }
 const bad = results.filter((x) => !x).length; console.log(`notes-move-test ${PART}: ${results.length - bad}/${results.length} ok`); process.exit(bad ? 1 : 0);
