@@ -166,7 +166,8 @@ const YET = new RegExp(`^(?:but|not|almost|nearly|only|just (?:for|kidding)|(?:(
 /** "going to …" is a leave only with a place or an errand behind it; else it says what they do next, here. */
 const PLACE = "(?:(?:the|a|an|my|our|bed|sleep|work(?! (?:on|with|through|at)\\b)|school|town|lunch|dinner|eat|cook|drive|shower|be(?! here\\b))\\b|(?:get|grab|take|have) (?!a look\\b))";
 const GOES = new RegExp(`\\b(?:(?:i(?:'m|m| am|'ll|ll| will|'ve| have)?|let me|gotta|got to) (?:(?:just|then|now|also|soon|again|still|only|about to|going to|got to|gotta|have to|need to|must|want to|be|probably|already) )*(?:leav(?:e|ing)|(?:go|going)(?! (?:over|through|on|ahead|with)\\b| to (?!${PLACE}))|off|out|away|gone|heading|head|asleep|sleep|offline|afk|absent|back (?:at(?! (?:my|the)\\b)|in|by|on|later|soon|tomorrow))\\b`
-  + "|(?:heading|going|off) (?:out|off|home|away|offline|to (?:bed|sleep))|leaving (?:again|soon|now|in|at|for)|be (?:back|away|gone|offline)|good ?night|bye|brb|see you|gotta (?:go|run)|for (?:a|an|one|two|five|ten|\\d+) (?:few |short |quick )*(?:min|sec|moment|bit|while|hour|look))", "i");
+  + `|(?:heading|going|off) (?:out|off|home|away|offline|to ${PLACE})|`
+  + "leaving (?:again|soon|now|in|at|for)|be (?:back|away|gone|offline)|good ?night|bye|brb|see you|gotta (?:go|run)|for (?:a|an|one|two|five|ten|\\d+) (?:few |short |quick )*(?:min|sec|moment|bit|while|hour|look))", "i");
 /** Nobody has to be there for it. An order to stop or to wait is none of these: who gives it is there. */
 const WITHOUT = new RegExp(`^${FILL}${TOLD}(?:${GO}|finish|do)(?: (?!(?:not|never|don't|dont|nothing)\\b)[^ ]+){0,10}? without me\\b`, "iu");
 /** Do the person's own words begin with it that they are here again? */
@@ -254,7 +255,7 @@ export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?
   const own = () => !(env[OPENING] ?? "").split(",").includes(mark(prompt)) && !planned(input.transcript_path, prompt), leaves = saysAway(prompt) && own();
   const folder = projectOf(input, env); if (!folder) return "";
   const was = awayOf(folder, now), forget = () => { if (told) rmSync(told, { force: true }); };
-  if (!leaves && !was) { forget(); return ""; }
+  if (!leaves && !was) { const knew = !!told && !!textOf(told); forget(); return knew ? "APAD: the time in which nobody would answer in this project has ended. What is asked reaches the user again and waits for their answer." : ""; }
   if (!leaves && saysBack(prompt) && own()) { endAway(folder); forget(); return "APAD: the user's message says that they are here again. That ended their being away in this project: what is asked reaches them again and waits for their answer."; }
   let until = was ? was.until : null;
   if (leaves) { const said = endSaid(prompt, now), end = said !== null && Number.isFinite(said) && said > now ? said : now + WORDS_HOLD; until = was && (was.until === null || was.until > end) ? was.until : end; if (!was || was.until !== until) setAway(folder, until); }

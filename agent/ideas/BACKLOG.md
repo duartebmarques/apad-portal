@@ -47,4 +47,3 @@
 - [todo] [idea] The page Rules has a part "Your suggestions": each with its date, its state (sent, answered, taken, declined) and a link to GitHub, above the part for maintainers. Today a declined one leaves no word, an open one stands beside "not on GitHub", and a taken one is a code in brackets.
 - [todo] [idea] The search of a suggestion reads the compressed text in a picture (PNG `zTXt`, `iTXt`): today such a picture is asked about, but what is packed in it is not read — a key there would refuse the sending
 - [todo] [idea] Where harmless pictures are all a suggestion asks about, "Look at the picture" leads instead of "Fix in a session" — a session has nothing to take out of them
-- [todo] [idea] defect: a session that was told "ask nothing" hears nothing when "I'm away" ends elsewhere (the button, another session, its end time): it should get one line at its next message (server/away.ts, `toldFile` shows that it was told)
