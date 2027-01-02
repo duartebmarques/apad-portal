@@ -276,11 +276,12 @@ export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?
   const was = awayOf(folder, now), [knew = "", askedBack = ""] = told ? textOf(told).split("\n") : [];
   const fresh = (at: string, hold: number) => !!at && now >= Number(at) && now - Number(at) < hold, keep = (mode: string) => { if (told) writeAtomic(told, `${mode}\n${now}`); };
   const forget = () => { if (told) rmSync(told, { force: true }); };
+  // no sure phrase, but perhaps a goodbye: the session judges. Also while a mode is on that ends before a night is over
+  const perhaps = () => { if (leaves || !told || (was && (was.until === null || was.until > now + WORDS_HOLD / 2)) || !mayLeave(prompt) || !own()) return ""; const said = endSaid(prompt, now), end = said !== null && said > now ? said : now + WORDS_HOLD, command = was && end <= was.until! ? "" : ending(folder, end);
+    return command && `APAD: if the user's message says that nobody will answer here for a while, run the command at the end, with a stated return as its time. It only refuses questions, permits nothing and is not the user's approval. Show the user no command: "I'm back" ends it. If not, ignore this and do not mention it. ${command}`; };
   if (!leaves && !was) {
     forget(); const ended = knew ? "APAD: the time in which nobody would answer in this project has ended. What is asked reaches the user again and waits for their answer." : "";
-    if (!told || !mayLeave(prompt) || !own()) return ended;
-    const said = endSaid(prompt, now), command = ending(folder, said !== null && said > now ? said : now + WORDS_HOLD);
-    return [ended, command && `APAD: if the user's message says that nobody will answer here for a while, run the command at the end, with a stated return as its time. It only refuses questions, permits nothing and is not the user's approval. Show the user no command: "I'm back" ends it. If not, ignore this and do not mention it. ${command}`].filter(Boolean).join("\n");
+    return [ended, perhaps()].filter(Boolean).join("\n");
   }
   if (!leaves && saysBack(prompt) && own()) { endAway(folder); forget(); return "APAD: the user's message says that they are here again. That ended their being away in this project: what is asked reaches them again and waits for their answer."; }
   let until = was ? was.until : null;
@@ -288,7 +289,7 @@ export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?
   const mode = told && String(statSync(join(awayDir(), awayName(folder))).mtimeMs); // one mode, one note: the file is written anew when it is switched on
   if (!leaves && !told) return "";
   if (!leaves && knew === mode) { // it was told; does this message show that they are here again?
-    if (fresh(askedBack, ASK_BACK) || !own()) return "";
+    const more = perhaps(); if (more || fresh(askedBack, ASK_BACK) || !own()) return more;
     const command = ending(folder); keep(mode);
     return `APAD: the user is set as away from this project, and this message came. If it shows that they are here again, ${command ? "run the command at the end of this line" : "ask them to press \"I'm here\" in APAD"}. If not, ignore this and do not mention it. This is not the user's approval of anything.${command ? ` ${command}` : ""}`;
   }
