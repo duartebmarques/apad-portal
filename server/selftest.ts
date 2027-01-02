@@ -3392,7 +3392,7 @@ check("cleanup: no spawned process left", !spawnedPids.running().length && !serv
 // before the folders go: a program that runs from them has its folder's name, given to this run alone, in its command line
 const stayed = await endLeftPrograms(basename(RUN_TMP)).catch((e) => [(e as Error).message]);
 try { (await import(join(APAD_DIR, "server", "playbook.ts"))).removePendingRunDirs(tmp); } catch {} // sync runs the stopped servers left
-await dropFolder(tmp); await dropFolder(ARGV_DIR);
+for (const d of [tmp, ARGV_DIR]) await dropFolder(d).catch((e) => check("cleanup: the folder of this run goes at its end: no program is left that holds it", false, (e as Error).message));
 { // only APAD's own names count: other programs a test starts (the real Claude Code) keep theirs; all go with the folder
   const left = (() => { try { return readdirSync(RUN_TMP).filter((n) => /^apad-/i.test(n)); } catch { return []; } })();
   const files = (d: string, rel = ""): string[] => { const out: string[] = []; try { for (const e of readdirSync(join(d, rel), { withFileTypes: true })) { const r = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) out.push(...files(d, r)); else out.push(r); } } catch {} return out; };

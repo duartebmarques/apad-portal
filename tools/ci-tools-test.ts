@@ -3,7 +3,7 @@
 // bounded copy of a failed test's temp folder (tools/keep-tree.ts); GitHub's green before main (tools/hosted-first.ts). In the selftest as phase `ci-tools`. One line per check; exit 1 on
 // a failure. Leaves no temp folder.
 import "./help";
-import { checker, checkLine, dropFolder, endLeftPrograms, GitAnswer, heldDeletes, programsNaming, suiteRun, testGit } from "./suite";
+import { checker, checkLine, dropFolder, endFolder, endLeftPrograms, GitAnswer, heldDeletes, programsNaming, suiteRun, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -371,7 +371,7 @@ setTimeout(() => {}, 3600_000);`);
   const named = await endLeftPrograms(mark, async (f) => f()), ended = await until(() => run1.exitCode !== null || run1.signalCode !== null), none2 = await endLeftPrograms(mark, async (f) => f()), alone = await endLeftPrograms(`${mark}-of-nobody`, async (f) => f());
   check("a program still running from a run's temp folder is named and ended; without one nothing is named", named.length === 1 && named[0].startsWith(`${run1.pid}: `) && named[0].includes("stays.ts") && ended && !none2.length && !alone.length, JSON.stringify([named, ended, none2, alone]));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
-await dropFolder(base);
+await endFolder(base);
 const bad = results.filter((x) => !x).length;
 console.log(`ci-tools-test: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`);
 process.exit(bad ? 1 : 0);

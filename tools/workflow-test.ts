@@ -1,7 +1,7 @@
 // bun tools/workflow-test.ts [-v] — SPEC D103: tools/workflow-check.ts against sample workflows and a local stand-in
 // for GitHub's API (no network). In the selftest as phase `workflows`. One line per check; exit 1 on a failure.
 import "./help";
-import { checker, dropFolder, testGit } from "./suite";
+import { checker, endFolder, testGit } from "./suite";
 import { CAP_MS } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -167,7 +167,7 @@ try {
   check("a test run (APAD_NO_FETCH, no stand-in): the online part is skipped and says so; nothing is asked", o6.code === 0 && /online part skipped/.test(o6.out) && seen.length === before, o6.out);
   api.stop(true);
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
-await dropFolder(base);
+await endFolder(base);
 const bad = results.filter((x) => !x).length;
 console.log(`workflow-test: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`);
 process.exit(bad ? 1 : 0);

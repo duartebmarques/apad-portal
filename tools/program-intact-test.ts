@@ -12,7 +12,7 @@
 // (program part, home, playbook) and must see each one — the proof that the proof can see. Headless: dialogs and the browser are recorded, the
 // machine-integration commands are stand-ins, nothing touches the real home folder.
 import "./help";
-import { checkLine, dropFolder, testGit } from "./suite";
+import { checkLine, endFolder, testGit } from "./suite";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -300,7 +300,7 @@ try {
 finally {
   // the servers' sync runs leave their own apad-sync-* temp folders (outside the base) while pending: remove them first
   try { const { removePendingRunDirs } = await import(join(import.meta.dir, "..", "server", "playbook.ts")); for (const b of bases) removePendingRunDirs(b); } catch {}
-  for (const b of bases) { await dropFolder(b); }
+  for (const b of bases) { await endFolder(b); }
 }
 const failed = results.filter((x) => !x[0]);
 console.log(`apad program-intact-test (${WIN ? "Windows" : "Linux"}, pass 1 + 2): ${failed.length || !pass ? "FAIL" : "PASS"} — ${results.length - failed.length}/${results.length} checks in ${((performance.now() - T0) / 1000).toFixed(1)}s${failed.length ? `; failed: ${failed.map((f) => f[1]).join("; ")}` : ""}`);

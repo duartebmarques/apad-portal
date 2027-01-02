@@ -6,7 +6,7 @@
 // and tour.txt (what each shot shows). `--pictures`: only the healthy sample state, and its two shots for the front page
 // are written to .github/pictures (tools/pictures.ts); `--part work`: only the Work page (D139); `--text` prints the words on the healthy screens. On Windows the same run gives the Windows rendering (fonts, scaling).
 import "./help";
-import { dropFolder } from "./suite";
+import { dropFolder, endFolder } from "./suite";
 import { safetyAnswered } from "./safety-answered";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1086,7 +1086,7 @@ finally { await b.close(); for (const p of procs) if (p.exitCode === null) p.kil
 writeFileSync(join(out, "tour.txt"), notes.join("\n") + "\n");
 writeFileSync(join(out, "coverage.json"), JSON.stringify({ entries: covEntries, seen: [...covSeen] })); // one size of two: `bun tools/ui-coverage.ts <coverage.json>…` judges them together
 if (cov) { writeFileSync(join(out, "coverage.txt"), cov.text); if (process.argv.includes("--coverage")) process.stdout.write(cov.text); }
-await dropFolder(tmp);
+await endFolder(tmp);
 const covLine = cov && covEntries.length ? `, controls ${covEntries.length - cov.missing.length}/${covEntries.length} shown or excepted${only || match || pictures ? ` (${match ? "some shots" : only ? "one size" : "the healthy state"} only: not enforced)` : ""}` : "";
 console.log(failed ? `apad ui-tour: FAIL — ${failed} (${notes.length} shots in ${out}${covLine})` : `apad ui-tour: ${notes.length} shots in ${out}${covLine}`);
 process.exit(failed ? 1 : 0);
