@@ -464,7 +464,7 @@ async function scanMachine() {
 setInterval(/* flow: parallel-scan */ () => { if (eventSockets.size) void scanMachine(); }, Number(process.env.APAD_PARALLEL_POLL_MS) || 60e3);
 // D71: Claude Code's own `/usage` (no model request, $0) is the primary source of plan limits: run in the background
 // while a portal is connected and the numbers are older than 5 minutes (1 minute once a window's reset has passed),
-// and on a click on the strip. The HUD heartbeat (D70) is read only while it does not work.
+// and on a click on Ask again in the dialog Usage. The HUD heartbeat (D70) is read only while it does not work.
 const native = new NativeRunner(() => cfg, join(STATE, "usage-probe"), (u, at) => usage.setNative(u, at),
   () => { usage.native = { ...native.st }; broadcast({ type: "usage", usage: usage.snapshot() }); },
   undefined, Number(process.env.APAD_NATIVE_TIMEOUT_MS) || limit(30000), Number(process.env.APAD_NATIVE_GAP_MS ?? 10000)); // tests: shorter

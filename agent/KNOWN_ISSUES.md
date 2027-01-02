@@ -161,3 +161,4 @@ Landed on main, not yet tried by hand. Each line names its task; a line goes whe
 - own-checks (34c2ce3): by hand on Windows; the join done by a real session in a project with husky.
 - own-push-is-no-news (21fee45): by hand on Windows.
 - suggest-shows-all (c1aa8c2): by hand on Windows; once against the real GitHub; a real session behind the buttons.
+- calm-list-and-news (drawer, steps 1 to 8): the panel, a project's page and the browser's Back on a real phone (Chrome, and Safari, which refuses too many steps with an error); the same by hand on Windows; a screen reader by ear.

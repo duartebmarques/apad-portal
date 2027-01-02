@@ -241,7 +241,7 @@ export function parseExtra(x: unknown): { args: string[] } | { error: string } {
   for (const a of args) {
     const k = a.split("=")[0];
     if (SESSION_FLAGS.has(k)) return { error: `extra arguments: ${k} picks the conversation — use the launch options (new / continue / resume / pick) instead` };
-    if (k === "--settings") return { error: "extra arguments: --settings is not allowed (APAD passes its own settings for the usage strip; put settings in your Claude settings files)" };
+    if (k === "--settings") return { error: "extra arguments: --settings is not allowed (APAD passes its own settings for the usage numbers; put settings in your Claude settings files)" };
   }
   return { args };
 }
@@ -855,7 +855,7 @@ export class SessionManager {
     }
     return ["--append-system-prompt-file", f];
   }
-  /** The injected settings: the status-line wrapper (usage strip) + the PERSONAL guard as permissions.deny. `start`: the session starts now (no preview). */
+  /** The injected settings: the status-line wrapper (usage numbers) + the PERSONAL guard as permissions.deny. `start`: the session starts now (no preview). */
   private settingsArg(meta: Meta, deny: string[], start = false): string {
     let j: Record<string, unknown> = {}; try { j = JSON.parse(statusLineSettings(this.cfg, meta.path, this.usage.file(meta.id), !meta.integrate?.untrusted)); } catch {}
     // D93: Claude Code's built-in chart plugin ("easel") serves its tool from a web server on a random local port in
@@ -1278,7 +1278,7 @@ export class SessionManager {
   async kill(id: string): Promise<boolean> {
     const s = this.sessions.get(id);
     if (!s) return false;
-    if (s.running) s.meta.closedByUser = true; // QC-13: the rail says "closed by you", not a signal exit code
+    if (s.running) s.meta.closedByUser = true; // QC-13: the page says "closed by you", not a signal exit code
     await s.kill();
     return true;
   }

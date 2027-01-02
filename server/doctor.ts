@@ -94,7 +94,7 @@ else {
 }
 if (pr.settingsIssue) { line(/no session can start/.test(pr.settingsIssue) ? false : "warn", "claude cfg", pr.settingsIssue, pr.settingsFix?.fix); if (pr.settingsFix?.own) results[results.length - 1].own = true; }
 { const why = guardOff(cfg, stateDir); line(why ? "warn" : true, "problem reports", why ?? "only you can post one: sessions are kept from posting to APAD's page on GitHub themselves"); } // D123 (o)
-if (pr.statusLineBlocked) line("warn", "usage", `usage strip unavailable: ${pr.statusLineBlocked}`);
+if (pr.statusLineBlocked) line("warn", "usage", `usage numbers unavailable: ${pr.statusLineBlocked}`);
 if (pr.configDirIssue) line(false, "login dir", pr.configDirIssue, existsSync(cfg.configDir) ? "helper-settings" : "claude-config-dir");
 // R14: Claude HUD (status bar with your usage) — file reads only; the fix opens its own dialog in the portal
 { const hp = probeHud({ cfgDir: claudeDir(cfg), apadDir: APAD_DIR, stateDir: W.state, claudeUsable: ["ok", "rejects-flags"].includes(pr.state) });

@@ -1,7 +1,7 @@
 // The Claude HUD guarantee (SPEC R14, D61). Claude HUD = the plugin `claude-hud@claude-hud` from the marketplace
 // `jarrodwatts/claude-hud`, enabled at user scope, default options (no option files), wired as Claude Code's status line
 // the way the plugin's own setup does it (its `scripts/setup.mjs inspect` builds the command). Always the newest
-// version: nothing is pinned. APAD's usage strip and status-line capture are separate and untouched.
+// version: nothing is pinned. APAD's usage numbers and status-line capture are separate and untouched.
 // probeHud() only reads files (and runs the installed plugin's read-only `setup.mjs inspect`); it never starts `claude`.
 // States: ok (nothing happens) · adjust (set up differently: suggest, change nothing without a click) · install (not
 // installed, no status line: APAD installs it by itself, visibly, with Undo) · blocked (automation impossible: offline,

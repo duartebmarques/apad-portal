@@ -26,8 +26,8 @@ export const CAP_FLAGS: Record<Cap, RegExp> = {
 };
 // what each missing capability costs the user (plain words)
 export const CAP_EFFECT: Record<Cap, string> = {
-  settings: "the usage strip (APAD cannot read Claude Code's status updates)",
-  sessionId: "choosing the conversation id up front (Resume after a restart works only once Claude Code has reported its conversation through the usage strip; otherwise the project's page lists its past sessions under History)",
+  settings: "the usage numbers (APAD cannot read Claude Code's status updates)",
+  sessionId: "choosing the conversation id up front (Resume after a restart works only once Claude Code has reported its conversation through its status updates; otherwise the project's page lists its past sessions under History)",
   resume: "Resume and \"pick a past conversation\"",
   continue: "\"Continue last\"",
   appendSystemPromptFile: "the Settings helper's instructions file (falls back to passing the text directly, if possible)",
@@ -209,7 +209,7 @@ async function probed(cfg: Config, env: Record<string, string>, opts: { timeoutM
   if (r.state === "ok" || r.state === "rejects-flags") {
     const effects = (r.state === "rejects-flags" ? ["settings", "sessionId", ...r.missingCaps.filter((c) => c === "continue" || c === "resume")] as Cap[] : r.missingCaps.filter((c) => (c !== "appendSystemPrompt" || !caps.appendSystemPromptFile) && c !== "settingSources" && c !== "strictMcpConfig" && c !== "remoteControl" && c !== "agentsJson")); // D95: Remote Control's own chip says why it is off // R15: those two matter only to the integration helper, which says so itself
     for (const c of effects) r.reduced.push(`not available with this Claude Code: ${CAP_EFFECT[c]}`);
-    if (r.statusLineBlocked) r.reduced.push(`usage strip unavailable: ${r.statusLineBlocked}`);
+    if (r.statusLineBlocked) r.reduced.push(`usage numbers unavailable: ${r.statusLineBlocked}`);
   }
   r.usable = (r.state === "ok" || r.state === "rejects-flags") && ["machine", "token", "api_key"].includes(r.signIn.state) && !r.configDirIssue;
   return r;
