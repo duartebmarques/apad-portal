@@ -1,7 +1,7 @@
 # Task: work that this computer sent itself is no news
 Goal: when a session pushes from a second working folder of a project, APAD never calls that work somebody else's and raises no alarm for it; it changes no file by itself.
 Owner: backend
-State: done but for Windows by hand
+State: done 2027-01-01
 Files: server/gitcheck.ts, server/backup.ts, tools/own-push-test.ts, tools/backup-test.ts, server/selftest.ts, web/app.js, tools/ui-check-sent.ts, tools/ui-check.ts, tools/ui-tour.ts, agent/tools/screens.md, docs/spec/D96.md, docs/spec/D98.md, docs/spec/D132.md
 Done-when:
 - who made the newer work is known from the log of the server branch's ref; unknown is never claimed (D96 g)
@@ -23,3 +23,4 @@ Done-when:
   5. The whole checks on both systems, the ux stage, the review. feat/own-checks changes the same dialog: rebase once it has landed.
 - 2027-01-01: reviewed, passed; three rare cases are named under Limits in D96 (g). Left: the page's checks on both systems, a look at the pictures.
 - 2027-01-01: the button's page check ran: red without the button, 7 of 7 with it; its pictures at 1280 and 390 wide were looked at. Left: the whole checks on both systems (hosted), the tour's coverage.
+- 2027-01-02: state set to done from the landing 21fee45 on main. Not tried by hand yet: KNOWN_ISSUES, "Not tried by hand yet". The page's hosted checks on both systems are the landing's own run (bin/land), not re-read here.

@@ -1,12 +1,12 @@
 # Task: a red check means a fault, and it comes before main
 Goal: a check that fails points at a fault of the product, and is seen before the change reaches `main`; the causes of false reds go as a class, not one check at a time.
 Owner: coordinator
-State: open
+State: open: steps 1 and 2 on main (645bfb3, 4558d89); steps 3 to 7 not begun; the two counts are not measured yet
 Measured (117 hosted red runs, 20 December to 1 January): 45 % the check itself (timing, its set-up, an outdated expectation), 22 % the product, 17 % never explained, 9 % a rule of the repository (a text too long, a picture missing), 6 % the environment. Of 46 updates of `main` that changed documents alone, 12 were red.
 Done-when:
 - red first runs on `main`: 0 of the next 20 (24 of 97 before)
 - false alarms: at most one run in twenty (about one in four before), counted by the ledger
-- a landing needs no page checks on the maintainer's computer
+- [x] a landing needs no page checks on the maintainer's computer
 
 ## Step 1: GitHub's green comes before main
 Design: new `tools/hosted-first.ts` (as `git apad hosted-first`), `agent/land.json`, `.github/workflows/pr.yml`, D126.
@@ -47,3 +47,4 @@ Log:
 - 2027-01-01 step 2 proved with stand-ins: `gate`, `ci-tools`, `workflows`, `release`, `dumb-agent`, `rules`, `guards` green on Linux, each new check red with its fault planted. Open: the first real landing (one hosted run, no mark in `begun/`, no run on `main` after it), the first night, the first whole run by hand (its two own jobs have not run in `pr.yml` yet), Windows.
 - 2027-01-01 after the review of step 2: another playbook version or role file needs a green run of its own (the hosted jobs fetch the playbook, so they test it); a run with a failed job is red also when it was cancelled, a rerun is waited for; the setting behind `git selftest` stays as older versions set it, the checkout decides what it is; uicheck, program-intact and the real Claude Code look again for files left in the checkout. Open: that look has not run on GitHub yet; `windows-suites` and the tour have none.
 - 2027-01-01 a whole local run red in two checks of 2,574 that judge by the clock (`notes-waits`: the hook that is quicker than the server's word; `update-after`: a start that waits 2 s for an update), beside other work on the computer; the same files were green at GitHub, and both passed alone. To be judged by the event.
+- 2027-01-02 Done-when marked: the page checks of a landing run at GitHub (step 1). The two counts are not measured yet.

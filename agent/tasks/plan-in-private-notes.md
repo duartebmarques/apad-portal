@@ -4,12 +4,12 @@ Owner: coordinator
 State: open
 Done-when:
 - with private notes on, a project's backlog, plan, tasks, state, hand-over and the record of stages (today in the git folder of one computer) have one place, in its private notes; a device in use has them within a minute of a change, and a session APAD starts has them before its first prompt goes out (waiting at most 5 s, then it is told how old they are)
-- the Work page shows the same on each device: the board, and each task's path with the steps that ran on the others
+- [x] the Work page shows the same on each device: the board, and each task's path with the steps that ran on the others
 - there is one hand-over for the project, not one for each device
 - two devices that write at the same time lose nothing: lines of a record and of a log are joined; a task changed on both is shown, never overwritten in silence
 - one state whatever branch or worktree a session works in; a change of state starts no hosted check and cancels none
 - what is there today is moved once, by APAD itself, with a way back; the project's own files keep one line that says where it went
-- without private notes all stays in the project as today; the playbook's rules and tools find either place by one look-up
+- [x] without private notes all stays in the project as today; the playbook's rules and tools find either place by one look-up
 - on Linux and Windows; a device without a connection works on and catches up
 
 Step: 1 of 9, the record of stages travels: APAD copies each device's record into the project's private notes, one writer for each file, and the Work page reads all of them as one
@@ -53,3 +53,5 @@ Open, for the design:
 - decisions (docs/spec) and rules (agent/RULES.md) belong to the code and stay in the project
 - it is one design with agent/tasks/memory-in-private-notes.md: the same place, the same joining of two devices
 - order: the record first (nothing has to move, the Work page gains at once), then the hand-over, then backlog, plan and tasks
+- 2027-01-02 state on main: steps 1 to 5 and 7 (bed1193, df51550, 3d1e858, b811374, d559cf4; memory c46863b). Left: step 6, one hand-over for the project (today each device keeps handoff/<device>.md, server/notes.ts:44), step 8 the move with its way back, step 9 this project.
+- 2027-01-02 Done-when marked: the same board on each device (step 1) and one look-up for either place (step 5). The others need steps 6, 8 and 9.

@@ -1,7 +1,7 @@
 # Task: a project with checks of its own is told what is so, and can have APAD's beside them
 Goal: the line "Safety checks off: this project has checks of its own." no longer reads as unprotected, says what runs and what APAD cannot tell, and one press adds APAD's checks beside the project's own.
 Owner: coordinator
-State: done but for Windows by hand and a real session's join
+State: done 2027-01-01
 Decisions: D134 (b) to (d), D137, D138 (f), D143.
 
 What was built
@@ -19,4 +19,7 @@ Kept as it is
 Done-when:
 - [x] `tools/project-gate-test.ts`, `tools/fix-test.ts`, `tools/safety-test.ts`, `tools/ui-check-gate.ts` and `tools/ui-check-safety.ts` have a check for each point that is red without it.
 - [x] Each word on the page agrees with a real commit and a real merge, tried by hand in a browser (Linux).
-- [ ] The same by hand on Windows, and the join done by a real session in a project with husky.
+- [ ] The same by hand on Windows, and the join done by a real session in a project with husky. Not tried yet: KNOWN_ISSUES, "Not tried by hand yet".
+
+Log:
+- 2027-01-02: state set to done from the landing on main (34c2ce3). Not tried by hand yet: KNOWN_ISSUES, "Not tried by hand yet".

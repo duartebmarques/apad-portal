@@ -155,3 +155,9 @@
 - Selftest phase `orphans`: the program it starts is not up or ends by itself, so the check never begins; nothing is left. One cause is mended: the test browser was given a port picked and let go before, which another test could have by then; it picks its own now. | seen when: Linux, three times, the last one with a browser that was up (why that run ended is not known) | workaround: `./apad selftest --failed` | status: open: the check prints what that program said
 - The playbook's own selftest hung once on hosted Windows (9d94f02, windows-2022: ended at the job's 15 minutes, no check named; a second run of the same commit passed in the usual time). Cause unknown. Full fix due: a limit per check in its `bin/selftest`, so that the one that hangs is named.
 - Selftest phase `dumb-agent` ended with "no such file or directory, uv_spawn 'git'": a `git clone` of the test failed without a word, and the next git was started in the folder that was not there. | seen when: hosted Windows (1/7), once | workaround: run the job again | status: open: why the clone failed is not known; the test now names the clone that fails, its exit code and what git said
+
+## Not tried by hand yet
+Landed on main, not yet tried by hand. Each line names its task; a line goes when it is tried.
+- own-checks (34c2ce3): by hand on Windows; the join done by a real session in a project with husky.
+- own-push-is-no-news (21fee45): by hand on Windows.
+- suggest-shows-all (c1aa8c2): by hand on Windows; once against the real GitHub; a real session behind the buttons.

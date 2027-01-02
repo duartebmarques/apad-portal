@@ -1,7 +1,7 @@
 # Task: a check that fails only on Windows is found before the push, or cannot be written
 Goal: a red Windows check means a fault of the product; checks that were wrong themselves stop recurring.
 Owner: coordinator
-State: open
+State: open: step 1 on main (34cfeee, 367e232); steps 2 to 5 in work (STATUS)
 Constraints: no check is weakened or skipped on Windows; no longer limits (D128); no npm packages; the usual local run gets at most a minute longer; a real fault on Windows must still be found
 Start from: tools/ui-check*.ts, tools/ui-shot.ts, tools/suite.ts, tools/wait.ts, tools/test-guard.ts, .github/workflows/pr.yml, agent/KNOWN_ISSUES.md
 Done-when:
@@ -26,3 +26,4 @@ Log:
 - 2026-12-31 the runtime upgrade was a fault of the product: `promote` (server/runtimes.ts) renamed without the retry the rest of APAD has, and `applyStaged` swallowed the error. A check on Windows now holds the new `bun.exe` during the switch: on Windows 10 it passes with the fix, fails without it with the state of the hosted run, passes with it again; launch-test 46/46. What held the file on the hosted machine is not known.
 - 2026-12-31 code-review of it: 1 med, 2 low, all right and mended (a held target, a first placement, a reason nobody saw); the check holds the replaced file at the way back too. Second and third look: 3 low, mended (only a start waits blocked; `runtime apply` says why, and only of a file that waits).
 - 2026-12-31 the deep review of the release: while a start waited for a held new file, the old runtime was already moved away, up to 10 s. The new file now comes beside the old one first; the check looks that the old one stands during the hold. The two checks of *Restart APAD* counted a short standstill at the start of a crowded computer as theirs (7 hosted runs with the names printed showed it); they count what they planted.
+- 2027-01-02 state on main: step 1 (34cfeee: the Selawik font in .github/fonts, drawn on Linux; 367e232: a check that loads a page anew waits for the new page); the waits through tools/wait.ts. Left: steps 2 to 5 (STATUS lists them as in flight).

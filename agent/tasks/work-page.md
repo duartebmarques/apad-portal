@@ -2,14 +2,15 @@
 Goal: a person who is no developer opens a project in the portal and sees without asking what is planned, what is being worked on, where each task stands in the pipeline and how it got there.
 Owner: coordinator
 State: open
+Waits for: windows — a real helper's run, seen on the page
 User outcome: when Claude has been working without me, I want to see at a glance what is done, what is under way and what waits for me, so I can trust it to go on, or step in where needed, without asking. (Whole text: section below.)
 Done-when:
-- 1 first use: a small project with saved changes and no record: Work shows what was finished lately and any running session, no empty board or diagram, nothing to set up; a project with nothing at all says so in one line
-- 2 tasks planned, in progress and waiting for the user, on a phone: the waiting one on top with what is needed in one sentence; one tap opens the session concerned, if there is one
-- 3 a task sent back twice: its path shows both returns, each with its reason in plain words, and marks the place where it is; when the next stage starts the page follows without a reload
-- 4 a task whose session ended in the middle of a stage: "stopped during <step>" and since when, never "working"; an unreadable record gives one plain line and the rest of the page works
-- 5 a task split into smaller ones: they appear inside its Build step with their own state, each opens its own path, and there is a way back
-- the record writes itself: the tools of the pipeline note a stage's start and end; no added prompt, no model call made only to record; a planted key appears neither in the record nor on the page; a stage nobody recorded reads "not recorded", never "passed"
+- [x] 1 first use: a small project with saved changes and no record: Work shows what was finished lately and any running session, no empty board or diagram, nothing to set up; a project with nothing at all says so in one line
+- [x] 2 tasks planned, in progress and waiting for the user, on a phone: the waiting one on top with what is needed in one sentence; one tap opens the session concerned, if there is one
+- [x] 3 a task sent back twice: its path shows both returns, each with its reason in plain words, and marks the place where it is; when the next stage starts the page follows without a reload
+- [x] 4 a task whose session ended in the middle of a stage: "stopped during <step>" and since when, never "working"; an unreadable record gives one plain line and the rest of the page works
+- [x] 5 a task split into smaller ones: they appear inside its Build step with their own state, each opens its own path, and there is a way back
+- [x] the record writes itself: the tools of the pipeline note a stage's start and end; no added prompt, no model call made only to record; a planted key appears neither in the record nor on the page; a stage nobody recorded reads "not recorded", never "passed"
 - 40 tasks with long titles at phone width: no sideways scrolling; desktop and phone, Linux and Windows
 Decided:
 - one project at a time, opened from that project; read only (the coordinator's defaults: the user was asked and left it open; both can be widened later)
@@ -87,3 +88,5 @@ Done-when: selftest: a plain-text verdict ends its run; a hand-back followed by 
 Step: APAD, backend. The playbook's version raised, the fixture copied, `hookAdded` accepts the new entry, spec and changelog; the whole journey on Windows.
 Start from: server/projectupdate.ts (`hookAdded`), server/devrecord.ts (BINS), docs/SPEC.md
 Done-when: selftest and uicheck green on Linux and Windows; on Windows a real helper run appears on the page; a folder moved from Linux to Windows shows the same paths; no added permission prompt in the run
+- 2027-01-02 state on main: steps 1 to 8 (the page b45ebee; the record bed1193 and the playbook's bin/record). Left: step 9, a real helper's run on Windows; a real phone and a screen reader, not yet tried (STATUS).
+- 2027-01-02 Done-when marked: points 1 to 5 and the record are proven on Linux (ui-check-work, the suite `work`, steps 1 to 8); the last one needs Windows.
