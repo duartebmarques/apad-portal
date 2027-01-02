@@ -31,13 +31,13 @@ export function versionIn(said: string): string | null {
   return m && (+m[1] > PY_MIN[0] || (+m[1] === PY_MIN[0] && +m[2] >= PY_MIN[1])) ? `${m[1]}.${m[2]}${m[3] ? `.${m[3]}` : ""}` : null;
 }
 /** The version when argv runs and is a usable Python, else null (a Python 2 prints to stderr); `late`: called when it is
- *  there but did not answer within the limit, which says nothing about what it is. */
+ *  there but did not answer within the limit (`ms`), which says nothing about what it is. */
 const verCache = new Map<string, string | null>();
-export function pythonVersion(argv: string[], late?: () => void): string | null {
+export function pythonVersion(argv: string[], late?: () => void, ms = limit(15000)): string | null {
   const key = argv.join("\0"); if (verCache.has(key)) return verCache.get(key)!;
   let v: string | null = null;
   try {
-    const r = Bun.spawnSync([...argv, "--version"], { stdout: "pipe", stderr: "pipe", timeout: limit(15000), windowsHide: true } as any);
+    const r = Bun.spawnSync([...argv, "--version"], { stdout: "pipe", stderr: "pipe", timeout: ms, windowsHide: true } as any);
     if ((r as any).exitedDueToTimeout) late?.();
     else if (r.exitCode === 0) v = versionIn(r.stdout.toString() + r.stderr.toString());
   } catch {}
