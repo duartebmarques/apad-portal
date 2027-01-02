@@ -94,6 +94,14 @@ for the project (default: $CLAUDE_PROJECT_DIR, else that of the current folder) 
 and is kept outside git: one small file in the folder unattended beside the state folder below. Exit 0 with one line
 saying the end and the project; 2 = a time that is unreadable or past, or a bad folder. `--rows` and the session line of
 bin/breaches say it too.
+That file is a contract with a host, a program that starts sessions and may write, read and remove it itself; change its
+place, name or fields only together with the hosts. Place: <data>/agentic-pipeline-playbook/unattended/<name>.json, <data>
+being $XDG_STATE_HOME, else .local/state in the home folder (Windows: %LOCALAPPDATA%, else AppData/Local there). Name: the first 40 hex digits of
+the SHA-256 of a path in UTF-8: the project's git folder, for a worktree the one it shares (`commondir`), without git the
+folder itself; links followed, then as Python's os.path.normcase gives it on that system (Windows: small letters,
+backslashes). Content: a JSON object in UTF-8 without a byte order mark; `until` = the end in seconds since 1970, or null
+for no end; `project` = the folder, for people only; any other field is ignored. No file, an end that is past, or a file that
+cannot be read so: somebody is there. Write it beside its place and rename it, so that nobody reads half of it.
 Permissions written: an editor tool is judged by the text that is new in the file, a shell command that writes such a
 file by the words anywhere in it and by the files it reads with cat, head, tail or `git show <commit>:<file>`, a copy
 (also `git checkout <commit> -- <file>`) by the text of its source too. A
@@ -186,7 +194,9 @@ agentic-pipeline-playbook of the user's local data folder (%LOCALAPPDATA% on Win
 is kept there too, in compiled/.
 This file gone or moved while the settings still name it: Python then ends with 2 and "can't open file". On SubagentStop and Stop
 the harness takes that as a missing script and the helper or the turn ends; on PreToolUse it blocks every tool call until a person
-corrects or removes the entry. No plain command avoids it on every system: take the entry out before moving the playbook.
+corrects or removes the entry. No plain command avoids it on every system: take the entry out before moving the playbook,
+or run `--install` of a copy that is there, from outside the session: in the folder's settings.local.json it replaces an
+entry of the form it writes itself whose script is gone (a path that is not whole, or holds a variable, is not judged).
 Run it as the project's pre-tool hook command, in git-ignored settings: `--install` adds it to the folder's
 .claude/settings.local.json for PreToolUse, SubagentStop and Stop, and for PermissionDenied where the agent program's `--version` says
 2.1.89 or later (an earlier one may ignore the whole file for an event it does not know) and no hook here runs an older copy of this script, which
@@ -1454,7 +1464,7 @@ def guard(call, hits, root):
     if until:
         hits = [dict(r, action="deny", why=f"{r['why'].rstrip('.')}, and nobody is there to answer until {until}",
                      instead="leave this step, do not reach the same effect another way, go on with the "
-                             f"rest and name it in your report; only when the user is here and asks for it now, run `{part().ending(root)}` first")
+                             f"rest and name it in your report; only when the user is here and asks for it now, the user ends this in the program that set it, or you run `{part().ending(root)}` first")
                 if r["action"] == "ask" else r for r in hits]
     row = hits[0]
     actions = {}
@@ -1586,16 +1596,33 @@ HOOK_WORD = r"""(?:"(?:[^"\n`$]|\$(?!\())*"|'[^'\n]*'|\\ |[^\s;&|()'"`])+"""
 
 
 def plain_gate(hook):
-    """True for a hook that only runs route-gate, in the form --install writes: a Python, its options, the script."""
+    """The script of a hook that only runs route-gate, in the form --install writes: a Python, its options, the script; else ''."""
     command, args = str(hook.get("command", "")), hook.get("args")
     if isinstance(args, list):
         words = [command, *map(str, args)]
     else:
-        words = [re.sub("[\"']", "", w.replace("\\ ", " ")) for w in re.findall(HOOK_WORD, command)]
+        bare = lambda m: next((x for x in m.groups() if x), "")   # of each quoted part only the pair around it goes
+        words = [re.sub(r"""\"([^"]*)\"|'([^']*)'|\\( )""", bare, w) for w in re.findall(HOOK_WORD, command)]
         if re.sub(HOOK_WORD, "", command).strip():
-            return False
-    return len(words) > 1 and bool(re.search(r"(?i)(^|[\\/])(python[\d.]*|py)(\.exe)?$", words[0])) and \
-        all(w[:1] == "-" for w in words[1:-1]) and bool(re.search(r"[\\/]route-gate$", words[-1]))
+            return ""
+    plain = len(words) > 1 and re.search(r"(?i)(^|[\\/])(python[\d.]*|py)(\.exe)?$", words[0]) and \
+        all(w[:1] == "-" for w in words[1:-1]) and re.search(r"[\\/]route-gate$", words[-1])
+    return words[-1] if plain else ""
+
+
+def gone_gate(hook):
+    """The script of such a hook when that file is not there, else ''; a path that is not whole, or holds a variable, is not judged."""
+    path = plain_gate(hook) if isinstance(hook, dict) else ""
+    whole = os.path.isabs(path) and (os.path.splitdrive(path)[0] if os.name == "nt" else "\\" not in path)   # /c/x is a shell's name, a\\b too
+    if not whole or "$" in path:
+        return ""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return path
+    except (OSError, ValueError):  # there, or not to be told
+        pass
+    return ""
 
 
 def install(folder):
@@ -1625,14 +1652,35 @@ def install(folder):
             return 2
     hooks = cfg.setdefault("hooks", {})
     own = {event: next((h for e in hooks.get(event, []) if isinstance(e, dict) and isinstance(e.get("hooks"), list) for h in e["hooks"]
-                        if isinstance(h, dict) and "route-gate" in str(h.get("command", ""))), None) for event in events}
+                        if isinstance(h, dict) and "route-gate" in str(h.get("command", "")) and not gone_gate(h)), None) for event in events}
+    script = os.path.abspath(__file__).replace("\\", "/")
+    new = {"type": "command", "command": f'"{sys.executable}" "{script}"'.replace("\\", "/")}
+    there = next((h for h in own.values() if h and plain_gate(h)), new)  # all events run the same copy of this file
+    dead = []  # entries whose script is gone: each gets this one, but goes where another entry sees the same tools already
+    for event, entries in hooks.items():
+        usable = [e for e in entries if isinstance(e, dict) and isinstance(e.get("hooks"), list)] if isinstance(entries, list) else []
+        tools = lambda e: str(e.get("matcher") or "*")
+        seen = {tools(e) for e in usable for h in e["hooks"] if isinstance(h, dict) and "route-gate" in str(h.get("command", "")) and not gone_gate(h)}
+        for e in sorted(usable, key=lambda e: tools(e) != "*"):  # one for all tools first
+            for h in [h for h in e["hooks"] if gone_gate(h)]:
+                dead.append((gone_gate(h), entries, e))
+                if event in EVENTS and not seen & {"*", tools(e)}:
+                    seen.add(tools(e))
+                    for k in ("command", "args", "shell"):
+                        h.pop(k, None)
+                    h.update({k: there[k] for k in ("command", "args", "shell") if k in there})
+                    own[event] = own[event] or h
+                else:
+                    e["hooks"] = [x for x in e["hooks"] if x is not h]
+    for _, entries, e in dead:
+        entries[:] = [x for x in entries if x is not e or e["hooks"]]
     odd = next((f'"hooks" of entry {n} in "{event}" is not a list' for event in events for n, e in enumerate(hooks.get(event, []), 1)
                 if isinstance(e, dict) and not isinstance(e.get("hooks", []), list)), "")
     older = "" if odd or len(events) == len(EVENTS) or own[shared.REFUSED_EVENT] else shared.older_gate(json.dumps(cfg), folder)
     if older:
         events = EVENTS
         print(f"route-gate: a step the agent program refuses is not told here: the hook runs {older}, which does not know that event")
-    on = all(own[event] for event in events)
+    on = not dead and all(own[event] for event in events)
     if not on and odd:
         print(f'route-gate: {path} is not usable: {odd}: fix it first; nothing written', file=sys.stderr)
         return 2
@@ -1661,9 +1709,6 @@ def install(folder):
     if on:
         print(f"route-gate: already on in {rel}")
     else:
-        script = os.path.abspath(__file__).replace("\\", "/")
-        new = {"type": "command", "command": f'"{sys.executable}" "{script}"'.replace("\\", "/")}
-        there = next((h for h in own.values() if h and plain_gate(h)), new)  # all events run the same copy of this file
         for event in events:
             if not own[event]:
                 hooks.setdefault(event, []).append({"matcher": "*", "hooks": [{k: there[k] for k in ("type", "command", "args", "shell", "timeout") if k in there}]})
@@ -1678,7 +1723,7 @@ def install(folder):
         if mode is not None:
             os.chmod(tmp, mode)
         os.replace(tmp, path)
-        print(f"route-gate: switched on in {rel}")
+        print(f"route-gate: switched on in {rel}" + (f", in place of {dead[0][0]}, which is gone" if dead else ""))
     return 0
 
 
