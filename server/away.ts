@@ -107,27 +107,37 @@ const TOLD = "(?:(?:you (?:can|may|should|must|have to|need to|are to|will)|(?:i
 const ONLY = "(?! ?(?:only|if|when|once)\\b)(?!.* (?:only if|only when|if|when|once)\\b)"; // a condition or a rule, not a word about now
 const GO = "(?:keep (?:going|working|on|it up|at it)(?: on)?|keep|continue(?: working| going| to work)?|go on|go ahead|carry on|proceed|move on|work|working)";
 const END = "(?= (?:(?:until|till|for|from|now|today|tonight|all|the|and|so|but|while|over|this|during|at|a|then|soon|again|already|anyway|here)\\b|in (?:a|\\d+|five|ten|half) )| §|$)";
-const AWAY = `(?:(?:now|then|also|soon|all|probably|mostly|out and) )*(?:away|absent|offline|asleep|afk|(?:going|off|heading) to (?:bed|sleep))`;
+const NIGHT = "(?:(?:(?:heading|going) (?:out|off|home)|off|out|gone|leaving) for (?:the (?:night|day|evening|weekend)|tonight|today)|calling it a (?:night|day))";
+const AWAY = `(?:(?:now|then|also|soon|all|probably|mostly|out and) )*(?:away|absent|offline|asleep|afk|(?:going|off|heading) to (?:bed|sleep)|${NIGHT})`;
 const ME = `(?:i(?:'ll|ll| will) (?:then |now |also |soon |probably |mostly )*be|i(?:'m|m| am)(?: going to be| about to be)?) ${AWAY}${END}`;
+const BED = `(?:(?:going|off|heading) to bed|${NIGHT})${END}`;
 const NO = "(?:do not|don't|dont|never|no need to|you (?:do not|don't|dont|need not|needn't) (?:have to |need to )?|there is no need to )";
 const SAYS = [
   `${FILL}${TOLD}${GO} ${WORK}${ALONE}${ONLY}`, `${FILL}${TOLD}(?:run|stay|act|operate|remain|be|go|do (?:it|this|that|everything|all of it|the rest)) ${ALONE}${ONLY}`,
   `${FILL}${TOLD}${HOW}autonomously (?:keep|continue|go on|carry on|proceed|work)\\b${ONLY}`,
-  `${FILL}(?:(?:because|since|as|while) )?${ME}`, `${FILL}(?:going|off|heading) to bed${END}`,
+  `${FILL}(?:(?:because|since|as|while) )?${ME}`, `${FILL}${BED}`,
   `${FILL}${TOLD}(?:${GO}|finish|do|${NO} ?stop)(?: (?!not\\b)[^ ]+){0,10}? (?:while|because|since) ${ME}`,
   `${FILL}(?:(?:because|since|as|while) )?(?:(?:there (?:is|will be)|there'll be|there's) (?:nobody|no one|no-one)|(?:nobody|no one|no-one|nobody else) (?:is|will be)) (?:here|there|around|home|at the computer|at the keyboard)${END}`,
   `${FILL}${NO} ?(?:ever )?wait for (?:me|my (?:answers?|reply|replies|ok|okay|input|approval|confirmation))(?! here\\b)${END}`,
 ].map((s) => new RegExp(`^${s}`, "iu"));
 /** The person says that they are there: a sentence with it switches nothing on, unless it also says that they leave. */
-const HERE = new RegExp(`^${FILL}(?:(?:because|since|as) )?i(?:'m|m| am) (?:(?:still|right|now|already|always|finally|just) )*(?:here|back|home|awake|around|at (?:the|my) (?:computer|keyboard|desk))(?= (?:now|again|and|so|already|too|anyway|today|if|when|whenever)\\b| §|$)`, "iu"), LEAVES = new RegExp(`^${FILL}(?:${ME}|(?:going|off|heading) to bed${END})`, "iu");
+const HERE = new RegExp(`^${FILL}(?:(?:because|since|as) )?i(?:'m|m| am) (?:(?:still|right|now|already|always|finally|just) )*(?:here|back|home|awake|around|at (?:the|my) (?:computer|keyboard|desk))(?= (?:now|again|and|so|already|too|anyway|today|if|when|whenever)\\b| §|$)`, "iu"), LEAVES = new RegExp(`^${FILL}(?:${ME}|${BED})`, "iu");
 /** A part of a sentence after which the rest is not said about now: a refusal that goes on after a comma, or somebody else's words. */
 const TURNS = /(?:^| )(?:do not|don't|dont|never|not|said|says|say|saying|wrote|writes|told \S+|asked|asks|answered|reads|called|titled|e\.?g\.?|for example|like|such as)$/i;
+/** A wish not to go on without them: it stands against everything else in the message, also against a leave. */
+const DONT = "(?:(?:i )?(?:do not|don't|dont)(?: want you to)?|never|you (?:should not|shouldn't|must not|mustn't|may not|cannot|can't|are not to)|i (?:want|would like) you (?:to not|not to)|no need to)(?: (?:ever|just|please|simply))*";
+const ALONG = "(?:by yourself|by yourselves|on your own|alone|autonomously|unattended|without (?:me|asking|my))", SELF = "(?:while|when|until|till|if|as|after|once|as soon as) (?:i|i'm|im|i'll)", OVER = `(?=(?: (?:${ALONG}|${SELF}|now|then|tonight|overnight|any ?more|any further|at all|today)\\b| §|$))`;
+const ON = `(?:${GO}(?: ${WORK}(?=${ALONG}\\b)|${OVER})|(?:run|stay|act|operate|finish (?:it|this|that|everything)|do (?:it|this|that|everything)) ${ALONG}\\b|(?:do|start|touch|change|run) anything(?: else)?${OVER})`;
+const REFUSED = new RegExp(`^${FILL}(?:${DONT} ${ON}|(?:stop|pause)(?: (?:working|there|here|everything|it|all work|the work|now))? ${SELF}\\b|stop (?:working|everything|all work|the work)${OVER}|(?:wait|stay) (?:for me${OVER}|until (?:i|i'm|im)\\b)|do nothing${OVER})`, "iu"), DONT_ONLY = new RegExp(`^${FILL}${DONT}$`, "iu"), ON_THEN = new RegExp(`^${ON}`, "iu");
+/** The sentences of a text and their parts; `ask`: it ends in a question mark. */
+const sentences = (text: string) => text.split(/(?<=[.!?…;])(?=\s|$)|\n|(?=\s[-–—]\s)/).map((s) => ({ ask: /\?\s*$/.test(s), parts: s.replace(/^[\s\-–—*•]+(\d+[.)]\s)?/, "").split(/[,()]| [-–—] /).map((p) => p.replace(/[.!?…;:\s]+/g, " ").trim()) }));
+const says = (r: RegExp, p: string) => r.test(p) || r.test(p.replace(/^.*§§ /, ""));
 /** Do the person's own words say that nobody will answer? A few whole phrases in English, each at the beginning of a part of a sentence, so that
  *  a word about somebody else's work, a refusal and a question do not count. It guesses towards yes: a wrong yes costs one press, a wrong no the night. */
 export function saysAway(prompt: string): boolean {
-  for (const sentence of typed(prompt).split(/(?<=[.!?…;])(?=\s|$)|\n|(?=\s[-–—]\s)/)) {
-    const ask = /\?\s*$/.test(sentence);
-    const parts = sentence.replace(/^[\s\-–—*•]+(\d+[.)]\s)?/, "").split(/[,()]| [-–—] /).map((p) => p.replace(/[.!?…;:\s]+/g, " ").trim()), says = (r: RegExp, p: string) => r.test(p) || r.test(p.replace(/^.*§§ /, ""));
+  const all = sentences(typed(prompt));
+  if (all.some(({ parts }) => parts.some((p, i) => says(REFUSED, p) || (says(DONT_ONLY, p) && parts.slice(i + 1).some((q) => ON_THEN.test(q)))))) return false;
+  for (const { ask, parts } of all) {
     if (parts.some((p) => says(HERE, p)) && !parts.some((p) => says(LEAVES, p))) continue;
     for (const [i, p] of parts.entries()) {
       if (i && TURNS.test(parts[i - 1])) break;
@@ -135,6 +145,49 @@ export function saysAway(prompt: string): boolean {
     }
   }
   return false;
+}
+
+// "I'm back": it guesses towards no, the press is there
+const GREET = "(?:(?:ok(?:ay)?|hi|hey|hello|thanks|thank you|great|good morning|morning|good|perfect|fine|yes|yep|so|well|alright|right|anyway|sorry|claude|there) ?)*", I = "i(?:'m|m| am)(?: (?:now|finally|just))*";
+const NEXT = "(?= (?:and (?!(?:then|forth|off|gone|out|away|will|later)\\b)|so\\b|please\\b|what'?s?\\b|how\\b|where\\b|thanks\\b|§§)|$)";
+const BACK = new RegExp(`^${GREET}(?:${I} (?:back(?: (?:again|home|online|at (?:the|my) (?:computer|keyboard|desk)))?|here again|up(?: again)?)(?: (?:now|already))*|back now)${NEXT}`, "iu"), ONLY_GREET = new RegExp(`^${GREET}$`, "iu");
+/** What takes it back: they are not here yet, for a moment only, or leave again; or somebody else said it. */
+const YET = /^(?:but|not|almost|nearly|soon|tomorrow|tonight|later|until|till|at \d|by \d|around \d|in (?:a|an|\d+|five|ten|half)|(?:only |just )?for|only|just kidding|(?:(?:he|she|they|it|i|\S+) )?(?:said|says|wrote|writes|reads)|(?:is|was|as) )(?: |$)/i;
+const GOES = new RegExp("\\b(?:(?:i(?:'m|m| am|'ll|ll| will|'ve| have)?|let me|gotta|got to) (?:(?:just|then|now|also|soon|again|still|only|about to|going to|got to|gotta|have to|need to|must|want to|be|probably|already) )*(?:leav(?:e|ing)|(?:go|going)(?! (?:over|through|on|ahead|with)\\b)|off|out|away|gone|heading|head|asleep|sleep|offline|afk|absent|back (?:at (?!my\\b|the\\b)|in|by|on|later|soon|tomorrow))"
+  + "|(?:heading|going|off) (?:out|off|home|away|offline|to (?:bed|sleep))|leaving (?:again|soon|now|in|at|for)|be (?:back|away|gone|offline)|good ?night|bye|brb|see you|gotta (?:go|run)|for (?:a|an|one|two|five|ten|\\d+) (?:few |short |quick )*(?:min|sec|moment|bit|while|hour|look))", "i");
+/** Do the person's own words begin with it that they are here again? */
+export function saysBack(prompt: string): boolean {
+  const all = sentences(typed(prompt).replace(/^(?:\s|§§)+/, "")), flat = all.flatMap(({ ask, parts }) => parts.map((p, i) => ({ p, asked: ask && i === parts.length - 1 }))).filter((x) => x.p);
+  const at = flat.findIndex((x) => !ONLY_GREET.test(x.p)), one = flat[at], m = one && BACK.exec(one.p); if (!m) return false;
+  if (one.asked && m[0].length === one.p.length) return false;
+  return !flat.slice(at + 1, at + 2).some((x) => YET.test(x.p)) && !flat.some((x) => GOES.test(x.p) || SAYS.some((r) => says(r, x.p)) || says(REFUSED, x.p));
+}
+
+const HEAD = new RegExp(`^${FILL}(?:${TOLD}(?:${GO}|finish|run|stay)\\b|${NO} ?(?:stop|wait)\\b|(?:(?:because|since|as|while) )?i(?:'ll|ll| will|'m|m| am)(?: [^ ]+){0,4}? ${AWAY}|${BED}|(?:there (?:is|will be)|there's|nobody|no one|no-one)\\b|$)`, "iu");
+const TIME = "(?:about |around )?(tomorrow |tonight )?(?:at )?(noon|midnight|(\\d{1,2})(?:h(\\d\\d))? ?(am|pm|o'clock)?)( tomorrow| tonight| today| in the (?:morning|afternoon|evening))?(?: (?:tomorrow|then))?";
+const UNTIL = new RegExp(`^(.*?)(?:^| )(?:until|till|til) ${TIME}(?= (?:and|so|but|please|then|at the latest|§§)\\b| §|$)`, "iu");
+/** The end that such a message states ("until 7", "till 07:30", "until tomorrow 8"), in this computer's time; null = none that can be read surely. */
+export function endSaid(prompt: string, now = Date.now()): number | null {
+  const text = typed(prompt).replace(/\b(\d{1,2})[:.](\d\d)(?!\d)/g, "$1h$2").replace(/(\d ?)([apAP])\.? ?[mM]\b(\.(?=\s+\p{Lu}|\s*$))?\.?/gu, (_, d, x, end) => `${d}${x}m${end ?? ""}`);
+  const parts = sentences(text).flatMap((s) => s.parts), sleeps = parts.some((p) => /\b(?:bed|sleep|asleep|night)\b/i.test(p)), ends = new Set<number | null>();
+  for (const whole of parts) {
+    const p = whole.replace(/^.*§§ /, ""), m = UNTIL.exec(p); if (!m) continue;
+    if (!HEAD.test(m[1].trim()) || /\b(?:that|which|why|where|when|how|whether|if|who|not|never)\b/i.test(m[1].replace(/^(.*?)\b(?:do not|don't|dont|not)\b/i, "$1"))) continue;
+    ends.add(timeOf(m.slice(2), sleeps, now));
+  }
+  return ends.size === 1 ? [...ends][0] : null;
+}
+function timeOf([before, word, hour, minute, half, after]: (string | undefined)[], sleeps: boolean, now: number): number | null {
+  const near = `${before ?? ""}${after ?? ""}`.toLowerCase(), tomorrow = near.includes("tomorrow"), d = new Date(now), w = word!.toLowerCase(), h = Number(hour), min = Number(minute ?? 0), pm = /evening|afternoon|tonight/.test(near), am = near.includes("morning");
+  const on = (day: number, hh: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + day, hh, min).getTime(), next = (hh: number) => (tomorrow ? on(1, hh) : on(0, hh) > now ? on(0, hh) : /today|tonight/.test(near) ? null : on(1, hh));
+  if (w === "noon") return next(12); if (w === "midnight") return tomorrow ? null : on(1, 0);
+  if (h > 23 || min > 59) return null;
+  const x = half?.toLowerCase();
+  if (x === "am" || x === "pm") return h < 1 || h > 12 ? null : next((h % 12) + (x === "pm" ? 12 : 0));
+  if (h < 1 || h > 12 || /^0/.test(hour!)) return next(h);
+  if (pm) return h === 12 ? null : next(h + 12); // "tonight 12", "12 in the evening": not sure
+  if (minute || am || sleeps || tomorrow) return next(h); // 12 on the morning side is its end, noon
+  return Math.min(next(h) ?? Infinity, next((h + 12) % 24) ?? Infinity);
 }
 
 // ---- at a prompt ----
@@ -163,14 +216,37 @@ function planned(talk: unknown, prompt: string): boolean {
 /** The project a hook runs for, as the guard takes it: the folder the session was started in, else the one it is in now. */
 export const projectOf = (input: { cwd?: unknown }, env: Record<string, string | undefined> = process.env): string | undefined =>
   [env.CLAUDE_PROJECT_DIR, input.cwd].find((d): d is string => { try { return typeof d === "string" && !!d && statSync(d).isDirectory(); } catch { return false; } });
-/** At a prompt: switches it on when the person's words say so, and gives the line for the session, or "". Throws when it cannot be written. */
-export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?: unknown; transcript_path?: unknown }, env: Record<string, string | undefined> = process.env, now = Date.now()): string {
-  const { prompt } = input; if (typeof prompt !== "string" || input.agent_id || !saysAway(prompt)) return "";
-  if ((env[OPENING] ?? "").split(",").includes(mark(prompt)) || planned(input.transcript_path, prompt)) return "";
+/** A word for a command line that bash and PowerShell read alike, as the guard writes its own. */
+const word = (p: string, win: boolean) => { const t = win ? p.replace(/\\/g, "/") : p; return /^[\w./:-]+$/.test(t) ? t : t.includes("'") ? `"${win ? t : t.replace(/[\\"$`]/g, "\\$&")}"` : `'${t}'`; };
+/** The whole command that ends it, to run from any folder. Python by its name where that is the same program: PowerShell takes a quoted path for a text, not for a program. */
+export const endCommand = (python: readonly string[], gate: string, project: string, win = WIN, which: (n: string) => string | null = (n) => Bun.which(n)): string => {
+  const same = (a: string) => (win ? a.toLowerCase().replace(/\//g, "\\") : a), name = ["python3", "python", "py"].find((n) => { const w = which(n); return !!w && same(w) === same(python[0]); });
+  return [name ?? word(python[0], win), ...python.slice(1), word(gate, win), "--attended", word(project, win)].join(" ");
+};
+/** The same for this project: with the guard its own checks run, else with the one that lies in APAD. "" = there is none, or no Python. */
+function ending(folder: string): string {
+  const project = checkout(folder) || realOf(folder), seen = (require("./guardstate") as typeof import("./guardstate")).guardSeen(project), own = join(import.meta.dir, "..", "agentic-pipeline-playbook", "bin", "route-gate");
+  const gate = seen.is === "on" ? seen.at! : isFile(own) ? own : "", python = gate ? (require("./os" /* only here: it is big, and this runs at every prompt */) as typeof import("./os")).pythonArgv() : null;
+  return python ? endCommand(python, gate, project) : "";
+}
+/** Beside the session's mark, whose end takes it away too (turnmark.ts closeTurn): which mode this session was told of. */
+export const toldFile = (turn: string) => `${turn}.away`;
+/** At a prompt: the person's words switch it on or end it. Gives the line for the session, or "": also once to each session (`told`: its file for that)
+ *  that somebody is away who said so elsewhere. Throws when it cannot be written. */
+export function awayAtPrompt(input: { prompt?: unknown; cwd?: unknown; agent_id?: unknown; transcript_path?: unknown }, env: Record<string, string | undefined> = process.env, now = Date.now(), told = ""): string {
+  const { prompt } = input; if (typeof prompt !== "string" || input.agent_id) return "";
+  const own = () => !(env[OPENING] ?? "").split(",").includes(mark(prompt)) && !planned(input.transcript_path, prompt), leaves = saysAway(prompt) && own();
   const folder = projectOf(input, env); if (!folder) return "";
-  const was = awayOf(folder, now), until = was && (was.until === null || was.until > now + WORDS_HOLD) ? was.until : now + WORDS_HOLD;
-  if (!was || was.until !== until) setAway(folder, until);
-  const d = until === null ? null : new Date(until), two = (n: number) => String(n).padStart(2, "0");
-  return `APAD: the user's message says that nobody will answer for now${env[REFUSES] ? ", so what this session would ask is refused instead of waiting" : ". In this session Claude Code's own questions are not refused, they would wait for hours: ask nothing"}. This permits nothing. Where a step is refused or would ask, do not reach its effect another way: take a choice that can be undone or leave the step, go on with the rest, and name it in your report. `
-    + `It ends ${d ? `on ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} at ${two(d.getHours())}:${two(d.getMinutes())} or ` : ""}when the user ends it in APAD; if they tell you that they are back, end it for them (route-gate --attended).`;
+  const was = awayOf(folder, now), forget = () => { if (told) rmSync(told, { force: true }); };
+  if (!leaves && !was) { forget(); return ""; }
+  if (!leaves && saysBack(prompt) && own()) { endAway(folder); forget(); return "APAD: the user's message says that they are here again. That ended their being away in this project: what is asked reaches them again and waits for their answer."; }
+  let until = was ? was.until : null;
+  if (leaves) { const end = endSaid(prompt, now) ?? now + WORDS_HOLD; until = was && (was.until === null || was.until > end) ? was.until : end; if (!was || was.until !== until) setAway(folder, until); }
+  if (told) { // one mode, one note: the file is written anew when it is switched on
+    const mode = String(statSync(join(awayDir(), awayName(folder))).mtimeMs); if (!leaves && textOf(told) === mode) return "";
+    try { writeAtomic(told, mode); } catch {} // told again next time, rather than not at all
+  } else if (!leaves) return "";
+  const d = until === null ? null : new Date(until), two = (n: number) => String(n).padStart(2, "0"), command = ending(folder);
+  return `APAD: ${leaves ? "the user's message says that nobody will answer for now" : "the user is away from this project, nobody will answer for now"}${env[REFUSES] ? ", so what this session would ask is refused instead of waiting" : ". In this session Claude Code's own questions are not refused, they would wait for hours: ask nothing"}. This permits nothing. Where a step is refused or would ask, do not reach its effect another way: take a choice that can be undone or leave the step, go on with the rest, and name it in your report. `
+    + `It ends ${d ? `on ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} at ${two(d.getHours())}:${two(d.getMinutes())}, ` : ""}when the user ends it in APAD, or by their message that begins with "I'm back"; if they tell you in other words that they are back, ${command ? `end it for them: ${command}` : "ask them to press \"I'm here\" in APAD"}`;
 }
