@@ -87,3 +87,4 @@ Done-when: selftest: a plain-text verdict ends its run; a hand-back followed by 
 Step: APAD, backend. The playbook's version raised, the fixture copied, `hookAdded` accepts the new entry, spec and changelog; the whole journey on Windows.
 Start from: server/projectupdate.ts (`hookAdded`), server/devrecord.ts (BINS), docs/SPEC.md
 Done-when: selftest and uicheck green on Linux and Windows; on Windows a real helper run appears on the page; a folder moved from Linux to Windows shows the same paths; no added permission prompt in the run
+- 2027-01-02 state on main: steps 1 to 8 (the page b45ebee; the record bed1193 and the playbook's bin/record). Left: step 9, a real helper's run on Windows; a real phone and a screen reader, not yet tried (STATUS).

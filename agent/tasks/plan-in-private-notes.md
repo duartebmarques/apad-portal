@@ -53,3 +53,4 @@ Open, for the design:
 - decisions (docs/spec) and rules (agent/RULES.md) belong to the code and stay in the project
 - it is one design with agent/tasks/memory-in-private-notes.md: the same place, the same joining of two devices
 - order: the record first (nothing has to move, the Work page gains at once), then the hand-over, then backlog, plan and tasks
+- 2027-01-02 state on main: steps 1 to 5 and 7 (bed1193, df51550, 3d1e858, b811374, d559cf4; memory c46863b). Left: step 6, one hand-over for the project (today each device keeps handoff/<device>.md, server/notes.ts:44), step 8 the move with its way back, step 9 this project.

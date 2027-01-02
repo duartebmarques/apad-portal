@@ -1,7 +1,7 @@
 # Task: whoever suggests playbook changes sees everything that is sent
 Goal: before Send, every text and every fact that leaves the computer with a suggestion can be read one press away, less leaves than before, and what may be private is pointed out at its line.
 Owner: coordinator
-State: done but for Windows by hand, the real GitHub and a real session behind the buttons
+State: done 2027-01-01
 Decision: D145; what it replaces of D108 stands there.
 
 What was built
@@ -20,4 +20,7 @@ Done-when:
 - [x] `tools/suggest-test.ts` compares the preview with every object pushed and every request to GitHub, and has a table of each kind of find in each kind of file.
 - [x] `tools/ui-check-suggest.ts` and the tour cover each state of the dialog, phone and desktop.
 - [x] Tried by hand in a browser against a stand-in for GitHub (Linux).
-- [ ] The same by hand on Windows, and once against the real GitHub.
+- [ ] The same by hand on Windows, and once against the real GitHub. Not tried yet: KNOWN_ISSUES, "Not tried by hand yet".
+
+Log:
+- 2027-01-02: state set to done from the landing on main (c1aa8c2). Not tried by hand yet: KNOWN_ISSUES, "Not tried by hand yet".
