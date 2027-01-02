@@ -14,7 +14,7 @@
 import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { gitEnv as baseEnv } from "./integrate";
 import { bornMark, ENDED, pythonArgv, writeAtomic, run as runProgram, stillRuns, WIN } from "./os";
 import { inside, samePath } from "./paths";
@@ -130,7 +130,7 @@ function failWhy(raw: string, file = "its files"): string {
   return "the tool that updates the rules stopped with an error (the details are in APAD's log). Press Check again; updating APAD brings a newer tool.";
 }
 
-const TORN = "APAD cannot read the settings file ", UNUSABLE = (file: string) => `${TORN}${file} of this project, so it does not change it. Put it right, then press Switch on.`;
+const UNUSABLE = (file: string) => `APAD cannot read the settings file ${file} of this project, so it does not change it. Put it right, then press Switch on.`;
 /** What a plan would do to switch the checks of risky steps on. */
 const hookItem = (plan: Plan) => plan.items?.find((i) => i.kind === "hook" && isChange(i));
 /** The hook settings or their folder are a link: never written through (the tool's own rule). */
@@ -699,7 +699,7 @@ export class ProjectUpdates {
   /** What the page says of them, from what is known already; no process starts. `own`: an APAD folder or a playbook, whose rules APAD leaves alone. */
   guard(p: Proj, own = false): Guard {
     const g = this.guardThere(p, own), h = hooksOff(this.o.claude?.() ?? null, p.path); if (!h) return g;
-    if (h.is === "unsure") return g.state === "on" ? { state: "unknown", why: hooksOffWhy(h), press: null } : g.why?.startsWith(TORN) && inside(h.file, p.path) ? g /* it says so itself */ : { ...g, why: `${g.why} ${hooksOffWhy(h)}` };
+    if (h.is === "unsure") return g.state === "on" ? { state: "unknown", why: hooksOffWhy(h), press: null } : g.why === UNUSABLE(relative(p.path, h.file).replaceAll("\\", "/")) ? g /* it names this very file itself */ : { ...g, why: `${g.why} ${hooksOffWhy(h)}` };
     return ["on", "old", "unknown"].includes(g.state) ? { state: "old", why: hooksOffWhy(h), press: null } : { ...g, why: `${g.why} ${hooksOffWhy(h)}` };
   }
   /** The same where hooks run: is its own there, and does it work? */
