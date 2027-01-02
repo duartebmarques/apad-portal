@@ -2,6 +2,7 @@
 Goal: when the person says they are away, no question of the guard stalls a session, in every project of every APAD; they see that it is so in the portal and end it there.
 Owner: coordinator
 State: in progress
+Left: a trial by hand on Windows with a real session: the words, the press, a goodbye that no phrase catches
 Found (2027-01-01), from the code and one computer:
 - the mode is in the playbook's `bin/route-gate` (`--unattended`, `--attended`), so every project whose routing hook runs has it
 - it is switched on only by an agent that knows rule AU2; nothing in the page shows it, switches it or ends it
@@ -47,3 +48,4 @@ Log:
 - mended, server part: "I'm back" ends the mode (D146 c), a negated wish never begins it, a stated end is taken, leaving "for the night" counts (D146 d); the note names the whole command and reaches every session of the project once. Each mend's checks in away-test seen red without it
 - open, the page's: the press on a project's page while nobody is away, and the reason of "may wait" beside its words. Not run: the whole selftest, Windows, a real session with these words
 - mended, the words: work that only looks is no stop, an order to stop or wait does not keep "I'm back" from ending the mode, a "tomorrow" behind the time of day counts, and a session counts as told only once its note is complete, with 3 seconds in all for the look for Python; D146 (c), (d). Each check in away-test seen red without its mend. Not run: the whole selftest, Windows (there the stand-in for Python is a built program)
+- 2027-01-02 a goodbye or a return that no phrase catches is judged by the session (D146 c, d): with the guard's command where no dialog opens for it, else with the words to tell the user. No new permission. Tried with real Claude Code sessions on Linux, in the modes default and auto: each goodbye, return and ordinary message judged rightly.
