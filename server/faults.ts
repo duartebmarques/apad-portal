@@ -364,9 +364,11 @@ export class RunMark {
   start(): string | null {
     let prev: any = null; try { prev = JSON.parse(readFileSync(this.file, "utf8")); } catch {}
     try { this.write({ run: this.run, clean: false, crashed: false }); } catch (e) { console.error("faults: the run mark could not be written:", String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)); }
-    return prev && typeof prev.run === "string" && prev.run !== this.run && prev.clean === false && prev.crashed === false ? prev.run : null;
+    return prev && typeof prev.run === "string" && prev.run !== this.run && prev.clean === false && prev.crashed === false && prev.closing !== true ? prev.run : null;
   }
   clean() { try { this.write({ run: this.run, clean: true, crashed: false }); } catch {} }
+  /** It stops and its sessions have ended: cut off from here on it did not crash, but until it has ended it is still this folder's server (`marked`). */
+  closing() { try { this.write({ run: this.run, clean: false, crashed: false, closing: true }); } catch {} }
   crashed() { try { this.write({ run: this.run, clean: false, crashed: true }); } catch {} }
   /** A restart that fell back to this server: running again. */
   running() { try { this.write({ run: this.run, clean: false, crashed: false }); } catch {} }

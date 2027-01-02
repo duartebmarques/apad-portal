@@ -8,7 +8,7 @@ import { HANG_MS, until } from "./wait";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { attribute, FaultJournal, framesOf, fromError, fromInput, logFault, parseRecord, places, RunMark, ENV_ERRNOS, SAVE_MS, type FaultRecord } from "../server/faults";
+import { attribute, FaultJournal, framesOf, fromError, fromInput, logFault, parseRecord, places, RunMark, ENV_ERRNOS, SAVE_MS, type FaultRecord, marked } from "../server/faults";
 import { mapFrame as schemaMap, parseVocab, type Places } from "../server/report-schema";
 import { freshVocab } from "./report-fixture";
 import { APAD_DIR } from "../server/layout";
@@ -294,6 +294,11 @@ setInterval(() => { if (here === "crash-proj" && require("node:fs").existsSync($
   const again = find(await s5.rows(), (r) => r.kind === "crash" && /ended unexpectedly/.test(r.message));
   check("server: after a clean stop the next start records nothing new", again?.count === 1, JSON.stringify(again));
   await stop(s5);
+  const cutOne = await start("stop"), markAt = join(st, "faults", "run.json"), closing = () => { try { return JSON.parse(readFileSync(markAt, "utf8")).closing === true; } catch { return false; } }, before = closing();
+  await cutOne.call("POST", "/api/stop"); await until(async () => closing() || cutOne.p.exitCode !== null); const cut = cutOne.p.exitCode === null, found = marked(st, APAD_DIR) === cutOne.p.pid; cutOne.p.kill("SIGKILL"); await until(async () => !(cutOne.p.exitCode === null && cutOne.p.signalCode === null));
+  const nextOne = await start(""), late = find(await nextOne.rows(), (r) => r.kind === "crash" && /ended unexpectedly/.test(r.message));
+  check("server: a stop cut off while a round of the notes is still at work (a computer that is switched off) was no crash: the next start records nothing new; until its end it is found as the server of its folder", !before && cut && found && late?.count === 1, JSON.stringify({ before, cut, found, late }));
+  await stop(nextOne);
 
   // 4 (G7): a viewer whose attach throws is closed and unregistered; a live send that throws closes that viewer, and the
   // scrollback still holds the bytes, so the next attach replays them (APAD_TEST_FAULT=viewer)
