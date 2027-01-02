@@ -820,7 +820,7 @@ export async function sync(c: Ctx, o: { local?: boolean; repo?: string; tip?: st
 // ---------------- for the move of a project's plan (server/notes-move.ts) ----------------
 export const notesAt = mountOf, inNotes = inMount, gitAt = (c: Ctx, dir: string): GitCtx => ({ git: c.git, pre: guardOf(c, dir).args });
 /** This project's notes as GitHub has them now, asked there, whatever was sent or noted here: path → git's id. */
-export async function readBack(c: Ctx): Promise<{ tip: string; files: Map<string, string> } | { why: string }> {
+export async function readBack(c: Ctx): Promise<{ tip: string; files: Map<string, string> } | { why: string; /** another APAD works in the folder */ busy?: boolean }> {
   c = kept(c); const r = starting({ ...c, out: undefined }); let got: { tip: string; files: Map<string, string> } | null = null, why = "";
   const end = await inFolder(c, r, undefined, async (m, M, branch, full) => {
     const no = (w: string) => { why = w; return r.done(false); }, a = signIn(c.token ?? "", c.gh), [ow, nm] = full.split("/"); if (!REPO_RE.test(full)) return no("no notes repository is attached"); if (!a) return no("no GitHub sign-in on this computer");
@@ -828,7 +828,7 @@ export async function readBack(c: Ctx): Promise<{ tip: string; files: Map<string
     const ls = runGit(m, M, ["ls-tree", "-r", "-z", at.R]); if (ls.code !== 0) return no(ls.why);
     got = { tip: at.R, files: new Map(ls.out.split("\0").filter(Boolean).map((l) => [l.slice(l.indexOf("\t") + 1), l.slice(0, l.indexOf("\t")).split(" ")[2]])) }; return r.done(true);
   });
-  return got ?? { why: why || end.lines.at(-1) || "the notes folder could not be read" };
+  return got ?? { why: why || end.lines.at(-1) || "the notes folder could not be read", busy: end.state === "busy" };
 }
 // ---------------- git's own clean-up ----------------
 /** Above so many objects in files of their own git puts them together: a sync makes a few with every change. */

@@ -5,11 +5,13 @@
 //         meanwhile is joined in → the project's own commit: the files out, a pointer line in
 //   back  join what is late, sync → the texts pass the leak guard → copy into the project → its commit → compare again → the
 //         first line says `agent-work: back` → the files go to archive/work-<date>/
-// Ended at any moment, the next run goes on: what this device had done is noted in the notes' own `.git` (NOTE), never sent.
+// Ended at any moment, the next run goes on: what this device had done is noted in the notes' own `.git` (NOTE), never sent. The note
+// counts only while the marker in work/README.md is one it names (markNow, Note.on): each marker has a number of its own, so what
+// another device did with the plan since ends it. No text is hidden: one that cannot be compared goes back to where it was.
 // A changed task in another worktree of the project comes along: joined against the version its branch began with (joinText),
 // else kept beside as "x (from <branch>).md". Branches without a worktree are not read.
 // It sends nothing itself: every send is a sync (server/notes.ts). The project's commit is never pushed from here.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { projectPlaybook } from "./agents";
@@ -31,7 +33,7 @@ const STATUS = "STATUS.md", BACKLOG = "ideas/BACKLOG.md", NOTE = "apad-move.json
 export interface Options { /** false: the project's files and history are left for a commit made by hand (of this project: a landing) */ commit?: boolean; /** told after each step; tests write in between */ at?: (step: string) => unknown }
 export interface Outcome { ok: boolean; lines: string[]; /** why nothing, or nothing more, was done */ stops: string[]; /** where the plan counts now */ kind: "project" | "private" | "absent" | "none"; /** nothing is left to do */ done: boolean }
 /** What this device has done of a move. `seen`: of each source, by checkout and name, the version that is in the notes, and under which name where that is another. */
-interface Note { way: "in" | "back"; /** the marker came from another device: that one takes the files out of the project */ theirs?: boolean; /** what was copied before the marker: name → id */ wrote: Record<string, string>; seen: Record<string, { id: string; as?: string; /** taken out of the project: a file of that name there now is a new one, not a change of this */ out?: true }>; /** (back) the files put into the project are in its history */ landed?: boolean; /** (back) the folder in archive/ */ archive?: string }
+interface Note { way: "in" | "back"; /** the markers it counts for: the one it began with, and the one it is about to set */ on: string[]; /** the marker came from another device: that one takes the files out of the project */ theirs?: boolean; /** what was copied before the marker: name → id */ wrote: Record<string, string>; seen: Record<string, { id: string; as?: string; /** taken out of the project: a file of that name there now is a new one, not a change of this */ out?: true }>; /** (back) the files put into the project are in its history */ landed?: boolean; /** (back) the folder in archive/ */ archive?: string }
 interface Source { /** the worktree's name in its repository, "" = the main checkout */ key: string; from: string; rel: string; bytes: Buffer; id: string }
 interface Tree { key: string; dir: string; from: string; /** path → id of the plan's files where its branch began */ was: Map<string, string>; /** the versions the main checkout's branch has had since */ had: Set<string> }
 
@@ -46,6 +48,12 @@ const isPlan = (rel: string) => { const first = rel.replace(/\.md$/, "").replace
 const namesIn = (d: string) => { try { return readdirSync(d).sort(); } catch { return []; } };
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 class Stop extends Error {}
+const MARKER = /^Marker: ([0-9a-f]+)\r?\n?/m;
+/** Which marker stands in the notes: its first line and its number. */
+const markIn = (b: Uint8Array | null) => `${firstLine(b)}|${MARKER.exec(b ? Buffer.from(b).toString("utf8") : "")?.[1] ?? ""}`;
+/** `b` has every line of `a`, in the same order: somebody wrote on in it. */
+const goesOn = (a: Buffer, b: Buffer) => { const has = b.toString("utf8").split(/\r?\n/); let i = 0; return a.toString("utf8").split(/\r?\n/).every((l) => !l.trim() || (i = has.indexOf(l, i) + 1) > 0); };
+const CHANGED = "another device has moved the plan, or taken it back, in the middle of this run; nothing more was changed: run it again";
 
 /** One text of a file changed at two places since `was` (null = there was none); null = two files. */
 function oneOf(rel: string, was: Uint8Array | null, here: Buffer, other: Buffer): Buffer | null {
@@ -69,7 +77,9 @@ function open(c: Ctx, o: Options) {
   const branchOf = (g: GitCtx, d: string) => runGit(g, d, ["symbolic-ref", "--quiet", "--short", "HEAD"]).out.trim();
 
   // ---- what this device noted ----
-  const load = (): Note | null => { try { const j = JSON.parse(readFileSync(join(GD, NOTE), "utf8")); return j && (j.way === "in" || j.way === "back") && j.seen && j.wrote ? j : null; } catch { return null; } };
+  const markNow = () => markIn(bytesOf(join(W, "README.md"))), holds = (n: Note) => n.on.includes(markNow());
+  const load = (): Note | null => { try { const j = JSON.parse(readFileSync(join(GD, NOTE), "utf8")); return j && (j.way === "in" || j.way === "back") && j.seen && j.wrote && Array.isArray(j.on) && holds(j) ? j : null; } catch { return null; } };
+  const fresh = (theirs?: true): Note => ({ way: "in", on: [markNow()], ...(theirs ? { theirs } : {}), wrote: {}, seen: {} });
   const put = (file: string, b: Uint8Array) => { const tmp = join(GD, "apad-move.tmp"); writeFileSync(tmp, b); replaceFile(tmp, file); };
   const save = (n: Note) => put(join(GD, NOTE), Buffer.from(`${JSON.stringify(n)}\n`));
   /** A version in the notes' own git, so that a later change can be joined against it. */
@@ -142,23 +152,28 @@ function open(c: Ctx, o: Options) {
   // ---- GitHub ----
   /** A sync that waits for another one in this folder, and goes again when another device was faster. */
   const synced = async (): Promise<Result> => { for (let n = 0; ; n++) { const r = await sync({ ...c, out: undefined }); if (r.state === "synced" || n >= 120 || (r.state !== "busy" && (r.state !== "waiting" || r.trouble || n >= 10))) return r; await Bun.sleep(r.state === "busy" ? 500 : 0); } };
+  /** What GitHub has; it waits for another sync in this folder too. */
+  const asked = async () => { for (let n = 0; ; n++) { const b = await readBack(c); if (!("why" in b) || !b.busy || n >= 120) return b; await Bun.sleep(500); } };
   const whyNot = (r: Result) => r.lines.at(-1)?.replace(/^notes: /, "") ?? r.state;
   /** Names of `of` that GitHub does not have with these very bytes. */
-  const missing = async (of: Iterable<[string, Uint8Array]>): Promise<string[]> => { const b = await readBack(c); if ("why" in b) throw new Stop(`GitHub's files could not be read back: ${b.why}`); return [...of].filter(([rel, x]) => { const id = b.files.get(`work/${rel}`); return !id || id !== idOf(x, id.length); }).map(([rel]) => rel); };
+  const missing = async (of: Iterable<[string, Uint8Array]>): Promise<string[]> => { const b = await asked(); if ("why" in b) throw new Stop(`GitHub's files could not be read back: ${b.why}`); return [...of].filter(([rel, x]) => { const id = b.files.get(`work/${rel}`); return !id || id !== idOf(x, id.length); }).map(([rel]) => rel); };
 
   // ---- what was written at the old place since ----
   interface Late { s: Source; was: string; as: string }
   const key = (s: Source) => `${s.key}|${s.rel}`;
   const lateOnes = (n: Note, odd: string[]): Late[] => {
-    const out: Late[] = []; let mine = new Map<string, string>();
-    if (n.theirs) { const head = commitOf(pg, P), up = commitOf(pg, P, "@{upstream}"), base = up ? runGit(pg, P, ["merge-base", head, up]).out.trim() : ""; mine = planIn(base || head); } // what GitHub's project has came with the other device's move
-    for (const s of sourcesIn("", P, branchOf(pg, P) || basename(P), planIn("HEAD"), odd, [])) { const e = n.seen[key(s)], was = e?.id ?? mine.get(s.rel) ?? ""; if (!same(s, was)) out.push({ s, was: e?.out ? "" : was, as: e?.as ?? s.rel }); }
+    const out: Late[] = []; let mine = new Map<string, string>(), had: string[] = [];
+    if (n.theirs) { // no news: what the project's main branch on GitHub had where this one left it, and what the notes had once. A branch's own upstream says nothing: the other device may never have seen it
+      const main = ["HEAD", "main", "master"].map((b) => commitOf(pg, P, `refs/remotes/origin/${b}`)).find(Boolean), base = main ? runGit(pg, P, ["merge-base", commitOf(pg, P), main]).out.trim() : ""; if (base) mine = planIn(base);
+      had = must(runGit(m, M, ["rev-list", "--objects", "HEAD", "--", "work"]), "git could not list the notes' earlier versions").split("\n").map((l) => l.split(" ")[0]);
+    }
+    for (const s of sourcesIn("", P, branchOf(pg, P) || basename(P), planIn("HEAD"), odd, [])) { const e = n.seen[key(s)], was = e?.id ?? mine.get(s.rel) ?? ""; if (!same(s, was) && (e || !had.some((id) => same(s, id)))) out.push({ s, was: e?.out ? "" : was, as: e?.as ?? s.rel }); }
     for (const t of trees()) for (const s of sourcesIn(t.key, t.dir, t.from, t.was, odd, [])) { const e = n.seen[key(s)], was = e?.id ?? t.was.get(s.rel) ?? ""; if (!same(s, was) && !same(s, t.was.get(s.rel)) && ![...t.had].some((id) => same(s, id))) out.push({ s, was, as: e?.as ?? s.rel }); }
     return out;
   };
   /** Into the notes, which count now: joined with what stands there, else beside it. "" = done, else why not. */
-  const takeIn = (l: Late, n: Note): string => {
-    const no = refused(l.s.rel, l.s.bytes); if (no) return `agent/${l.s.rel}${l.s.key ? ` in the worktree ${l.s.from}` : ""} was written after the move and ${no}; it stays where it is`;
+  const takeIn = (l: Late, n: Note, lies = l.s.rel): string => {
+    const no = refused(l.s.rel, l.s.bytes); if (no) return `agent/${lies}${l.s.key ? ` in the worktree ${l.s.from}` : ""} was written after the move and ${no}; it stays where it is`;
     const was = version(l.was); let as = l.as; keep(l.s.bytes);
     for (let i = 0; ; i++) { // a session may write the same file just now
       const p = at(W, as), here = bytesOf(p), one = here ? oneOf(as, was, here, l.s.bytes) : l.s.bytes;
@@ -183,14 +198,15 @@ function open(c: Ctx, o: Options) {
   const blob = (rel: string, b: Uint8Array) => must(runGit(pg, P, ["hash-object", "-w", "--stdin", `--path=agent/${rel}`], { input: Buffer.from(b) }), "git could not keep a file of the project").trim();
   /** Is it a file the project's git would take? One of a folder it leaves out is no part of its history. */
   const taken = (rel: string, had: Map<string, string>) => had.has(rel) || runGit(pg, P, ["check-ignore", "-q", `agent/${rel}`]).code === 1;
-  return { lines, say, P, M, W, GD, c, m, pg, found, step, load, save, put, gather, present, inWork, lay, layIn, synced, whyNot, missing, late, lateOnes, takeIn, noCommit, commitOfFiles, blob, taken, planIn, sourcesIn, clean, judged, trees, branchOf, oneOf };
+  return { lines, say, P, M, W, GD, c, m, pg, found, step, markNow, holds, load, fresh, save, put, asked, refused, gather, present, inWork, lay, layIn, synced, whyNot, missing, late, lateOnes, takeIn, noCommit, commitOfFiles, blob, taken, planIn, sourcesIn, clean, judged, trees, branchOf, oneOf };
 }
 type Move = Exclude<ReturnType<typeof open>, string>;
 const readme = (x: { W: string }) => bytesOf(join(x.W, "README.md"));
-/** work/README.md with this first line; what somebody wrote below it stays. */
-function mark(x: Move, line: string, words: string): void {
-  const was = readme(x)?.toString("utf8") ?? "", first = firstLine(readme(x)), rest = [STATE_MARK, STATE_BACK].includes(first) ? was.replace(/^\ufeff?[^\n]*\n?/, "") : was, own = [WORDS_IN, WORDS_BACK].reduce((t, w) => t.replace(`${w}\n`, ""), rest);
-  x.layIn("README.md", Buffer.from(`${line}\n${words}\n${own}`));
+/** work/README.md with this first line and a number of its own, noted first; what somebody wrote below it stays. */
+function mark(x: Move, n: Note, line: string, words: string): void {
+  if (!x.holds(n)) throw new Stop(CHANGED); const id = randomBytes(6).toString("hex"); n.on = [x.markNow(), `${line}|${id}`]; x.save(n);
+  const was = readme(x)?.toString("utf8") ?? "", first = firstLine(readme(x)), rest = [STATE_MARK, STATE_BACK].includes(first) ? was.replace(/^\ufeff?[^\n]*\n?/, "") : was, own = [WORDS_IN, WORDS_BACK].reduce((t, w) => t.replace(`${w}\n`, ""), rest).replace(MARKER, "");
+  x.layIn("README.md", Buffer.from(`${line}\nMarker: ${id}\n${words}\n${own}`));
 }
 async function run(c: Ctx, o: Options, f: (x: Move, done: (ok: boolean, stops?: string[], all?: boolean) => Outcome) => Promise<Outcome>, alone = true): Promise<Outcome> {
   const x = open(c, o); if (typeof x === "string") { c.out?.(`stopped: ${x}`); return { ok: false, lines: [`stopped: ${x}`], stops: [x], kind: "none", done: false }; }
@@ -200,9 +216,9 @@ async function run(c: Ctx, o: Options, f: (x: Move, done: (ok: boolean, stops?: 
 }
 /** The playbook a project uses here knows where a moved plan lies. */
 const playbookKnows = (P: string) => { const pb = projectPlaybook(P); return !!pb && !!bytesOf(join(pb, "bin", "state-folder")); };
-const wayBackOpen = (x: Move) => firstLine(readme(x)) === STATE_BACK && x.load()?.way === "back";
+const wayBackOpen = (x: Move) => firstLine(readme(x)) === STATE_BACK && !!x.load()?.archive;
 /** Files of a plan in the notes though the project's own count: another device wrote them while it did not know of the way back. */
-const strays = (x: Move): string[] => firstLine(readme(x)) !== STATE_BACK || x.load() ? [] : [...[...x.inWork().keys()].map((r) => `work/${r}`), ...namesIn(join(x.M, "archive")).filter((d) => /^work-\d{4}-/.test(d)).flatMap((d) => {
+const strays = (x: Move): string[] => firstLine(readme(x)) !== STATE_BACK || wayBackOpen(x) ? [] : [...[...x.inWork()].filter(([r, b]) => !b || x.load()?.wrote[r] !== idOf(b)).map(([r]) => `work/${r}`), ...namesIn(join(x.M, "archive")).filter((d) => /^work-\d{4}-/.test(d)).flatMap((d) => {
   const to = join(x.M, "archive", d), put = new Map((bytesOf(join(to, LIST))?.toString("utf8") ?? "").split("\n").flatMap((l): [string, string][] => { const e = /^- ([0-9a-f]{40}) (.+)$/.exec(l); return e ? [[e[2], e[1]]] : []; }));
   return put.size ? filesIn(to).filter((r) => r !== LIST && put.get(r) !== idOf(bytesOf(at(to, r)) ?? Buffer.alloc(0))).map((r) => `archive/${d}/${r}`) : []; })];
 /** In a plan's folder in archive/: what was put there, by git's ids. Git's merge takes a move of the files for a rename (also with merge.renames off, seen with
@@ -210,17 +226,32 @@ const strays = (x: Move): string[] => firstLine(readme(x)) !== STATE_BACK || x.l
 const LIST = "README.md";
 
 const LOST = "written in the notes after the way back, by a device that did not know of it, and not in the project: ";
+const named = (x: Move) => { const s = strays(x); return s.length ? `; ${LOST}${s.join(", ")}` : ""; };
+/** The project has the pointer line, and the notes here do not count. */
+const absent = (x: Move) => (firstLine(readme(x)) === STATE_BACK ? "another device took the plan back into the project, and this checkout still has the line of the move in agent/STATUS.md: it has to get the project's newest version; the notes keep the files in archive/" : "the plan lies in private notes that are not on this computer") + named(x);
+/** A file that a move had taken out goes back to where it was, over the pointer line; beside it, where another text stands by now. Its name there. */
+function putBack(x: Move, rel: string): string {
+  const A = join(x.P, "agent"), from = at(outOf(x), rel), b = bytesOf(from), there = stat(at(A, rel)), now = bytesOf(at(A, rel)); if (b && now?.equals(b)) { rmSync(from); return rel; }
+  const as = !there || (now && isPointer(now)) ? rel : secondName(A, new Map(), rel, x.branchOf(x.pg, x.P) || basename(x.P), b ? idOf(b) : ""); mkdirSync(dirname(at(A, as)), { recursive: true }); replaceFile(from, at(A, as)); return as;
+}
+/** Where the project counts, nothing of it stays taken out. */
+function restore(x: Move): void {
+  const rels = filesIn(outOf(x)); if (!rels.length || lookUp(x.P)?.kind === "private") return;
+  x.say(`back in the project, where an ended move had taken them out: ${rels.map((r) => `agent/${putBack(x, r)}`).join(", ")}`); emptyOut(x);
+}
+/** Only empty folders go: a file in there was not compared. */
+const emptyOut = (x: Move) => { for (const d of ["tasks", "ideas", ""]) try { rmdirSync(join(outOf(x), d)); } catch {} };
 /** What a move would take along and what stops it. Changes no file; it asks GitHub what it has. */
 export function look(c: Ctx, o: Options = {}): Promise<Outcome> {
   return run(c, o, async (x, end) => {
-    const { kind } = x.found, n = x.load(); if (kind === "absent") return end(false, ["the plan lies in private notes that are not on this computer"]);
+    const { kind } = x.found, n = x.load(), out = filesIn(outOf(x)); if (out.length) x.say(`taken out of the project by a move that was ended; the next run ${kind === "private" ? "compares them" : "puts them back"}: ${out.map((r) => `agent/private/.git/${OUT}/${r}`).join(", ")}`); if (kind === "absent") return end(false, [absent(x)]);
     if (kind === "private") {
-      const odd: string[] = [], l = x.lateOnes(n ?? { way: "in", theirs: true, wrote: {}, seen: {} }, odd), left = [...x.planIn("HEAD").keys()].filter((r) => r.startsWith("tasks/")).length;
+      const odd: string[] = [], l = x.lateOnes(n ?? x.fresh(true), odd), left = [...x.planIn("HEAD").keys()].filter((r) => r.startsWith("tasks/")).length;
       x.say(`the plan lies in the private notes: ${many(x.inWork().size, "file")}`); for (const e of l) x.say(`written at the old place since: agent/${e.s.rel}${e.s.key ? ` in the worktree ${e.s.from}` : ""}`);
       if (left) x.say(`the project still has ${many(left, "task file")}${n && !n.theirs ? "; the next run takes them out" : "; they go with its next pull"}`); if (n?.way === "back") x.say("the way back has begun and is not finished"); return end(!odd.length, odd, !l.length && !left);
     }
     if (wayBackOpen(x)) return end(false, ["the way back is not finished: run it again"]);
-    const g = x.gather(), stops = [...g.stops, ...x.present(g, n)], b = await readBack(c), mine = runGit(x.m, x.M, ["rev-parse", "--verify", "--quiet", "HEAD"]).out.trim(); if (!playbookKnows(x.P)) stops.push("the playbook of this project does not know a moved plan yet (it has no bin/state-folder)"); if (!g.mine.length) stops.push("the project has no plan to move");
+    const g = x.gather(), stops = [...g.stops, ...x.present(g, n)], b = await x.asked(), mine = runGit(x.m, x.M, ["rev-parse", "--verify", "--quiet", "HEAD"]).out.trim(); if (!playbookKnows(x.P)) stops.push("the playbook of this project does not know a moved plan yet (it has no bin/state-folder)"); if (!g.mine.length) stops.push("the project has no plan to move");
     if ("why" in b) stops.push(`GitHub could not be asked: ${b.why}`); else if (b.tip !== mine) x.say("the notes here and on GitHub differ; the move syncs them first");
     x.say(`would move ${many(g.want.size, "file")} to agent/private/work/: STATUS, the list of plans and ${many([...g.want.keys()].filter((r) => r.startsWith("tasks/")).length, "task")}`);
     if (g.trees.length) x.say(`${many(g.trees.length, "worktree")} read${g.changed ? `, ${many(g.changed, "changed file")} of them comes along` : ", nothing changed there"}`); for (const s of g.seconds) x.say(`two versions stay beside each other: ${s}`);
@@ -233,13 +264,13 @@ export function look(c: Ctx, o: Options = {}): Promise<Outcome> {
 /** The plan into the private notes; run again, it goes on where it was ended, and joins in what was written at the old place since. */
 export function move(c: Ctx, o: Options = {}): Promise<Outcome> {
   return run(c, o, async (x, end) => {
-    if (x.found.kind === "absent") return end(false, ["the plan lies in private notes that are not on this computer"]);
+    restore(x); if (lookUp(x.P)?.kind === "absent") return end(false, [absent(x)]);
     if (wayBackOpen(x) || x.load()?.way === "back") return end(false, ["the way back is not finished: run it again"]);
     const first = await x.synced(), lost = strays(x); if (lost.length) x.say(LOST + lost.join(", ")); if (first.state !== "synced") return end(false, [`the notes are not the same as on GitHub: ${x.whyNot(first)}`]);
-    let n = x.load();
-    if (lookUp(x.P)?.kind !== "private") { // the sync may have brought another device's marker
+    restore(x); let n = x.load(); const kind = lookUp(x.P)?.kind; if (kind === "absent") return end(false, [absent(x)]);
+    if (kind !== "private") { // the sync may have brought another device's marker
       if (!playbookKnows(x.P)) return end(false, ["the playbook of this project does not know a moved plan yet (it has no bin/state-folder)"]);
-      if (!n || n.theirs) n = { way: "in", wrote: {}, seen: {} }; let g = x.gather(); if (!g.mine.length) return end(false, ["the project has no plan to move"]);
+      n ??= x.fresh(); let g = x.gather(); if (!g.mine.length) return end(false, ["the project has no plan to move"]);
       for (let i = 0; ; i++) {
         const stops = [...g.stops, ...x.present(g, n)]; if (stops.length) return end(false, stops); x.lay(g, n); await x.step(i ? "again" : "copied");
         const s = await x.synced(); if (s.state !== "synced") return end(false, [`the copies are not on GitHub yet, so the project's own files still count: ${x.whyNot(s)}`]);
@@ -247,29 +278,31 @@ export function move(c: Ctx, o: Options = {}): Promise<Outcome> {
         const now = x.gather(); if (now.want.size === g.want.size && [...now.want].every(([r, b]) => g.want.get(r)?.equals(b)) || i >= 3) break; g = now; // what is written after this look is joined in below
       }
       x.say(`copied: ${many(g.want.size, "file")}, on GitHub with the same bytes`); for (const s of g.seconds) x.say(`two versions are kept beside each other: ${s}`);
-      mark(x, STATE_MARK, WORDS_IN); await x.step("marked");
+      mark(x, n, STATE_MARK, WORDS_IN); await x.step("marked");
     }
-    n ??= { way: "in", theirs: true, wrote: {}, seen: {} };
-    const s = await x.synced(); if (s.state !== "synced") return end(false, [`the plan counts in the private notes of this computer, and GitHub does not know it yet: ${x.whyNot(s)}`]);
-    await x.step("told"); const held: string[] = [], again = async () => { const r = x.late(n!); held.push(...r.held); if (r.took) { const z = await x.synced(); if (z.state !== "synced") throw new Stop(`what was written since is joined in, and not on GitHub yet: ${x.whyNot(z)}`); } };
-    left(x, n); await again(); await x.step("late"); if (held.length) return end(false, held);
+    n ??= x.fresh(true); if (Object.keys(n.wrote).length) { n.wrote = {}; n.on = [x.markNow()]; x.save(n); } // the copies are notes now, like any other
+    const still = () => { if (!x.holds(n!)) throw new Stop(CHANGED); };
+    const s = await x.synced(); if (s.state !== "synced") return end(false, [`the plan counts in the private notes of this computer, and GitHub does not know it yet: ${x.whyNot(s)}`]); still();
+    await x.step("told"); const held: string[] = [], again = async () => { still(); const r = x.late(n!); held.push(...r.held); if (r.took) { const z = await x.synced(); if (z.state !== "synced") throw new Stop(`what was written since is joined in, and not on GitHub yet: ${x.whyNot(z)}`); still(); } };
+    still(); left(x, n); await again(); await x.step("late"); if (held.length) return end(false, held);
     if (n.theirs) { x.say("the plan was moved by another device; the project's own files go with the next pull"); return end(true, [], true); }
     if (o.commit === false) { x.say("the project's own files are left for a commit of another way: the tasks out, the pointer line in STATUS and in the list of plans"); return end(true); }
     const no = x.noCommit(); if (no) return end(false, [`the plan counts in the private notes; the project's own files stay for now: ${no}`]);
     const miss = await x.missing([...x.inWork()].flatMap(([r, b]) => (b ? [[r, b] as [string, Buffer]] : []))); if (miss.length) return end(false, [`not on GitHub as it is here, so the project's own files stay: ${miss.slice(0, 5).join(", ")}`]);
-    await takeOut(x, n); await again(); if (held.length) return end(false, held); await x.step("finished"); x.say("the plan lies in the private notes, and the project keeps a line that says so; its commit is not pushed"); return end(true, [], true);
+    still(); await takeOut(x, n); await again(); if (held.length) return end(false, held); await x.step("finished"); x.say("the plan lies in the private notes, and the project keeps a line that says so; its commit is not pushed"); return end(true, [], true);
   });
 }
 const outOf = (x: Move) => join(x.GD, OUT);
-/** Files an ended run had taken out of the project and not yet compared. */
+/** Files an ended run had taken out of the project and not yet compared. One the notes do not take, or that cannot be read, goes back. */
 function left(x: Move, n: Note): void {
-  const from = x.branchOf(x.pg, x.P) || basename(x.P), D = outOf(x), rels = filesIn(D);
-  for (const rel of rels) {
-    let b = bytesOf(at(D, rel)); if (!b) continue; b = x.clean(x.pg, x.P, rel, b, [n.seen[`|${rel}`]?.id]); const s: Source = { key: "", from, rel, bytes: b, id: idOf(b) }, e = n.seen[`|${rel}`];
-    if (!isPointer(b) && e?.id !== s.id) { const no = x.takeIn({ s, was: e?.out ? "" : e?.id ?? "", as: e?.as ?? rel }, n); if (no) { if (!stat(at(join(x.P, "agent"), rel))) { mkdirSync(dirname(at(join(x.P, "agent"), rel)), { recursive: true }); renameRetry(at(D, rel), at(join(x.P, "agent"), rel)); } throw new Stop(no); } }
+  const from = x.branchOf(x.pg, x.P) || basename(x.P), D = outOf(x), held: string[] = [];
+  for (const rel of filesIn(D)) {
+    const raw = bytesOf(at(D, rel)); if (!raw) { held.push(`agent/${putBack(x, rel)} could not be read; it stays where it is`); continue; }
+    const e = n.seen[`|${rel}`], b = x.clean(x.pg, x.P, rel, raw, [e?.id]), s: Source = { key: "", from, rel, bytes: b, id: idOf(b) };
+    if (!isPointer(b) && e?.id !== s.id) { const l = { s, was: e?.out ? "" : e?.id ?? "", as: e?.as ?? rel }, no = x.refused(rel, b) ? x.takeIn(l, n, putBack(x, rel)) : x.takeIn(l, n); if (no) { held.push(no); continue; } }
     const now = n.seen[`|${rel}`]; if (now && !isPointer(b)) { now.out = true; x.save(n); } rmSync(at(D, rel), { force: true });
   }
-  rmSync(D, { recursive: true, force: true });
+  emptyOut(x); if (held.length) throw new Stop(held.join("; "));
 }
 /** The project's own files out, each compared once more after it is out of reach, the pointer lines in, and one commit. */
 async function takeOut(x: Move, n: Note): Promise<void> {
@@ -284,27 +317,35 @@ async function takeOut(x: Move, n: Note): Promise<void> {
 /** The plan back into the project. The private notes count until all of it is there. */
 export function back(c: Ctx, o: Options = {}): Promise<Outcome> {
   return run(c, o, async (x, end) => {
-    let n = x.load();
-    if (x.found.kind !== "private" && !wayBackOpen(x)) { const s = strays(x); return end(false, [x.found.kind === "absent" ? "the plan lies in private notes that are not on this computer" : `the plan lies in the project already${s.length ? `; ${LOST}${s.join(", ")}` : ""}`]); }
+    const already = () => { restore(x); return end(false, [lookUp(x.P)?.kind === "absent" ? absent(x) : `the plan lies in the project already${named(x)}`]); };
+    let n = x.load(); if (x.found.kind !== "private" && !wayBackOpen(x)) return already();
     if (!wayBackOpen(x)) {
       const no = o.commit === false ? "" : x.noCommit(); if (no) return end(false, [no]);
-      const sync1 = async () => { const s = await x.synced(); if (s.state !== "synced") throw new Stop(`the notes are not the same as on GitHub: ${x.whyNot(s)}`); }; await sync1(); n = x.load() ?? { way: "in", theirs: true, wrote: {}, seen: {} };
+      const sync1 = async () => { const s = await x.synced(); if (s.state !== "synced") throw new Stop(`the notes are not the same as on GitHub: ${x.whyNot(s)}`); if (n && !x.holds(n)) throw new Stop(CHANGED); }; n = null; await sync1(); if (lookUp(x.P)?.kind !== "private") return already(); n = x.load() ?? x.fresh(true);
       left(x, n); const l = x.late(n); if (l.held.length) return end(false, l.held); if (l.took) await sync1(); for (const s of x.sourcesIn("", x.P, "", x.planIn("HEAD"), [], [])) n.seen[`|${s.rel}`] ??= { id: s.id }; /* all of it is in the notes */ delete n.theirs; n.way = "back"; x.save(n); await x.step("joined");
       const stops = guard(x); if (stops.length) return end(false, stops);
       await into(x, n, o); await x.step("committed-back");
       if (o.commit === false && !n.landed) { const has = x.planIn("HEAD"), not = [...x.inWork().keys()].filter((r) => !has.has(r)); if (not.length || !has.size) { x.say(`the files are in the project folder, and ${many(not.length, "file")} not in its history yet; the private notes count until then. Commit them, bring them to the main checkout, then run this again`); return end(true); } }
       n.landed = true; x.save(n);
       await sync1(); { const s = guard(x); if (s.length) return end(false, s); } await into(x, n, o); await x.step("compared-back");
-      let name = `work-${today()}`; for (let i = 2; stat(join(x.M, "archive", name)); i++) name = `work-${today()}-${i}`; n.archive = name; x.save(n);
-      mark(x, STATE_BACK, WORDS_BACK); await x.step("marked-back");
+      let name = `work-${today()}`; for (let i = 2; stat(join(x.M, "archive", name)); i++) name = `work-${today()}-${i}`; n.archive = name;
+      mark(x, n, STATE_BACK, WORDS_BACK); await x.step("marked-back");
     }
     const to = join(x.M, "archive", n!.archive!); let late = 0;
-    for (const [rel, b] of x.inWork()) { mkdirSync(dirname(at(to, rel)), { recursive: true }); if (!itself(dirname(at(to, rel)))) throw new Stop("archive in the private notes is not a folder of its own"); if (b && stat(at(to, rel))) { late += give(x, n!, rel, b) ? 1 : 0; rmSync(at(x.W, rel)); continue; } /* written once more since an ended run */ renameRetry(at(x.W, rel), at(to, rel)); if (b) late += give(x, n!, rel, bytesOf(at(to, rel)) ?? b) ? 1 : 0; await x.step("archiving"); }
-    for (const rel of filesIn(to)) if (rel !== LIST) late += give(x, n!, rel, bytesOf(at(to, rel))!) ? 1 : 0; // written in the last moment, also where an ended run had moved it
+    const text = (d: string, rel: string) => { const b = bytesOf(at(d, rel)); if (!b) throw new Stop(`agent/private/${d === to ? `archive/${n!.archive}` : "work"}/${rel} could not be read; it stays there`); return b; };
+    for (const rel of x.inWork().keys()) {
+      const b = text(x.W, rel); mkdirSync(dirname(at(to, rel)), { recursive: true }); if (!itself(dirname(at(to, rel)))) throw new Stop("archive in the private notes is not a folder of its own"); let as = rel;
+      if (stat(at(to, rel))) { // there once more since an ended run: written on, it takes the place of the text put away; else nobody knows which counts
+        const old = text(to, rel); late += give(x, n!, rel, old) ? 1 : 0;
+        if (!goesOn(old, b)) { as = secondName(to, new Map(), rel, "the notes", idOf(b)); x.say(`two versions are kept beside each other: agent/${as}`); }
+      }
+      replaceFile(at(x.W, rel), at(to, as)); late += give(x, n!, as, text(to, as)) ? 1 : 0; await x.step("archiving");
+    }
+    for (const rel of filesIn(to)) if (rel !== LIST) late += give(x, n!, rel, text(to, rel)) ? 1 : 0; // written in the last moment, also where an ended run had moved it
     x.put(join(to, LIST), Buffer.from(`The plan as it went back into the project. Git's id of each file, by which a later change of one is seen:\n${filesIn(to).filter((r) => r !== LIST).map((r) => `- ${idOf(bytesOf(at(to, r))!)} ${r}\n`).join("")}`));
     for (const d of ["tasks", "ideas"]) try { rmdirSync(join(x.W, d)); } catch {} await x.step("archived"); if (late) x.say(`${many(late, "file")} written meanwhile ${late === 1 ? "is" : "are"} in the project, not committed`);
     const s = await x.synced(); if (s.state !== "synced") return end(false, [`the plan lies in the project again, and GitHub does not know it yet: ${x.whyNot(s)}`]);
-    rmSync(join(x.GD, NOTE), { force: true }); x.say(`the plan lies in the project again; the notes keep it in archive/${n!.archive}/`); return end(true, [], true);
+    rmSync(join(x.GD, NOTE), { force: true }); x.say(`the plan lies in the project again; the notes keep it in archive/${n!.archive}/${named(x)}`); return end(true, [], true);
   });
 }
 const filesIn = (d: string, rel = ""): string[] => namesIn(rel ? at(d, rel) : d).flatMap((n) => { const r = rel ? `${rel}/${n}` : n; return stat(at(d, r))?.isDirectory() ? filesIn(d, r) : [r]; });
