@@ -385,7 +385,7 @@ export async function build(pb: string, s: { base: string; tree: string }, who: 
 }
 
 export interface Text { title: string; body: string; /** of the preview the user looked at */ seen?: string; /** the marks (`asks`) of the finds the user was asked about and wants sent */ asked?: string[] }
-export type Sent = { ok: true; url: string; updated: boolean; /** what was sent, for a page that waited for another one's sending */ title: string; body: string; tree: string; /** the open suggestion that this one took the place of; it stays readable in its history on GitHub */ replaces: { url: string; at: number | null } | null }
+export type Sent = { ok: true; url: string; updated: boolean; /** when it was sent: each page shows this, not its own clock */ at: number; /** what was sent, for a page that waited for another one's sending */ title: string; body: string; tree: string; /** the open suggestion that this one took the place of; it stays readable in its history on GitHub */ replaces: { url: string; at: number | null } | null }
   | { ok: false; why: string; /** `key`: refused, `ask`: send again with `asked` · `part`: the files are on GitHub already, the rest failed · `unknown`: they may be there */ code: Stop["code"] | "text" | "changed" | "key" | "ask" | "not-sent" | "part" | "unknown"; /** what git or a setting says, for whoever wants to know */ detail?: string; sync?: true; finds?: Find[]; asks?: string[]; /** what is public of a sending that was not finished, this one or one before it, as it is known now */ half?: Half | null };
 /** Why git could not push, in plain words; `sure`: nothing arrived. What it says else can also come after the files did. */
 function pushFailed(t: string): { why: string; sure: boolean } {
@@ -437,10 +437,10 @@ async function sendIt(pb: string, a: Auth | null, state: string, text: Text, kno
   if (s.open && number) { // the title and text the user gave replace the earlier ones
     const ed = await api("PATCH", `/repos/${up.owner}/${up.repo}/pulls/${number}`, a, { title, body });
     saveSent(state, { url: s.open, at: Date.now() }); const done = ed.ok && ed.status === 200; if (done) keepBegun(state, null);
-    return done ? { ok: true, url: s.open, updated: true, title, body, tree: s.tree, replaces: { url: s.open, at: s.openAt } } : { ok: false, code: "part", why: `Your changes are on your suggestion, but its title and text could not be changed: ${reason(ed, "changing the suggestion")}` };
+    return done ? { ok: true, url: s.open, updated: true, at: Date.now(), title, body, tree: s.tree, replaces: { url: s.open, at: s.openAt } } : { ok: false, code: "part", why: `Your changes are on your suggestion, but its title and text could not be changed: ${reason(ed, "changing the suggestion")}` };
   }
   const pr = await api("POST", `/repos/${up.owner}/${up.repo}/pulls`, a, { title, body, head: `${login}:${SUGGEST_BRANCH}`, base: up.branch, maintainer_can_modify: true });
   if (!(pr.ok && pr.status === 201 && isPrUrl(pr.json?.html_url))) return { ok: false, code: "part", why: `Your changes are on your copy on GitHub, but the suggestion could not be opened: ${reason(pr, "opening the suggestion (pull request)")}` };
   saveSent(state, { url: pr.json.html_url, at: Date.now() }); keepBegun(state, null);
-  return { ok: true, url: pr.json.html_url, updated: false, title, body, tree: s.tree, replaces: null };
+  return { ok: true, url: pr.json.html_url, updated: false, at: Date.now(), title, body, tree: s.tree, replaces: null };
 }
