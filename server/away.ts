@@ -150,7 +150,7 @@ export function saysAway(prompt: string): boolean {
 // "I'm back": it guesses towards no, the press is there
 const GREET = "(?:(?:ok(?:ay)?|hi|hey|hello|thanks|thank you|great|good morning|morning|good|perfect|fine|yes|yep|so|well|alright|right|anyway|sorry|claude|there) ?)*", I = "i(?:'m|m| am)(?: (?:now|finally|just))*";
 const NEXT = "(?= (?:and (?!(?:then|forth|off|gone|out|away|will|later)\\b)|so\\b|please\\b|what'?s?\\b|how\\b|where\\b|thanks\\b|§§)|$)";
-const BACK = new RegExp(`^${GREET}(?:${I} (?:back(?: (?:again|home|online|at (?:the|my) (?:computer|keyboard|desk)))?|here again|up(?: again)?)(?: (?:now|already))*|back now)${NEXT}`, "iu"), ONLY_GREET = new RegExp(`^${GREET}$`, "iu");
+const BACK = new RegExp(`^${GREET}(?:${I} (?:back(?: (?:again|home|online|at (?:the|my) (?:computer|keyboard|desk)))?|here(?: again)?|up(?: again)?)(?: (?:now|already))*|back now)${NEXT}`, "iu"), ONLY_GREET = new RegExp(`^${GREET}$`, "iu");
 /** What takes it back: they are not here yet, for a moment only, or leave again; or somebody else said it. */
 const YET = /^(?:but|not|almost|nearly|soon|tomorrow|tonight|later|until|till|at \d|by \d|around \d|in (?:a|an|\d+|five|ten|half)|(?:only |just )?for|only|just kidding|(?:(?:he|she|they|it|i|\S+) )?(?:said|says|wrote|writes|reads)|(?:is|was|as) )(?: |$)/i;
 const GOES = new RegExp("\\b(?:(?:i(?:'m|m| am|'ll|ll| will|'ve| have)?|let me|gotta|got to) (?:(?:just|then|now|also|soon|again|still|only|about to|going to|got to|gotta|have to|need to|must|want to|be|probably|already) )*(?:leav(?:e|ing)|(?:go|going)(?! (?:over|through|on|ahead|with)\\b)|off|out|away|gone|heading|head|asleep|sleep|offline|afk|absent|back (?:at (?!my\\b|the\\b)|in|by|on|later|soon|tomorrow))"
