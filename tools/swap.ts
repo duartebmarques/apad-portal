@@ -70,7 +70,7 @@ function ownerOf(p: string): string | undefined {
   try { const uid = statSync(p).uid; if (uid === process.getuid!()) return undefined; try { return readFileSync("/etc/passwd", "utf8").split("\n").map((l) => l.split(":")).find((f) => f[2] === String(uid))?.[0] ?? ""; } catch { return ""; } } catch { return undefined; }
 }
 /** The program that holds `f`, as Windows' Restart Manager names it; null = not told. */
-function holderOf(f: string): string | null {
+export function holderOf(f: string): string | null {
   if (!WIN) return null;
   const cs = `using System;using System.Text;using System.Runtime.InteropServices;public static class ApadHolder{
 [StructLayout(LayoutKind.Sequential)]public struct U{public int P;public System.Runtime.InteropServices.ComTypes.FILETIME T;}

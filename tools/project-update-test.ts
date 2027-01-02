@@ -5,7 +5,7 @@
 // `--part N` runs a third of it. `--one <folder> <update|undo> <backups> <state> <playbook>` is this test's own child: one run in a process of its own, which the
 // test switch APAD_TEST_RULES_CUT ends as if it were killed. Temp folders only. Needs Python 3 (without it: the plain no-Python state is checked, the rest is a FAIL).
 import "./help";
-import { checker, NO_AGENTS, testGit } from "./suite";
+import { checker, dropFolder, NO_AGENTS, testGit } from "./suite";
 import { until as waitFor } from "./wait";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -786,7 +786,7 @@ try {
     check("server: killed the moment an update begins and started again: each project ends with exactly one update commit and a clean tree, and none was said to have unsaved changes", all && !seen.length && ps.every(({ d, h }) => g(d, "rev-parse", "HEAD~1").out === h && g(d, "status", "--porcelain").out === ""), { all, seen: seen.slice(0, 2), mid, open, log: ps.map(({ d }) => [g(d, "log", "--oneline").out, g(d, "status", "--porcelain").out]) });
   }
 } catch (e) { if (e !== "done") check("the test ran to its end", false, (e as Error)?.stack ?? String(e)); }
-finally { rmSync(base, { recursive: true, force: true }); }
+finally { await dropFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(`project-update: ${bad ? `FAIL — ${bad} of ${results.length}` : `OK — ${results.length} checks`}`);
 process.exit(bad ? 1 : 0);

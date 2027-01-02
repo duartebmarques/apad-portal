@@ -10,8 +10,9 @@
 // A delete asks the owner to confirm, which a headless session cannot: the run prints what it published, and the
 // person running it deletes those items (claude.ai, or a session's delete_artifact / Docs delete).
 import "./help";
+import { dropFolder } from "./suite";
 import { until } from "./wait";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { quietNetSelf } from "../server/os";
@@ -139,7 +140,7 @@ finally {
   try { await s.post("/api/stop"); } catch {}
   await Promise.race([s.p.exited, Bun.sleep(8000)]); try { s.p.kill(); } catch {}
   try { if (OUT) writeFileSync(join(OUT, "server.log"), existsSync(join(state, "server.log")) ? readFileSync(join(state, "server.log")) : ""); } catch {}
-  try { rmSync(tmp, { recursive: true, force: true }); } catch {}
+  await dropFolder(tmp);
 }
 const failed = results.filter((r) => !r[0]);
 console.log(`apad real-claude-test (${WIN ? "Windows" : "Linux"}): ${failed.length ? "FAIL" : "PASS"} — ${results.length - failed.length}/${results.length} checks in ${((performance.now() - T0) / 1000).toFixed(1)}s${failed.length ? `; failed: ${failed.map((f) => f[1]).join("; ")}` : ""}`);

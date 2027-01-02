@@ -7,10 +7,10 @@
 // first on the search path of every shell (asked before anything is run) and reach no network. What cannot be run here is left
 // out with its reason (LEFT), and counted. Selftest phase `post-guard-real`.
 import "./help";
-import { checker } from "./suite";
+import { checker, dropFolder } from "./suite";
 import { gitBash } from "./session-guards";
 import { CAP_MS, HANG_MS, until } from "./wait";
-import { chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { refusal } from "../server/postguard";
@@ -131,7 +131,7 @@ try {
   }
   console.log(`post-guard-real: ${tried} cases run; left out: ${[...left].map(([w, n]) => `${n} (${w})`).join(", ")}`);
 } catch (e) { check("the test ran to its end", false, String((e as Error)?.stack ?? e)); }
-finally { for (const p of running) await killTreeAsync(p); try { rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} }
+finally { for (const p of running) await killTreeAsync(p); await dropFolder(base); }
 
 const failed = results.filter((r) => !r).length;
 console.log(`post-guard-real: ${results.length - failed}/${results.length} passed`);

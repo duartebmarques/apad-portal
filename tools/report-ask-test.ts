@@ -10,7 +10,7 @@
 //           passes; the end of that turn is held back once; a prompt that may ask for a report brings a line of advice and, when
 //           nothing came of it, a line on the page; what Check APAD says. Every way to post: tools/post-guard-test.ts.
 import "./help";
-import { checker, HOOK_ARGV, hookArgv, NO_AGENTS } from "./suite";
+import { checker, dropFolder, HOOK_ARGV, hookArgv, NO_AGENTS } from "./suite";
 import { until } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -110,7 +110,7 @@ try {
   }
   await serverPart();
 } catch (e) { check("the test ran to its end", false, String((e as Error)?.stack ?? e)); }
-finally { for (const p of procs) try { p.kill("SIGKILL"); } catch {} gh.stop(); try { rmSync(base, { recursive: true, force: true }); } catch {} }
+finally { for (const p of procs) try { p.kill("SIGKILL"); } catch {} gh.stop(); await dropFolder(base); }
 process.on("exit", () => { try { rmSync(base, { recursive: true, force: true }); } catch {} });
 
 // ---- a real server and the stand-in Claude Code ----

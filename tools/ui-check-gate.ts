@@ -11,7 +11,7 @@
 //  follow: an open dialog says what is so: after a switch in another page, a press that failed, a folder that is gone
 //  settings: No there switches them off everywhere
 import "./help";
-import { NO_AGENTS } from "./suite";
+import { dropFolder, NO_AGENTS } from "./suite";
 import { measure } from "./ui-check-notes";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -216,7 +216,7 @@ export async function gatePageChecks(o: { b: Awaited<ReturnType<typeof launchBro
       await pg.ev(`(()=>{const f=window.fetch;window.__f3=f;window.__late=null;window.fetch=async(u,q)=>{if(!String(u).startsWith('/api/gate?')||window.__late)return f(u,q);const r=await f(u,q);await new Promise((go)=>{window.__late=go});setTimeout(()=>{window.__given=1},0);return r};window.dispatchEvent(new Event('focus'));return 1})()`); await pg.waitFor(`!!window.__late`); await press(line, "Turn safety checks off"); await isOff(); await pg.ev(`window.fetch=window.__f3;window.__late();1`); await pg.waitFor(`window.__given===1`); const newer = await pg.ev(`/^Not protected\\.$/.test(${line}.textContent)`) === true;
       check("guardrails: a press that fails says why beside the button, in the server's words, and after a second time a session can look at it, told of that reason; and the line says what is so then, also where that changed or no answer came; an answer asked for before a press never takes the place of what the press came to", locked && twice && looks && lost && found && dead && newer, J([locked, twice, looks, why3.map((x) => x.slice(0, 300)), lost, found, dead, newer, await text(line)]));
       // the folder goes while the dialog is open: by the regular look, and by a press on what stood there
-      const brief = project("brief"); await pg.waitFor(projectKnown("brief"), 35000); await open("brief"); await pg.waitFor(`!!${dlg}.querySelector('.ln-acts button')`, 20000); const on3 = await pg.ev(`!!${line}.querySelector('.ln-acts button')`) ? line : top, go3 = String(await pg.ev(`${on3}.querySelector('.ln-acts button').textContent`)); await until(async () => { rmSync(brief, { recursive: true, force: true }); return !existsSync(brief); }, 20000); /* Windows: a git of APAD may still look at it */ await press(on3, go3); const gone2 = await wrong(GONE) && await bareGone() && await pg.ev(`${dlg}.contains(document.activeElement)`) === true;
+      const brief = project("brief"); await pg.waitFor(projectKnown("brief"), 35000); await open("brief"); await pg.waitFor(`!!${dlg}.querySelector('.ln-acts button')`, 20000); const on3 = await pg.ev(`!!${line}.querySelector('.ln-acts button')`) ? line : top, go3 = String(await pg.ev(`${on3}.querySelector('.ln-acts button').textContent`)); await dropFolder(brief); await press(on3, go3); const gone2 = await wrong(GONE) && await bareGone() && await pg.ev(`${dlg}.contains(document.activeElement)`) === true;
       check("guardrails: a project whose folder is gone: the top says that and what helps, and nothing that no longer holds stands below it, by a look and by a press, and the focus stays in the dialog", goneSaid && gonePress && gone2, J([goneSaid, gonePress, gone2, await text(top), await text(line), await pg.ev(`[...${dlg}.children].filter((x)=>x.checkVisibility()).map((x)=>x.id||x.className).join()+' focus: '+(document.activeElement?.id||document.activeElement?.tagName)`)]));
       check("guardrails: APAD's checks beside a project's own: while the one that looks for keys, or all of them, do not run, the page says just that; off again takes out APAD's alone; where an earlier session has ended, the press opens a new one; with nothing in the way the press switches them on and opens no session", keys && back && kept && second && idle && third && anew && free && plain && stays, J([keys, back, kept, second, idle, third, anew, free, plain, stays, await text(top), await text(line)]));
       check("guardrails: a project with checks of its own: each state fits a phone and a desktop, is readable, and names nothing of git's in what is seen first", !bad.length, bad.join(" | ")); }
@@ -236,6 +236,6 @@ if (import.meta.main) {
   try {
     await gatePageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  } finally { await b.close(); await dropFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

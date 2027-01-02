@@ -6,7 +6,7 @@
 //  fix:     the Playbook sync is told each place; an open one by its hook, or the page gives the places to copy
 //  states:  loading, no answer, not signed in, not saved, nothing, too large, half done, unknown (staged answers)
 import "./help";
-import { NO_AGENTS } from "./suite";
+import { dropFolder, NO_AGENTS } from "./suite";
 import { safetyAnswered } from "./safety-answered";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -272,6 +272,6 @@ if (import.meta.main) {
   try {
     await suggestPageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  } finally { await b.close(); await dropFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

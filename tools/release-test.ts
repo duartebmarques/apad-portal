@@ -10,7 +10,7 @@
 // release tool's refusals, its dry run (package = the install set, leak check clean) and a stand-in `gh` (PATH
 // shim recording its argv). Prints one line per check; exit 1 on any failure. Leaves no process or temp folder.
 import "./help";
-import { checker, testGit } from "./suite";
+import { checker, dropFolder, testGit } from "./suite";
 import { CAP_MS } from "./wait";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
@@ -530,7 +530,7 @@ try {
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {
   gh.stop(); hostedStop?.();
-  for (let i = 0; i < 10; i++) { try { rmSync(base, { recursive: true, force: true }); break; } catch { await Bun.sleep(300); } }
+  await dropFolder(base);
 }
 const badN = results.filter((x) => !x).length;
 console.log(`release-test: ${results.length - badN}/${results.length} ok`);

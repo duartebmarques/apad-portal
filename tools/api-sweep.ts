@@ -4,6 +4,7 @@
 // server/main.ts is called without a body and with bodies of the wrong shape. Nothing real is opened or downloaded
 // (APAD_TEST_NO_OPEN, APAD_NO_FETCH); everything lives in a temp folder. One line per finding; exit 1 on any.
 import "./help";
+import { dropFolder } from "./suite";
 import { CAP_MS } from "./wait";
 import { join, resolve } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -36,8 +37,8 @@ let proc: Bun.Subprocess | null = null, dead = false;
 const srv = await startTestServer({ config: cfg, state: st, env, onProc: (p) => { proc = p; void p.exited.then(() => { dead = true; }); } }).catch((e) => e as Error);
 const findings: string[] = [];
 // the sync runs the sweep opened (one per body sent to /api/playbook/sync) keep their temp folders while pending: they go first
-const done = (code: number): never => { try { proc?.kill(); } catch {} try { require("../server/playbook").removePendingRunDirs(base); } catch {} try { rmSync(base, { recursive: true, force: true }); } catch {} process.exit(code); };
-if (srv instanceof Error) { console.log(`api-sweep: FAIL — ${srv.message}`); done(1); throw srv; }
+const done = async (code: number): Promise<never> => { try { proc?.kill(); } catch {} try { require("../server/playbook").removePendingRunDirs(base); } catch {} await dropFolder(base); process.exit(code); };
+if (srv instanceof Error) { console.log(`api-sweep: FAIL — ${srv.message}`); await done(1); throw srv; }
 const log = srv.log, b = srv.base, tok = srv.token;
 const H = { authorization: "Bearer " + tok, "content-type": "application/json", origin: b };
 
@@ -90,4 +91,4 @@ const errs = [...new Set(log().split("\n").filter((l) => /api error:|TypeError|R
 for (const e of errs) findings.push(`server log: ${e}`);
 for (const f of findings) console.log(`FAIL ${f}`);
 console.log(`api-sweep (${WIN ? "Windows" : "Linux"}): ${findings.length ? "FAIL" : "PASS"} — ${routes.size - SKIP.size} routes, ${calls} calls, ${findings.length} finding(s)`);
-done(findings.length ? 1 : 0);
+await done(findings.length ? 1 : 0);

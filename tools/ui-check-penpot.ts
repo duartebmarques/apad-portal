@@ -2,7 +2,7 @@
 // user sees them, against a real server and a stand-in Penpot: the token entered once in Sign-in & secrets, which says what
 // it opens and where the mockups go; then the project's line by itself, its way to Penpot, and why one waits.
 import "./help";
-import { NO_AGENTS } from "./suite";
+import { dropFolder, NO_AGENTS } from "./suite";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MOCKUPS } from "../server/penpot";
@@ -46,9 +46,9 @@ export async function penpotPageChecks(o: { b: Awaited<ReturnType<typeof launchB
 
 if (import.meta.main) {
   const { launchBrowser } = await import("./ui-shot"), { quietNetSelf } = await import("../server/os"); await quietNetSelf();
-  const { mkdtempSync, rmSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
+  const { mkdtempSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uipenpot-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null, b = await launchBrowser(join(tmp, "browser")); let bad = 0;
   try { await penpotPageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } }); }
-  finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  finally { await b.close(); await dropFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

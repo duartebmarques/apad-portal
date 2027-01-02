@@ -11,7 +11,7 @@
 //  limits:  3 issues a day (the rest queued, sent the next day), the storm breaker, a rate-limit answer (1 h back-off),
 //           offline → the user's Send waits in memory, retried; Stop reporting empties it; Not this one / Never this kind.
 import "./help";
-import { checker, NO_AGENTS } from "./suite";
+import { checker, dropFolder, NO_AGENTS } from "./suite";
 import { CAP_MS, until } from "./wait";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -928,7 +928,7 @@ console.log(JSON.stringify({ kept, bad, kept2 }));
   }
   await serverPart();
 } catch (e) { check("the test ran to its end", false, String((e as Error)?.stack ?? e)); }
-finally { for (const p of procs) try { p.kill("SIGKILL"); } catch {} gh.stop(); try { rmSync(base, { recursive: true, force: true }); } catch {} }
+finally { for (const p of procs) try { p.kill("SIGKILL"); } catch {} gh.stop(); await dropFolder(base); }
 // once more at exit: server/faults.ts saves every journal still unsaved in its own exit handler (registered at
 // import, so it runs first), and such a save makes its folder below base again
 process.on("exit", () => { try { rmSync(base, { recursive: true, force: true }); } catch {} });

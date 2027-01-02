@@ -6,7 +6,7 @@
 //  offer:   (D144, an install of its own) a newer release at the top until it is answered: Later on every page, what it holds.
 //  form:    the same and an older version are named as that; a server that does not answer is said in plain words.
 import "./help";
-import { NO_AGENTS } from "./suite";
+import { dropFolder, NO_AGENTS } from "./suite";
 import { killTree } from "../server/os";
 import { OwnPids, until } from "./wait";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -312,6 +312,6 @@ if (import.meta.main) {
   try {
     const all: Parameters<typeof updatePageChecks>[0] = { b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } };
     if (!process.argv.includes("--offer")) await updatePageChecks(all); await offerPageChecks(all);
-  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  } finally { await b.close(); await dropFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

@@ -2,8 +2,8 @@
 // (tools/doc-limits.ts) on this checkout and on planted faults, and the text the Explore and Plan helpers get.
 // One line per check; selftest phase `rules` reads them.
 import "./help";
-import { checker } from "./suite";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { checker, dropFolder } from "./suite";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { docProblems, isDoc, JUDGED, PRIVATE_RULES, PRIVATE_RULES_CAP, RULES, RULES_CAP, SPEC, SPEC_DIR, SPEC_LINE_CAP, TOOL_LINE_CAP, TOOLS } from "./doc-limits";
@@ -104,7 +104,7 @@ try {
   let h: any; try { h = JSON.parse(own(".claude/settings.json") ?? "").hooks.SubagentStart[0]; } catch {}
   check("the development folder's settings run that hook for Explore and Plan, the two built-in helpers that get no CLAUDE.md", h?.matcher === "Explore|Plan" && /apad" __rules$/.test(h.hooks[0].command), JSON.stringify(h));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
-finally { rmSync(base, { recursive: true, force: true }); }
+finally { await dropFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(`rules-test: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`);
 process.exit(bad ? 1 : 0);

@@ -3,7 +3,7 @@
 // already has, and sending them as one suggestion when this computer may not push (D145: what is shown against every
 // object and request that leaves, what may be private; a stand-in GitHub API + local bare repositories for the git side). Temp folders only; no network, no model tokens.
 import "./help";
-import { checker, testGit } from "./suite";
+import { checker, dropFolder, testGit } from "./suite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { deflateSync } from "node:zlib";
@@ -534,7 +534,7 @@ try {
       s6.offline === true && /^never\|.*credential\.interactive'?='?never/m.test(seen) && !existsSync(asked), JSON.stringify({ offline: s6.offline, seen, asked: read(asked) }));
   }
 } catch (e) { check("the suggestion test ran", false, (e as Error).stack ?? String(e)); }
-finally { gh.stop(); try { rmSync(base, { recursive: true, force: true }); } catch {} }
+finally { gh.stop(); await dropFolder(base); }
 const failed = results.filter((x) => !x).length;
 console.log(`suggest-test: ${failed ? "FAIL" : "OK"} — ${results.length - failed}/${results.length}`);
 process.exit(failed ? 1 : 0);

@@ -7,9 +7,9 @@
 // not one closed for another reason, nor one made before the close); a non-report issue and a pull request left
 // alone; forged markers ignored; a report of an older release checked against that release's vocabulary (--history).
 import "./help";
-import { checker, testGit } from "./suite";
+import { checker, dropFolder, testGit } from "./suite";
 import { CAP_MS } from "./wait";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { quietNetSelf } from "../server/os";
@@ -337,7 +337,7 @@ try {
   }
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 api.stop(true);
-rmSync(base, { recursive: true, force: true });
+await dropFolder(base);
 const bad = results.filter((x) => !x).length;
 console.log(`receive: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`);
 process.exit(bad ? 1 : 0);

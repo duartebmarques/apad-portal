@@ -5,7 +5,7 @@
 // `--time [N]` only measures: the middle time of N (20) calls of both hooks beside a program that does nothing.
 // One line per check; selftest phase `guards` reads them.
 import "./help";
-import { checker } from "./suite";
+import { checker, dropFolder } from "./suite";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -35,7 +35,7 @@ const row = (tool: string, what: string) => { const r = run(gateOf(PB), call(too
 if (process.argv.includes("--time")) {
   const n = Number(process.argv[process.argv.indexOf("--time") + 1]) || 20, c = call("Bash", "git status && ls server"), middle = (argv: string[]) => { const t: number[] = []; for (let i = 0; i < n; i++) { const a = performance.now(); run(argv, c); t.push(performance.now() - a); } return Math.round(t.sort((x, y) => x - y)[n >> 1]); };
   const g = py ? middle(gateOf(PB)) : 0, a = middle(WIN ? [process.execPath, CLI, "__guard"] : [join(APAD_DIR, "apad"), "__guard"]), e = middle(WIN ? ["cmd.exe", "/c", "exit 0"] : ["/bin/true"]);
-  console.log(`guards-test: middle of ${n} calls: route-gate ${g} ms, apad __guard ${a} ms, both ${g + a} ms (an empty program ${e} ms)`); rmSync(base, { recursive: true, force: true }); process.exit(0);
+  console.log(`guards-test: middle of ${n} calls: route-gate ${g} ms, apad __guard ${a} ms, both ${g + a} ms (an empty program ${e} ms)`); await dropFolder(base); process.exit(0);
 }
 try {
   if (!py) console.log("ok   guards: skip: no Python 3 runs here, so the playbook's route-gate cannot be tested");
@@ -176,7 +176,7 @@ try {
       r.ok.code === 0 && r.no.code === 2 && /why/.test(r.no.err) && [r.crash, r.gone].every((x) => x.code === 1 && /guards off/.test(x.err)) && r.sCrash.code === 0 && /^guards: OFF/m.test(r.sCrash.out) && r.sOk.out.trim() === "guards: on", JSON.stringify(r));
   }
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
-finally { rmSync(base, { recursive: true, force: true }); }
+finally { await dropFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(`guards-test: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`);
 process.exit(bad ? 1 : 0);

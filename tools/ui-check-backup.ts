@@ -8,7 +8,7 @@
 //  find:   a history with a key waits, naming the file; "only examples" sends it with one press
 //  switch: No in Settings is kept, the line then says when the last copy was; Yes without a GitHub sign-in says so
 import "./help";
-import { NO_AGENTS } from "./suite";
+import { dropFolder, NO_AGENTS } from "./suite";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { githubStandIn } from "./github-standin";
@@ -92,12 +92,12 @@ export async function backupPageChecks(o: { b: Awaited<ReturnType<typeof launchB
 
 if (import.meta.main) {
   const { launchBrowser } = await import("./ui-shot"), { quietNetSelf } = await import("../server/os"); await quietNetSelf();
-  const { mkdtempSync, rmSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
+  const { mkdtempSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uibackup-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null;
   const b = await launchBrowser(join(tmp, "browser")); let bad = 0;
   try {
     await backupPageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  } finally { await b.close(); await dropFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

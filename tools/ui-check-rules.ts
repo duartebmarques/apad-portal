@@ -15,7 +15,7 @@
 //  switch:     "Update rules files by themselves" off on the page Rules: Check all now writes nothing
 //  words:      the renamed labels, and the phone's start screen
 import "./help";
-import { NO_AGENTS } from "./suite";
+import { dropFolder, NO_AGENTS } from "./suite";
 import { measure } from "./ui-check-notes";
 import { until as wait } from "./wait";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -321,7 +321,7 @@ setInterval(() => {}, 1000);
     // Undo all, staged besides the real ones: an update older than a week is not in it, a project whose folder is gone is left out and named
     const fakes = `window.__f=window.fetch;window.__undo=[];window.fetch=async(u,o)=>{const q=String(u).split('?')[0];if(q==='/api/project-update/undo')window.__undo.push(JSON.parse(o.body));const r=await window.__f(u,o);if(q!=='/api/project-update')return r;const j=await r.clone().json(),A=j.projects.find((x)=>x.name==='delta'),at=(d)=>new Date(Date.now()-d*864e5).toISOString();j.projects.push({...A,name:'last-season',path:'/s/last-season',last:{...A.last,at:at(8)}},{...A,name:'old-shop',path:'/s/old-shop',state:'error',cause:'gone',sentence:'Its folder is gone.',last:{...A.last,at:at(2)}});return new Response(JSON.stringify(j),{status:200,headers:{'content-type':'application/json'}})}`;
     // the backup of delta's update is gone: that one cannot be undone
-    const rest = await list(), backups = join(S, "backups", "project-updates"), shownAt = Object.fromEntries((((await call("GET", "/api/project-update")).j?.projects ?? []) as any[]).filter((e) => e.last).map((e) => [e.path, e.last.at])); for (const d of readdirSync(backups).filter((x) => x.startsWith("delta-"))) rmSync(join(backups, d), { recursive: true, force: true });
+    const rest = await list(), backups = join(S, "backups", "project-updates"), shownAt = Object.fromEntries((((await call("GET", "/api/project-update")).j?.projects ?? []) as any[]).filter((e) => e.last).map((e) => [e.path, e.last.at])); for (const d of readdirSync(backups).filter((x) => x.startsWith("delta-"))) await dropFolder(join(backups, d));
     await p.ev(`(()=>{${fakes};window.dispatchEvent(new Event('focus'));return 1})()`); const noUndo = await p.waitFor(`!!${ruleOf("old-shop")} && !${ruleOf("old-shop")}.querySelector('.pr-undo') && !!${ruleOf("last-season")}.querySelector('.pr-undo')`, 10000);
     await p.ev(`${undoAllRules}; 1`); const allAsked = await p.waitFor(`document.getElementById('ask').open && document.getElementById('ask-title').textContent===${J(`Undo the last rules update in ${rest.length} projects?`)} && ${J(rest)}.every((n)=>document.getElementById('ask-text').textContent.includes(n)) && /^Updates of the last 7 days: /.test(document.getElementById('ask-text').textContent) && /Left out, because its folder is gone: old-shop\\.$/.test(document.getElementById('ask-text').textContent) && !/last-season/.test(document.getElementById('ask-text').textContent)`, 5000); await shot(p, "rules-undo-all-ask");
     // the menu closed while it runs, and opened again after: the answer is still there
@@ -380,6 +380,6 @@ if (import.meta.main) {
   try {
     await rulesPageChecks({ b, tmp, apadDir: resolve(import.meta.dir, ".."), check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); rmSync(tmp, { recursive: true, force: true }); }
+  } finally { await b.close(); await dropFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

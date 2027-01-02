@@ -2,7 +2,7 @@
 // ~45 s: the rule after each hook event, an end of a turn that another hook holds back, the Claude Code versions that get the hooks, the hook programs themselves, and a
 // server that shows what a session's own hooks said. One line per check; selftest phase `turns` reads them.
 import "./help";
-import { checker } from "./suite";
+import { checker, dropFolder } from "./suite";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -379,7 +379,7 @@ exec cat > /dev/null
     check("a session saved by an earlier version with the message among its options, resumed after the update: the message is not given again, the options are", was.got === `0 options resume ${sid}`, JSON.stringify(was));
   }
 } catch (e) { check("ran to the end", false, String((e as Error).stack ?? e)); }
-finally { ws?.close(); await stop(); rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+finally { ws?.close(); await stop(); await dropFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(`turns: ${bad ? "FAIL" : "OK"} — ${results.length - bad}/${results.length}`);
 process.exit(bad ? 1 : 0);
