@@ -37,9 +37,14 @@ export function pinned(dir = APAD_DIR): string {
 export function versions(dir = APAD_DIR, part: Part = ""): Record<string, string> {
   try { const v = JSON.parse(readFileSync(join(runtimeDir(dir, part), VERSIONS), "utf8")); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
+/** The folder itself is never made: an APAD that was renamed or moved while it runs would put its old folder back (QF-05). */
+function makeDir(dir: string, part: Part = "") {
+  if (!existsSync(dir)) throw new Error("the APAD folder was moved or renamed");
+  mkdirSync(runtimeDir(dir, part), { recursive: true });
+}
 function record(dir: string, name: string, version: string | null, part: Part = "") {
   const v = versions(dir, part); if (version === null) delete v[name]; else v[name] = version;
-  mkdirSync(runtimeDir(dir, part), { recursive: true });
+  makeDir(dir, part);
   writeFileSync(join(runtimeDir(dir, part), VERSIONS), JSON.stringify(v, null, 1) + "\n");
 }
 const isFile = (p: string) => { try { return statSync(p).isFile() && statSync(p).size > 1e6; } catch { return false; } };
@@ -67,10 +72,10 @@ async function moveAside(src: string, dst: string) {
 /** Put `src` into runtime/<name> without ever leaving a half file there; a file in use (Windows) is moved aside first. */
 async function place(dir: string, src: string | Uint8Array, name: string, part: Part = "") {
   const r = runtimeDir(dir, part), dst = join(r, name), tmp = join(r, `${name}.new-${process.pid}`);
-  mkdirSync(r, { recursive: true });
+  makeDir(dir, part);
   pending.add(tmp);
   try {
-    await Bun.write(tmp, typeof src === "string" ? Bun.file(src) : src);
+    await Bun.write(tmp, typeof src === "string" ? Bun.file(src) : src, { createPath: false });
     if (name === "bun") { try { chmodSync(tmp, 0o755); } catch {} }
     if (!existsSync(dst)) await moveAside(tmp, dst);
     else try { renameSync(tmp, dst); }
@@ -96,7 +101,7 @@ function promote(dir: string, name: string, ms = 0) { // ms: how long a held fil
   const to = versions(dir, "next")[name] ?? "", had = existsSync(cur);
   const near = join(runtimeDir(dir), `${name}.new-${process.pid}`); renameRetry(nxt, near, ms); // a held new file is waited for while the old one still stands in its place: a start in that time finds a runtime
   try {
-    if (had) { mkdirSync(runtimeDir(dir, "previous"), { recursive: true }); drop(prev, ms); renameRetry(cur, prev, ms); record(dir, name, versions(dir)[name] ?? "", "previous"); }
+    if (had) { makeDir(dir, "previous"); drop(prev, ms); renameRetry(cur, prev, ms); record(dir, name, versions(dir)[name] ?? "", "previous"); }
     try { renameRetry(near, cur, ms); }
     catch (e) { if (had) { renameRetry(prev, cur, ms); record(dir, name, null, "previous"); } throw e; } // never a folder without its runtime
   } catch (e) { try { renameRetry(near, nxt, ms); } catch {} throw e; }
@@ -348,7 +353,7 @@ export function startKeeper(log: (s: string) => void, dir = APAD_DIR) {
   let busy = false, said = "";
   const once = (s: string) => { if (s !== said) { said = s; log(s); } }; // one line per new state, not one per retry
   const go = async () => {
-    if (busy) return; busy = true;
+    if (busy || !existsSync(dir)) return; busy = true; // moved or renamed: the start from the new place has its own keeper
     try {
       const rej0 = versions(dir).rejected ?? "";
       const r = await keep(dir);
