@@ -2,7 +2,7 @@
 // real hooks and the real selftest's own first and last part (its checks replaced by planted ones), in a small
 // copy of this checkout. One line per check; selftest phase `gate` reads them.
 import "./help";
-import { checker, dropFolder } from "./suite";
+import { checker, endFolder } from "./suite";
 import { until } from "./wait";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve, join } from "node:path";
@@ -364,7 +364,7 @@ try {
   const other = join(base, "other"); mkdirSync(other); await run(["git", "init", "-q"], other); await run(["git", "config", "core.hooksPath", join(src, "tools", "githooks").split("\\").join("/")], other); writeFileSync(join(other, "a.ts"), "x\n");
   const there = await commit("feat: there", [], other); check("another repository that shares the hooks (the playbook) is not gated", there.done, there.out);
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
-finally { await dropFolder(base); }
+finally { await endFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(`gate-test: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`);
 process.exit(bad ? 1 : 0);

@@ -3,7 +3,7 @@
 // commands on that folder, a small stand-in plugin (its setup.mjs `inspect` and launcher), a local web server for the
 // online check and the no-git archive. In the selftest as phase `hud`. Prints one line per check; exit 1 on a failure.
 import "./help";
-import { checker, dropFolder } from "./suite";
+import { checker, endFolder } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -307,7 +307,7 @@ try {
 } catch (e) { check("ran to the end", false, String((e as Error).stack || e)); } // a timeout's error has an empty stack
 finally {
   web.stop(true);
-  await dropFolder(base);
+  await endFolder(base);
 }
 const bad = results.filter((x) => !x).length;
 console.log(`hud-test: ${results.length - bad}/${results.length} ok`);

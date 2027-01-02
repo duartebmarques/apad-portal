@@ -7,7 +7,7 @@
 // devices → unsent commits replayed, pushed ones never rewritten; the publish_files checks; the token only in the
 // Authorization header and git's environment. One line per check.
 import "./help";
-import { checker, dropFolder, testGit } from "./suite";
+import { checker, endFolder, testGit } from "./suite";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -363,7 +363,7 @@ try {
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {
   gh.stop();
-  await dropFolder(base);
+  await endFolder(base);
 }
 const badN = results.filter((x) => !x).length;
 console.log(`artifacts: ${results.length - badN}/${results.length}`);

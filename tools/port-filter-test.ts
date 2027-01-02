@@ -2,7 +2,7 @@
 // earlier version left ends the setting and never touches the service that carries the phone's connections. Everything is
 // a stand-in folder (files, /proc, sudo): no test ever reaches this machine's own service, /run or sudo.
 import "./help";
-import { checker, dropFolder } from "./suite";
+import { checker, endFolder } from "./suite";
 import { until } from "./wait";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,7 +66,7 @@ try {
 } catch (e) { check("the suite ran to its end", false, (e as Error).stack ?? String(e)); }
 finally {
   for (const p of servers) if (p.exitCode === null) { p.kill("SIGKILL"); await p.exited; }
-  await dropFolder(base);
+  await endFolder(base);
 }
 const bad = results.filter((x) => !x).length;
 console.log(`apad port-filter-test: ${bad ? "FAIL" : "PASS"} — ${results.length - bad}/${results.length} checks`);

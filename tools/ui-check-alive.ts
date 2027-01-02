@@ -6,7 +6,7 @@
 //  server:  a real server that is healthy, then caught in a loop, then goes on: the line with what to do on a wide screen and
 //           on a phone, without the words of a lost connection, gone by itself with the first answer.
 import "./help";
-import { dropFolder, NO_AGENTS } from "./suite";
+import { endFolder, NO_AGENTS } from "./suite";
 import { never, until } from "./wait";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -100,6 +100,6 @@ if (import.meta.main) {
   try {
     await alivePageChecks({ b, tmp, apadDir: resolve(import.meta.dir, ".."), check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); await dropFolder(tmp); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

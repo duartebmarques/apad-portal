@@ -19,7 +19,7 @@
 //  S10:     an error thrown by the page's own code is listed (GET /api/faults and the page's list); a stack from an
 //           extension is never sent; at most 10 a minute leave the page; quoted text and a URL's query never do.
 import "./help";
-import { dropFolder, NO_AGENTS } from "./suite";
+import { endFolder, NO_AGENTS } from "./suite";
 import { until } from "./wait";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -675,6 +675,6 @@ if (import.meta.main) {
   try {
     await reportsPageChecks({ b, tmp, apadDir: resolve(import.meta.dir, ".."), check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); await dropFolder(tmp); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

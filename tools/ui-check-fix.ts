@@ -15,7 +15,7 @@ import { notesFixture } from "./notes-fixture";
 import { turnFile } from "../server/turnmark";
 import { GIT_FIX, NOTES_FIX, NOTES_FOLDER, NOTES_OUT, SETTINGS_FIX, STAMP_FIX } from "../server/say";
 import { pythonArgv } from "../server/os";
-import { dropFolder, NO_AGENTS } from "./suite";
+import { dropFolder, endFolder, NO_AGENTS } from "./suite";
 import { githubStandIn } from "./github-standin";
 import { startTestServer } from "./test-server";
 import { until } from "./wait";
@@ -415,6 +415,6 @@ if (import.meta.main) {
   try {
     const o = { b, tmp, check: (n: string, ok: boolean, d?: string) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p: Page, n: string) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } };
     const only = ["--page", "--git", "--choice", "--own", "--line", "--bring"].find((x) => process.argv.includes(x)); if (!only || only === "--page") await fixPageChecks(o); if (!only || only === "--choice") await fixChoiceChecks(o); if (!only || only === "--git") await fixGitChecks(o); if (!only || only === "--own") await fixOwnChecks(o); if (!only || only === "--line") await fixLineChecks(o); if (!only || only === "--bring") await fixBringChecks(o);
-  } finally { await b.close(); await dropFolder(tmp); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

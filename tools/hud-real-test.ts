@@ -3,7 +3,7 @@
 // too). Needs internet; no sign-in, no model request. Install → the probe says OK → the status line command prints the
 // HUD → Undo → Claude Code's settings exactly as before → the temp folders removed. Not part of the selftest (network).
 import "./help";
-import { checker, dropFolder } from "./suite";
+import { checker, endFolder } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -45,7 +45,7 @@ try {
   const u = await cli("undo"), s2 = JSON.parse(readFileSync(join(CFG, "settings.json"), "utf8"));
   check("Undo: Claude Code's settings exactly as before; APAD does not reinstall by itself", u.code === 0 && JSON.stringify(s2) === JSON.stringify({ theme: "dark" }) && probe().reasons[0] === "choice", u.out + JSON.stringify(s2));
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
-finally { await dropFolder(base); }
+finally { await endFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(`hud-real-test: ${results.length - bad}/${results.length} ok`);
 process.exit(bad ? 1 : 0);

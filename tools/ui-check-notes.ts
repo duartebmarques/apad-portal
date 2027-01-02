@@ -14,7 +14,7 @@
 import "./help";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { dropFolder } from "./suite";
+import { endFolder } from "./suite";
 import type { launchBrowser, Page } from "./ui-shot";
 import { LONG, otherAccount, project, safetyFor, stage, STATES, unstage, type NotesState } from "./ui-notes-states";
 import { notesFixture, type Dev } from "./notes-fixture";
@@ -461,6 +461,6 @@ if (import.meta.main) {
       shot: async (p: Page, n: string) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } };
     if (!process.argv.includes("--devices")) await notesPageChecks(o);
     await notesDevicesChecks(o);
-  } finally { await b.close(); await dropFolder(tmp); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

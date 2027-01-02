@@ -20,7 +20,7 @@ const verbose = process.argv.includes("-v");
 const onlyAt = process.argv.indexOf("--only"), only = onlyAt > 0 ? (process.argv[onlyAt + 1] ?? "").split(",") : null;
 const results: [boolean | null, string, string][] = [];
 const check = (name: string, ok: boolean | null, detail = "") => { results.push([ok, name, detail]); console.log(`${ok === null ? "skip" : ok ? "ok  " : "FAIL"} ${name}${ok !== true || verbose ? ` — ${detail.slice(0, 700)}` : ""}`); };
-import { dropFolder } from "./suite";
+import { endFolder } from "./suite";
 import { CAP_MS, until } from "./wait";
 const alive = (pid: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch { return false; } };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
@@ -122,7 +122,7 @@ try {
   await serverCase("z-close", true, "close");
   await serverCase("z-stop", true, "stop");
   await askCase();
-} finally { await Bun.sleep(300); await dropFolder(base); }
+} finally { await Bun.sleep(300); await endFolder(base); }
 const f = results.filter((r) => r[0] === false), sk = results.filter((r) => r[0] === null);
 console.log(`apad window-real-test: ${f.length ? "FAIL" : "PASS"} — ${results.filter((r) => r[0] === true).length}/${results.length} checks${sk.length ? `, ${sk.length} skipped` : ""}`);
 process.exit(f.length ? 1 : 0);

@@ -3,7 +3,7 @@
 // the attribution table of SPEC D123 section 5, the thresholds of section 6, the storm breaker, the journal kept across
 // a restart, and the run mark that tells an unexpected end. One line per check; selftest phase `faults` reads them.
 import "./help";
-import { checker, dropFolder } from "./suite";
+import { checker, endFolder } from "./suite";
 import { HANG_MS, until } from "./wait";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -200,7 +200,7 @@ try {
   await serverPart();
 } finally {
   for (const p of procs) try { p.kill("SIGKILL"); } catch {}
-  await dropFolder(base);
+  await endFolder(base);
 }
 
 // ---- the capture points of a real server (SPEC D123 S3): test switches APAD_TEST_FAULT and a stand-in Claude Code ----

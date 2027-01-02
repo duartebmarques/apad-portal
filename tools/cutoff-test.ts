@@ -3,7 +3,7 @@
 // stale numbers, a missing or garbage usage file, two hooks at once give one note, and the hook itself (silent, valid
 // hook JSON for each event, exit 0 on every path). One line per check; selftest phase `cutoff` reads them.
 import "./help";
-import { checker, dropFolder } from "./suite";
+import { checker, endFolder } from "./suite";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -113,6 +113,6 @@ process.stdout.write(out);`);
 } catch (e) {
   check("the test ran to its end", false, String((e as Error)?.stack ?? e));
 } finally {
-  await dropFolder(base);
+  await endFolder(base);
 }
 process.exit(results.length && results.every(Boolean) ? 0 : 1);

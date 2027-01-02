@@ -12,7 +12,7 @@
 // `waits`: a session waits for its state (k): the hook as the settings name it, run by the stand-in Claude Code.
 // `memory`: Claude's own memory lies in the notes (m): the one copy of the old folder alone, then the settings sessions get.
 import "./help";
-import { checker, dropFolder } from "./suite";
+import { checker, endFolder } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -914,7 +914,7 @@ process.on("message", async (m) => { t = m.t; let status = 0;
   }
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
 finally {
-  await close(); await dropFolder(base);
+  await close(); await endFolder(base);
 }
 const bad = results.filter((x) => !x).length;
 console.log(`notes-portal-test ${PART}: ${results.length - bad}/${results.length} ok`);

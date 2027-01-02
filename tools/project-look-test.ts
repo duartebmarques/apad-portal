@@ -2,7 +2,7 @@
 // ~5 s: the colours and their file, the conversations of each project counted in the background, a list that waits for nothing,
 // and a real server: a restart, another computer, a turn's end, the sessions' names. One line per check; selftest phase `project-look` reads them.
 import "./help";
-import { checker, dropFolder, NO_AGENTS } from "./suite";
+import { checker, endFolder, NO_AGENTS } from "./suite";
 import { renameOver } from "../server/atomic";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -91,6 +91,6 @@ try {
     check("on another computer that uses this folder the projects keep their colours, while the sessions of the first are put away", there === mine && archived && none === 0, [there, archived, none]);
     await stop(); writeFileSync(join(state, "projects.json"), '{"projects":[["web-0"'); await start(); const anew = JSON.parse(await colours()); check("with a broken file the server starts, and gives ten colours anew", new Set(anew.map((x: any) => x[1])).size === 10, anew);
   });
-} finally { await stop(); await dropFolder(base); }
+} finally { await stop(); await endFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(bad ? `FAILED ${bad} of ${results.length}` : `PASS ${results.length}`); process.exit(bad ? 1 : 0);

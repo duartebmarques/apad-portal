@@ -2,7 +2,7 @@
 // user sees them, against a real server and a stand-in Penpot: the token entered once in Sign-in & secrets, which says what
 // it opens and where the mockups go; then the project's line by itself, its way to Penpot, and why one waits.
 import "./help";
-import { dropFolder, NO_AGENTS } from "./suite";
+import { endFolder, NO_AGENTS } from "./suite";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MOCKUPS } from "../server/penpot";
@@ -49,6 +49,6 @@ if (import.meta.main) {
   const { mkdtempSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uipenpot-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null, b = await launchBrowser(join(tmp, "browser")); let bad = 0;
   try { await penpotPageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } }); }
-  finally { await b.close(); await dropFolder(tmp); }
+  finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

@@ -5,7 +5,7 @@
 // never blocked by a slow command-line query. On a tiny stand-in APAD folder; the real thing end to end is
 // tools/update-test.ts. The product is asked through its exports only. Exit 1 on any failure; leaves nothing behind.
 import "./help";
-import { checker, dropFolder } from "./suite";
+import { checker, endFolder } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -248,7 +248,7 @@ try {
 finally {
   for (const p of procs) try { p.kill("SIGKILL"); } catch {}
   await Promise.all(procs.map((p) => p.exited));
-  await dropFolder(base);
+  await endFolder(base);
 }
 const failed = results.filter((x) => !x).length;
 console.log(`update-states-test: ${results.length - failed}/${results.length} ok`);

@@ -6,7 +6,7 @@ import "./help";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { dropFolder } from "./suite";
+import { endFolder } from "./suite";
 import type { launchBrowser, Page } from "./ui-shot";
 import { makeCopy } from "../server/copy";
 import { MANIFEST_NAME, programFiles, where } from "../server/layout";
@@ -49,6 +49,6 @@ if (import.meta.main) {
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uijobs-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null, b = await launchBrowser(join(tmp, "browser")); let bad = 0;
   try {
     await jobsPageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); await dropFolder(tmp); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

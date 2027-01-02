@@ -2,7 +2,7 @@
 // the task files and the backlog taken apart, projects of every kind with real git, hostile and broken files, how often git
 // is started, the record of the stages (the playbook's own samples and damaged ones; of several devices, D139 g), and a real server with a session that works and asks. One line per check; selftest phase `work` reads them.
 import "./help";
-import { checker, dropFolder, NO_AGENTS, testGit } from "./suite";
+import { checker, endFolder, NO_AGENTS, testGit } from "./suite";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -537,7 +537,7 @@ try {
 } finally {
   const s = srv as Awaited<ReturnType<typeof startTestServer>> | null;
   if (s) { try { for (const x of (await api("/api/sessions")).j.sessions) await api(`/api/sessions/${x.id}/kill`, "POST"); await api("/api/stop", "POST", {}); } catch {} if (!await until(() => s.proc.exitCode !== null || s.proc.signalCode !== null, 10_000)) s.proc.kill("SIGKILL"); await s.proc.exited; }
-  await dropFolder(base);
+  await endFolder(base);
 }
 const bad = results.filter((x) => !x).length;
 console.log(bad ? `FAILED ${bad} of ${results.length}` : `PASS ${results.length}`); process.exit(bad ? 1 : 0);

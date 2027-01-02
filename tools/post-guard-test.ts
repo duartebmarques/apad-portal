@@ -5,7 +5,7 @@
 // is refused, and commands no shell would take, which never stop it. Selftest phase `post-guard`; the hook itself and a turn's
 // end: tools/report-guard-test.ts.
 import "./help";
-import { checker, dropFolder } from "./suite";
+import { checker, endFolder } from "./suite";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -89,7 +89,7 @@ try {
     check("when the judging fails, whether a repository of APAD's is named decides", names(facts(OWN), { command: `echo ${R.A.toUpperCase()}` }) && names(facts(OWN), { a: { b: [R.P] } }) && !names(facts(OWN), { command: `echo ${R.O}` }) && !names(facts(OWN), null));
   }
 } catch (e) { check("the test ran to its end", false, String((e as Error)?.stack ?? e)); }
-finally { await dropFolder(base); }
+finally { await endFolder(base); }
 
 const failed = results.filter((r) => !r).length;
 console.log(`post-guard: ${results.length - failed}/${results.length} passed`);

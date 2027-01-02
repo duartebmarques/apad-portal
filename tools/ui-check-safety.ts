@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { notesFixture } from "./notes-fixture";
-import { dropFolder, NO_AGENTS } from "./suite";
+import { endFolder, NO_AGENTS } from "./suite";
 import type { launchBrowser, Page } from "./ui-shot";
 import { inProjects, openProjectSettings, closeProject, openMenu, MENU_ENTRIES, openMenuPage, panelAway, IN_REACH, notesPlaced } from "./ui-panel";
 
@@ -132,6 +132,6 @@ if (import.meta.main) {
   try {
     await safetyPageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); await dropFolder(tmp); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

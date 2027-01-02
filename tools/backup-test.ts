@@ -4,7 +4,7 @@
 // session's turn that ended), and where the token went.
 // One line per check; selftest phase `backup` reads them.
 import "./help";
-import { checker, dropFolder, NO_AGENTS, testGit } from "./suite";
+import { checker, endFolder, NO_AGENTS, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -203,7 +203,7 @@ try {
     check("a sign-in of another account: no repository is made, GitHub is not asked, and the line says whose it is; once it is allowed the copy is made", held?.state === "waits" && held.signin === true && /as bea, but APAD worked with ann/.test(held.why ?? "") && none && made1?.state === "ok" && J(copyOwners([d, join(base, "nowhere")])) === '["ann"]', [held, none, made1, copyOwners([d])]);
   }
 } catch (e) { check("ran to the end", false, String((e as Error).stack ?? e)); }
-finally { if (srv) { srv.proc.kill("SIGTERM"); await srv.proc.exited; } gh.stop(); await dropFolder(base); }
+finally { if (srv) { srv.proc.kill("SIGTERM"); await srv.proc.exited; } gh.stop(); await endFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(`backup: ${bad ? "FAIL" : "OK"} — ${results.length - bad}/${results.length}`);
 process.exit(bad ? 1 : 0);

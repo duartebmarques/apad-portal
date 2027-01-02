@@ -17,7 +17,7 @@
 //  moves:   “How a task moves”: a station opens to its smaller steps, a smaller task to the whole drawing a page deeper;
 //           by touch and by keyboard; the browser's own Back leads back through each page
 import "./help";
-import { dropFolder, NO_AGENTS, testGit } from "./suite";
+import { dropFolder, endFolder, NO_AGENTS, testGit } from "./suite";
 import { CONTRAST, GROUNDS, PATH } from "./contrast";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -530,6 +530,6 @@ if (import.meta.main) {
   const { mkdtempSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uiwork-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null, b = await launchBrowser(join(tmp, "browser")); let bad = 0;
   try { await workPageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } }); }
-  finally { await b.close(); await dropFolder(tmp); }
+  finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

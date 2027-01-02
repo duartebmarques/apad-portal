@@ -11,7 +11,7 @@
 //  follow: an open dialog says what is so: after a switch in another page, a press that failed, a folder that is gone
 //  settings: No there switches them off everywhere
 import "./help";
-import { dropFolder, NO_AGENTS } from "./suite";
+import { dropFolder, endFolder, NO_AGENTS } from "./suite";
 import { measure } from "./ui-check-notes";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -236,6 +236,6 @@ if (import.meta.main) {
   try {
     await gatePageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); await dropFolder(tmp); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

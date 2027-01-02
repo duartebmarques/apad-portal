@@ -15,7 +15,7 @@
 //  switch:     "Update rules files by themselves" off on the page Rules: Check all now writes nothing
 //  words:      the renamed labels, and the phone's start screen
 import "./help";
-import { dropFolder, NO_AGENTS } from "./suite";
+import { dropFolder, endFolder, NO_AGENTS } from "./suite";
 import { measure } from "./ui-check-notes";
 import { until as wait } from "./wait";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -380,6 +380,6 @@ if (import.meta.main) {
   try {
     await rulesPageChecks({ b, tmp, apadDir: resolve(import.meta.dir, ".."), check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); await dropFolder(tmp); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

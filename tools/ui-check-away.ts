@@ -4,7 +4,7 @@
 import "./help";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { dropFolder, NO_AGENTS, testGit } from "./suite";
+import { endFolder, NO_AGENTS, testGit } from "./suite";
 import { startTestServer } from "./test-server";
 import { measure } from "./ui-check-notes";
 import { PANEL_SIZES, stagedPage } from "./ui-check-panel";
@@ -129,6 +129,6 @@ if (import.meta.main) {
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uiaway-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null, b = await launchBrowser(join(tmp, "browser")); let bad = 0;
   try {
     await awayPageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); await dropFolder(tmp); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

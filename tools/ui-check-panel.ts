@@ -3,7 +3,7 @@
 // a result seen on one page gone on the other, no answer from APAD for short and for long, the search, the foot, the drawer by keyboard.
 // Staged answers on the real page (tools/ui-panel-states.ts); two pages against a real server. `--shots`: each home state in three sizes.
 import "./help";
-import { dropFolder, NO_AGENTS } from "./suite";
+import { endFolder, NO_AGENTS } from "./suite";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONTRAST, GROUNDS } from "./contrast";
@@ -360,6 +360,6 @@ if (import.meta.main) {
   const { mkdtempSync, realpathSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { resolve } = await import("node:path");
   const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "apad-uipanel-"))), i = process.argv.indexOf("--shots"), shots = i > 0 ? resolve(process.argv[i + 1]) : null, b = await launchBrowser(join(tmp, "browser")); let bad = 0;
   try { await panelPageChecks({ b, tmp, homes: !!shots, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); }, shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } }); }
-  finally { await b.close(); await dropFolder(tmp); }
+  finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }

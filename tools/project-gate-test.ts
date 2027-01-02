@@ -5,7 +5,7 @@
 // project's own; then a real server (the answer, a session that opens, the switch).
 // One line per check; selftest phase `project-gate` reads them.
 import "./help";
-import { checker, dropFolder, NO_AGENTS, testGit } from "./suite";
+import { checker, dropFolder, endFolder, NO_AGENTS, testGit } from "./suite";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -341,7 +341,7 @@ try {
     await api("/api/settings", { key: "project_gate", values: ["new"] }); const names = ["fresh", "bare"], again = await until(async () => (await Promise.all(names.map((n) => see(join(sroot, n))))).every((v) => v?.state === "on"), 30_000); check("the server: from No to \"In projects made with APAD\" those have them again, also one made meanwhile; an older project does not", again && (await see(poems))?.state === "none", [again, await see(poems)]);
   }
 } catch (e) { check("ran to the end", false, String((e as Error).stack ?? e)); }
-finally { if (srv) { srv.proc.kill("SIGTERM"); await srv.proc.exited; } await dropFolder(base); }
+finally { if (srv) { srv.proc.kill("SIGTERM"); await srv.proc.exited; } await endFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(`project-gate: ${bad ? "FAIL" : "OK"} — ${results.length - bad}/${results.length}`);
 process.exit(bad ? 1 : 0);

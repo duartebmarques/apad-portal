@@ -5,7 +5,7 @@
 // copies of published pages before there was a switch; then that a yes is for one account and no other, safe mode, a sign-in GitHub does
 // not name, and an off while something is being made. Waits end on events (D128): "nothing went" is judged once both timers have looked. Invented names only.
 import "./help";
-import { checker, dropFolder } from "./suite";
+import { checker, endFolder } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -207,7 +207,7 @@ try {
     await e.stop(); await e.start(env2); await until(async () => (await safe(e)).login === "oli"); await looks(e); const again = await safe(e), stays = page("oli") === "" && !reposOf("oli").includes("oli/apad-private-notes"), own = await say(e, "yes", ["pages"], "oli"), goes = await until(() => page("oli") === "<p>p</p>", 60_000);
     check("the yes to a sign-in that waits is for the parts its text named: published pages switched on since are not sent there, also not after a restart, but asked about; the question names only what is on", J(asks.j.parts) === J(["backup"]) && /from now on\? Private copies of projects that have none yet then go to oli; what nia has/.test(asks.j.confirm) && later.status === 200 && open.pages === "" && wrong.status === 400 && took.status === 200 && sent && J(after.ask) === J(["pages"]) && J(again.ask) === J(["pages"]) && stays && own.status === 200 && goes, [asks, later.status, open, wrong, took, sent, after, again, stays, own.status, goes]); await e.stop(); }
 } catch (e) { check("ran to the end", false, String((e as Error).stack ?? e)); }
-finally { await close(); await dropFolder(base); }
+finally { await close(); await endFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(`safety: ${bad ? "FAIL" : "OK"} — ${results.length - bad}/${results.length}`);
 process.exit(bad ? 1 : 0);

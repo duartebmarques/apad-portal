@@ -5,7 +5,7 @@
 // `--time [N]` only measures: the middle time of N (20) calls of both hooks beside a program that does nothing.
 // One line per check; selftest phase `guards` reads them.
 import "./help";
-import { checker, dropFolder } from "./suite";
+import { checker, dropFolder, endFolder } from "./suite";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -176,7 +176,7 @@ try {
       r.ok.code === 0 && r.no.code === 2 && /why/.test(r.no.err) && [r.crash, r.gone].every((x) => x.code === 1 && /guards off/.test(x.err)) && r.sCrash.code === 0 && /^guards: OFF/m.test(r.sCrash.out) && r.sOk.out.trim() === "guards: on", JSON.stringify(r));
   }
 } catch (e) { check("ran to the end", false, (e as Error).stack ?? String(e)); }
-finally { await dropFolder(base); }
+finally { await endFolder(base); }
 const bad = results.filter((x) => !x).length;
 console.log(`guards-test: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`);
 process.exit(bad ? 1 : 0);

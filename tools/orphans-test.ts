@@ -6,7 +6,7 @@
 // per check; exit 1 on a failure. Leaves no temp folder and no program.
 import "./help";
 import { gitBash } from "./session-guards";
-import { checker, dropFolder, programsNaming } from "./suite";
+import { checker, dropFolder, endFolder, programsNaming } from "./suite";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -131,5 +131,5 @@ await quietNetSelf(); const d = process.argv[2], h = join(d, "home"); mkdirSync(
     check("`--help` prints the usage, makes no file and starts nothing", !wrong.length, wrong.join(" | "));
   }
 } catch (e) { check("ran to the end", false, String((e as Error).stack ?? e)); }
-finally { for (const p of own) if (p.exitCode === null && p.signalCode === null) await killTreeAsync(p.pid); for (const p of named(base)) await killTreeAsync(p.pid); await dropFolder(base); }
+finally { for (const p of own) if (p.exitCode === null && p.signalCode === null) await killTreeAsync(p.pid); for (const p of named(base)) await killTreeAsync(p.pid); await endFolder(base); }
 const bad = results.filter((x) => !x).length; console.log(`orphans-test: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`); process.exit(bad ? 1 : 0);

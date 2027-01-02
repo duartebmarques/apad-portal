@@ -4,7 +4,7 @@
 // fail, and where the token went. Without a browser only what needs none is checked. `--real <file.html> <out>`: one file
 // with the real library, fetched from npm (by hand; needs the internet). Selftest phase `penpot` reads the lines.
 import "./help";
-import { checker, dropFolder } from "./suite";
+import { checker, dropFolder, endFolder } from "./suite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -164,5 +164,5 @@ try {
     await Bun.sleep(1000); const r = Bun.spawnSync(["coredumpctl", "info", "--no-pager", `--since=@${began}`], { stdout: "pipe", stderr: "ignore" }).stdout.toString().split("\n").filter((l) => l.includes("Command Line:") && l.includes(base)); check("no browser crashed", r.length === 0, r.join("\n"));
   }
 } catch (e) { if (e !== 0) check("ran to the end", false, String((e as Error).stack ?? e)); }
-finally { if (srv) { srv.proc.kill("SIGTERM"); await srv.proc.exited; } pen.stop(); await dropFolder(base); }
+finally { if (srv) { srv.proc.kill("SIGTERM"); await srv.proc.exited; } pen.stop(); await endFolder(base); }
 const bad = results.filter((x) => !x).length; console.log(`penpot: ${bad ? "FAIL" : "OK"} — ${results.length - bad}/${results.length}`); process.exit(bad ? 1 : 0);

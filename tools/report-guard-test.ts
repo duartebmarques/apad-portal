@@ -14,7 +14,7 @@
 //           once, from a headless browser. Then the harmless neighbours: a normal program and a normal browser of this user,
 //           one started from another APAD's session, another device. The browser's part is left out where there is none.
 import "./help";
-import { checker, dropFolder, NO_AGENTS } from "./suite";
+import { checker, endFolder, NO_AGENTS } from "./suite";
 import { until } from "./wait";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -220,7 +220,7 @@ try {
   await peers();
   await serverPart();
 } catch (e) { check("the test ran to its end", false, String((e as Error)?.stack ?? e)); }
-finally { for (const p of procs) try { p.kill("SIGKILL"); } catch {} gh.stop(); await dropFolder(base); }
+finally { for (const p of procs) try { p.kill("SIGKILL"); } catch {} gh.stop(); await endFolder(base); }
 process.on("exit", () => { try { rmSync(base, { recursive: true, force: true }); } catch {} });
 
 // ---- whose program is behind a connection ----

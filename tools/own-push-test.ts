@@ -2,7 +2,7 @@
 // git in temporary repositories, a local one as the server: who made what a folder is behind of, what is said of it, that APAD's own checks
 // change nothing there, and the button; then a real server with a session in the project. One line per check; selftest phase `own-push` reads them.
 import "./help";
-import { checker, dropFolder, NO_AGENTS, testGit } from "./suite";
+import { checker, endFolder, NO_AGENTS, testGit } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -128,7 +128,7 @@ try {
 } finally {
   try { ws?.close(); } catch {}
   const s = srv; if (s) { try { for (const x of (await api("/api/sessions")).sessions) await api(`/api/sessions/${x.id}/kill`, "POST"); await api("/api/stop", "POST", {}); } catch {} if (!await until(() => s.proc.exitCode !== null || s.proc.signalCode !== null, 10_000)) s.proc.kill("SIGKILL"); await s.proc.exited; }
-  await dropFolder(base);
+  await endFolder(base);
 }
 const bad = results.filter((x) => !x).length;
 console.log(`own-push-test: ${results.length - bad}/${results.length} ${bad ? "FAIL" : "ok"}`);

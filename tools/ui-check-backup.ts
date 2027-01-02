@@ -8,7 +8,7 @@
 //  find:   a history with a key waits, naming the file; "only examples" sends it with one press
 //  switch: No in Settings is kept, the line then says when the last copy was; Yes without a GitHub sign-in says so
 import "./help";
-import { dropFolder, NO_AGENTS } from "./suite";
+import { endFolder, NO_AGENTS } from "./suite";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { githubStandIn } from "./github-standin";
@@ -98,6 +98,6 @@ if (import.meta.main) {
   try {
     await backupPageChecks({ b, tmp, check: (n, ok, d) => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${n}${!ok && d ? " — " + d : ""}`); },
       shot: async (p, n) => { if (shots) { mkdirSync(shots, { recursive: true }); await p.shot(join(shots, `${n}.png`)); } } });
-  } finally { await b.close(); await dropFolder(tmp); }
+  } finally { await b.close(); await endFolder(tmp); }
   process.exit(bad ? 1 : 0);
 }
