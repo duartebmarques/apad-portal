@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { notesFixture, type Dev } from "./notes-fixture";
-import { until } from "./wait";
+import { until, written } from "./wait";
 import { quietNetSelf, writeAtomic } from "../server/os";
 import { PARTS, resultOf, Safety, type Part, type PartState, type Progress, type Sign } from "../server/safety";
 await quietNetSelf();
@@ -82,7 +82,7 @@ try {
   const setToken = (d: Dev, token: string) => writeFileSync(d.cfg, read(d.cfg).replace(/^- token:.*$/m, `- token: ${token}`)), portal = (d: Dev) => JSON.parse(read(join(d.store, "portal.json")) || "{}"), yesOf = (d: Dev) => JSON.parse(read(join(d.state, "safety.json")) || "{}");
   const settings = (d: Dev) => ["project_gate", "project_backup", "artifact_copies"].map((k) => new RegExp(`^- ${k}: ?(\\w*)$`, "m").exec(read(d.cfg))?.[1] ?? "").join();
   let pub = 0; /** Claude publishes a page in a session: the hook's hand-off, whole or not there as the hook writes it (the server looks every 100 ms); the answer to the session */
-  const publish = async (d: Dev, text: string) => { const f = JSON.parse(readFileSync(join(FIX, "publish_version-create.json"), "utf8")); f.tool_input.content = `<p>${text}</p>`; const at = join(d.state, "usage", "s.artifacts"), id = `${Date.now()}-${++pub}`; mkdirSync(at, { recursive: true }); writeAtomic(join(at, `${id}.req.json`), J(f)); await until(() => existsSync(join(at, `${id}.ans.json`)), 20_000); return JSON.parse(read(join(at, `${id}.ans.json`)) || "{}").text ?? ""; };
+  const publish = async (d: Dev, text: string) => { const f = JSON.parse(readFileSync(join(FIX, "publish_version-create.json"), "utf8")); f.tool_input.content = `<p>${text}</p>`; const at = join(d.state, "usage", "s.artifacts"), id = `${Date.now()}-${++pub}`; mkdirSync(at, { recursive: true }); writeAtomic(join(at, `${id}.req.json`), J(f)); return (await written(join(at, `${id}.ans.json`), JSON.parse))?.text ?? ""; };
   const page = (owner = "ann") => !existsSync(join(GB, owner, "apad-private-notes.git")) ? "" : G(join(GB, owner, "apad-private-notes.git"), "show", "artifacts:artifacts/apad-shape-test-a--00000000/index.html").out, copyOf = (name: string) => G(join(GB, "ann", `${name}.git`), "rev-parse", "--verify", "--quiet", "refs/heads/main").out, head = (p: string) => G(p, "rev-parse", "HEAD").out;
   const desk = device("Desk"), novel = project(desk.root, "novel", null); put(notesOf(novel), { "next.md": "first\n" }); writeFileSync(desk.cfg, read(desk.cfg).replace(TOKEN, ""));
   await desk.start(env); const n0 = gh.seen.length, v0 = await safe(desk), said0 = await publish(desk, "one"), k0 = settings(desk), w0 = await say(desk, "yes", PARTS, "bea");

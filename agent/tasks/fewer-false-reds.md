@@ -2,6 +2,7 @@
 Goal: a check that fails points at a fault of the product, and is seen before the change reaches `main`; the causes of false reds go as a class, not one check at a time.
 Owner: coordinator
 State: open: steps 1 and 2 on main (645bfb3, 4558d89); steps 3 to 6 not begun; the two counts are not measured yet
+Left: steps 3 to 6 where the playbook does not take them over; the two counts; two waits that still go by time (last Log line)
 Measured (117 hosted red runs, 20 December to 1 January): 45 % the check itself (timing, its set-up, an outdated expectation), 22 % the product, 17 % never explained, 9 % a rule of the repository (a text too long, a picture missing), 6 % the environment. Of 46 updates of `main` that changed documents alone, 12 were red.
 Done-when:
 - red first runs on `main`: 0 of the next 20 (24 of 97 before)
@@ -48,3 +49,7 @@ Log:
 - 2027-01-01 after the review of step 2: another playbook version or role file needs a green run of its own (the hosted jobs fetch the playbook, so they test it); a run with a failed job is red also when it was cancelled, a rerun is waited for; the setting behind `git selftest` stays as older versions set it, the checkout decides what it is; uicheck, program-intact and the real Claude Code look again for files left in the checkout. Open: that look has not run on GitHub yet; `windows-suites` and the tour have none.
 - 2027-01-01 a whole local run red in two checks of 2,574 that judge by the clock (`notes-waits`: the hook that is quicker than the server's word; `update-after`: a start that waits 2 s for an update), beside other work on the computer; the same files were green at GitHub, and both passed alone. To be judged by the event.
 - 2027-01-02 Done-when marked: the page checks of a landing run at GitHub (step 1). The two counts are not measured yet.
+- 2027-01-02 both clock checks judge by the event. `notes-waits`: the hook's own record says that it waits before the server's word is written; its limit for the first word goes through `limit()`. `update-after`: the swap is held by a file (`holdswap`) until the start is seen to wait, or has given up. Old checks red with the slow side held (a word 2.6 s late, a start 11 s late), new ones green under the same.
+- 2027-01-02 "there" taken for "whole": 11 places read a file once it was there, 3 of them one not written by rename (`away-test` twice, `notes-portal-test` once); all go through `written`, `readsAtOnce` refuses the next one. It sees a read in the same line or the next three, not one behind a function. Old `away-test` red with the file written in two steps, new one green.
+- 2027-01-02 the command line read at once: no further place; the four waits for it are one, `showsOwnLine`. No refusal in the sources: APAD itself asks, through a process number in a file, so a line of the test does not show it.
+- Open: the start that waits for the update has 60 s from its own beginning to the end of that update. `update-done` still sets a stage's 8 s against a clean-up of 3 s and of 20 s.

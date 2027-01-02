@@ -2110,7 +2110,9 @@ async function qe() {
 async function suitePhase(label: string, file = `${label}-test.ts`, part = "") {
   const r = await suiteRun(join(APAD_DIR, "tools", file), part ? ["--part", part] : [], suiteEnv()), lines = r.out.split("\n").map((l) => l.match(/^(ok  |FAIL) (.*?)(?: — (.*))?$/)).filter((m) => m?.[2].startsWith(`${label}: `) || m?.[2] === OWN_FOLDER) as RegExpMatchArray[];
   for (const m of lines) check(m[2] === OWN_FOLDER ? `${label}: ${m[2]}` : m[2], m[1] === "ok  ", m[3] ?? "");
-  if (!lines.length || r.hung || (r.code !== 0 && !lines.some((m) => m[1] === "FAIL"))) check(`${label}: the ${file} suite${part && ` (${part})`} ran to its end`, false, `${r.hung}exit ${r.code}\n${r.out.split("\n").filter((l) => !l.startsWith("ok  ")).join("\n")}${r.err}`);
+  const own = lines.some((m) => m[1] === "FAIL" && m[2] !== OWN_FOLDER), folder = lines.some((m) => m[1] === "FAIL" && m[2] === OWN_FOLDER);
+  // a folder that stayed makes the exit code 1 by itself; an error that ended the suite is in what it wrote to stderr
+  if (!lines.length || r.hung || (r.code !== 0 && !own && (!folder || r.err.trim()))) check(`${label}: the ${file} suite${part && ` (${part})`} ran to its end`, false, `${r.hung}exit ${r.code}\n${r.out.split("\n").filter((l) => !l.startsWith("ok  ")).join("\n")}${r.err}`);
 }
 /** D124: side by side, one after the other they take over 10 minutes on a hosted Windows. */
 async function projectUpdatePhase() { await Promise.all(["1", "2", "3"].map((part) => suitePhase("project-update", undefined, part))); }

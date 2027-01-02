@@ -5,7 +5,7 @@
 // never blocked by a slow command-line query. On a tiny stand-in APAD folder; the real thing end to end is
 // tools/update-test.ts. The product is asked through its exports only. Exit 1 on any failure; leaves nothing behind.
 import "./help";
-import { checker, endFolder } from "./suite";
+import { checker, endFolder, showsOwnLine as started } from "./suite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -35,7 +35,6 @@ try {
   mkdirSync(U, { recursive: true }); mkdirSync(join(other, "PERSONAL", "update"), { recursive: true });
   const sleeper = join(base, "sleeper.ts"); writeFileSync(sleeper, "await Bun.sleep(3600_000);\n");
   const P = { swapper: run(sleeper, join(U, "swap.ts"), D).pid, unrelated: run(sleeper).pid, otherSwapper: run(sleeper, join(other, "PERSONAL", "update", "swap.ts"), other).pid, server: run(sleeper, asServerOf(D)).pid, otherServer: run(sleeper, asServerOf(other)).pid, dead: deadPid() };
-  const started = (pid: number, has: string) => until(() => !!SW.commandLine(pid)?.includes(has), 20000); // a process just begun has no command line of its own yet
   for (const p of [P.swapper, P.unrelated, P.otherSwapper, P.server, P.otherServer]) if (!(await started(p, "sleeper.ts"))) throw new Error(`setup: ${p} did not start`);
   const st0 = await core.stage(src, D); if (!st0.ok) throw new Error(`setup: ${st0.error}`);
   const staged = { json: read(join(U, "staged.json")), dir: join(base, "staged") }; renameSync(join(U, "staging"), staged.dir);

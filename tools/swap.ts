@@ -13,8 +13,8 @@
 // Test hooks: APAD_TEST_SWAP_RETRY_MS (lock retry window), APAD_TEST_SWAP_START_MS (start check window),
 // APAD_TEST_SWAP_LOCKFILE=<file> (when it exists, the program file named in it counts as held by another program),
 // APAD_TEST_SWAP_CUTFILE=<file> (words in it: cut:<step> = the swapper ends right after that step of the finish
-// sequence, fail:<step> = that step fails; steps in FINISH, and cut:alive; slowswap:<s> = it waits that long half-way
-// through the files; nocmd, askby:<script> = how a pid's command line is read), APAD_TEST_RECOVER_WAIT_MS.
+// sequence, fail:<step> = that step fails; steps in FINISH, and cut:alive; holdswap = it waits half-way through the
+// files while <file>.hold is there, and a start that waits for it writes <file>.waiting; nocmd, askby:<script> = how a pid's command line is read), APAD_TEST_RECOVER_WAIT_MS.
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -189,7 +189,7 @@ export function place(apad: string, j: Journal) {
     if (had) move(cur, P(prev, rel), rel, cur);
     put(cur, readFileSync(P(S, rel)), rel); // bytes only: no mark of the web, no alternate streams travel
     if (!WIN) chmodSync(cur, next.files[rel].exec || wasExec ? 0o755 : 0o644);
-    const slow = j.steps.length === 1 && testSet().find((x) => x.startsWith("slowswap:")); if (slow) sleep(Number(slow.slice(9)) * 1000);
+    if (j.steps.length === 1 && testSet().includes("holdswap")) for (const t = Date.now(); exists(`${process.env.APAD_TEST_SWAP_CUTFILE}.hold`) && Date.now() - t < 600_000; ) sleep(50); // the 10 min: its test was killed
   }
   // removed: only what the OLD manifest lists and the new one does not (no old manifest → nothing)
   if (old) for (const rel of Object.keys(old.files ?? {}).sort()) {
@@ -390,7 +390,7 @@ export function recover(apad: string): { say: string | null; hold: boolean } {
     const same = k.state === j.state && k.swapPid === j.swapPid; j = k;
     if (!runs && same) break;
     if (Date.now() - t >= recoverMs()) return HOLD;
-    if (runs) sleep(250);
+    if (runs) { if (testSet().includes("holdswap")) writeFileSync(`${process.env.APAD_TEST_SWAP_CUTFILE}.waiting`, ""); sleep(250); }
   }
   return { say: MID.includes(j.state) ? putBack(apad, j) : null, hold: false };
 }

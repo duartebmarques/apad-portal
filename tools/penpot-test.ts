@@ -14,7 +14,7 @@ import { findBrowser, openBrowser } from "../server/penpotmake";
 import { addNote, takeNote } from "../server/penpotnote";
 import { penpotStandIn } from "./penpot-standin";
 import { startTestServer } from "./test-server";
-import { until } from "./wait";
+import { until, written } from "./wait";
 await quietNetSelf(); // D109
 
 const began = Math.floor(Date.now() / 1000), results: boolean[] = [], J = JSON.stringify;
@@ -126,7 +126,7 @@ try {
     check("the server: an address without https outside the home is refused; before the token no line and no request; once it is saved the mockups go by themselves", wrong.status === 400 && before === null && saved.set === true && first && pen.seen.length > seen && !!pen.find("one"), [wrong, before, saved, await line()]);
     const id = (await api("/api/sessions", { path: n })).session.id; put(n, "two.html", PAGE("<p>2</p>")); const h = spawn([process.execPath, join(import.meta.dir, "..", "server", "donehook.ts"), id], { stdin: new Blob(["{}"]), stdout: "ignore", stderr: "ignore", env: { ...process.env, APAD_USAGE_DIR: join(state, "usage") } }); await h.exited;
     const second = await until(() => !!pen.find("two"), 60_000); await until(async () => (await line())?.state === "ok", 60_000); pen.edit(pen.find("two")!.id, (s) => { if (s.name === 'text "2"') s.content.children[0].children[0].children[0].text = "two"; });
-    const id2 = (await api("/api/sessions", { path: n })).session.id, note = await until(() => existsSync(join(state, "penpot", "notes", `${id2}.json`)), 60_000); check("a session's turn ended: its new mockup is there; the next session gets what the user changed", second && note && /"2\\?" -> \\?"two/.test(readFileSync(join(state, "penpot", "notes", `${id2}.json`), "utf8")), [second, note]);
+    const id2 = (await api("/api/sessions", { path: n })).session.id, note = await written(join(state, "penpot", "notes", `${id2}.json`)); check("a session's turn ended: its new mockup is there; the next session gets what the user changed", second && note && /"2\\?" -> \\?"two/.test(note), [second, note]);
     const reset = await api("/api/settings/reset", {}), kept = readFileSync(cfg, "utf8"); check("settings reset: the token and its address stay together", reset.ok && kept.includes(`- penpot_url: ${pen.url}`) && kept.includes(`- penpot_token: ${TOKEN}`));
     for (const s of (await api("/api/sessions")).sessions) await api(`/api/sessions/${s.id}/kill`, {});
   }

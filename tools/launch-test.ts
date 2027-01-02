@@ -5,7 +5,7 @@
 // a copy started while the original runs, a long path. Linux: the same through `apad open`.
 // Dialogs and the browser are recorded (APAD_GUI_LOG / APAD_OPENER_LOG) — nothing pops up.
 import "./help";
-import { checkLine, endFolder } from "./suite";
+import { checkLine, endFolder, showsOwnLine } from "./suite";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,7 +22,7 @@ const results: [boolean, string, string][] = [];
 const check = (name: string, ok: boolean, detail = "") => { results.push([ok, name, detail]); console.log(checkLine(name, ok, detail)); };
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 import { commandLine } from "./swap";
-import { alive, CAP_MS, never, OwnPids, until } from "./wait";
+import { alive, CAP_MS, never, OwnPids, until, written } from "./wait";
 const T0 = performance.now();
 
 const base = mkdtempSync(join(WIN ? (process.env.APAD_TEST_OTHER_DRIVE ?? tmpdir()) : tmpdir(), "apad-launch-"));
@@ -334,7 +334,7 @@ try {
     rmSync(join(C, "runtime", otherName), { force: true }); rmSync(join(C, "runtime", "versions.json"), { force: true });
     launch(C, { APAD_BUN_BASE_URL: mir.url, APAD_RUNTIME_DELAY_MS: "0" });
     const filled = await until(() => existsSync(join(C, "runtime", "versions.json")) && read(join(C, "runtime", otherName)).startsWith("launch-hybrid"), 30000);
-    let ver: any = {}; try { ver = JSON.parse(read(join(C, "runtime", "versions.json"))); } catch {}
+    const ver: any = filled && await written(join(C, "runtime", "versions.json"), JSON.parse) || {};
     mir.stop(); cli(C, "stop"); await until(() => !alive(pidOf()), 8000);
     check(`hybrid folder (D77): a double-click start fills in the runtime for ${other} by itself (checksum verified, same version as this one), this system's kept`, filled && !!ver[otherName] && ver[otherName] === ver[BUN_NAME] && existsSync(join(C, "runtime", BUN_NAME)) && mir.stats.hits === 1, JSON.stringify({ filled, ver, hits: mir.stats.hits, paths: mir.stats.paths.slice(0, 4) }));
   }
@@ -516,14 +516,14 @@ try {
   // ---- a double-click while this folder is still starting APAD: told at once, nothing started twice ----
   if (WIN) { // a stand-in for the first start: a Bun process whose command line names this folder's server\cli.ts open
     const first = Bun.spawn([process.execPath, "-e", "await Bun.sleep(3600_000)", join(C, "server", "cli.ts"), "open"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
-    await until(() => !!commandLine(first.pid)?.includes("cli.ts"), 20000);
+    await showsOwnLine(first.pid, "cli.ts");
     writeFileSync(guiLog, ""); writeFileSync(openLog, "");
     const l = launch(), still = first.exitCode === null; // the first start never ends by itself: an answer is one that did not wait for it
     check("a second double-click while APAD is still starting: one note that it is starting, no second start, without waiting for the first", l.code === 0 && read(guiLog).includes(ALREADY) && still, `${l.code} ${read(guiLog)}`);
     // two of them, both only showing their message (each has its mark): the double-click starts APAD, also once the later message is closed;
     // with a mark missing its launcher counts as a start under way again
     const later = Bun.spawn([process.execPath, "-e", "await Bun.sleep(3600_000)", join(C, "server", "cli.ts"), "open"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any), markOf = (p: number) => join(C, "PERSONAL", "launch", `told-${p}`);
-    await until(() => !!commandLine(later.pid)?.includes("cli.ts"), 20000);
+    await showsOwnLine(later.pid, "cli.ts");
     const click = () => { writeFileSync(guiLog, ""); writeFileSync(openLog, ""); const r = launch(); return `${r.code} ${opened().length} ${read(guiLog).includes(ALREADY)}`; };
     writeFileSync(markOf(first.pid), ""); const one = click(); writeFileSync(markOf(later.pid), ""); const both = click(); bgPids.add(pidOf());
     rmSync(markOf(later.pid)); later.kill(); await later.exited; const left1 = click(); rmSync(markOf(first.pid)); const none = click();

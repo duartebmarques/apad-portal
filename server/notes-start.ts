@@ -6,6 +6,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { plainText } from "./paths";
+import { limit } from "./testswitch";
 
 /** ms from the session's start: how long its first prompt waits at the most. The hook's own limit in the settings is HOOK_S. */
 export const WAIT = 4500, HOOK_S = 5, PAIRS = 250, SOON = 2000; // SOON: ms for the server's first word; PAIRS: ms after WAIT for the search of pairs
@@ -68,6 +69,6 @@ export async function waitFor(file: string, begun: number, wait: number): Promis
   let last: Said | null = null;
   for (;;) {
     const s = readSaid(file); if (s === "nothing") return null; if (s) last = s; if (s?.done) return s;
-    const left = (last ? Math.min(last.from, begun) + wait : begun + Math.min(wait, SOON)) - Date.now(); if (left <= 0) return last; await Bun.sleep(Math.min(50, left));
+    const left = (last ? Math.min(last.from, begun) + wait : begun + Math.min(wait, limit(SOON))) - Date.now(); if (left <= 0) return last; await Bun.sleep(Math.min(50, left));
   }
 }
