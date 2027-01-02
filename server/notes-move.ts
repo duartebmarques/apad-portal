@@ -165,11 +165,12 @@ function open(c: Ctx, o: Options) {
     endAfter(`write-${++writes}`);
   };
 
-  // ---- the marker, and the one list of this device: which texts of the project a run has put into the notes, and which markers are its own ----
-  const LIST = join(GD, "apad-move.json"), list: { texts: string[]; moved: string; back: string } = { texts: [], moved: "", back: "" };
+  // ---- the marker, and the one list of this device, a text as `<git's id> <name>`. `laid`: what a run lays into `work` before the marker; `texts`: what
+  // of the project is in the notes that count; `moved`, `back`: the numbers of the markers it set, and began a way back from ----
+  const LIST = join(GD, "apad-move.json"), list = { laid: [] as string[], texts: [] as string[], moved: "", back: "" };
   try { Object.assign(list, JSON.parse(bytesAt(LIST)?.toString("utf8") ?? "{}")); } catch (e) { if (e instanceof Stop) throw e; }
-  const save = (ids: string[] = []) => { list.texts = [...new Set([...list.texts, ...ids])]; put(LIST, Buffer.from(JSON.stringify(list))); };
-  const laid = (rel: string, b: Buffer) => list.texts.includes(`${idOf(b)} ${rel}`);
+  const save = (change: Partial<typeof list> = {}) => { Object.assign(list, change); put(LIST, Buffer.from(JSON.stringify(list))); };
+  const listed = (of: string[], rel: string, b: Buffer) => of.includes(`${idOf(b)} ${rel}`);
   const readme = () => bytesAt(join(W, README));
   const number = () => numberIn(readme());
   const mine = () => !!number() && [list.moved, list.back].includes(number());
@@ -234,7 +235,7 @@ function open(c: Ctx, o: Options) {
     const not = [...files].filter(([rel, t]) => { const id = b.files.get(`work/${rel}`); return !id || id !== idOf(t, id.length); }).map(([rel]) => rel);
     if (not.length) throw new Stop(`GitHub does not have ${not.slice(0, 5).join(", ")} as it is here, so the project's own files stay`);
   };
-  return { c, o, P, M, W, A, m, pg, top, found, lines, say, step, kind, ask, commitOf, branchOf, planIn, objects, version, write, list, save, laid, readme, number, mine, clean, mainFiles, trees, same, changedIn, inWork, refused, judged, send, onGitHub, safe: () => safe };
+  return { c, o, P, M, W, A, m, pg, top, found, lines, say, step, kind, ask, commitOf, branchOf, planIn, objects, version, write, list, save, listed, readme, number, mine, clean, mainFiles, trees, same, changedIn, inWork, refused, judged, send, onGitHub, safe: () => safe };
 }
 type Move = Exclude<ReturnType<typeof open>, string>;
 
@@ -243,19 +244,15 @@ type Move = Exclude<ReturnType<typeof open>, string>;
 function news(x: Move): Source[] {
   const main = ["HEAD", "main", "master"].map((b) => x.commitOf(x.pg, x.P, `refs/remotes/origin/${b}`)).find(Boolean);
   const base = main ? x.ask(x.pg, x.P, ["merge-base", "HEAD", main], [0, 1]) : "", old = base ? x.planIn(base) : new Map<string, string>();
-  const had = x.commitOf(x.m, x.M) ? x.objects(x.m, x.M, "HEAD", "--", "work") : new Map<string, string>(), known = (s: Source) => had.has(s.id) || x.laid(s.rel, s.bytes);
+  const had = x.commitOf(x.m, x.M) ? x.objects(x.m, x.M, "HEAD", "--", "work") : new Map<string, string>(), known = (s: Source) => had.has(s.id) || x.listed(x.list.texts, s.rel, s.bytes);
   const status = bytesAt(join(x.A, STATUS)), out = !!status && firstLine(status) === STATE_AWAY; // the files were taken out: one that is there now is a new one
   const was = new Map([...(x.mine() ? [] : old), ...[...x.planIn("HEAD")].filter(([, id]) => had.has(id))]);
   return [...x.mainFiles(out ? undefined : was).filter((s) => !known(s) && !x.same(s, old.get(s.rel) ?? "")), ...x.trees().flatMap((t) => x.changedIn(t).filter((s) => !known(s)))];
 }
 /** The version a text was written on from: the newest of the notes that has no line it lacks, else the one git has for its checkout. */
 function origin(x: Move, s: Source): Buffer | null {
-  const ids = [...x.objects(x.m, x.M, "HEAD", "--", `work/${s.rel}`)].filter(([, path]) => path === `work/${s.rel}`).map(([id]) => id);
-  for (const id of ids) {
-    const b = x.version(id, x.m, x.M);
-    if (b && goesOn(b, textIn(s.bytes))) return b;
-  }
-  return x.version(s.was);
+  const name = `work/${s.rel}`, had = [...x.objects(x.m, x.M, "HEAD", "--", name)].filter(([, path]) => path === name).map(([id]) => x.version(id, x.m, x.M)!);
+  return had.find((b) => goesOn(b, textIn(s.bytes))) ?? x.version(s.was);
 }
 /** News into the notes, which count: joined with what stands there, else beside it; then sent. As often as somebody wrote meanwhile. */
 async function takeIn(x: Move): Promise<void> {
@@ -269,7 +266,7 @@ async function takeIn(x: Move): Promise<void> {
       const text = textIn(s.bytes), here = bytesAt(at(x.W, s.rel)), one = here ? oneOf(s.rel, origin(x, s), here, text) : text, as = one ? s.rel : secondFor(x, s, text);
       const old = bytesAt(at(x.W, as)), b = one ?? text;
       if (!old?.equals(b)) x.write("work", as, old, b);
-      x.save([`${s.id} ${s.rel}`, `${idOf(text)} ${as}`]);
+      x.save({ texts: [...x.list.texts, `${s.id} ${s.rel}`, `${idOf(text)} ${as}`] });
       x.say(`joined in: ${where(s)}, written after the move${one ? "" : `, as ${as}`}`);
     }
     await x.send("what was written since is joined in, and not on GitHub yet");
@@ -278,7 +275,7 @@ async function takeIn(x: Move): Promise<void> {
 /** The name of a second version: the one this source has already, where the notes did not change it since. */
 function secondFor(x: Move, s: Source, text: Buffer): string {
   const first = secondName(join(x.M, ".git", "none"), new Map(), s.rel, s.from, ""), there = bytesAt(at(x.W, first));
-  return there && x.laid(first, there) ? first : secondName(x.W, new Map(), s.rel, s.from, idOf(text));
+  return there && x.listed(x.list.texts, first, there) ? first : secondName(x.W, new Map(), s.rel, s.from, idOf(text));
 }
 
 /** What would lie in `work`, out of the main checkout and its worktrees. */
@@ -306,7 +303,7 @@ function gather(x: Move) {
   return { want, texts, seconds, stops, trees, changed };
 }
 /** What lies in `work` and no run laid there. */
-const foreign = (x: Move, want: Files, work: Files) => [...work].filter(([rel, b]) => !want.get(rel)?.equals(b) && !x.laid(rel, b) && !archived(x, rel, b)).map(([rel]) => `agent/private/work/${rel} is there already, and is not what the project has`);
+const foreign = (x: Move, want: Files, work: Files) => [...work].filter(([rel, b]) => !want.get(rel)?.equals(b) && !x.listed(x.list.laid, rel, b) && !archived(x, rel, b)).map(([rel]) => `agent/private/work/${rel} is there already, and is not what the project has`);
 
 // ---- archive/work-<date>/: the plan as it went back. Its README.md names each file with git's id: git's merge takes a move of the files for a rename (seen
 // with 2.47) and lays what another device wrote into work/ meanwhile into archive/, where nobody would look for it. ----
@@ -315,7 +312,7 @@ const archived = (x: Move, rel: string, b: Buffer) => archives(x).some((d) => by
 /** Files of a plan in the notes though the project's own count, and not in it. */
 function strays(x: Move): string {
   if (firstLine(x.readme()) !== STATE_BACK) return "";
-  const late = [...x.inWork()].filter(([rel, b]) => !x.laid(rel, b) && !archived(x, rel, b)).map(([rel]) => `work/${rel}`);
+  const late = [...x.inWork()].filter(([rel, b]) => !x.listed(x.list.laid, rel, b) && !archived(x, rel, b)).map(([rel]) => `work/${rel}`);
   for (const d of archives(x)) {
     const put = new Map([...(bytesAt(join(x.top.archive, d, README))?.toString("utf8") ?? "").matchAll(/^- ([0-9a-f]{40}) (.+)$/gm)].map((e) => [e[2], e[1]]));
     if (put.size) late.push(...filesIn(join(x.top.archive, d)).filter((rel) => rel !== README && put.get(rel) !== idOf(bytesAt(at(join(x.top.archive, d), rel))!)).map((rel) => `archive/${d}/${rel}`));
@@ -346,8 +343,7 @@ function mark(x: Move, line: string, words: string): void {
   const was = x.readme(), text = was?.toString("utf8") ?? "", id = randomBytes(6).toString("hex");
   const rest = [STATE_MARK, STATE_BACK].includes(firstLine(was)) ? text.replace(/^\ufeff?[^\n]*\n?/, "") : text;
   const own = rest.replace(`${WORDS_IN}\n`, "").replace(`${WORDS_BACK}\n`, "").replace(MARKER, "").replace(BEGUN, "");
-  if (line === STATE_MARK) x.list.moved = id;
-  x.save();
+  if (line === STATE_MARK) x.save({ moved: id });
   x.write("work", README, was, Buffer.from(`${line}\nMarker: ${id}\n${words}\n${own}`));
 }
 const begun = (x: Move) => (x.readme()?.toString("utf8") ?? "").search(BEGUN) >= 0;
@@ -379,13 +375,12 @@ async function busy(x: Move): Promise<string> {
   const login = x.o.login ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), alive = sessionsAlive(login), all = alive && (await machineSessions(null, {}, login));
   if (all) {
     const open = all.filter((s) => s.sessionId !== process.env.CLAUDE_CODE_SESSION_ID && alive.some((a) => a.sid === s.sessionId) && projectOf(s.cwd, [{ path: x.P, key: repoKey(x.P) }]));
-    return open.length ? `${many(open.length, "other Claude Code session")} ${open.length === 1 ? "is" : "are"} open in this project (by Claude Code's list of sessions); end ${open.length === 1 ? "it" : "them"} first` : "";
+    return open.length ? `${many(open.length, "other session")} ${open.length === 1 ? "is" : "are"} open in this project (by this computer's list of sessions); end ${open.length === 1 ? "it" : "them"} first` : "";
   }
-  const files = [...x.mainFiles().map((s) => at(x.A, s.rel)), ...x.trees().flatMap((t) => sourcePaths(x, t)), ...[...x.inWork().keys()].map((rel) => at(x.W, rel))];
+  const files = [...x.mainFiles().map((s) => at(x.A, s.rel)), ...x.trees().flatMap((t) => x.changedIn(t).map((s) => at(join(t.dir, "agent"), s.rel))), ...[...x.inWork().keys()].map((rel) => at(x.W, rel))];
   const now = files.find((f) => Math.abs(Date.now() - (stat(f)?.mtimeMs ?? 0)) < QUIET_S * 1000);
-  return now ? `${now} was written less than ${QUIET_S} seconds ago, and this computer has no list of Claude Code's sessions to ask; run it again when nobody works here` : "";
+  return now ? `${now} was written less than ${QUIET_S} seconds ago, and this computer has no list of sessions to ask; run it again when nobody works here` : "";
 }
-const sourcePaths = (x: Move, t: Tree) => x.changedIn(t).map((s) => at(join(t.dir, "agent"), s.rel));
 async function run(c: Ctx, o: Options, f: (x: Move, done: (lines?: string[], all?: boolean) => Outcome) => Promise<Outcome>): Promise<Outcome> {
   let x: Move | null = null, lock: ReturnType<typeof holdNotes> = "busy";
   const stop = (why: string): Outcome => {
@@ -461,7 +456,7 @@ export function move(c: Ctx, o: Options = {}): Promise<Outcome> {
     if (x.kind() === "project") {
       const g = gather(x), had = x.inWork(), stops = [...g.stops, ...foreign(x, g.want, had)];
       if (stops.length) return end(stops);
-      x.save(g.texts); // listed first: a copy of a run that is ended is known as one
+      x.save({ laid: [...new Set([...x.list.laid, ...g.texts])] }); // listed first: a copy of a run that is ended is known as one
       for (const rel of had.keys()) if (!g.want.has(rel)) x.write("work", rel, had.get(rel)!, null);
       for (const [rel, b] of g.want) if (!had.get(rel)?.equals(b)) x.write("work", rel, had.get(rel) ?? null, b);
       await x.step("copied");
@@ -472,10 +467,10 @@ export function move(c: Ctx, o: Options = {}): Promise<Outcome> {
       x.say(`copied: ${many(g.want.size, "file")}, on GitHub with the same bytes`);
       for (const s of g.seconds) x.say(`two versions are kept beside each other: ${s}`);
       mark(x, STATE_MARK, WORDS_IN);
+      x.save({ laid: [], texts: [...new Set([...x.list.texts, ...g.texts])] });
       await x.step("marked");
     } else if (begun(x) && x.list.back === x.number()) {
-      Object.assign(x.list, { moved: x.number(), back: "" });
-      x.save();
+      x.save({ moved: x.number(), back: "" });
       announce(x, false);
       x.say("the way back that had begun here is given up");
       await x.step("given-up");
@@ -531,8 +526,7 @@ export function back(c: Ctx, o: Options = {}): Promise<Outcome> {
     await takeIn(x);
     await x.step("joined");
     fit(x);
-    x.list.back = x.number();
-    x.save();
+    x.save({ back: x.number() });
     announce(x, true);
     await x.send("the notes are not the same as on GitHub");
     await x.step("announced");
